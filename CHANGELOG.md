@@ -8,6 +8,14 @@ semantic versioning.
 
 ## [4.23.1] — 2026-11-28
 
+Measured before release on the full scan of the same 1,840 repositories, in locked-down containers, against 4.23.0:
+269,149 findings before and 269,144 after; 1,826 repositories identical and 14 changed; every Jank Score unchanged.
+The changes are 14 deprecated-transport findings that moved to the line of the field selecting the transport, 7
+open-range findings on fields that are not dependencies (`engines` and tool settings) that are gone, and 2 open
+ranges in one-line manifests that are new. The measurement also caught a fault in the first candidate: it stopped
+reading page text in PHP templates, which hid three findings on this set (two empty catch blocks in inline script
+and one unserialize of a cookie). That was corrected before release, and all three are reported again.
+
 ### Fixed
 
 - A staged or revision review skips an `env` directory only when its `pyvenv.cfg` resolves to a regular
