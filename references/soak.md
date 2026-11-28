@@ -57,9 +57,11 @@ for **17,013** of them the commit holding the snapshot's content is now recorded
 with the same files and different file permissions). For 332 no commit in the history fetched matches, and 184 are no
 longer available.
 
-**Release measurement.** Since 4.22.0 each release is compared, before it ships, with the previous one on a full scan
-of the same **1,840** repositories from this corpus (1,239 found by code search, 396 ordinary, 205 vibe-coded), in the
-same locked-down containers; the release's changelog entry states what changed. For 4.22.2, 200 of them were also
+**Release measurement.** A release is compared, before it ships, with the previous one on a full scan of the same
+**1,840** repositories from this corpus (1,239 found by code search, 396 ordinary, 205 vibe-coded), in the same
+locked-down containers; the release's changelog entry states what changed. 4.22.0, 4.22.1, 4.22.2 and 4.23.1 were
+measured this way. 4.22.4, 4.22.5 and 4.23.0 were compared on 126 repositories from the corpus, and 4.22.3 was not
+measured; their changelog entries carry no measurement. For 4.22.2, 200 of the 1,840 were also
 scanned with and without their git folders: the two scans read the same files and reported the same findings, except
 that a committed secrets file is rated critical only when git can show it is committed.
 

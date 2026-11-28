@@ -6,6 +6,12 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- `references/soak.md` says which releases were measured on the full 1,840 repositories before they shipped
+  (4.22.0, 4.22.1, 4.22.2 and 4.23.1) and which were not: 4.22.4, 4.22.5 and 4.23.0 were compared on 126
+  repositories, and 4.22.3 was not measured. It used to say every release since 4.22.0 was.
+
 ## [4.23.1] — 2026-11-28
 
 Measured before release on the full scan of the same 1,840 repositories, in locked-down containers, against 4.23.0:
