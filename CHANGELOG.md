@@ -32,8 +32,9 @@ semantic versioning.
 - The open npm range finding (`*`, `latest`) reads the dependency sections of the parsed manifest. A manifest on
   one line is checked like an indented one, two open dependencies on one line are two findings, and a field such
   as `description` that says "latest" is not a dependency.
-- A PHP file with an opening tag is read as page text until that tag, across lines. An apostrophe in the HTML
-  before the first block no longer hides the code in it, and a call printed in the page text is not reported.
+- In a PHP file with an opening tag, a quote or comment in the page text ends at the next opening tag. An
+  apostrophe in the HTML before a block no longer hides the code in it. Page text is still read for findings, as
+  before: inline script in a template is code.
 - A project exclusion that names a link's target leaves the permitted link in the passport's score, as in the scan.
 
 ## [4.23.0] — 2026-11-25

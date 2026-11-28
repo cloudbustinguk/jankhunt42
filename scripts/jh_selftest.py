@@ -1315,6 +1315,9 @@ MUTANTS = [
     ('M956-accepted-not-pruned', 'a fixed problem brought back stays accepted', 'jh_hooks.py', '    accepted &= present ', '    accepted |= set() ', 'test_hooks.py'),
     ('M957-tree-state-blind', 'a fix attempt reads as no change', 'jh_hooks.py', '        digest.update(rel + b"\\0" + sig.encode() + b"\\0")', '        pass', 'test_hooks.py'),
     ('M958-identity-has-line', "a problem's identity moves with its line", 'jh_hooks.py', '        ident = hashlib.sha256(("%s|%s|%s" % (f.get("rule"), f.get("path"), f.get("evidence"))).encode(', '        ident = hashlib.sha256(("%s|%s|%s|%s" % (f.get("rule"), f.get("path"), f.get("evidence"), f.get("line"))).encode(', 'test_hooks.py'),
+    ('M971-php-page-text-blanked', 'page text in a PHP template is not read, hiding inline script findings', 'jh_core.py', '                if self.php_line_template or self.page is None:', '                if True:', 'test_audit_4225.py'),
+    ('M972-php-text-after-comment-tag-is-code', "page text after a comment's closing tag on its line is read as code", 'jh_core.py', "                        self.php_line_template = True    # the rest of this line's page text is not code", "                        self.php_line_template = False   # the rest of this line's page text is not code", 'test_audit_4225.py'),
+    ('M973-php-page-quote-crosses-tag', 'a quote in the page text swallows the block after it', 'jh_core.py', '                stop = n if reopen == -1 else reopen', '                stop = n', 'test_audit_4225.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

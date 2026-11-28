@@ -530,6 +530,7 @@ class _Sanitizer:
         self.php_line_template = False           # PHP: on a line where a comment closed the block, tags alternate
         self.php_doc = False                     # PHP: the document has an opening tag, so text outside tags is template
         self.php_template = False                # PHP: the scan position is in template text (kept across lines)
+        self.page: Optional["_Sanitizer"] = None  # PHP: reads the template text, with its own comment state
         starts = {token[0] for token in self.quotes}
         starts.update(start[0] for start, _ in self.blocks)
         starts.update(token[0] for token in _ANY_LINE_COMMENTS.get(lang, ()))
@@ -548,6 +549,7 @@ class _Sanitizer:
         if self.lang == "php" and _PHP_OPEN.search(text):
             # a file with an opening tag starts as template text: a quote in the HTML is prose, not a PHP string
             self.php_doc = self.php_template = True
+            self.page = _Sanitizer("php")
         for line in text.split("\n"):
             code = list(line)
             nc = list(line)
@@ -627,7 +629,17 @@ class _Sanitizer:
                 continue
             if self.php_template:
                 reopen = line.find("<?", i)          # template text until the next opening tag, on this line or a later one
-                _blank(code, i, n if reopen == -1 else reopen)
+                stop = n if reopen == -1 else reopen
+                if self.php_line_template or self.page is None:
+                    _blank(code, i, stop)            # after a comment's closing tag on this line: page text, not code
+                else:
+                    # Inline script and style in a template are code a rule may match, so page text is read as it
+                    # always was. Its quotes and comments end at the opening tag: they cannot hide the block after it.
+                    part = line[i:stop]
+                    part_code, part_nc = list(part), list(part)
+                    self.page._scan_line(part, part_code, part_nc, comments)
+                    code[i:stop] = part_code
+                    nc[i:stop] = part_nc
                 if reopen == -1:
                     return
                 self.php_template = False
@@ -660,6 +672,7 @@ class _Sanitizer:
                     _blank(nc, i, close)
                     comments.append(line[i:close])
                     if self.php_doc:
+                        self.php_line_template = True    # the rest of this line's page text is not code
                         i = close                    # the closing tag is handled below, with every other one
                         continue
                     # the text after that tag on this line is template text, not code, until a <? reopens a block

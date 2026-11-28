@@ -364,7 +364,10 @@ class PhpTemplateText(Base):
     def test_a_quote_in_the_page_text_does_not_hide_the_block_after_it(self):          # B101
         files = {"prose.php": "<p>Today's shade: <?php var_dump($shade); ?></p>\n",
                  "plain.php": "<p>Current shade: <?php var_dump($shade); ?></p>\n",
+                 # page text is still read: inline script in a template is code, and hiding it would hide findings
                  "printed.php": "<p>Call var_dump($x) here: <?php echo 1; ?> and var_dump($y)</p>\n",
+                 "inline.php": "<div><?= t('x') ?></div>\n<script>\nlet s = 'it'; /* c <?php var_dump($in); ?> */ "
+                               "var_dump(1);\n</script>\n<?php // end ?> Manual: var_dump($shade) displays.\n",
                  # the state carries across lines: page text, a block, a comment closed by its tag, a tag in a string
                  "long.php": "<html>\n<p>it's\n<?php\n// note ?> var_dump($a) <?php var_dump($b);\n"
                              "$s = \"?>\"; var_dump($c);\n?>\nvar_dump($d)\n<?= var_dump($e) ?>\n",
@@ -374,8 +377,20 @@ class PhpTemplateText(Base):
             Path(self.path(name)).write_text(text)
         d = scan(self.root, "--rule", "JH204", "--no-config")
         self.assertEqual(sorted((f["path"], f["line"]) for f in d["findings"]),
-                         [("bare.php", 2), ("long.php", 4), ("long.php", 5), ("long.php", 8), ("plain.php", 1),
+                         [("bare.php", 2), ("inline.php", 3), ("inline.php", 3), ("long.php", 4), ("long.php", 5),
+                          ("long.php", 7), ("long.php", 8), ("plain.php", 1), ("printed.php", 1), ("printed.php", 1),
                           ("prose.php", 1)])
+
+    def test_inline_script_in_a_template_keeps_its_findings(self):
+        # measured on the corpus before 4.23.1 shipped: blanking page text hid an empty catch in inline script and
+        # an unserialize of a cookie that followed a stray closing tag
+        Path(self.path("tpl.php")).write_text("<div><?= t('x') ?></div>\n<script>\ntry { a(); } catch (e) {}\n</script>\n")
+        Path(self.path("stray.php")).write_text("<?php\necho 1;\n<?= $_REQUEST['d'] ?>\n\n"
+                                                "$obj = unserialize($_COOKIE['session']);\n")
+        d = scan(self.root, "--no-config", "--min-severity", "info")
+        self.assertEqual(sorted((f["rule"], f["path"], f["line"]) for f in d["findings"]
+                                if f["rule"] in ("JH106", "JH201")),
+                         [("JH106", "stray.php", 5), ("JH201", "tpl.php", 3)])
 
 
 class Output(Base):
