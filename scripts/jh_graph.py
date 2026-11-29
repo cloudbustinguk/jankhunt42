@@ -84,8 +84,16 @@ _LONG_SECRETISH_RE = re.compile(r"(?<![A-Za-z0-9/+_\-])[A-Za-z0-9+/_\-]{40,}={0,
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
+_URL_AUTHORITY_END_RE = re.compile(r"[/?#]")
+
+
 def _strip_url(match: "re.Match[str]") -> str:
     scheme, rest = match.group(1), match.group(2)
+    authority = _URL_AUTHORITY_END_RE.split(rest, 1)[0]
+    if "***REDACTED" in authority and "@" not in authority:
+        # a mask took the rest of the authority, its '@' included (user:${DB_PASS:-...}@host read to the end of
+        # the line): what stands before the mask is a user name or a host, and nothing here says which
+        return "%s://<redacted>" % scheme
     try:
         parts = urllib.parse.urlsplit("%s://%s" % (scheme, rest))
         host = parts.hostname or ""
@@ -130,6 +138,26 @@ def _mask_named_values(text: str) -> str:
     return "".join(out) + text[pos:]
 
 
+# an email address from its '@' on, and the characters its part before the '@' is made of
+_EMAIL_FROM_AT_RE = re.compile(r"@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_EMAIL_NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
+
+
+def _mask_emails(text: str) -> str:
+    """text with each email address (_EMAIL_RE) replaced. An address is found from its '@' and its name is then read
+    backwards, so a long line of dotted words with no '@' in it is read once: _EMAIL_RE.sub reads such a line
+    again from every character."""
+    out, pos = [], 0
+    for m in _EMAIL_FROM_AT_RE.finditer(text):
+        start = m.start()
+        while start > pos and text[start - 1] in _EMAIL_NAME_CHARS:
+            start -= 1
+        if start < m.start():
+            out += [text[pos:start], "<redacted-email>"]
+            pos = m.end()
+    return "".join(out) + text[pos:]
+
+
 def sanitize_text(text: str, limit: int = 200, source_line: bool = False, data: bool = False) -> str:
     """Redact credentials from free text (an evidence line, a config value).
 
@@ -151,7 +179,7 @@ def sanitize_text(text: str, limit: int = 200, source_line: bool = False, data: 
     out = _MASKED_DSN_USER_RE.sub("<redacted>", out)
     out = _JWT_RE.sub("<redacted-token>", out)
     out = _LONG_SECRETISH_RE.sub("<redacted-token>", out)
-    out = _EMAIL_RE.sub("<redacted-email>", out)
+    out = _mask_emails(out)
     out = " ".join(safe_text(out).split())
     if len(out) > limit:
         out = out[: limit - 1] + "…"

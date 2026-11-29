@@ -1363,12 +1363,15 @@ def load_source_why(path: Path, root: Path) -> Tuple[Optional[SourceFile], Optio
 # ---------------------------------------------------------------------------
 
 # wider than JH101's detection on purpose: prefixed names (AWS_SECRET_ACCESS_KEY) and quoted keys
-# ("db_password": ...) are redacted whatever the value looks like
+# ("db_password": ...) are redacted whatever the value looks like. A name has at most MAX_NAME_PARTS parts before
+# the word that marks it: with no limit, a long line of parts joined by '-' or '_' (a-b-c-...) is read again from
+# every part, which costs time that grows with the square of its length.
+MAX_NAME_PARTS = 16
 _SECRET_KEY_RE = re.compile(
-    r"(?i)\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|pass[_-]?phrase|"
+    r"(?i)\b(?:[a-z0-9]+[_-]){0,%d}(?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|pass[_-]?phrase|"
     r"credentials?|pwd|access[_-]?key|"
     r"(?:admin|master|private|signing|encryption|hmac|webhook|subscription|licen[cs]e|jwt)[_-]?key)\b"
-    r"['\"]?\s*[:=]\s*(?=['\"])"
+    r"['\"]?\s*[:=]\s*(?=['\"])" % MAX_NAME_PARTS
 )
 # a camelCase or PascalCase credential name (dbPassword, SmtpPwd, apiToken: string, dbPassword :=), as JH101 reads it
 _CAMEL_SECRET_KEY_RE = re.compile(
@@ -1416,16 +1419,53 @@ _TOKEN_RES = [
     # any JWT: a service-role key is a credential, and an anon key gains nothing from being shown
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+"),
 ]
+# The token formats JH101 reports, as it reports them. A token is reported wherever it stands, also against another
+# letter, a digit or an underscore (fooAKIA..., xghp_..., ghp_..._old) and with a '-' as its last character, where
+# the formats above, which want a word's edge on both sides, do not match. Evidence masks these too, so what a
+# finding calls a token is never printed beside it. They hide text and decide nothing: holds_credential reads
+# _TOKEN_RES alone. tests/test_reported_tokens.py holds this list to the rule's own patterns.
+REPORTED_TOKEN_SHAPES = (
+    r"AKIA[0-9A-Z]{16}",
+    r"ASIA[0-9A-Z]{16}",
+    r"gh[pousr]_[A-Za-z0-9]{36,}",
+    r"github_pat_[A-Za-z0-9_]{22,}",
+    r"xox[baprs]-[A-Za-z0-9-]{10,}",
+    r"AIza[0-9A-Za-z_\-]{35}",
+    r"(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_\-]{20,}",
+    r"[sr]k_live_[0-9a-zA-Z]{20,}",
+    r"\bnpm_[A-Za-z0-9]{36}\b",
+    r"pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{50,}",
+    r"\bglpat-[A-Za-z0-9_\-]{20,}",
+    r"\bhf_[A-Za-z0-9]{34,}\b",
+    r"\bgsk_[A-Za-z0-9]{50,}\b",
+    r"\bSG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}\b",
+    r"\bdop_v1_[a-f0-9]{64}\b",
+    r"\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b",
+    r"\bsntryu_[a-f0-9]{64}\b",
+    r"\bsntrys_eyJ[A-Za-z0-9+/=]{20,}_[A-Za-z0-9+/]{43}(?![A-Za-z0-9+/])",
+    r"\bCCIP(?:AT|RJ)_[1-9A-HJ-NP-Za-km-z]{16,24}_[0-9a-f]{40}\b",
+    r"\bdp\.(?:pt|ct|sa|scim|audit)\.[A-Za-z0-9]{40,44}\b",
+    r"\bdp\.st\.(?:[a-z0-9_-]{2,35}\.)?[A-Za-z0-9]{40,44}\b",
+    r"\bshippo_live_[a-fA-F0-9]{40}\b",
+    r"\bxkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}\b",
+    r"\bPMAK-[a-fA-F0-9]{24}-[a-fA-F0-9]{34}\b",
+    r"(?:(?<=/bot)|(?<![\w:/.-]))\d{6,12}:AA[A-Za-z0-9_-]{33}(?![\w-])",
+    r"https://hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{20,}",
+    r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+)
+_REPORTED_TOKEN_RES = [re.compile(shape) for shape in REPORTED_TOKEN_SHAPES]
 # the password inside a connection string or DSN: Password=...; or Pwd=...;
 _CONN_PASSWORD_RE = re.compile(r"(?i)\b(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*")
 # a longer name ending in password (PGPASSWORD=, sslpassword=, trustStorePassword=, newPassword =): masked in
 # evidence, but it decides no finding, because it also matches ordinary code (newPassword = $json.password)
 _LONGER_PASSWORD_NAME_RE = re.compile(r"(?i)\b\w+?password\s*=\s*")
 # the literal beside a secret-named variable or key where no = or : separates them: Set(gblApiKey, "..."),
-# txtPassword.Text = "...", gblPassword <> "...", MyFlow.Run("clientSecret", "..."), "Bearer " & "..."
+# txtPassword.Text = "...", gblPassword <> "...", MyFlow.Run("clientSecret", "..."), "Bearer " & "...". A name has
+# at most 80 characters on either side of the word that marks it: with no limit, a long run of letters that holds
+# that word many times is read again from each of them.
 _SECRET_ARG_RE = re.compile(
-    r"(?i)(?:\bSet\s*\(\s*\w*(?:api_?key|secret|token|passw(?:or)?d|pwd|access_?key)\w*\s*,|"
-    r"\b\w*(?:passw(?:or)?d|pwd)\w*(?:\.(?:text|value)\s*(?:<>|!=|==|=)|\s*(?:<>|!=|==))|"
+    r"(?i)(?:\bSet\s*\(\s*\w{0,80}(?:api_?key|secret|token|passw(?:or)?d|pwd|access_?key)\w{0,80}\s*,|"
+    r"\b\w{0,80}(?:passw(?:or)?d|pwd)\w{0,80}(?:\.(?:text|value)\s*(?:<>|!=|==|=)|\s*(?:<>|!=|==))|"
     r"[\"'](?:client_?secret|api_?key|access_?token|passw(?:or)?d|secret)[\"']\s*,|"
     r"[\"']Bearer ?[\"']\s*(?:&|\+|,))\s*(?=[\"'])")
 # an unquoted value given to an upper-case environment name that says it holds a secret (export API_KEY=...,
@@ -1597,6 +1637,45 @@ def url_user_info_end(text: str, start: int, stop: int, scheme: str) -> int:
     return text.rfind("@", first, found.start() if found else stop)
 
 
+_URL_SPACE_RE = re.compile(r"\s")
+_MAX_REFERENCE_DEPTH = 8    # ${A:-${B:-${C}}}: references nested deeper than this are not read as one
+
+
+def reference_end(text: str, start: int, limit: int) -> int:
+    """The '}' that closes the ${...} reference opened just before start, or -1 when it does not close before limit
+    or on its line. Braces nest (${A:-${B}}), to _MAX_REFERENCE_DEPTH."""
+    opened, depth = start, 0
+    close = text.find("}", start, limit)
+    while close >= 0:
+        depth += text.count("{", opened, close)
+        if depth == 0:
+            return -1 if "\n" in text[start:close] else close
+        if depth > _MAX_REFERENCE_DEPTH:
+            return -1
+        depth -= 1
+        opened = close + 1
+        close = text.find("}", opened, limit)
+    return -1
+
+
+def _url_text_end(text: str, start: int, limit: int) -> int:
+    """Where the URL text that starts at start ends: at white space, or at limit. White space inside a ${...}
+    reference is part of the reference and ends nothing (Compose's user:${DB_PASSWORD:?set it}@host)."""
+    pos = start
+    while True:
+        space = _URL_SPACE_RE.search(text, pos, limit)
+        if not space:
+            return limit
+        opens = text.find("${", pos, space.start())
+        closes = reference_end(text, opens + 2, limit) if opens >= 0 else -1
+        if closes < space.start():
+            if opens < 0 or closes < 0:
+                return space.start()        # no reference before the white space, or one that never closes
+            pos = closes + 1                # a reference that closed before the white space: read on from there
+        else:
+            pos = closes + 1                # the white space is inside the reference
+
+
 class _UrlPasswords:
     """The password of scheme://user:PASS@host, with the user information read by url_user_info_end. The URL ends at
     white space or at the quote that closes the literal it is in, and text that runs from one literal into the next
@@ -1613,8 +1692,7 @@ class _UrlPasswords:
             closes = _closer(text, literals.at(m.start())[0], start, limit)
             if closes >= 0:
                 limit = closes
-            found = self._URL_END.search(text, start, limit)
-            stop = found.start() if found else limit
+            stop = _url_text_end(text, start, limit)
             at = url_user_info_end(text, start, stop, m.group(1))
             colon = text.find(":", start, at) if at >= 0 else -1
             if 0 <= colon < at - 1 and not self._TWO_LITERALS.search(text, colon, at):
@@ -1636,8 +1714,7 @@ class _OracleThinPasswords:
             closes = _closer(text, literals.at(m.start())[0], start, limit)
             if closes >= 0:
                 limit = closes
-            found = self._END.search(text, start, limit)
-            stop = found.start() if found else limit
+            stop = _url_text_end(text, start, limit)
             slash, at = text.find("/", start, stop), text.rfind("@", start, stop)
             if 0 <= slash < at - 1:
                 yield _Found(slash + 1, at)
@@ -1746,14 +1823,26 @@ def _conn_password_spans(text: str) -> List[Tuple[int, int]]:
     return _value_spans(text, _CONN_PASSWORD_RE, ('\\"', '""', "''", '"', "'"), True, 1, False)
 
 
+def _query_secret_spans(text: str) -> List[Tuple[int, int]]:
+    """The value of a credential in a URL's query (?sig=..., &token=...), to the next parameter or the end of the
+    text. A name inside a value already read marks nothing new, so each value is read once."""
+    spans, covered = [], 0
+    for m in _QUERY_SECRET_RE.finditer(text):
+        if m.end() < covered:
+            continue
+        found = _QUERY_VALUE_END_RE.search(text, m.end())
+        end = covered = found.start() if found else len(text)
+        if end - m.end() >= 8:
+            spans.append((m.end(), end))
+    return spans
+
+
 def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
     """A quoted value assigned to a secret-looking name (api_key = '...', "db_password": "...", dbPassword = "...")
     or passed as a credential's password, whole."""
     return [span for key_re in (_SECRET_KEY_RE, _CAMEL_SECRET_KEY_RE, _CREDENTIAL_ARG_RE, _AUTH_VALUE_RE, _SECRET_ARG_RE)
             for span in _value_spans(text, key_re, ("'", '"'), False, 4, True)] + \
-        _value_spans(text, _AUTH_HEADER_RE, (), True, 4, True) + \
-        [(m.end(), e.start() if e else len(text)) for m in _QUERY_SECRET_RE.finditer(text)
-         for e in [_QUERY_VALUE_END_RE.search(text, m.end())] if (e.start() if e else len(text)) - m.end() >= 8] + \
+        _value_spans(text, _AUTH_HEADER_RE, (), True, 4, True) + _query_secret_spans(text) + \
         [m.span(1) for dsn_re in _DSN_PASSWORD_RES for m in dsn_re.finditer(text)]
 
 
@@ -1893,8 +1982,10 @@ _QUOTED_NO_LITERAL_RE = re.compile(r"[$<{%\"'`]|:[A-Za-z_]|#\{")
 def _reads_as_code_or_prose(value: str) -> bool:
     """Whether an unquoted value outside a data file reads as code or a word rather than a literal: a call, an
     index, or an identifier or dotted path with no digit in it (token: userToken, password: must)."""
-    return any(c in value for c in "([{<") or (not any(c.isdigit() for c in value)
-                                               and _WORD_OR_PATH_RE.fullmatch(value) is not None)
+    if any(c in value for c in "([{<"):
+        return True
+    has_digit = _DIGIT_RE.search(value) is not None if value.isascii() else any(c.isdigit() for c in value)
+    return not has_digit and _WORD_OR_PATH_RE.fullmatch(value) is not None
 
 
 def _line_stop(text: str, start: int) -> int:
@@ -1936,6 +2027,24 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         if m.end() < covered or (not ambiguous and not secret_name(name)):
             continue
         key_start, sep, start = m.start(1), m.group(3), m.end()
+        if key_start >= 3 and text.startswith("://", key_start - 3):
+            continue                        # scheme://token:...@host: a URL's user name; its password is the URL readers'
+        if key_start >= 2 and text.startswith("${", key_start - 2):
+            # ${NAME:-default}, ${NAME:=default}: a default written into a shell or Compose reference. It ends at
+            # the closing brace, never beyond: the text after it (@host:5432/db) is not part of it.
+            default = start if sep in (":=", "=") else start + 1 if sep == ":" and m.end() == m.end(3) \
+                and text.startswith("-", start) else -1
+            if default < 0:
+                continue                    # ${NAME:?message}, ${NAME:+other}, ${NAME:0:8}: no value of the name's
+            closes = reference_end(text, default, _line_stop(text, default))
+            if closes >= 0:
+                if closes - default >= 4 and not _NO_LITERAL_RE.match(text, default) and not (
+                        ambiguous and not _reads_as_a_secret(text[default:closes])) and (
+                        data or not _reads_as_code_or_prose(text[default:closes])):
+                    spans.append((default, closes))
+                    covered = max(covered, closes)
+                continue                    # a default that is itself a reference (${A:-${B:-...}}) is read at B
+            start = default                 # a reference that does not close on its line: read as any other value
         if sep == ":" and not data:
             typed = _ANNOTATION_RE.match(text, start)
             if typed:
@@ -2168,6 +2277,7 @@ _DIRECTIVE_RE = re.compile(r"(?<![\w.\-=:\"'])([A-Za-z_][\w.\-]{0,63})[ \t]{1,8}
 _DIRECTIVE_NAMES = frozenset(("requirepass", "masterauth"))
 # one-word settings read only where they open a line of a data file: password x, pass x, secret x, token x
 _LINE_START_DIRECTIVES = frozenset(("password", "passwd", "pass", "secret", "token"))
+_LINE_OPENING_RE = re.compile(r"(?m)^[^\S\n]*")       # the white space a line begins with: it ends where the line's text opens
 # .netrc: machine host login user password ...
 _NETRC_RE = re.compile(r"\blogin[ \t]+\S{1,128}[ \t]+password[ \t]+(?=\S)")
 # a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...'
@@ -2212,14 +2322,15 @@ def _ambiguous_name(name: str) -> bool:
         and any(part in _AMBIGUOUS_PARTS for part in parts) and not secret_name(name)
 _SECRET_LOOKING_RE = re.compile(r"[A-Za-z0-9+/=_\-]{12,}")
 _PATH_LOOKING_RE = re.compile(r"[a-z0-9_.\-]*(?:/[a-z0-9_.\-]+)+/?")       # tests/e2e/login, v1/users/42
+_DIGIT_RE, _LETTER_RE = re.compile(r"[0-9]"), re.compile(r"[A-Za-z]")       # of a value _SECRET_LOOKING_RE has matched
 
 
 def _reads_as_a_secret(value: str) -> bool:
     """Whether a value beside an ambiguous name (key, auth) reads as a secret and not as a path, a word or an id:
     twelve or more letters, digits and base64 punctuation, with a letter and a digit among them, and not a
     lower-case path."""
-    return _SECRET_LOOKING_RE.fullmatch(value) is not None and any(c.isdigit() for c in value) \
-        and any(c.isalpha() for c in value) and _PATH_LOOKING_RE.fullmatch(value) is None
+    return _SECRET_LOOKING_RE.fullmatch(value) is not None and _DIGIT_RE.search(value) is not None \
+        and _LETTER_RE.search(value) is not None and _PATH_LOOKING_RE.fullmatch(value) is None
 
 
 def _quoted_literal(text: str, start: int) -> Optional[Tuple[int, int]]:
@@ -2327,10 +2438,12 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         value = _AUTH_SCHEME_VALUE_RE.match(text, m.end())
         if value and any(c.isdigit() for c in value.group()):
             spans.append(value.span())
+    opening = None                          # where each line's text opens: found once, however many names follow
     for m in _DIRECTIVE_RE.finditer(text):
         name = m.group(1)
-        at_line_start = not text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip()
-        opens_a_data_line = data and at_line_start
+        if data and opening is None:
+            opening = frozenset(o.end() for o in _LINE_OPENING_RE.finditer(text))
+        opens_a_data_line = data and m.start() in opening
         if (any(c in name for c in "_.-") or name.lower() in _DIRECTIVE_NAMES
                 or (opens_a_data_line and name.lower() in _LINE_START_DIRECTIVES)) and secret_name(name):
             found = _quoted_or_word(text, m.end(), "", True)
@@ -2341,8 +2454,8 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
 
 
 # a Kubernetes container's environment: the name on one line, the value on the next
-_NAME_LINE_RE = re.compile(r"[ \t]*-?[ \t]*name:[ \t]*[\"']?([A-Za-z_][\w.\-]{0,63})[\"']?[ \t]*$")
-_VALUE_LINE_RE = re.compile(r"([ \t]*-?[ \t]*value:[ \t]*)(\S.*?)[ \t]*$")
+_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]{0,63})[\"']?[ \t]*$")
+_VALUE_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?value:[ \t]*(?=\S)")
 
 
 def mask_value_under_name(text: str, line_before: str) -> str:
@@ -2352,7 +2465,10 @@ def mask_value_under_name(text: str, line_before: str) -> str:
     valued = _VALUE_LINE_RE.match(text) if named and secret_name(named.group(1)) else None
     if not valued:
         return text
-    start, end = valued.span(2)
+    line = text[:-1] if text.endswith("\n") else text
+    start, end = valued.end(), len(line.rstrip(" \t"))    # the value: from where it opens to the last character
+    if "\n" in text[start:end]:
+        return text                         # more than one line: not a `value:` line
     quote = text[start] if text[start] in "\"'" and end - start >= 2 and text[end - 1] == text[start] else ""
     start, end = start + len(quote), end - len(quote)
     if end - start < 4 or text.startswith("***REDACTED", start) \
@@ -2410,6 +2526,18 @@ def _beyond_tokens(text: str, spans: List[Tuple[int, int]], tokens: List[Tuple[i
     return kept
 
 
+def _token_spans(text: str) -> List[Tuple[int, int]]:
+    """Where the known token formats lie in text, sorted and with overlapping ones joined: the formats evidence
+    masks at a word's edge (_TOKEN_RES) and the formats JH101 reports, wherever they stand (_REPORTED_TOKEN_RES)."""
+    joined: List[Tuple[int, int]] = []
+    for start, end in sorted((m.start(), m.end()) for pat in _TOKEN_RES + _REPORTED_TOKEN_RES for m in pat.finditer(text)):
+        if joined and start < joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    return joined
+
+
 def holds_credential(text: str) -> bool:
     """Whether text holds a credential in its own right: what decides a finding or refuses a site rule's text.
     redact_secrets masks more than this counts (_evidence_only_spans): those masks hide text but decide nothing."""
@@ -2425,7 +2553,7 @@ def redact_secrets(text: str, data: bool = False, marked: bool = True) -> str:
     masked, letters only included.
     marked=False leaves out the values that only a name marks (_marked_value_spans): for a label or a name the
     tool composed itself ("credential: deploy-key-2"), where the text after the colon is what the thing is called."""
-    tokens = sorted((m.start(), m.end()) for pat in _TOKEN_RES for m in pat.finditer(text))
+    tokens = _token_spans(text)
     spans = [(s, e, "***REDACTED***") for s, e in _conn_password_spans(text) + _secret_assignment_spans(text)
              + _outside(_evidence_only_spans(text), tokens)]
     if marked:

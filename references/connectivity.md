@@ -403,6 +403,26 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   a switch and a number of up to five digits are left alone. A quoted value
   is read once and no further than 65,536 characters, so a line of repeated
   names costs linear time.
+- A default written into a shell or Compose reference is masked as far as its
+  closing brace (`${POSTGRES_PASSWORD:-...}`, `${ADMIN_TOKEN:=...}`), also
+  inside a default (`${A:-${B:-...}}`); `${NAME:?message}` and
+  `${NAME:+other}` hold no value of the name's and stay as written. White
+  space inside a reference does not end a URL, so the password of
+  `user:${DB_PASSWORD:?set it}@host` is read whole. The user name of a URL is
+  no setting: in `https://token:...@host` what follows the colon is the URL's
+  password, masked as far as the `@`.
+- A token in a format `JH101` reports is masked wherever it stands on a line,
+  also directly against another letter, a digit or an underscore
+  (`fooAKIA...`, `xghp_...`, `ghp_..._old`) and when it ends in `-`: the mask
+  reads every such format as the rule does. The other token formats are
+  masked at the edge of a word.
+- A map snippet shows no host for a URL when a mask has taken the rest of its
+  authority, its `@` included: what stands before the mask may be a user
+  name.
+- Masking a line takes time in step with its length. A name has at most 16
+  parts before the word that marks it (`MY_APP_DB_PASSWORD` has three), in the
+  mask and in `JH101`: without that limit a line of parts joined by `-` or
+  `_` was read again from every part.
 - Not covered. Evidence is the source line with the values this tool
   recognises masked: a name, a flag, a command or a token format has to mark
   a value. It still shows:
@@ -424,7 +444,12 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   - a value that continues on the next line (a YAML block, the body of a
     key);
   - in map and passport snippets: a Kubernetes `value:` line (it is not
-    read with the line above it there).
+    read with the line above it there);
+  - a token written directly against another letter, digit or underscore
+    when its format is reported only at the edge of a word (npm, Hugging
+    Face, Groq, SendGrid, DigitalOcean, Shopify, Sentry, CircleCI, Doppler,
+    Shippo, Brevo and Postman tokens, a JSON web token), or when it is too
+    short to be reported.
 
   Map and passport snippets are read as source lines, like scan evidence. A
   label or a name the tool writes itself (a host, a credential's name) is not:
@@ -437,6 +462,14 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   `?name=`). An unquoted secret on a YAML, `.env`, Dockerfile or shell line is
   not reported as a finding of its own unless it has a known token format:
   such a line reaches a report when another finding is on it.
+
+  Scan time is not covered either. A line of hundreds of thousands of
+  characters made of one piece repeated can still take minutes to scan:
+  `exec(` or `SELECT ... FROM` in any code file, `curl` in a shell script,
+  `a/` in a JavaScript or TypeScript file, `name.call(` in a C# file. Four
+  rule patterns (in `JH104`, `JH105` and `JH111`) and two language checks
+  read such a line again from every repeat, so time grows with the square of
+  its length. Give a scan of code you do not trust a time limit.
 - Allowlist entries from a repository's own sandbox settings are shown in
   `egress` with control and bidi characters neutralized and at most 300
   characters long; matching uses them as written.

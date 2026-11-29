@@ -6,11 +6,12 @@ semantic versioning.
 
 ## [4.23.2] — 2026-11-29
 
-A security release. A credential in a connection value is never shown as a host or a database name, and evidence
-masks the value beside any name that marks a secret, quoted or not. Earlier versions could copy a database user
-name and part or all of a password into map and passport output, the session-start briefing, an emitted sandbox
-policy and scan evidence; see Security below. Evidence can still show a secret that no name marks: "Not covered",
-at the end of that section, lists what remains.
+A security release. A credential in a connection value is never shown as a host or a database name, evidence masks
+the value beside any name that marks a secret, quoted or not, and a token that a finding reports is masked wherever
+it stands. Earlier versions could copy a database user name and part or all of a password or a token into map and
+passport output, the session-start briefing, an emitted sandbox policy and scan evidence; see Security below.
+Evidence can still show a secret that no name marks, and some long lines are still slow to scan: "Not covered", at
+the end of that section, lists what remains.
 
 Measured before release on the same 1,840 repositories, in locked-down containers, against 4.23.1. The scan reports
 the same 269,144 findings in every repository, and every Jank Score is unchanged. The evidence text of 56 findings
@@ -45,6 +46,8 @@ were never shown as hosts. And two findings showed more of a password in a URL's
 - `review --baseline`: a finding is matched to a baseline by its rule, its path and its evidence text. A finding
   whose evidence gains a mask in this release is therefore new against a baseline saved by an earlier version, and
   its old entry counts as resolved. Save a new baseline after upgrading (`review --save-baseline`).
+- `map`: an evidence item's `id` and `hash` are made from its snippet among other things. An item whose snippet is
+  masked differently by this release has a new id, and the nodes and edges that refer to it name the new one.
 
 ### Fixed
 
@@ -132,6 +135,28 @@ value may contain it.
   Tried on 2,647 invented lines that each hold a made-up credential, written for this purpose in 36 kinds of
   file: 4.23.1 shows the credential in 1,943 of them, this release in 603. What is still shown is described under
   "Not covered" below.
+- **A finding could print the token it reported.** `JH101` reports a token in a known format wherever it stands
+  on a line; evidence masked a token only at the edge of a word. Where an AWS access key id or a GitHub, Slack or
+  Stripe token stood directly against another letter, a digit or an underscore (`fooAKIA...`, `xghp_...`,
+  `ghp_..._old`), or a GitLab token ended in `-`, the finding's evidence showed it: whole, or for a Slack token
+  followed by `_`, from its second group on. Map and passport snippets showed the AWS, Slack, Stripe and GitLab
+  ones too. This is in every earlier version. Evidence and snippets now mask every token format the rule reports,
+  as the rule reports it. These masks hide text and decide no finding.
+- **A default written into a reference was shown.** In a Compose file or a shell script,
+  `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-...}` and `${ADMIN_TOKEN:=...}` hold a literal password as the default,
+  and evidence and snippets showed it. It is now masked, as far as its closing brace; `${NAME:?message}` and
+  `${NAME:+other}` hold no value of the name's and are left alone. A URL whose password is a reference with white
+  space in it (`user:${DB_PASSWORD:?set it}@host`) was not read as a URL with a password, so a map snippet showed
+  its user name; such a reference is now read whole. And a map snippet shows no host for a URL when a mask has
+  taken the rest of its authority, because what stands before the mask may be a user name.
+- **A long line of joined words could take minutes to scan.** Two patterns of `JH101`, and the evidence mask's copy
+  of them, read a line of parts joined by `-` or `_` (`a-b-c-...`) again from every part: a file with one such line
+  of 150,000 characters took more than two minutes to scan, and a longer line took time that grew with the square
+  of its length. This is in every earlier version. A name now has at most 16 parts before the word that marks it.
+  Other readers that cost the same were corrected with them: a credential in a URL's query, repeated; an email
+  address in a map snippet of a long dotted line; a Power Fx name holding `password` many times; and a long run of
+  blanks before `image:`, `uses:` or `name:` in a YAML file. Masking a line now takes time in step with its length:
+  a line of a million characters takes seconds. What is still slow is under "Not covered".
 - **A line of repeated names could take minutes to mask.** A change made earlier in this release let a quoted
   value be read again from every name inside it: 20,000 repetitions of `pwd = '` on one line took 49 seconds. It
   never shipped. A quoted value is now read once, and no value is read further than 65,536 characters.
@@ -141,8 +166,8 @@ value may contain it.
   sandbox settings shown in the map's `egress` section, have control and bidi characters neutralized; allowlist
   entries are shown at most 300 characters long.
 - **Masking could take minutes on a hostile line.** Masking a Go DSN password took time that grew with the square
-  of the line length: one 160,000-character line of `a:` pairs took about 36 seconds. Masking now reads a line in
-  linear time (about a second for a 1.5 MB line).
+  of the line length: one 160,000-character line of `a:` pairs took about 36 seconds. That reader now takes time
+  in step with the length of the line.
 
 Not covered, and stated in `references/connectivity.md`. Evidence is the source line with the values this tool
 recognises masked: a name, a flag, a command or a token format has to mark a value. It still shows:
@@ -160,7 +185,10 @@ recognises masked: a name, a flag, a command or a token format has to mark a val
 - a value beside a name written as several words (`pass phrase: ...`);
 - the rest of an unquoted value that has a space in it, outside a `;`-separated string;
 - a value that continues on the next line (a YAML block, the body of a key);
-- in map and passport snippets: a Kubernetes `value:` line (it is not read with the line above it there).
+- in map and passport snippets: a Kubernetes `value:` line (it is not read with the line above it there);
+- a token written directly against another letter, digit or underscore when its format is one that is reported
+  only at the edge of a word (npm, Hugging Face, Groq, SendGrid, DigitalOcean, Shopify, Sentry, CircleCI, Doppler,
+  Shippo, Brevo and Postman tokens, a JSON web token), or when it is too short to be reported.
 
 Map and passport snippets are read as source lines, like scan evidence. A label or a name the tool writes itself
 (a host, a credential's name) is not: what follows its colon is what the thing is called.
@@ -169,6 +197,13 @@ A value in one of these places is still masked when it has a known token format.
 invalid under its own format can still be read in the wrong place. An unquoted secret on a YAML, `.env`,
 Dockerfile or shell line is also not reported as a finding of its own unless it has a known token format: such a
 line reaches a report when another finding is on it.
+
+Scan time is not covered either. A line of hundreds of thousands of characters made of one piece repeated can
+still take minutes to scan: `exec(` or `SELECT ... FROM` in any code file, `curl` in a shell script, `a/` in a
+JavaScript or TypeScript file, `name.call(` in a C# file. Four rule patterns (in `JH104`, `JH105` and `JH111`) and
+two language checks read such a line again from every repeat; one line of 48,000 characters takes 3 to 12 seconds,
+and time grows with the square of the length. This is in every earlier version. Give a scan of code you do not
+trust a time limit.
 
 ## [4.23.1] — 2026-11-28
 

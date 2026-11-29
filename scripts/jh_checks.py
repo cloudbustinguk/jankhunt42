@@ -953,7 +953,7 @@ def gh_action_pinning(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     seen: set = set()
     for i, line in enumerate(sf.nocomment):
-        m = re.match(r"^\s*-?\s*uses\s*:\s*['\"]?([^'\"\s#]+)['\"]?", line)
+        m = re.match(r"^\s*(?:-\s*)?uses\s*:\s*['\"]?([^'\"\s#]+)['\"]?", line)
         if not m:
             continue
         ref = m.group(1).rstrip("/")
@@ -2052,7 +2052,7 @@ def sandbox_template_credential(sf: SourceFile, rule: Rule) -> List[Finding]:
             how = S.credential_value(name, value)
             if not how:
                 continue
-            start = _line_matching(sf, r"""^\s*-?\s*name\s*:\s*['"]?%s['"]?\s*$""" % re.escape(name)) - 1
+            start = _line_matching(sf, r"""^\s*(?:-\s*)?name\s*:\s*['"]?%s['"]?\s*$""" % re.escape(name)) - 1
             line = _line_matching(sf, r"^\s*value\s*:", start=start, default=start + 1)
             source = "is filled in from %s when the template is applied" % _shown(str(value).strip(), 40) \
                 if how == "rendered" else "is written into the template"

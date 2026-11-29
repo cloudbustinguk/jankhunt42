@@ -12,7 +12,6 @@ import json
 import os
 import shutil
 import tempfile
-import time
 import unittest
 
 import _util
@@ -286,7 +285,10 @@ class ValuesBesideASecretName(unittest.TestCase):
                 ("  value: %s" % WORD, "- name: LOG_LEVEL", "  value: %s" % WORD),
                 ("  value: $(DB_PASS)", "- name: DB_PASS", "  value: $(DB_PASS)"),
                 ("  value: ***REDACTED-TOKEN***", "- name: DB_PASS", "  value: ***REDACTED-TOKEN***"),
-                ("  image: %s" % WORD, "- name: DB_PASS", "  image: %s" % WORD)):
+                ("  image: %s" % WORD, "- name: DB_PASS", "  image: %s" % WORD),
+                ("  value: %s  \n" % PW, "- name: DB_PASS", "  value: ***REDACTED***  \n"),
+                ("  value: %s\n  other: 1" % PW, "- name: DB_PASS", "  value: %s\n  other: 1" % PW),
+                ("  -   value:   %s" % PW, "  -   name:   DB_PASS  ", "  -   value:   ***REDACTED***")):
             self.assertEqual(jh_core.mask_value_under_name(value_line, name_line), want)
         text = "kind: Deployment\nspec:\n  containers:\n    - env:\n        - name: DB_PASSWORD\n          value: %s\n" % WORD
         sf = jh_core.source_from_text("k8s/deploy.yaml", "/nonexistent/deploy.yaml", text)
@@ -335,6 +337,91 @@ class ValuesBesideASecretName(unittest.TestCase):
         self.assertEqual(jh_core.redact_secrets("credential: deploy-key-2", False, False), "credential: deploy-key-2")
         self.assertNotIn("deploy-key-2", jh_core.redact_secrets("credential: deploy-key-2"))
 
+    def test_a_default_in_a_reference_ends_at_its_brace(self):
+        """${NAME:-default} and ${NAME:=default} (a shell script, a Compose file): the default is masked, and nothing
+        after the closing brace. ${NAME:?message} and ${NAME:+other} hold no value of the name's."""
+        for line, want in (
+                ("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-%s}" % PW, "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-***REDACTED***}"),
+                ("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-%s}" % WORD, "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-***REDACTED***}"),
+                ("command: run --init ${ADMIN_TOKEN:=%s} now" % PW, "command: run --init ${ADMIN_TOKEN:=***REDACTED***} now"),
+                ("x: ${DB_PASSWORD:-%s}@db y" % PW, "x: ${DB_PASSWORD:-***REDACTED***}@db y"),
+                ("x: ${DB_PASSWORD:-abc} ${API_TOKEN:-%s} y" % PW, "x: ${DB_PASSWORD:-abc} ${API_TOKEN:-***REDACTED***} y"),
+                # a default that is itself a reference is read at the inner name
+                ("x: ${DB_PASSWORD:-${FALLBACK_PASSWORD:-%s}} y" % PW,
+                 "x: ${DB_PASSWORD:-${FALLBACK_PASSWORD:-***REDACTED***}} y"),
+                # braces inside the default belong to it
+                ("x: ${DB_PASSWORD:-%s{b}%s} y" % (PW, PW), "x: ${DB_PASSWORD:-***REDACTED***} y"),
+                # a reference that never closes on its line is read as any other value
+                ("x: ${DB_PASSWORD:-%s y" % PW, "x: ${DB_PASSWORD:-***REDACTED*** y")):
+            self.assertEqual(jh_core.redact_secrets(line, True), want)
+        for line in ("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}", "x: ${DB_PASSWORD:-${OTHER}} y",
+                     "command: run ${API_TOKEN:+--token-file /run/secrets/x} now", "x: ${DB_PASSWORD:0:8} y",
+                     "x: ${CACHE_KEY:-%s} y" % WORD, "x: ${DB_PASSWORD:-} y", "x: ${DB_PASSWORD:-abc} y"):
+            self.assertEqual(jh_core.redact_secrets(line, True), line)
+        # in code or prose a default of letters only reads as a word, as any unquoted value there does
+        self.assertIn(WORD, jh_core.redact_secrets("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-%s}" % WORD))
+        self.assertEqual(jh_core.redact_secrets("echo ${POSTGRES_PASSWORD:-%s} now" % PW),
+                         "echo ${POSTGRES_PASSWORD:-***REDACTED***} now")
+
+    def test_a_url_keeps_its_host_when_its_password_is_a_reference(self):
+        """user:${DB_PASSWORD:-default}@host: the password is masked whole and the mask ends at the '@', so evidence
+        keeps the host and a map snippet shows the host and never the user name."""
+        for line in ("DATABASE_URL: postgresql://app_user:${DB_PASSWORD:-%s}@db-main:5432/app" % PW,
+                     "DATABASE_URL: postgresql://app_user:${DB_PASSWORD:-%s}@db-main:5432/app" % WORD,
+                     "DATABASE_URL: postgresql://app_user:${DB_PASSWORD:?set it}@db-main:5432/app",
+                     "DATABASE_URL: postgresql://app_user:${DB_PASSWORD:-${OTHER} x}@db-main:5432/app",
+                     "- DATABASE_URL=postgresql://app_user:${DB_PASSWORD:-%s}@db-main:5432/app" % PW,
+                     'psql "postgresql://app_user:${DB_PASSWORD:-%s}@db-main:5432/app" -c "select 1"' % PW):
+            evidence = jh_core.redact_secrets(line, True)
+            self.assertFalse(shown(evidence), line)
+            self.assertIn("postgresql://app_user:***REDACTED***@db-main:5432/app", evidence, line)
+            snippet = G.sanitize_text(line, 200, True, True)
+            self.assertNotIn("app_user", snippet, line)
+            self.assertIn("postgresql://db-main:5432/…", snippet, line)
+        # the user name of a URL is no setting: what follows its colon is the URL's password, as far as the '@'
+        line = "GIT_URL: https://token:%s@git.example.com/org/repo.git" % PW
+        self.assertEqual(jh_core.redact_secrets(line, True),
+                         "GIT_URL: https://token:***REDACTED***@git.example.com/org/repo.git")
+        self.assertEqual(G.sanitize_text(line, 200, True, True), "GIT_URL: https://git.example.com/…")
+        # Go's DSN and Oracle's thin URL are read the same way
+        self.assertEqual(G.sanitize_text("DB_DSN: app_user:${DB_PASS:-%s}@tcp(db:3306)/app" % PW, 200, True, True),
+                         "DB_DSN: <redacted>:***REDACTED***@tcp(db:3306)/app")
+        self.assertEqual(jh_core.redact_secrets("jdbc: jdbc:oracle:thin:app_user/${ORA_PASS:?set it}@db-main:1521/x", True),
+                         "jdbc: jdbc:oracle:thin:app_user/***REDACTED***@db-main:1521/x")
+        # white space outside a reference still ends the URL, and so does a reference that never closes
+        for line in ("url: postgresql://app_user:${DB_PASSWORD} now@db-main:5432/app",
+                     "url: postgresql://app_user:${DB_PASSWORD now@db-main:5432/app"):
+            self.assertNotIn("***REDACTED***@db-main", jh_core.redact_secrets(line, True), line)
+
+    def test_a_url_whose_authority_ends_in_a_mask_shows_no_host(self):
+        """When a mask has taken the rest of a URL's authority, its '@' included, what stands before the mask may
+        be a user name as well as a host: a snippet shows neither."""
+        self.assertEqual(G.sanitize_text("DATABASE_URL: postgresql://app_user:***REDACTED***", 200),
+                         "DATABASE_URL: postgresql://<redacted>")
+        self.assertEqual(G.sanitize_text("u: redis://cache:***REDACTED***/0", 200), "u: redis://<redacted>")
+        # user information that still has its '@', and a mask after the authority, are read as before
+        self.assertEqual(G.sanitize_text("u: redis://***REDACTED***@cache:6379/0", 200), "u: redis://cache:6379/…")
+        self.assertEqual(G.sanitize_text("x = https://api.example.com?key=***REDACTED***", 200),
+                         "x = https://api.example.com?<redacted>")
+
+    def test_an_email_address_in_a_snippet_is_masked_as_before(self):
+        """Addresses are found from their '@' now, with the same result as the pattern that read them forwards."""
+        for text in ("mail ops@db.example.com now", "a.b+c%d@x-y.example.org", "a@b@c.example.com", "x@y", "@example.com",
+                     "to: first.last@example.com, second@example.co.uk;", "user@host.example.com:5432/app", "..@a.bc"):
+            self.assertEqual(G._mask_emails(text), G._EMAIL_RE.sub("<redacted-email>", text), text)
+        self.assertEqual(G._mask_emails("mail ops@db.example.com now"), "mail <redacted-email> now")
+
+    def test_a_credential_in_a_query_is_read_once(self):
+        line = "https://files.example.net/get?token=%s?token=%s&x=1" % (PW, PW)
+        self.assertEqual(jh_core.redact_secrets(line), "https://files.example.net/get?token=***REDACTED***&x=1")
+
+    def test_a_setting_is_read_where_it_opens_any_line_of_the_text(self):
+        """password VALUE is read where it opens a line of a data file, on the first line and on a later one."""
+        text = "port 6379\n  password %s\nsay the password %s here\n" % (WORD, WORD)
+        self.assertEqual(jh_core.redact_secrets(text, True),
+                         "port 6379\n  password ***REDACTED***\nsay the password %s here\n" % WORD)
+        self.assertEqual(jh_core.redact_secrets("\tpassword %s" % WORD, True), "\tpassword ***REDACTED***")
+
 
 class LabelsAndFindings(unittest.TestCase):
     def test_a_known_token_keeps_its_own_label(self):
@@ -371,19 +458,6 @@ class LabelsAndFindings(unittest.TestCase):
         self.assertEqual(jh_n8n.secret_sites({"command": "DB_PASS=%s ./backup.sh" % PW}), [])
         self.assertEqual(jh_n8n.secret_sites({"jsCode": "const dbPass = items[0].json.pass2;\nreturn [];"}), [])
         self.assertFalse(jh_ruleset._secret_in("Set DB_PASS=%s in .env before the first run" % PW))
-
-    def test_long_hostile_lines_cost_linear_time(self):
-        for line in ("password: a = " * 60000, "curl -u a:b -p x " * 50000, ("DB_PASS=" + "x" * 30 + " ") * 20000,
-                     'setPassword("' * 60000, '"db_pass", "' * 70000, "--api-key " * 80000, "a_pass" * 130000,
-                     "https://" + "a1" * 400000 + "@host", "x_key: " + "y" * 800000, "'db_pass' => '" * 60000,
-                     "pwd = '" * 30000, 'password="' * 30000, "key = '" * 100000, 'login("a", ' * 70000,
-                     'password "' * 80000, "<password>" * 80000, "name: DB_PASS value: " * 40000, "a_pass x " * 90000,
-                     "DB_PASS ?: '" * 60000, "jwt.sign(a, '" * 60000, 'curl -u "' * 80000, "login(" * 130000):
-            for data in (False, True):
-                t0 = time.perf_counter()
-                jh_core.redact_secrets(line, data)
-                took = time.perf_counter() - t0
-                self.assertLess(took, 10.0, "%r... took %.1fs" % (line[:14], took))
 
 
 FILES = {

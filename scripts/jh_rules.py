@@ -121,7 +121,9 @@ RULES: List[Rule] = [
           r"(?!(?-i:[A-Z][A-Z0-9_]*):\1)(?:(?!\1)[^\n]){8,}\1",
           # a quoted key ("db_password": "...") or a prefixed name (DB_PASSWORD = "..."): the value must look
           # like a credential (no spaces, a letter and a digit), so UI text ("password": "Mot de passe") is not
-          r"(?i)(?:\b(?:[a-z0-9]+[_-])+(?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|access[_-]?key)\b[\"']?|"
+          # (a name has at most 16 parts before that word, jh_core.MAX_NAME_PARTS: with no limit a long line of
+          # parts joined by '-' or '_' is read again from every part, and a scan of it takes minutes)
+          r"(?i)(?:\b(?:[a-z0-9]+[_-]){1,16}(?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|access[_-]?key)\b[\"']?|"
           r"[\"'](?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|access[_-]?key)[\"'])\s*[:=]\s*"
           r"([\"'])(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])"
           r"(?![^\s\"']*(?:test|(?<![0-9a-f])e2e(?![0-9a-f])|mock|stub|fake|dummy|demo|never|secret|passw|example|"
@@ -133,7 +135,7 @@ RULES: List[Rule] = [
           _CAMEL_SECRET_NAME +
           r"(?:\s*\{\s*get;[^}\n]*\})?\s*(?::\s*[A-Za-z_][\w<>?\[\]]*\s*)?:?[:=]\s*" + _CRED_VALUE,
           # the same keys in snake or kebab case (ADMIN_KEY, jwt_signing_key, "webhook-hmac-key")
-          r"(?i)\b(?:[a-z0-9]+[_-])*(?:admin|master|private|signing|encryption|hmac|webhook|subscription|licen[cs]e|jwt)"
+          r"(?i)\b(?:[a-z0-9]+[_-]){0,16}(?:admin|master|private|signing|encryption|hmac|webhook|subscription|licen[cs]e|jwt)"
           r"[_-]?key\b[\"']?\s*[:=]\s*" + _CRED_VALUE,
           # a credential object constructed with a literal password (C# NetworkCredential, Java PasswordAuthentication)
           r"\b(?:NetworkCredential|PasswordAuthentication)\s*\(\s*[\"'][^\"'\n]*[\"']\s*,\s*" + _CRED_VALUE,
@@ -632,7 +634,7 @@ RULES: List[Rule] = [
       "The latest tag is mutable, so the running image can change without a manifest change.",
       "Pin an immutable tag or digest and update explicitly.",
       confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*-?\s*image\s*:\s*['\"]?[^\s'\"]+:latest\b",)),
+      patterns=(r"(?i)^\s*(?:-\s*)?image\s*:\s*['\"]?[^\s'\"]+:latest\b",)),
     R("JH414", "Dangerous capability added", "major", "security",
       "SYS_ADMIN/NET_ADMIN/SYS_PTRACE/ALL capabilities substantially weaken isolation.",
       "Drop ALL and add only the minimal capability the workload proves it needs.",
