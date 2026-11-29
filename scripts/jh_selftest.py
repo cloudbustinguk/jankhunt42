@@ -551,8 +551,8 @@ MUTANTS = [
      '            + overrun\n',
      '            + []\n', 'test_rulesets.py'),
     ('M195-url-credentials-printed', "a URL user:password in a site rule's text is printed in every report", 'jh_ruleset.py',
-     '    return redact_secrets(value) != value or bool(_URL_CREDENTIALS.search(value))',
-     '    return redact_secrets(value) != value', 'test_rulesets.py'),
+     '    return holds_credential(value) or bool(_URL_CREDENTIALS.search(value))',
+     '    return holds_credential(value)', 'test_rulesets.py'),
     ('M200-nuget-lock-settings-unchecked', 'a project whose restore would not honour its lock authorizes NuGet downloads', 'jh_nuget.py',
      "            if not _locked(root, project, tree['files']):",
      '            if False:', 'test_nuget.py'),
@@ -1339,6 +1339,9 @@ MUTANTS = [
     ('M992-snippet-masks-after-url-stripping', "a snippet strips URLs before masking, so a password with a ';' or a quote cuts the URL and shows the user name", 'jh_graph.py', '    out = redact_secrets(out)\n    out = _URL_RE.sub(_strip_url, out)\n', '    out = _URL_RE.sub(_strip_url, out)\n    out = redact_secrets(out)\n', 'test_endpoint_values.py'),
     ('M993-oracle-thin-password-shown', 'an Oracle jdbc:oracle:thin:user/password@host password is printed in the evidence', 'jh_core.py', '_DSN_PASSWORD_RES = (_GoDsnPasswords(), _UrlPasswords(), _OracleThinPasswords())', '_DSN_PASSWORD_RES = (_GoDsnPasswords(), _UrlPasswords())', 'test_endpoint_values.py'),
     ('M994-masked-dsn-user-shown', 'a snippet shows the user name of a Go or Oracle credential whose password is masked', 'jh_graph.py', '    out = _MASKED_DSN_USER_RE.sub("<redacted>", out)\n', '', 'test_endpoint_values.py'),
+    ('M995-n8n-masked-is-a-secret', 'an n8n parameter counts as a secret whenever evidence would mask part of it (newPassword = $json.password)', 'jh_n8n.py', '    if holds_credential(value):\n        return True\n', '    if redact_secrets(value) != value:\n        return True\n', 'test_endpoint_values.py'),
+    ('M996-env-name-decides-a-finding', 'an unquoted value after an upper-case environment name decides a finding', 'jh_core.py', '                or _secret_assignment_spans(text, False)) or any(pat.search(text) for pat in _TOKEN_RES)', '                or _secret_assignment_spans(text)) or any(pat.search(text) for pat in _TOKEN_RES)', 'test_endpoint_values.py'),
+    ('M997-password-prefix-decides-a-finding', 'a longer name ending in password (newPassword =) decides a finding', 'jh_core.py', '    return bool(_value_spans(text, _CONN_PASSWORD_NAME_RE, ', '    return bool(_value_spans(text, _CONN_PASSWORD_RE, ', 'test_endpoint_values.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence, Set
 
 import jh_ceiling
-from jh_core import SEVERITIES, Rule, redact_secrets
+from jh_core import SEVERITIES, Rule, holds_credential
 
 SCHEMA = "jankhunt.ruleset.v1"
 MAX_BYTES = 1000000
@@ -49,7 +49,7 @@ _URL_CREDENTIALS = re.compile(r"://[^/\s@]*:[^/\s@]*@")
 
 def _secret_in(value: str) -> bool:
     """Text a report would print that carries a credential: anything the redactor masks, or a URL's user:password."""
-    return redact_secrets(value) != value or bool(_URL_CREDENTIALS.search(value))
+    return holds_credential(value) or bool(_URL_CREDENTIALS.search(value))
 _KEYS = {"schema_version", "name", "description", "ignore", "severity", "rules"}
 _RULE_KEYS = {"id", "title", "severity", "category", "message", "fix", "confidence", "patterns", "target", "files",
               "langs", "exclude", "examples"}

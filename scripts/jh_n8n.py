@@ -10,7 +10,7 @@ import json
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from jh_core import cut, redact_secrets
+from jh_core import cut, holds_credential, redact_secrets
 from jh_graph import sanitize_text
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -99,7 +99,7 @@ def _secret_value(value, name):
     from jh_checks import _looks_secret_value
     if not isinstance(value, str):
         return False
-    if redact_secrets(value) != value:
+    if holds_credential(value):
         return True
     if dynamic(value):
         return False

@@ -341,6 +341,42 @@ class EnvironmentNamesInEvidence(unittest.TestCase):
             self.assertLess(took, 5.0, "%r... took %.1fs" % (line[:12], took))
 
 
+class FindingsAreDecidedAsBefore(unittest.TestCase):
+    """Evidence masks more than a finding counts. The two masks added to be safe in evidence (a longer name ending in
+    password; an upper-case environment name) also match ordinary code and placeholders, so they decide nothing: on
+    1,840 repositories they would have added 137 critical findings in n8n exports, almost all of them code such as
+    newPassword = $json.password."""
+
+    def test_what_counts_as_a_credential(self):
+        for text in ("Server=db;Password=%s" % PW, 'api_key = "%sabcd"' % PW, "postgres://svc:%s@db/x" % PW,
+                     "redis://:%s@cache:6379/0" % PW, "jdbc:oracle:thin:svc/%s@db:1521/ORCL" % PW, "ghp_" + "a" * 36):
+            self.assertTrue(jh_core.holds_credential(text), text)
+        for text in ("const newPassword = $json.password;", "API_KEY=your_key_here", "export PGPASSWORD=%s && psql" % PW,
+                     "docker run -e POSTGRES_PASSWORD=%s postgres" % PW, "http://localhost:8080?email=joe@example.com",
+                     "MAX_TOKENS=4096", "plain text"):
+            self.assertFalse(jh_core.holds_credential(text), text)
+
+    def test_what_is_not_counted_is_still_masked(self):
+        for text in ("export PGPASSWORD=%s && psql" % PW, "docker run -e POSTGRES_PASSWORD=%s postgres" % PW,
+                     "API_KEY=%s" % PW):
+            self.assertFalse(jh_core.holds_credential(text), text)
+            self.assertNotIn(PW, jh_core.redact_secrets(text), text)
+
+    def test_n8n_code_and_notes_are_not_secrets(self):
+        import jh_n8n
+        for params in ({"jsCode": "const newPassword = $json.password;\nreturn [];"},
+                       {"content": "Set OPENAI_API_KEY=your_key_here before the first run"},
+                       {"command": "PGPASSWORD=%s psql -h db.internal" % PW}):
+            self.assertEqual(jh_n8n.secret_sites(params), [], params)
+        self.assertEqual(len(jh_n8n.secret_sites({"jsCode": 'const c = "Server=db;Password=%s";' % PW})), 1)
+
+    def test_a_site_rule_may_name_an_environment_setting(self):
+        import jh_ruleset
+        for text in ("Set DB_PASSWORD=changeme in .env before the first run", "export API_KEY=abcd1234 is a placeholder"):
+            self.assertFalse(jh_ruleset._secret_in(text), text)
+        self.assertTrue(jh_ruleset._secret_in("Policy for postgres://app:%s@db.example.invalid/app" % PW))
+
+
 class GraphStoresOnlyPlainHosts(unittest.TestCase):
     def test_a_host_attribute_that_is_not_plain_is_left_out_and_marked(self):
         g = G.Graph()

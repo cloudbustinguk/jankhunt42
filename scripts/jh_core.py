@@ -1416,6 +1416,8 @@ _TOKEN_RES = [
 ]
 # the password inside a connection string or DSN: Password=...; or Pwd=...; also sslpassword=, trustStorePassword=
 _CONN_PASSWORD_RE = re.compile(r"(?i)\b(?:\w*?password|pwd|accountkey|sharedaccesskey)\s*=\s*")
+# the same names without a prefix: what holds_credential() counts (newPassword = $json.password is code, not a secret)
+_CONN_PASSWORD_NAME_RE = re.compile(r"(?i)\b(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*")
 # the literal beside a secret-named variable or key where no = or : separates them: Set(gblApiKey, "..."),
 # txtPassword.Text = "...", gblPassword <> "...", MyFlow.Run("clientSecret", "..."), "Bearer " & "..."
 _SECRET_ARG_RE = re.compile(
@@ -1736,16 +1738,27 @@ def _conn_password_spans(text: str) -> List[Tuple[int, int]]:
     return _value_spans(text, _CONN_PASSWORD_RE, ('\\"', '""', "''", '"', "'"), True, 1, False)
 
 
-def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
+def _secret_assignment_spans(text: str, env_names: bool = True) -> List[Tuple[int, int]]:
     """A quoted value assigned to a secret-looking name (api_key = '...', "db_password": "...", dbPassword = "...")
-    or passed as a credential's password, whole."""
+    or passed as a credential's password, whole; with env_names, also the unquoted value of an upper-case
+    environment name for a secret."""
     return [span for key_re in (_SECRET_KEY_RE, _CAMEL_SECRET_KEY_RE, _CREDENTIAL_ARG_RE, _AUTH_VALUE_RE, _SECRET_ARG_RE)
             for span in _value_spans(text, key_re, ("'", '"'), False, 4, True)] + \
         _value_spans(text, _AUTH_HEADER_RE, (), True, 4, True) + \
-        _value_spans(text, _ENV_SECRET_RE, (), True, 4, True) + \
+        (_value_spans(text, _ENV_SECRET_RE, (), True, 4, True) if env_names else []) + \
         [(m.end(), e.start() if e else len(text)) for m in _QUERY_SECRET_RE.finditer(text)
          for e in [_QUERY_VALUE_END_RE.search(text, m.end())] if (e.start() if e else len(text)) - m.end() >= 8] + \
         [m.span(1) for dsn_re in _DSN_PASSWORD_RES for m in dsn_re.finditer(text)]
+
+
+def holds_credential(text: str) -> bool:
+    """Whether text holds a credential in its own right: what decides a finding or refuses a site rule's text.
+
+    redact_secrets masks more than this counts, to be safe in evidence: the unquoted value after a longer name
+    ending in password and after an upper-case environment name for a secret. Those two also match ordinary code
+    (newPassword = $json.password) and placeholders (API_KEY=your_key_here), so they hide text but decide nothing."""
+    return bool(_value_spans(text, _CONN_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False)
+                or _secret_assignment_spans(text, False)) or any(pat.search(text) for pat in _TOKEN_RES)
 
 
 def redact_secrets(text: str) -> str:
