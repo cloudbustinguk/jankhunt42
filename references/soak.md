@@ -60,8 +60,19 @@ longer available.
 **Release measurement.** A release is compared, before it ships, with the previous one on a full scan of the same
 **1,840** repositories from this corpus (1,239 found by code search, 396 ordinary, 205 vibe-coded), in the same
 locked-down containers; the release's changelog entry states what changed. 4.22.0, 4.22.1, 4.22.2 and 4.23.1 were
-measured this way. 4.22.4, 4.22.5 and 4.23.0 were compared on 126 repositories from the corpus, and 4.22.3 was not
-measured; their changelog entries carry no measurement. For 4.22.2, 200 of the 1,840 were also
+measured this way. 4.22.3, 4.22.4, 4.22.5 and 4.23.0 were not: before they shipped, 4.22.4, 4.22.5 and 4.23.0 were
+compared on 126 repositories from the corpus and 4.22.3 on none, and their changelog entries carry no measurement.
+All four were measured on the 1,840 after release, on 2026-11-29, each against the release before it:
+
+| Release | Findings | Repositories with the same findings | What differs |
+|---|---|---|---|
+| 4.22.3 | 269,132, as in 4.22.2 | 1,840 | nothing |
+| 4.22.4 | 269,132 | 1,840 | nothing |
+| 4.22.5 | 269,149 | 1,838 | 17 more in 2 repositories: MCP servers after the tenth in a config file, which the unpinned-package check (`JH705`) used to leave out; none fewer |
+| 4.23.0 | 269,149 | 1,837 | 27 in 3 repositories are the same findings on the same lines, in files whose name holds a tab or a line break that is now shown escaped; none fewer |
+
+On this set, no release from 4.22.3 to 4.23.0 stopped reporting a finding the release before it reported, and no Jank
+Score changed. For 4.22.2, 200 of the 1,840 were also
 scanned with and without their git folders: the two scans read the same files and reported the same findings, except
 that a committed secrets file is rated critical only when git can show it is committed.
 
