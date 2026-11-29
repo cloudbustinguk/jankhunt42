@@ -11,6 +11,12 @@ semantic versioning.
 - `references/soak.md` says which releases were measured on the full 1,840 repositories before they shipped
   (4.22.0, 4.22.1, 4.22.2 and 4.23.1) and which were not: 4.22.4, 4.22.5 and 4.23.0 were compared on 126
   repositories, and 4.22.3 was not measured. It used to say every release since 4.22.0 was.
+- Those four releases are now measured on the 1,840, after the fact (2026-11-29), each against the release before
+  it. 4.22.3 and 4.22.4 report the same 269,132 findings as 4.22.2 in every repository. 4.22.5 reports 17 more, in 2
+  repositories: MCP servers after the tenth in a config file, which `JH705` used to leave out. 4.23.0 reports the
+  same 269,149 as 4.22.5; 27 of them, in 3 repositories, are in files whose name holds a tab or a line break and is
+  now shown escaped. No release in that range stopped reporting a finding, and no Jank Score changed.
+  `references/soak.md` has the table.
 
 ## [4.23.1] — 2026-11-28
 
