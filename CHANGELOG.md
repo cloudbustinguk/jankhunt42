@@ -6,11 +6,11 @@ semantic versioning.
 
 ## [4.23.2] — 2026-11-29
 
-A security release: a credential in a connection value is never shown as a host or a database name, and its
-password is masked whole in evidence. Earlier versions could copy a database user name and part or all of a
-password into map and passport output, the session-start briefing, an emitted sandbox policy and scan evidence; see
-Security below. Evidence can still show a secret written in other ways: "Not covered", at the end of that section,
-lists them.
+A security release. A credential in a connection value is never shown as a host or a database name, and evidence
+masks the value beside any name that marks a secret, quoted or not. Earlier versions could copy a database user
+name and part or all of a password into map and passport output, the session-start briefing, an emitted sandbox
+policy and scan evidence; see Security below. Evidence can still show a secret that no name marks: "Not covered",
+at the end of that section, lists what remains.
 
 Measured before release on the same 1,840 repositories, in locked-down containers, against 4.23.1. The scan reports
 the same 269,144 findings in every repository, and every Jank Score is unchanged. The evidence text of 56 findings
@@ -42,6 +42,9 @@ were never shown as hosts. And two findings showed more of a password in a URL's
   written after the host (`Host=db.internal:5432`, Oracle's `Data Source=db.internal:1521/ORCL`) is no longer part
   of it either. A named-pipe server (`np:...`) is now an unresolved target counted under
   `unreadable-endpoint-values`.
+- `review --baseline`: a finding is matched to a baseline by its rule, its path and its evidence text. A finding
+  whose evidence gains a mask in this release is therefore new against a baseline saved by an earlier version, and
+  its old entry counts as resolved. Save a new baseline after upgrading (`review --save-baseline`).
 
 ### Fixed
 
@@ -93,6 +96,27 @@ value may contain it.
   it (`references/connectivity.md`, "Redaction and safety"). The two wider masks, after a longer name ending in
   `password` and after an upper-case environment name, hide text in evidence and decide no finding: what counts as
   a credential for a finding is as in 4.23.1.
+- **Evidence showed the value beside most names that mark a secret.** Only a short list of names was read
+  (`password`, `token`, `secret`, `api_key` and a few more), most of them only with a quoted value. A finding on a
+  line such as `DB_PASS=...`, `POSTGRES_PASSWORD: ...`, `$db_pass = '...'`, `define('DB_PASSWORD', '...')`,
+  `app.config['SECRET_KEY'] = '...'`, `dataSource.setPassword("...")`, `curl -u deploy:...` or `sshpass -p ...`
+  printed the value. A name is now read part by part (`DB_PASS`, `smtpPass`, `x-api-key`,
+  `spring.datasource.password`, `APP_KEY`), and the value beside it is masked:
+  - after `=`, `:` or `=>`, quoted or not, also behind a subscript (`config["db_pass"] = ...`), a type
+    (`password: str = "..."`) or escaped quotes (`{\"api_key\": \"...\"}`);
+  - as the string after a quoted name (`setenv("DB_PASS", "...")`) and the string given to a call named for a
+    secret (`setPassword("...")`, `.password("...")`);
+  - after a flag named for a secret (`--api-key ...`), in a URL's query (`?client_secret=...`), and as a long token
+    used as a URL's user name (`https://TOKEN@host`);
+  - on the password flags of `curl` and `wget` (`-u user:...`), `sshpass` (`-p ...`), `mysql` (`-p...`),
+    `docker login` (`-p ...`) and `redis-cli` (`-a ...`), and in a Dockerfile's `ENV NAME value`.
+
+  In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile, `.ini`, `.properties`) every unquoted
+  value beside such a name is masked. In code and prose an unquoted value is masked unless it reads as code or a
+  word: `token: userToken` and `password: must be longer` stay readable, `password: hunter2` does not. A reference
+  (`$TOKEN`, `${{ secrets.X }}`, `'${key}'`, `"%s"`), a switch, a short number and a name about a secret
+  (`token_url`, `secret_name`, `hasKey`, `primary_key`) are left alone. These masks hide text and decide no
+  finding.
 - **Control characters and oversized values.** A host with a control or bidi character
   (`Server=odbc<U+202E>x.example`) reached map JSON and HTML unchanged, and a 1.4 MB `Server=` value made a 2.8 MB
   report. Both are now refused as hosts. Text stored on a node, and allowlist entries from a repository's own
@@ -103,25 +127,24 @@ value may contain it.
   linear time (about a second for a 1.5 MB line).
 
 Not covered, and stated in `references/connectivity.md`. Evidence is the source line with the values this tool
-recognises masked: a name, a separator or a token format has to mark a value. Scan evidence still shows:
+recognises masked: a name, a flag, a command or a token format has to mark a value. It still shows:
 
-- database user names (map and passport snippets hide them);
-- an unquoted value after any other upper-case name: `DB_PASS=...`, `MYSQL_PWD=...`, `ENCRYPTION_KEY=...`;
-- an unquoted value after a lower-case or mixed-case name other than `pwd` or one ending in `password`
-  (`api_key=...` on a command line, `--token=...`, `client_secret=...` in a query string), or after any name
-  written with a colon (`password: ...`, `api_key: ...`);
-- a value separated from its name by a space (`ENV API_KEY ...`, `--token ...`, `-p ...`), a quoted value whose
-  quotes are escaped inside a longer string (`{\"api_key\": \"...\"}`), and a secret that no name marks (a
-  function argument, or a token given as a URL's user name with no password);
-- the rest of an unquoted password that has a space in it, outside a `;`-separated string.
+- database user names, in scan evidence (map and passport snippets hide them);
+- a secret that no name marks: a function argument (`login("deploy", "...")`), an argument of a command
+  (`htpasswd -b file user ...`, `echo ... | docker login --password-stdin`), a short flag of a command other than
+  those above (`tool -p ...`), and a value on a line of its own (a Kubernetes `value:` under `name: DB_PASSWORD`);
+- an unquoted value of letters only beside a lower-case or mixed-case name, in code or prose (`smtp_pass: hunter`
+  in a `.md` or `.py` file; a data file masks it);
+- a value beside a name with a space in it (`API key: ...`), and beside a bare `auth:` or `key:`;
+- the rest of an unquoted value that has a space in it, outside a `;`-separated string;
+- a value that continues on the next line (a YAML block, the body of a key);
+- in map and passport snippets, which do not know the kind of file: a Dockerfile's `ENV NAME value`, and a
+  letters-only unquoted value.
 
-A value in one of these shapes is still masked when it has a known token format. Map and passport snippets also
-mask a value after `password`, `secret`, `token` or `api_key` written with `=` or `:`, and reduce a URL to its
-host. A longer name joined with `_` (`POSTGRES_PASSWORD: ...`, `auth_token=...`), the upper-case names above, a
-value separated from its name by a space, an escaped quoted value and a function argument show there too. A
-connection string that is invalid under its own format can still be read in the wrong place. An unquoted secret on
-a YAML, `.env`, Dockerfile or shell line is also not reported as a finding of its own unless it has a known token
-format: such a line reaches a report when another finding is on it.
+A value in one of these places is still masked when it has a known token format. A connection string that is
+invalid under its own format can still be read in the wrong place. An unquoted secret on a YAML, `.env`,
+Dockerfile or shell line is also not reported as a finding of its own unless it has a known token format: such a
+line reaches a report when another finding is on it.
 
 ## [4.23.1] — 2026-11-28
 

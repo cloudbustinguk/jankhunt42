@@ -355,36 +355,54 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   Server's `.`, `(local)` and `(localdb)` are `localhost`; an instance name
   after a backslash, and a port or service after the host
   (`db.internal:1521/ORCL`), are not part of the host.
-- Not covered. Evidence is the source line with the values this tool
-  recognises masked: a name, a separator or a token format has to mark a
-  value. Scan evidence still shows:
-  - database user names;
-  - an unquoted value after any other upper-case name (`DB_PASS=...`,
-    `MYSQL_PWD=...`, `ENCRYPTION_KEY=...`);
-  - an unquoted value after a lower-case or mixed-case name other than `pwd`
-    or one ending in `password` (`api_key=...` on a command line,
-    `--token=...`, `client_secret=...` in a query string), or after any name
-    written with a colon (`password: ...`, `api_key: ...`);
-  - a value separated from its name by a space (`ENV API_KEY ...`,
-    `--token ...`, `-p ...`), a quoted value whose quotes are escaped inside a
-    longer string (`{\"api_key\": \"...\"}`), and a secret that no name marks
-    (a function argument, or a token given as a URL's user name with no
-    password);
-  - the rest of an unquoted password that has a space in it, outside a
-    `;`-separated string.
+- The value beside a name that marks a secret is masked in evidence, and
+  decides no finding. A name is read part by part, so `DB_PASS`, `smtpPass`,
+  `x-api-key`, `spring.datasource.password` and `APP_KEY` all count; a name
+  about a secret (`token_url`, `secret_name`, `hasKey`) and a key that is no
+  secret (`primary_key`, `cache_key`) do not. The value is masked:
+  - after `=`, `:` or `=>`, quoted or not, also behind a subscript
+    (`config["db_pass"] = ...`), a type (`password: str = "..."`) or escaped
+    quotes;
+  - as the string after a quoted name (`setenv("DB_PASS", "...")`) and the
+    string given to a call named for a secret (`setPassword("...")`);
+  - after a flag named for a secret (`--api-key ...`), in a URL's query, and
+    as a long token used as a URL's user name;
+  - on the password flags of `curl` and `wget` (`-u user:...`), `sshpass`
+    (`-p ...`), `mysql` (`-p...`), `docker login` (`-p ...`) and `redis-cli`
+    (`-a ...`), and in a Dockerfile's `ENV NAME value`.
 
-  A value in one of these shapes is still masked when it has a known token
-  format. Map and passport snippets also mask a value after `password`,
-  `secret`, `token` or `api_key` written with `=` or `:`; a longer name joined
-  with `_` (`POSTGRES_PASSWORD: ...`, `auth_token=...`), the upper-case names
-  above, a value separated from its name by a space, an escaped quoted value
-  and a function argument show there too. A connection string that is invalid
-  under its own format can still be read in the wrong place (a quoted value
-  with an unescaped quote of the same kind inside it; a database URL whose
-  password holds a `/` and then `?name=`). An unquoted secret on a YAML,
-  `.env`, Dockerfile or shell line is not reported as a finding of its own
-  unless it has a known token format: such a line reaches a report when
-  another finding is on it.
+  In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile,
+  `.ini`, `.properties`) every unquoted value beside such a name is masked.
+  In code and prose an unquoted value is masked unless it reads as code or a
+  word (`token: userToken`, `password: must be longer`). A reference
+  (`$TOKEN`, `'${key}'`, `"%s"`), a switch and a short number are left alone.
+- Not covered. Evidence is the source line with the values this tool
+  recognises masked: a name, a flag, a command or a token format has to mark
+  a value. It still shows:
+  - database user names, in scan evidence;
+  - a secret that no name marks: a function argument
+    (`login("deploy", "...")`), an argument of a command
+    (`htpasswd -b file user ...`), a short flag of a command other than those
+    above (`tool -p ...`), and a value on a line of its own (a Kubernetes
+    `value:` under `name: DB_PASSWORD`);
+  - an unquoted value of letters only beside a lower-case or mixed-case name,
+    in code or prose (a data file masks it);
+  - a value beside a name with a space in it (`API key: ...`), and beside a
+    bare `auth:` or `key:`;
+  - the rest of an unquoted value that has a space in it, outside a
+    `;`-separated string;
+  - a value that continues on the next line (a YAML block, the body of a
+    key);
+  - in map and passport snippets, which do not know the kind of file: a
+    Dockerfile's `ENV NAME value`, and a letters-only unquoted value.
+
+  A value in one of these places is still masked when it has a known token
+  format. A connection string that is invalid under its own format can still
+  be read in the wrong place (a quoted value with an unescaped quote of the
+  same kind inside it; a database URL whose password holds a `/` and then
+  `?name=`). An unquoted secret on a YAML, `.env`, Dockerfile or shell line is
+  not reported as a finding of its own unless it has a known token format:
+  such a line reaches a report when another finding is on it.
 - Allowlist entries from a repository's own sandbox settings are shown in
   `egress` with control and bidi characters neutralized and at most 300
   characters long; matching uses them as written.
