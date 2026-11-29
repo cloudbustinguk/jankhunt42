@@ -1750,9 +1750,11 @@ def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
 def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
     """Values masked to be safe in evidence that decide no finding: after a longer name ending in password
     (PGPASSWORD=..., sslpassword=...) and, unquoted, after an upper-case environment name for a secret (API_KEY=...).
-    Both also match ordinary code (newPassword = $json.password) and placeholders (API_KEY=your_key_here)."""
-    return _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
+    Both also match ordinary code (newPassword = $json.password) and placeholders (API_KEY=your_key_here).
+    A value that is already a mask is left as it is, with the label it has."""
+    spans = _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
         _value_spans(text, _ENV_SECRET_RE, (), True, 4, True)
+    return [(start, end) for start, end in spans if not text.startswith("***REDACTED", start)]
 
 
 def _outside(spans: List[Tuple[int, int]], tokens: List[Tuple[int, int]]) -> List[Tuple[int, int]]:

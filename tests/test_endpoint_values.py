@@ -375,6 +375,10 @@ class FindingsAreDecidedAsBefore(unittest.TestCase):
             self.assertTrue(out.endswith("=***REDACTED-TOKEN***"), out)
         # text after the token inside the same value is masked with it
         self.assertEqual(jh_core.redact_secrets("API_KEY=" + token + "-and-more"), "API_KEY=***REDACTED***")
+        # evidence a rule has already masked keeps the label it was given
+        for line in ("AWS_ACCESS_KEY_ID=***REDACTED-TOKEN***", "export BOT_TOKEN=***REDACTED-TOKEN*** && run",
+                     "PGPASSWORD=***REDACTED-TOKEN***", "API_KEY=***REDACTED***"):
+            self.assertEqual(jh_core.redact_secrets(line), line)
 
     def test_what_is_not_counted_is_still_masked(self):
         for text in ("export PGPASSWORD=%s && psql" % PW, "docker run -e POSTGRES_PASSWORD=%s postgres" % PW,
