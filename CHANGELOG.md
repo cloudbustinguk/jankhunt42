@@ -14,17 +14,27 @@ Evidence can still show a secret that no name marks, and some long lines are sti
 the end of that section, lists what remains.
 
 Measured before release on the same 1,840 repositories, in locked-down containers, against 4.23.1. The scan reports
-the same 269,144 findings in every repository, and every Jank Score is unchanged. The evidence text of 56 findings
-differs, and each of them masks more: in 52 a mask now covers the rest of a value, and in 4 a value is newly
-masked. The reach map was measured the same way and differs in 16 repositories. Nine host values that were never
-hosts are gone (six `...` placeholders, a name ending in `-`, a fragment of code, and SQL Server's `.`, now
-`localhost`); eight hosts are new (seven `https://host?query` URLs that were unresolved targets, and that
-`localhost`); eight targets carry the new unreadable mark; no database name changed.
+the same 269,144 findings in every repository, and every Jank Score is unchanged. The evidence text of 206 findings
+differs, and each of them masks more: 142 gain a mask, and in 64 a mask covers more of a value. No evidence line of
+this release holds a token in a format this tool knows; one line of 4.23.1's did. The reach map was measured the
+same way and differs in 16 repositories. Nine host values that were never hosts are gone (six `...` placeholders, a
+name ending in `-`, a fragment of code, and SQL Server's `.`, now `localhost`); eight hosts are new (seven
+`https://host?query` URLs that were unresolved targets, and that `localhost`); eight targets carry the new
+unreadable mark; no database name changed.
 
-The measurement also caught three faults in earlier candidates, corrected before release. The wider masks decided
+Map snippets were compared by file and line. 463 of about 232,000 differ, in 102 repositories. In 448 of them
+nothing new can be read, except that 102 keep a quote or a bracket that a mask used to take with it. In 12, more
+of a long line's end comes into view because a mask made the text before it shorter. In 2 the host of a database
+URL is shown where the whole URL used to be hidden; its credentials are not. One is cut at a different place.
+
+The measurement also caught four faults in earlier candidates, corrected before release. The wider masks decided
 findings in n8n exports: 137 new critical findings, nearly all of them ordinary code such as
 `newPassword = $json.password`. The unreadable count fired in 116 repositories on wildcards and placeholders that
-were never shown as hosts. And two findings showed more of a password in a URL's query than 4.23.1 did.
+were never shown as hosts. Two findings showed more of a password in a URL's query than 4.23.1 did. And once the
+masks were widened, 40 map snippets in 14 repositories showed a database user name in place of the host: the mask
+of a default written into a reference took the `@host` after it. That one was found only when snippets were
+compared by file and line. A snippet's id is made from its text, so the comparison by id used until then had
+skipped every snippet that changed.
 
 ### Changed
 
