@@ -6,9 +6,11 @@ semantic versioning.
 
 ## [4.23.2] — 2026-11-29
 
-A security release: connection values that hold a credential are never shown as hosts, database names or evidence.
-Earlier versions could copy a database user name and part or all of a password into map and passport output, the
-session-start briefing, an emitted sandbox policy and scan evidence; see Security below.
+A security release: a credential in a connection value is never shown as a host or a database name, and its
+password is masked whole in evidence. Earlier versions could copy a database user name and part or all of a
+password into map and passport output, the session-start briefing, an emitted sandbox policy and scan evidence; see
+Security below. Evidence can still show a secret written in other ways: "Not covered", at the end of that section,
+lists them.
 
 Measured before release on the same 1,840 repositories, in locked-down containers, against 4.23.1. The scan reports
 the same 269,144 findings in every repository, and every Jank Score is unchanged. The evidence text of 56 findings
@@ -74,8 +76,9 @@ value may contain it.
   before its host.
 - **Evidence could show a password, or the end of one**, in scan findings and in map and passport snippets:
   - an unquoted value after a name ending in `password` (`PGPASSWORD=...`, `DB_PASSWORD=...`, `sslpassword=...`,
-    `trustStorePassword=...`) or after an upper-case environment name for a secret (`API_KEY=...`,
-    `JWT_SECRET=...`) was not masked, so a finding on a shell or Dockerfile line printed it;
+    `trustStorePassword=...`) or after an upper-case environment name holding `SECRET`, `TOKEN`, `API_KEY`,
+    `ACCESS_KEY`, `PRIVATE_KEY`, `PASSWD`, `PASSPHRASE` or `CREDENTIALS` (`API_KEY=...`, `JWT_SECRET=...`) was not
+    masked, so a finding on a shell or Dockerfile line printed it;
   - masking stopped at a `;` inside the value (`password=abc;...`), at a space inside a value of a `;`-separated
     string (`Password=my pass phrase;`), at a quote inside the value (`PASSWORD=ab'...`), at the first `@` of a URL
     password (`postgres://user:p@ss@host`) and, in map snippets, after an escaped quote (`password='it\'s ...'`);
@@ -99,11 +102,26 @@ value may contain it.
   of the line length: one 160,000-character line of `a:` pairs took about 36 seconds. Masking now reads a line in
   linear time (about a second for a 1.5 MB line).
 
-Not covered, and stated in `references/connectivity.md`: scan evidence still shows database user names; a
-connection string that is invalid under its own format can still be read in the wrong place; an unquoted password
-with a space in it, outside a `;`-separated string, is masked up to the space; an unquoted value after a
-lower-case or mixed-case secret name (`api_key=...` on a command line) is not masked in scan evidence unless it has
-a known token format.
+Not covered, and stated in `references/connectivity.md`. Evidence is the source line with the values this tool
+recognises masked: a name, a separator or a token format has to mark a value. Scan evidence still shows:
+
+- database user names (map and passport snippets hide them);
+- an unquoted value after any other upper-case name: `DB_PASS=...`, `MYSQL_PWD=...`, `ENCRYPTION_KEY=...`;
+- an unquoted value after a lower-case or mixed-case name other than `pwd` or one ending in `password`
+  (`api_key=...` on a command line, `--token=...`, `client_secret=...` in a query string), or after any name
+  written with a colon (`password: ...`, `api_key: ...`);
+- a value separated from its name by a space (`ENV API_KEY ...`, `--token ...`, `-p ...`), a quoted value whose
+  quotes are escaped inside a longer string (`{\"api_key\": \"...\"}`), and a secret that no name marks (a
+  function argument, or a token given as a URL's user name with no password);
+- the rest of an unquoted password that has a space in it, outside a `;`-separated string.
+
+A value in one of these shapes is still masked when it has a known token format. Map and passport snippets also
+mask a value after `password`, `secret`, `token` or `api_key` written with `=` or `:`, and reduce a URL to its
+host. A longer name joined with `_` (`POSTGRES_PASSWORD: ...`, `auth_token=...`), the upper-case names above, a
+value separated from its name by a space, an escaped quoted value and a function argument show there too. A
+connection string that is invalid under its own format can still be read in the wrong place. An unquoted secret on
+a YAML, `.env`, Dockerfile or shell line is also not reported as a finding of its own unless it has a known token
+format: such a line reaches a report when another finding is on it.
 
 ## [4.23.1] — 2026-11-28
 

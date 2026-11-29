@@ -330,9 +330,11 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   included) to white space. A quote ends it only when it closes the
   string literal the value is in. A quoted value runs to its closing quote
   past escaped ones. Any name ending in `password` counts (`sslpassword=`,
-  `PGPASSWORD=`), and so does an upper-case environment name for a secret
-  (`API_KEY=`, `JWT_SECRET=`); these two are masked in evidence and decide no
-  finding. A URL's user information ends at the last `@`
+  `PGPASSWORD=`), and so does an upper-case environment name holding
+  `SECRET`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PASSWD`,
+  `PASSPHRASE` or `CREDENTIALS` (`API_KEY=`, `JWT_SECRET=`); these two are
+  masked in evidence and decide no finding. A URL's user information ends at
+  the last `@`
   of its authority; in a database or queue URL a password may also hold `/`,
   `?` or `#` unescaped, and the host is what follows the last `@`. Go's
   `user:password@tcp(...)` form and Oracle's
@@ -353,13 +355,36 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   Server's `.`, `(local)` and `(localdb)` are `localhost`; an instance name
   after a backslash, and a port or service after the host
   (`db.internal:1521/ORCL`), are not part of the host.
-- Not covered: a connection string that is invalid under its own format can
-  still be read in the wrong place (a quoted value with an unescaped quote of
-  the same kind inside it; a database URL whose password holds a `/` and then
-  `?name=`); an unquoted password with a space in it, outside a `;`-separated
-  string, is masked up to the space; an unquoted value after a lower-case or
-  mixed-case secret name (`api_key=...` on a command line) is not masked in
-  scan evidence unless it has a known token format.
+- Not covered. Evidence is the source line with the values this tool
+  recognises masked: a name, a separator or a token format has to mark a
+  value. Scan evidence still shows:
+  - database user names;
+  - an unquoted value after any other upper-case name (`DB_PASS=...`,
+    `MYSQL_PWD=...`, `ENCRYPTION_KEY=...`);
+  - an unquoted value after a lower-case or mixed-case name other than `pwd`
+    or one ending in `password` (`api_key=...` on a command line,
+    `--token=...`, `client_secret=...` in a query string), or after any name
+    written with a colon (`password: ...`, `api_key: ...`);
+  - a value separated from its name by a space (`ENV API_KEY ...`,
+    `--token ...`, `-p ...`), a quoted value whose quotes are escaped inside a
+    longer string (`{\"api_key\": \"...\"}`), and a secret that no name marks
+    (a function argument, or a token given as a URL's user name with no
+    password);
+  - the rest of an unquoted password that has a space in it, outside a
+    `;`-separated string.
+
+  A value in one of these shapes is still masked when it has a known token
+  format. Map and passport snippets also mask a value after `password`,
+  `secret`, `token` or `api_key` written with `=` or `:`; a longer name joined
+  with `_` (`POSTGRES_PASSWORD: ...`, `auth_token=...`), the upper-case names
+  above, a value separated from its name by a space, an escaped quoted value
+  and a function argument show there too. A connection string that is invalid
+  under its own format can still be read in the wrong place (a quoted value
+  with an unescaped quote of the same kind inside it; a database URL whose
+  password holds a `/` and then `?name=`). An unquoted secret on a YAML,
+  `.env`, Dockerfile or shell line is not reported as a finding of its own
+  unless it has a known token format: such a line reaches a report when
+  another finding is on it.
 - Allowlist entries from a repository's own sandbox settings are shown in
   `egress` with control and bidi characters neutralized and at most 300
   characters long; matching uses them as written.
