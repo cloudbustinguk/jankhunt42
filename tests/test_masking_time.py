@@ -3,8 +3,8 @@
 A repository can hold a line of any length, written to be slow to read. Two kinds of cost are held to here:
 
 - masking: redact_secrets and the readers behind it. A line is masked at rising lengths, each four times the last,
-  in processor time: a step may cost seven times the one before (four times is linear, sixteen quadratic), and the
-  whole line never more than ten seconds;
+  in processor time: a step should cost at most seven times the one before (four times is linear, sixteen
+  quadratic), two steps in a row may not cost more, and no step takes more than ten seconds;
 - finding: every pattern of every rule is searched on long lines of one repeated word. Until 4.23.2 two patterns of
   JH101 and the mask's copy of them read a line of parts joined by '-' or '_' (a-b-c-...) again from every part, so
   a file with one such line of 150,000 characters took minutes to scan. STILL_SLOW lists what is not fixed, as
@@ -64,21 +64,22 @@ class TimeGrowsWithLength(unittest.TestCase):
             gc.enable()
 
     def in_step(self, call, unit, count):
-        """Reads unit repeated count/64, count/16, count/4 and count times, and fails at the first step that costs
-        more than seven times the step before it: a slow reading is found on a short line, in seconds. A step is
-        read twice before it fails, because a single reading can be out of step on a busy machine."""
-        before = None
+        """Reads unit repeated count/64, count/16, count/4 and count times. A step is out of step when it costs
+        more than seven times the step before it; the reading fails at the second such step in a row, or when
+        any step takes over ten seconds. One step out of step is allowed: a reader that looks a bounded distance
+        ahead from every name (4,096 characters for an unquoted value) costs more per character on a short line
+        than on a long one, and then grows in step. A slow reading is found on a short line, in seconds. A step
+        is read twice before it counts, because a single reading can be out of step on a busy machine."""
+        before, out_before = None, False
         for part in (64, 16, 4, 1):
-            for attempt in (1, 2):
-                took = processor_time(call, unit * max(1, count // part))
-                if before is None or took < 7 * max(before, 0.02):
-                    break
-                before = min(before, processor_time(call, unit * max(1, count // (part * 4))))
-            if before is not None:
-                self.assertLess(took, 7 * max(before, 0.02), "%r x %d took %.2fs, and a quarter of it %.2fs"
-                                % (unit[:14], count // part, took, before))
+            took = processor_time(call, unit * max(1, count // part))
             self.assertLess(took, 10.0, "%r x %d took %.1fs" % (unit[:14], count // part, took))
-            before = took
+            if before is not None and took >= 7 * max(before, 0.02):
+                took = min(took, processor_time(call, unit * max(1, count // part)))
+            out_of_step = before is not None and took >= 7 * max(before, 0.02)
+            self.assertFalse(out_of_step and out_before, "%r x %d took %.2fs, a quarter of it %.2fs, and the step "
+                             "before was out of step too" % (unit[:14], count // part, took, before or 0.0))
+            before, out_before = took, out_of_step
 
     def test_masking_a_long_hostile_line(self):
         for unit, count in LINES:
@@ -97,8 +98,9 @@ class TimeGrowsWithLength(unittest.TestCase):
                      "x" + " " * 2000, 500)
 
     def test_every_rule_pattern_on_long_lines_of_one_word(self):
-        """A pattern is slow when a line of 24,000 characters takes over a tenth of a second and more than seven
-        times a line of 6,000."""
+        """A pattern is slow when a line of 24,000 characters takes over half a second and more than seven times a
+        line of 6,000. Half a second is far above what any pattern that reads a line once needs on a slow
+        machine, and far below the seconds a pattern takes that reads it again from every word."""
         patterns = {}
         for rule in jh_rules.RULES:
             for pattern in rule.patterns or ():
@@ -112,9 +114,9 @@ class TimeGrowsWithLength(unittest.TestCase):
                 short, long_ = word * (6000 // len(word)), word * (24000 // len(word))
                 for attempt in (1, 2):
                     a, b = processor_time(compiled.search, short), processor_time(compiled.search, long_)
-                    if not (b > 0.1 and b > 7 * max(a, 0.002)):
+                    if not (b > 0.5 and b > 7 * max(a, 0.002)):
                         break
-                self.assertFalse(b > 0.1 and b > 7 * max(a, 0.002),
+                self.assertFalse(b > 0.5 and b > 7 * max(a, 0.002),
                                  "%s: %r x %d took %.2fs (a quarter of it %.3fs): %s"
                                  % (rule_id, word, 24000 // len(word), b, a, pattern[:60]))
 
