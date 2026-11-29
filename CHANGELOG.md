@@ -4,7 +4,11 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [Unreleased]
+## [4.23.2] — 2026-11-29
+
+A security release: connection values that hold a credential are never shown as hosts, database names or evidence.
+Earlier versions could copy a database user name and part or all of a password into map and passport output, the
+session-start briefing, an emitted sandbox policy and scan evidence; see Security below.
 
 ### Changed
 
@@ -17,6 +21,74 @@ semantic versioning.
   same 269,149 as 4.22.5; 27 of them, in 3 repositories, are in files whose name holds a tab or a line break and is
   now shown escaped. No release in that range stopped reporting a finding, and no Jank Score changed.
   `references/soak.md` has the table.
+- SQL Server connection strings: `Server=.`, `(local)` and `(localdb)` name this machine (trust domain `local`), and
+  an instance name after a backslash (`db.internal\Reports`) is no longer part of the host. Before, `.` was mapped
+  as an external host named `.` and `localhost\SQLEXPRESS` as an internal host of that name. A port or service
+  written after the host (`Host=db.internal:5432`, Oracle's `Data Source=db.internal:1521/ORCL`) is no longer part
+  of it either. A named-pipe server (`np:...`) is now an unresolved target counted under
+  `unreadable-endpoint-values`.
+
+### Fixed
+
+- The map read the wrong host from a URL with an `@` in its query or fragment and no path:
+  `http://localhost:8080?email=a@b.example` was mapped to `b.example`, and scan evidence showed it as
+  `http://localhost:***REDACTED***@b.example`, the port masked as if it were a password. The host is now the text
+  before the first `/`, `?` or `#`, and such a URL is shown as written. A database URL with a query and no path
+  (`postgres://db.internal?sslmode=require`) was an unresolved target and now keeps its host.
+
+### Security
+
+Each of these could copy a credential from the scanned project into a report. A map, a passport, a session-start
+briefing, an emitted sandbox policy or a scan report made by an earlier version from a project that holds such a
+value may contain it.
+
+- **A database user name and part of its password could be shown as a host.** A connection value with a `;` inside
+  its password, such as the libpq string `host=db dbname=x user=svc password=abc;...` in `.env`,
+  `appsettings.json`, a compose or Kubernetes environment value or an MCP server's environment, was read as a
+  `;`-separated string, and everything before the first `;` became the host. `map` and `passport` output and the
+  session-start briefing then named `db dbname=x user=svc password=abc` as a host. A database name holding other
+  settings (`Database=x user=svc password=...`) was stored the same way. Now a host must be a plain DNS name or IP
+  address of at most 253 characters, and a database, bucket or path name at most 128 letters, digits, `_`, `$`,
+  `.`, `-`, `%XX` escapes and single spaces. A target without a readable host is shown as unresolved, a name that
+  cannot be read is left out, the node lists what could not be read (`attributes.unreadable`), and the new
+  `unreadable-endpoint-values` unknown counts these nodes. Neither value is printed.
+- **A database URL with a `/` in its password could be shown whole.** `postgres://user:12/rest@host/db` was read as
+  host `user`, port `12` and database `rest@host`; the real host was missing from the map, and an emitted sandbox
+  policy listed `user` among the allowed hosts. Drivers that split at the last `@` accept a password with `/`, `?`
+  or `#` written unescaped; the user information of a database or queue URL now ends at that `@` too, and so does
+  any other URL's when the text before its first `/` cannot be `host:port`. In code, a URL in a string literal is
+  read to the quote that opened the literal, so a password holding the other kind of quote no longer cuts the URL
+  before its host.
+- **Evidence could show a password, or the end of one**, in scan findings and in map and passport snippets:
+  - an unquoted value after a name ending in `password` (`PGPASSWORD=...`, `DB_PASSWORD=...`, `sslpassword=...`,
+    `trustStorePassword=...`) or after an upper-case environment name for a secret (`API_KEY=...`,
+    `JWT_SECRET=...`) was not masked, so a finding on a shell or Dockerfile line printed it;
+  - masking stopped at a `;` inside the value (`password=abc;...`), at a space inside a value of a `;`-separated
+    string (`Password=my pass phrase;`), at a quote inside the value (`PASSWORD=ab'...`), at the first `@` of a URL
+    password (`postgres://user:p@ss@host`) and, in map snippets, after an escaped quote (`password='it\'s ...'`);
+  - a URL password that held a quote, or had no user name before it (`redis://:...@cache`), and a Go DSN password
+    that held a quote or a space (`user:ab"...@tcp(...)`) were not masked in scan evidence; a map snippet of a URL
+    whose password held a `;` or a quote showed the user name;
+  - an Oracle password in `jdbc:oracle:thin:user/password@host` was not masked at all (a map snippet hid it only
+    when it happened to look like an email address), and a map snippet of a Go DSN or an Oracle connection showed
+    the user name.
+
+  These values are now masked whole. Where an unquoted value ends is read from what separates the settings around
+  it (`references/connectivity.md`, "Redaction and safety").
+- **Control characters and oversized values.** A host with a control or bidi character
+  (`Server=odbc<U+202E>x.example`) reached map JSON and HTML unchanged, and a 1.4 MB `Server=` value made a 2.8 MB
+  report. Both are now refused as hosts. Text stored on a node, and allowlist entries from a repository's own
+  sandbox settings shown in the map's `egress` section, have control and bidi characters neutralized; allowlist
+  entries are shown at most 300 characters long.
+- **Masking could take minutes on a hostile line.** Masking a Go DSN password took time that grew with the square
+  of the line length: one 160,000-character line of `a:` pairs took about 36 seconds. Masking now reads a line in
+  linear time (about a second for a 1.5 MB line).
+
+Not covered, and stated in `references/connectivity.md`: scan evidence still shows database user names; a
+connection string that is invalid under its own format can still be read in the wrong place; an unquoted password
+with a space in it, outside a `;`-separated string, is masked up to the space; an unquoted value after a
+lower-case or mixed-case secret name (`api_key=...` on a command line) is not masked in scan evidence unless it has
+a known token format.
 
 ## [4.23.1] — 2026-11-28
 

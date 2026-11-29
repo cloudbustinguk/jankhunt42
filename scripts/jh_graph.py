@@ -73,10 +73,11 @@ def sha(text: str, n: int = 16) -> str:
 # ---------------------------------------------------------------------------
 
 _URL_RE = re.compile(r"(?<![A-Za-z])([a-zA-Z][a-zA-Z0-9+.\-]{0,30})://([^\s'\"`<>(){},;\\]+)")
+# names whose value is a credential or a user name: password=..., "user id" = ..., token: ...
 _KV_SECRET_RE = re.compile(
-    r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
+    r"(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
     r"accountkey|sharedaccesskey|sharedaccesssignature|sig|client[_-]?secret|"
-    r"user\s*id|uid|username|user)(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^;,\s&\"']+)")
+    r"user\s*id|uid|username|user)\s*[=:]\s*")
 _PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S)
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")
 _LONG_SECRETISH_RE = re.compile(r"(?<![A-Za-z0-9/+_\-])[A-Za-z0-9+/_\-]{40,}={0,2}(?![A-Za-z0-9/+_\-])")
@@ -108,6 +109,27 @@ def _strip_url(match: "re.Match[str]") -> str:
     return out
 
 
+# the user name of a credential whose password redact_secrets has already masked: Go's user:***@tcp( and Oracle's
+# jdbc:oracle:thin:user/***@
+_MASKED_DSN_USER_RE = re.compile(r"(?<![^\s\"'`=(,;])[^\s\"'`:@/=(,;]{1,64}(?=:\*\*\*REDACTED\*\*\*@(?:tcp|unix)\()|"
+                                 r"(?i:(?<=jdbc:oracle:thin:)|(?<=jdbc:oracle:oci:))[^\s\"'`/@]{1,64}"
+                                 r"(?=/\*\*\*REDACTED\*\*\*@)")
+
+
+def _mask_named_values(text: str) -> str:
+    """text with the value after each credential or user name masked. Where a value ends is read the way
+    redact_secrets reads a connection string's password (quoted to its closing quote, unquoted by what separates
+    the settings around it); a value that is already a mask stays as it is."""
+    from jh_core import _value_spans
+    out, pos = [], 0
+    for start, end in sorted(_value_spans(text, _KV_SECRET_RE, ('\\"', '""', "''", '"', "'"), True, 1, False)):
+        if start < pos or text.startswith(("***REDACTED", "<redacted"), start):
+            continue
+        out += [text[pos:start], "<redacted>"]
+        pos = end
+    return "".join(out) + text[pos:]
+
+
 def sanitize_text(text: str, limit: int = 200) -> str:
     """Redact credentials from free text (an evidence line, a config value).
 
@@ -117,9 +139,11 @@ def sanitize_text(text: str, limit: int = 200) -> str:
     """
     from jh_core import redact_secrets, safe_text
     out = _PRIVATE_KEY_RE.sub("<redacted-private-key>", safe_text(text))
-    out = _URL_RE.sub(_strip_url, out)
-    out = _KV_SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + "<redacted>", out)
+    # first, on the text as written: each pattern below would cut a value at a quote, ';' or '@' it cannot read
     out = redact_secrets(out)
+    out = _URL_RE.sub(_strip_url, out)
+    out = _mask_named_values(out)
+    out = _MASKED_DSN_USER_RE.sub("<redacted>", out)
     out = _JWT_RE.sub("<redacted-token>", out)
     out = _LONG_SECRETISH_RE.sub("<redacted-token>", out)
     out = _EMAIL_RE.sub("<redacted-email>", out)
@@ -151,6 +175,41 @@ DEFAULT_PORTS = {"postgresql": 5432, "mysql": 3306, "sqlserver": 1433, "mongodb"
 
 _SCHEME_ONLY_RE = re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.\-]{1,30})://(\S*)")
 _PLACEHOLDER_RE = re.compile(r"\$\{|\{\{|%\(|<[A-Za-z_]|\$[A-Z_]|%[A-Z_]+%|__[A-Z_]+__")
+MAX_HOST_LEN = 253      # the longest DNS name
+MAX_NAME_LEN = 128      # a database, bucket or path name kept on a node
+_PLAIN_HOST_RE = re.compile(r"[a-z0-9_](?:[a-z0-9_.\-]*[a-z0-9_])?\.?")
+_PLAIN_NAME_RE = re.compile(r"(?:[\w$.\-]|%[0-9A-Fa-f]{2})+(?: (?:[\w$.\-]|%[0-9A-Fa-f]{2})+)*")
+_HOST_PORT_SERVICE_RE = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[^:/\s\[\]]+)(?::\d{1,5})?(?:/[\w$.\-]{0,128})?")
+
+
+def plain_host(value: Any) -> str:
+    """value as a host, lower case, when it is a plain DNS name or IP address of at most 253 characters; else "".
+
+    Text with spaces, '=', ';', quotes, '%', braces, a path, or control and bidi characters is never a host: it can be
+    other settings or a credential read in the wrong place. Callers report such a target as unresolved."""
+    if not isinstance(value, str) or not value or len(value) > MAX_HOST_LEN + 2 or not value.isascii():
+        return ""
+    host = value.lower()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if ":" in host:
+        if not re.fullmatch(r"[0-9a-f:.]+", host):
+            return ""
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return ""
+        return host
+    return host if len(host) <= MAX_HOST_LEN and ".." not in host and _PLAIN_HOST_RE.fullmatch(host) else ""
+
+
+def plain_name(value: Any) -> str:
+    """value as a database, bucket or path name when it is at most 128 letters, digits, '_', '$', '.', '-', %XX
+    escapes and single spaces; else "" (it can be other settings or a credential read in the wrong place)."""
+    if not isinstance(value, str) or not value or len(value) > MAX_NAME_LEN:
+        return ""
+    return value if _PLAIN_NAME_RE.fullmatch(value) else ""
+
 
 KNOWN_EXTERNAL = {
     "api.openai.com": ("external", "openai"),
@@ -272,6 +331,9 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
     Returns None when nothing endpoint-like is present. Never returns
     credentials, query strings, or fragments. A value with a template
     placeholder in the host is reported as unresolved (no invented host).
+    A host that is not plain_host() makes the endpoint unresolved, and a name
+    that is not plain_name() is left out; either adds "unreadable": "host" or
+    "name", so the map can count what it could not read.
     """
     raw = raw.strip().strip("\"'`")
     if not raw:
@@ -304,11 +366,20 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
         if raw[:m.start(1)].lower().endswith("jdbc:"):
             # JDBC: properties follow the authority after ';'
             tail = tail.split(";")[0]
-        authority = tail.split("/")[0]
-        hostpart = authority.split("@")[-1]
+        # the user information ends where jh_core's reading of the URL says (a password can hold '@', and '/', '?'
+        # or '#' written unescaped); the host is what follows, up to the next '/', '?' or '#'
+        from jh_core import url_user_info_end
+        at = url_user_info_end(tail, 0, len(tail), scheme)
+        hostpart = re.split(r"[/?#]", tail[at + 1:], maxsplit=1)[0]
+        authority = tail[:at + 1] + hostpart
         if _PLACEHOLDER_RE.search(hostpart) or not re.match(r"^\[?[A-Za-z0-9._\-:\]]+$", hostpart or "x"):
+            # a placeholder is resolved at run time and a list of hosts (a replica set) names no single one: both
+            # stay plain unresolved targets. Anything else was not readable as a host.
+            several = "," in hostpart and all(plain_host(h.rsplit(":", 1)[0] if h.rsplit(":", 1)[-1].isdigit() else h)
+                                              for h in hostpart.split(","))
             return {"kind": kind, "engine": engine, "host": "", "port": None, "path": "",
-                    "resolved": False, "scheme": scheme}
+                    "resolved": False, "scheme": scheme,
+                    **({} if several or _PLACEHOLDER_RE.search(hostpart) else {"unreadable": "host"})}
         if "@" in authority:
             # Userinfo is dropped anyway; a ${PASSWORD} placeholder in it must
             # not hide a concrete host.
@@ -320,6 +391,9 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
         except ValueError:
             host, port = "", None
             parts = None
+        if host and not plain_host(host):
+            return {"kind": kind, "engine": engine, "host": "", "port": None, "path": "",
+                    "resolved": False, "scheme": scheme, "unreadable": "host"}
         path = ""
         if parts is not None and parts.path and engine != "sqlite":
             seg = [p for p in parts.path.split("/") if p]
@@ -341,9 +415,11 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
                 path = ""
             elif trust_domain_for_host(host) == "external":
                 kind = "external"
+        path = path if kind in ("database", "storage", "queue") else ""
         return {"kind": kind, "engine": engine, "host": host, "port": port,
-                "path": path if kind in ("database", "storage", "queue") else "",
-                "resolved": bool(host), "scheme": scheme}
+                "path": plain_name(path),
+                "resolved": bool(host), "scheme": scheme,
+                **({"unreadable": "name"} if path and not plain_name(path) else {})}
     # .NET / ODBC connection strings: Server=...;Database=...;Password=...
     if ";" in raw and "=" in raw:
         fields: Dict[str, str] = {}
@@ -356,14 +432,17 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
         account = fields.get("accountname")
         endpoint = fields.get("endpoint")
         if account or "defaultendpointsprotocol" in fields:
+            unreadable = bool(account) and not plain_host(account) and not _PLACEHOLDER_RE.search(account)
+            account = account if plain_host(account) else ""
             return {"kind": "storage", "engine": "azure-storage",
                     "host": ("%s.blob" % account.lower()) if account else "", "port": None,
-                    "path": "", "resolved": bool(account), "scheme": "azure-storage"}
+                    "path": "", "resolved": bool(account), "scheme": "azure-storage",
+                    **({"unreadable": "host"} if unreadable else {})}
         if endpoint and "sharedaccesskeyname" in fields:
             ep = parse_endpoint(endpoint) or {}
             return {"kind": "queue", "engine": "servicebus", "host": ep.get("host", ""),
                     "port": None, "path": "", "resolved": bool(ep.get("host")),
-                    "scheme": "servicebus"}
+                    "scheme": "servicebus", **({"unreadable": "host"} if ep.get("unreadable") == "host" else {})}
         if host:
             host = host.split(",")[0]
             if host.lower().startswith("tcp:"):
@@ -380,8 +459,19 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
             if engine == "sqlite":
                 return {"kind": "database", "engine": "sqlite", "host": "", "port": None,
                         "path": "local file", "resolved": True, "scheme": "sqlite"}
+            # SQL Server: an instance name follows a backslash; ".", "(local)" and "(localdb)" are this machine.
+            # host:port and Oracle's host:port/service keep the host. Anything else that is not a plain host
+            # (libpq text with spaces, '=' or a password) is unreadable.
+            host = host.split("\\")[0].strip()
+            easy = _HOST_PORT_SERVICE_RE.fullmatch(host)
+            host = easy.group(1) if easy else host
+            host = "localhost" if host.lower() in (".", "(local)", "(localdb)") else plain_host(host)
+            if not host:
+                return {"kind": "database", "engine": engine, "host": "", "port": None,
+                        "path": "", "resolved": False, "scheme": engine, "unreadable": "host"}
             return {"kind": "database", "engine": engine, "host": host.lower().strip("[]"),
-                    "port": None, "path": db, "resolved": True, "scheme": engine}
+                    "port": None, "path": plain_name(db), "resolved": True, "scheme": engine,
+                    **({"unreadable": "name"} if db and not plain_name(db) else {})}
     return None
 
 
@@ -480,7 +570,7 @@ class Graph:
                 "classification_source": "default-unknown",
             }
             self.nodes[nid] = node
-        for k, v in (attributes or {}).items():
+        for k, v in _stored_attributes(attributes or {}).items():
             if isinstance(v, list):
                 merged = sorted(set(node["attributes"].get(k, [])) | set(v))
                 node["attributes"][k] = merged[:50]
@@ -549,6 +639,24 @@ class Graph:
 
     def evidence_list(self) -> List[Dict[str, Any]]:
         return [self.evidence[k] for k in sorted(self.evidence)]
+
+
+def _stored_attributes(attributes: Dict[str, Any]) -> Dict[str, Any]:
+    """Node attributes as stored. A host that plain_host() refuses is left out and listed under "unreadable" (the map
+    makes such a target unresolved before it gets here); other text loses control and bidi characters."""
+    from jh_core import safe_text
+    out: Dict[str, Any] = {}
+    for k, v in attributes.items():
+        if k == "host" and isinstance(v, str) and v and not plain_host(v):
+            out["unreadable"] = sorted(set(out.get("unreadable", [])) | {"host"})
+        elif isinstance(v, str):
+            out[k] = safe_text(v)
+        elif isinstance(v, list):
+            items = [safe_text(x) if isinstance(x, str) else x for x in v]
+            out[k] = sorted(set(out.get(k, [])) | set(items)) if k == "unreadable" else items
+        else:
+            out[k] = v
+    return out
 
 
 def annotate_boundaries(nodes: Dict[str, Dict[str, Any]], edges: Iterable[Dict[str, Any]]) -> None:

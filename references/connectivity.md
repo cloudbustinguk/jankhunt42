@@ -324,6 +324,42 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   fragment, and path; `.NET` connection strings lose `Password`/`User ID`/keys;
   private keys, JWTs, long opaque tokens, provider token formats, and email
   addresses are removed; control and bidi characters are neutralized.
+  Passwords are masked whole. Where an unquoted value ends is read from what
+  separates the settings around it: in a `;`-separated string it runs to the
+  `;` before the next setting, spaces included; in a URL's query to the next
+  `&`; elsewhere to white space. A quote ends it only when it closes the
+  string literal the value is in. A quoted value runs to its closing quote
+  past escaped ones. Any name ending in `password` counts (`sslpassword=`,
+  `PGPASSWORD=`), and so does an upper-case environment name for a secret
+  (`API_KEY=`, `JWT_SECRET=`). A URL's user information ends at the last `@`
+  of its authority; in a database or queue URL a password may also hold `/`,
+  `?` or `#` unescaped, and the host is what follows the last `@`. Go's
+  `user:password@tcp(...)` form and Oracle's
+  `jdbc:oracle:thin:user/password@host` are read the same way. Map and
+  passport snippets also hide the user name of these forms; scan evidence
+  masks passwords and secrets but still shows database user names.
+- A host is kept only when it is a plain DNS name or IP address of at most 253
+  characters, and a database, bucket or path name only when it is at most 128
+  letters, digits, `_`, `$`, `.`, `-`, `%XX` escapes and single spaces.
+  Anything else (a libpq string split at a `;` inside its password, a name
+  holding other settings, a control or bidi character, an oversized value) is
+  never shown: the target becomes unresolved or loses the name, the node lists
+  what could not be read under `attributes.unreadable` (`host`, `name`), and
+  the `unreadable-endpoint-values` unknown counts those nodes. A list of hosts
+  (a replica set) and a placeholder stay plain unresolved targets. SQL
+  Server's `.`, `(local)` and `(localdb)` are `localhost`; an instance name
+  after a backslash, and a port or service after the host
+  (`db.internal:1521/ORCL`), are not part of the host.
+- Not covered: a connection string that is invalid under its own format can
+  still be read in the wrong place (a quoted value with an unescaped quote of
+  the same kind inside it; a database URL whose password holds a `/` and then
+  `?name=`); an unquoted password with a space in it, outside a `;`-separated
+  string, is masked up to the space; an unquoted value after a lower-case or
+  mixed-case secret name (`api_key=...` on a command line) is not masked in
+  scan evidence unless it has a known token format.
+- Allowlist entries from a repository's own sandbox settings are shown in
+  `egress` with control and bidi characters neutralized and at most 300
+  characters long; matching uses them as written.
 - `--redact` (shareable): ordinal pseudonyms for every node, edge, and receipt;
   labels reduced to engine + ordinal; snippets and hashes dropped; repository
   name replaced. The graph itself is sensitive architecture: share the

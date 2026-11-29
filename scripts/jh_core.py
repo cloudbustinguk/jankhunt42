@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 TOOL = "jankhunt42"
-VERSION = "4.23.1"
+VERSION = "4.23.2"
 
 SEVERITIES = ("blocker", "critical", "major", "minor", "info")
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -1414,8 +1414,8 @@ _TOKEN_RES = [
     # any JWT: a service-role key is a credential, and an anon key gains nothing from being shown
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+"),
 ]
-# the password inside a connection string or DSN: Password=...; or Pwd=...;
-_CONN_PASSWORD_RE = re.compile(r"(?i)\b(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*")
+# the password inside a connection string or DSN: Password=...; or Pwd=...; also sslpassword=, trustStorePassword=
+_CONN_PASSWORD_RE = re.compile(r"(?i)\b(?:\w*?password|pwd|accountkey|sharedaccesskey)\s*=\s*")
 # the literal beside a secret-named variable or key where no = or : separates them: Set(gblApiKey, "..."),
 # txtPassword.Text = "...", gblPassword <> "...", MyFlow.Run("clientSecret", "..."), "Bearer " & "..."
 _SECRET_ARG_RE = re.compile(
@@ -1423,6 +1423,31 @@ _SECRET_ARG_RE = re.compile(
     r"\b\w*(?:passw(?:or)?d|pwd)\w*(?:\.(?:text|value)\s*(?:<>|!=|==|=)|\s*(?:<>|!=|==))|"
     r"[\"'](?:client_?secret|api_?key|access_?token|passw(?:or)?d|secret)[\"']\s*,|"
     r"[\"']Bearer ?[\"']\s*(?:&|\+|,))\s*(?=[\"'])")
+# an unquoted value given to an upper-case environment name that says it holds a secret (export API_KEY=...,
+# ENV JWT_SECRET=..., - CLIENT_SECRET=...). A reference to another variable ($X, ${X}, <x>), a switch or a plain
+# number is no secret, and neither is a name about a secret (TOKEN_URL, SECRET_NAME) or one that only holds the
+# letters (MAX_TOKENS, TOKENIZER).
+_ENV_ASSIGN_RE = re.compile(r"\b([A-Z][A-Z0-9_]{0,63})="
+                            r"(?![$<{%\s\"'`]|(?i:true|false|yes|no|none|null|on|off|\d+)(?![\w.\-]))")
+_ENV_SECRET_PART_RE = re.compile(r"(?:^|_)(?:SECRET|TOKEN|APIKEY|API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|PASSWD|"
+                                 r"PASSPHRASE|CREDENTIALS?)(?:_|$)")
+_ENV_ABOUT_A_SECRET_RE = re.compile(r"_(?:NAME|URL|URI|ENDPOINT|PATH|FILE|DIR|HEADER|TTL|EXPIRY|EXPIRES|EXPIRATION|"
+                                    r"LIFETIME|TYPE|ALG|ALGORITHM|LENGTH|SIZE|ENABLED|REQUIRED|PREFIX|ISSUER|AUDIENCE|"
+                                    r"LOCATION|VERSION|PROVIDER|ARN)$")
+
+
+class _EnvSecretNames:
+    """NAME= where NAME is an upper-case environment name for a secret, found the way a pattern's finditer finds it.
+    The name is at most 64 characters, so a long line costs linear time."""
+
+    def finditer(self, text: str) -> Iterable["re.Match[str]"]:
+        for m in _ENV_ASSIGN_RE.finditer(text):
+            name = m.group(1)
+            if _ENV_SECRET_PART_RE.search(name) and not _ENV_ABOUT_A_SECRET_RE.search(name):
+                yield m
+
+
+_ENV_SECRET_RE = _EnvSecretNames()
 # a credential in a URL's query string (?sig=..., &key=..., token=...), bare up to the next parameter
 _QUERY_SECRET_RE = re.compile(r"(?i)(?<!alt=media)[?&](?:sig|signature|api_?key|apikey|access_?token|token|secret|"
                               r"password)=(?!(?:eq|neq|gt|gte|lt|lte|like|ilike|in|is|not)\.|[$<{%@])")
@@ -1430,11 +1455,232 @@ _QUERY_SECRET_RE = re.compile(r"(?i)(?<!alt=media)[?&](?:sig|signature|api_?key|
 _AUTH_HEADER_RE = re.compile(r"(?i)\bAuthorization:\s*(?:[A-Za-z][\w-]{1,20}\s+)?(?=[\w.~+/=-]{8,}(?:[\s\"'`\\]|$))")
 # a literal Authorization value ({Authorization: "Bearer ..."}), whole; not "Bearer " + token, not a placeholder
 _AUTH_VALUE_RE = re.compile(r"(?i)\bAuthorization[\"']?\s*\]?\s*[:=,]\s*(?=[\"'](?:[A-Za-z][\w-]{1,20}\s+)?[^\s\"']{8,}[\"'])")
-# a DSN's password: Go's user:PASS@tcp(...) (the driver splits at the last @), or scheme://user:PASS@host
-_DSN_PASSWORD_RES = (re.compile(r"[\w.%+-]{1,64}:([^\s\"'`]+?)@(?:tcp|unix)\("),
-                     re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^:@/\s\"']+:([^@/\s\"']+)@"))
-_BARE_VALUE_END_RE = re.compile(r"[;\"'\s]")
+class _Found:
+    """One value a finder located, read the way a pattern's match is: span(1) is where it lies."""
+    __slots__ = ("_span",)
+
+    def __init__(self, start: int, end: int) -> None:
+        self._span = (start, end)
+
+    def span(self, group: int = 0) -> Tuple[int, int]:
+        return self._span
+
+
+class _Literals:
+    """Says which string literal is open at a position: at(pos) is its quote character and where it opened, or
+    ("", -1) outside one. The text is read once, left to right, so asking at rising positions costs linear time in
+    all. A literal ends with its line, and a backslash escapes the character after it."""
+    _TOKEN = re.compile(r"\\[\s\S]|[\"'`\n]")
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._restart()
+
+    def _restart(self) -> None:
+        self._tokens = self._TOKEN.finditer(self._text)
+        self._pending: Optional["re.Match[str]"] = None
+        self._last, self._quote, self._opened = 0, "", -1
+
+    def at(self, pos: int) -> Tuple[str, int]:
+        if pos < self._last:
+            self._restart()
+        self._last = pos
+        while True:
+            token = self._pending or next(self._tokens, None)
+            if token is None or token.start() >= pos:
+                self._pending = token
+                return self._quote, self._opened
+            self._pending = None
+            char = token.group()
+            if char == "\n" or char == self._quote:
+                self._quote, self._opened = "", -1
+            elif len(char) == 1 and not self._quote:
+                self._quote, self._opened = char, token.start()
+
+
+def _closer(text: str, quote: str, start: int, stop: int) -> int:
+    """Where the literal opened with quote closes between start and stop, or -1: at a quote character that no
+    backslash precedes and that is not doubled."""
+    i = start
+    while quote:
+        end = text.find(quote, i, stop)
+        if end < 0:
+            break
+        if end > start and text[end - 1] == "\\":
+            i = end + 1
+        elif text.startswith(quote, end + 1):
+            i = end + 2
+        else:
+            return end
+    return -1
+
+
+class _GoDsnPasswords:
+    """The password of Go's user:PASS@tcp(...) DSN. The driver splits at the last @, so the password can hold quotes,
+    colons, spaces and @: it runs from the first colon of the DSN to the @ before tcp( or unix(. The DSN starts where
+    its string literal opens, or after the last white space when it is in none. Each search looks back no further
+    than the previous @tcp(, so a long line costs linear time."""
+    _AT = re.compile(r"@(?:tcp|unix)\(")
+
+    def finditer(self, text: str) -> Iterable[_Found]:
+        prev, literals = 0, _Literals(text)
+        for m in self._AT.finditer(text):
+            at = m.start()
+            opened = literals.at(at)[1]
+            if opened >= prev:
+                start = opened + 1
+            else:
+                start = max([prev] + [text.rfind(c, prev, at) + 1 for c in " \t\n\r\f\v"])
+            colon = text.find(":", start, at)
+            prev = m.end()
+            if 0 <= colon < at - 1:
+                yield _Found(colon + 1, at)
+
+
+# schemes whose URLs carry user:password@host and never an @ in the path (jh_graph's database and queue schemes)
+_CREDENTIAL_URL_SCHEMES = frozenset((
+    "postgres", "postgresql", "cockroachdb", "mysql", "mariadb", "mssql", "sqlserver", "mongodb", "redis", "rediss",
+    "cassandra", "neo4j", "bolt", "clickhouse", "snowflake", "databricks", "oracle", "amqp", "amqps", "kafka", "nats",
+    "mqtt"))
+_MAX_AUTHORITY = 600    # characters of a URL read after :// for its user information
+
+
+_URL_PART_END_RE = re.compile(r"[/?#]")
+_URL_QUERY_START_RE = re.compile(r"[?#]")
+
+
+def url_user_info_end(text: str, start: int, stop: int, scheme: str) -> int:
+    """Where the user information of scheme://USER:PASS@host ends: the index of its '@' between start (just after
+    ://) and stop (the end of the URL), or -1 when the URL has none.
+
+    By the URL grammar the authority ends at the first '/', '?' or '#' and the user information at the last '@'
+    before that, so a password can hold '@'. People also write passwords with '/', '?' and '#' in them unescaped,
+    and drivers that split at the last '@' accept that:
+    - a database or queue URL never has an '@' after its host, so its user information runs to the last '@' before
+      the query, or else (a '?' or '#' in the password) to the last '@' before the first '/', or else to the '@'
+      after a '?' or '#' that no key=value pair follows (postgres://db:5432/app?user=a@b keeps its host);
+    - any other URL is read that way only when the text before its first '/', '?' or '#' cannot be host:port (what
+      follows the colon is neither a port number nor a placeholder): then the user information runs to the last '@'
+      of the part that holds the first '@' after it. https://example.com:8080/@scope keeps its host."""
+    found = _URL_PART_END_RE.search(text, start, stop)
+    cut = found.start() if found else stop
+    if scheme.lower().split("+")[0] in _CREDENTIAL_URL_SCHEMES:
+        query = _URL_QUERY_START_RE.search(text, start, stop)
+        at = text.rfind("@", start, query.start() if query else stop)
+        if at >= 0:
+            return at
+        slash = text.find("/", start, stop)
+        at = text.rfind("@", start, stop if slash < 0 else slash)
+        if at < 0 and query:
+            # a '/' and then a '?' or '#' in the password: what follows is no query when no '=' stands before its '@'
+            slash = text.find("/", query.end(), stop)
+            at = text.rfind("@", query.end(), stop if slash < 0 else slash)
+            if "=" in text[query.end():max(at, query.end())]:
+                at = -1
+        return at
+    at = text.rfind("@", start, cut)
+    if at >= 0 or text.startswith("[", start):
+        return at
+    colon = text.find(":", start, cut)
+    port = text[colon + 1:cut]
+    if colon < 0 or port == "" or port.isdigit() or any(c in port for c in "${}%<>"):
+        return -1
+    first = text.find("@", cut, stop)
+    if first < 0:
+        return -1
+    found = _URL_PART_END_RE.search(text, first, stop)
+    return text.rfind("@", first, found.start() if found else stop)
+
+
+class _UrlPasswords:
+    """The password of scheme://user:PASS@host, with the user information read by url_user_info_end. The URL ends at
+    white space or at the quote that closes the literal it is in, and text that runs from one literal into the next
+    ("a:1","b@c") is no user information, so two neighbouring strings are never read as one URL."""
+    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30})://")
+    _URL_END = re.compile(r"\s")
+    _TWO_LITERALS = re.compile(r"[\"'`][,:;)\]}][\"'`]")
+
+    def finditer(self, text: str) -> Iterable[_Found]:
+        literals = _Literals(text)
+        for m in self._SCHEME.finditer(text):
+            start = m.end()
+            limit = min(len(text), start + _MAX_AUTHORITY)
+            closes = _closer(text, literals.at(m.start())[0], start, limit)
+            if closes >= 0:
+                limit = closes
+            found = self._URL_END.search(text, start, limit)
+            stop = found.start() if found else limit
+            at = url_user_info_end(text, start, stop, m.group(1))
+            colon = text.find(":", start, at) if at >= 0 else -1
+            if 0 <= colon < at - 1 and not self._TWO_LITERALS.search(text, colon, at):
+                yield _Found(colon + 1, at)
+
+
+class _OracleThinPasswords:
+    """The password of Oracle's jdbc:oracle:thin:user/PASS@host (and the oci driver's form): from the first '/' after
+    the driver name to the last '@' of the connection text, which ends at white space or at the quote that closes the
+    literal it is in. At most 600 characters are read per string."""
+    _START = re.compile(r"(?i)\bjdbc:oracle:[a-z0-9]{1,10}:")
+    _END = re.compile(r"\s")
+
+    def finditer(self, text: str) -> Iterable[_Found]:
+        literals = _Literals(text)
+        for m in self._START.finditer(text):
+            start = m.end()
+            limit = min(len(text), start + _MAX_AUTHORITY)
+            closes = _closer(text, literals.at(m.start())[0], start, limit)
+            if closes >= 0:
+                limit = closes
+            found = self._END.search(text, start, limit)
+            stop = found.start() if found else limit
+            slash, at = text.find("/", start, stop), text.rfind("@", start, stop)
+            if 0 <= slash < at - 1:
+                yield _Found(slash + 1, at)
+
+
+# a DSN's password: Go's user:PASS@tcp(...) (the driver splits at the last @), scheme://user:PASS@host, or Oracle's
+# jdbc:oracle:thin:user/PASS@host
+_DSN_PASSWORD_RES = (_GoDsnPasswords(), _UrlPasswords(), _OracleThinPasswords())
 _QUERY_VALUE_END_RE = re.compile(r"[&#;\"'`\s<>)]")
+_MAX_BARE_VALUE = 1024  # characters read for one unquoted value: no password or key is longer
+# where an unquoted value ends, by what separates the settings around it (see _bare_value_end)
+_LIST_VALUE_END_RE = re.compile(r";(?=[ \t]*(?:$|[A-Za-z][\w .\-]{0,40}?[ \t]*=))")
+_QUERY_BARE_END_RE = re.compile(r"[&#\s]")
+_PLAIN_VALUE_END_RE = re.compile(r"\s|;(?=\s|$)")
+# a setting that follows the password when it is the first one of a ';'-separated connection string
+_LIST_LATER_SETTING_RE = re.compile(
+    r"(?i);[ \t]*(?:server|data source|addr(?:ess)?|network address|host|port|database(?:name)?|initial catalog|"
+    r"user(?: ?id|name)?|uid|encrypt|trust ?server ?certificate|trusted_connection|integrated security|"
+    r"persist security info|multipleactiveresultsets|connect(?:ion)? timeout|timeout|application name|pooling|"
+    r"(?:max|min) pool size|driver|dsn|provider|ssl ?mode|charset|accountname|endpointsuffix|"
+    r"defaultendpointsprotocol|endpoint|sharedaccesskeyname|entitypath|authentication)[ \t]*=")
+
+
+def _bare_value_end(text: str, quote: str, key_start: int, start: int, stop: int) -> int:
+    """Where the unquoted value that starts at start ends: never past stop, its line or _MAX_BARE_VALUE characters.
+
+    What separates the settings around it decides. In a ';'-separated connection string (the name follows a ';', or it
+    opens the string and a known setting follows a later ';') the value runs to the ';' before the next setting or
+    at the end of the string, spaces included: a ';' that starts no setting is part of the value. In a URL's query
+    (the name follows '?' or '&') it runs to the next '&' or '#'. Anywhere else (libpq's key=value text, a shell or
+    properties line) it runs to white space, and a ';' ends it only before white space or at the end.
+    quote is the literal the name is in: only the quote that closes it ends the value, other quotes are part of it."""
+    stop = min(stop, start + _MAX_BARE_VALUE)
+    line_end = text.find("\n", start, stop)
+    stop = stop if line_end < 0 else line_end
+    closes = _closer(text, quote, start, stop)
+    stop = stop if closes < 0 else closes
+    before = key_start - 1
+    while before >= 0 and text[before] in " \t":
+        before -= 1
+    prev = text[before] if before >= 0 else "\n"
+    if prev in "?&":
+        end_re = _QUERY_BARE_END_RE
+    else:
+        listed = prev == ";" or (prev in "\n\"'`=:([{," and bool(_LIST_LATER_SETTING_RE.search(text, start, stop)))
+        end_re = _LIST_VALUE_END_RE if listed else _PLAIN_VALUE_END_RE
+    found = end_re.search(text, start, stop)
+    return found.start() if found else stop
 
 
 def _closing_quote(text: str, quote: str, start: int, stop: int) -> int:
@@ -1453,15 +1699,20 @@ def _closing_quote(text: str, quote: str, start: int, stop: int) -> int:
         if text.startswith(quote, end + len(quote)):
             i = end + 2 * len(quote)        # a doubled delimiter inside the value: "", '', """" or \"\"
             continue
+        after = end + len(quote)
+        if after < stop and (text[after].isalnum() or text[after] == "_"):
+            i = after                       # 'ab'cd': no value ends where a letter follows its quote
+            continue
         return end
 
 
 def _value_spans(text: str, key_re: "re.Pattern[str]", quotes: Tuple[str, ...], bare: bool, shortest: int,
                  line: bool) -> List[Tuple[int, int]]:
     """Where each value after a key_re match lies, each found on its own. A quoted value runs to its own closing quote
-    (_closing_quote), spaces and semicolons included; with bare, an unquoted one runs to the next ; or white space.
+    (_closing_quote), spaces and semicolons included; with bare, an unquoted one runs to where _bare_value_end says.
     With line, a value that does not close ends with its line. Values shorter than shortest are skipped."""
     spans = []
+    literals = _Literals(text)
     for m in key_re.finditer(text):
         start = m.end()
         quote = next((q for q in quotes if text.startswith(q, start)), "")
@@ -1473,8 +1724,7 @@ def _value_spans(text: str, key_re: "re.Pattern[str]", quotes: Tuple[str, ...], 
         if quote:
             end = _closing_quote(text, quote, start, stop)
         else:
-            m_end = _BARE_VALUE_END_RE.search(text, start, stop)
-            end = m_end.start() if m_end else stop
+            end = _bare_value_end(text, literals.at(m.start())[0], m.start(), start, stop)
         if end - start >= shortest:
             spans.append((start, end))
     return spans
@@ -1492,6 +1742,7 @@ def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
     return [span for key_re in (_SECRET_KEY_RE, _CAMEL_SECRET_KEY_RE, _CREDENTIAL_ARG_RE, _AUTH_VALUE_RE, _SECRET_ARG_RE)
             for span in _value_spans(text, key_re, ("'", '"'), False, 4, True)] + \
         _value_spans(text, _AUTH_HEADER_RE, (), True, 4, True) + \
+        _value_spans(text, _ENV_SECRET_RE, (), True, 4, True) + \
         [(m.end(), e.start() if e else len(text)) for m in _QUERY_SECRET_RE.finditer(text)
          for e in [_QUERY_VALUE_END_RE.search(text, m.end())] if (e.start() if e else len(text)) - m.end() >= 8] + \
         [m.span(1) for dsn_re in _DSN_PASSWORD_RES for m in dsn_re.finditer(text)]
