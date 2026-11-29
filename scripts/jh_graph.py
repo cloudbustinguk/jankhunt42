@@ -331,9 +331,9 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
     Returns None when nothing endpoint-like is present. Never returns
     credentials, query strings, or fragments. A value with a template
     placeholder in the host is reported as unresolved (no invented host).
-    A host that is not plain_host() makes the endpoint unresolved, and a name
-    that is not plain_name() is left out; either adds "unreadable": "host" or
-    "name", so the map can count what it could not read.
+    A host that reads as one but is not plain_host() makes the endpoint
+    unresolved, and a name that is not plain_name() is left out; either adds
+    "unreadable": "host" or "name", so the map can count what it refused to show.
     """
     raw = raw.strip().strip("\"'`")
     if not raw:
@@ -373,13 +373,10 @@ def parse_endpoint(raw: str) -> Optional[Dict[str, Any]]:
         hostpart = re.split(r"[/?#]", tail[at + 1:], maxsplit=1)[0]
         authority = tail[:at + 1] + hostpart
         if _PLACEHOLDER_RE.search(hostpart) or not re.match(r"^\[?[A-Za-z0-9._\-:\]]+$", hostpart or "x"):
-            # a placeholder is resolved at run time and a list of hosts (a replica set) names no single one: both
-            # stay plain unresolved targets. Anything else was not readable as a host.
-            several = "," in hostpart and all(plain_host(h.rsplit(":", 1)[0] if h.rsplit(":", 1)[-1].isdigit() else h)
-                                              for h in hostpart.split(","))
+            # a placeholder, a wildcard, a list of hosts or a URL that runs into the text after it: never shown as
+            # a host, and a plain unresolved target as before (on 1,840 repositories none of these held a credential)
             return {"kind": kind, "engine": engine, "host": "", "port": None, "path": "",
-                    "resolved": False, "scheme": scheme,
-                    **({} if several or _PLACEHOLDER_RE.search(hostpart) else {"unreadable": "host"})}
+                    "resolved": False, "scheme": scheme}
         if "@" in authority:
             # Userinfo is dropped anyway; a ${PASSWORD} placeholder in it must
             # not hide a concrete host.

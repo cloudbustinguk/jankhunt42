@@ -326,12 +326,13 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   addresses are removed; control and bidi characters are neutralized.
   Passwords are masked whole. Where an unquoted value ends is read from what
   separates the settings around it: in a `;`-separated string it runs to the
-  `;` before the next setting, spaces included; in a URL's query to the next
-  `&`; elsewhere to white space. A quote ends it only when it closes the
+  `;` before the next setting, spaces included; elsewhere (a URL's query
+  included) to white space. A quote ends it only when it closes the
   string literal the value is in. A quoted value runs to its closing quote
   past escaped ones. Any name ending in `password` counts (`sslpassword=`,
   `PGPASSWORD=`), and so does an upper-case environment name for a secret
-  (`API_KEY=`, `JWT_SECRET=`). A URL's user information ends at the last `@`
+  (`API_KEY=`, `JWT_SECRET=`); these two are masked in evidence and decide no
+  finding. A URL's user information ends at the last `@`
   of its authority; in a database or queue URL a password may also hold `/`,
   `?` or `#` unescaped, and the host is what follows the last `@`. Go's
   `user:password@tcp(...)` form and Oracle's
@@ -345,8 +346,10 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   holding other settings, a control or bidi character, an oversized value) is
   never shown: the target becomes unresolved or loses the name, the node lists
   what could not be read under `attributes.unreadable` (`host`, `name`), and
-  the `unreadable-endpoint-values` unknown counts those nodes. A list of hosts
-  (a replica set) and a placeholder stay plain unresolved targets. SQL
+  the `unreadable-endpoint-values` unknown counts those nodes. A URL whose
+  host part never read as a host (a placeholder, a wildcard, a list of hosts,
+  a URL that runs into the text after it) stays a plain unresolved target, as
+  before, and is not counted there. SQL
   Server's `.`, `(local)` and `(localdb)` are `localhost`; an instance name
   after a backslash, and a port or service after the host
   (`db.internal:1521/ORCL`), are not part of the host.

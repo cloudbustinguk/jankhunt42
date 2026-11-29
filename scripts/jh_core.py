@@ -2,6 +2,7 @@
 """Core types, language detection, sanitizing, and file discovery for jankhunt42."""
 from __future__ import annotations
 
+import bisect
 import errno
 import fnmatch
 import os
@@ -1414,10 +1415,11 @@ _TOKEN_RES = [
     # any JWT: a service-role key is a credential, and an anon key gains nothing from being shown
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+"),
 ]
-# the password inside a connection string or DSN: Password=...; or Pwd=...; also sslpassword=, trustStorePassword=
-_CONN_PASSWORD_RE = re.compile(r"(?i)\b(?:\w*?password|pwd|accountkey|sharedaccesskey)\s*=\s*")
-# the same names without a prefix: what holds_credential() counts (newPassword = $json.password is code, not a secret)
-_CONN_PASSWORD_NAME_RE = re.compile(r"(?i)\b(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*")
+# the password inside a connection string or DSN: Password=...; or Pwd=...;
+_CONN_PASSWORD_RE = re.compile(r"(?i)\b(?:password|pwd|accountkey|sharedaccesskey)\s*=\s*")
+# a longer name ending in password (PGPASSWORD=, sslpassword=, trustStorePassword=, newPassword =): masked in
+# evidence, but it decides no finding, because it also matches ordinary code (newPassword = $json.password)
+_LONGER_PASSWORD_NAME_RE = re.compile(r"(?i)\b\w+?password\s*=\s*")
 # the literal beside a secret-named variable or key where no = or : separates them: Set(gblApiKey, "..."),
 # txtPassword.Text = "...", gblPassword <> "...", MyFlow.Run("clientSecret", "..."), "Bearer " & "..."
 _SECRET_ARG_RE = re.compile(
@@ -1644,10 +1646,9 @@ class _OracleThinPasswords:
 # jdbc:oracle:thin:user/PASS@host
 _DSN_PASSWORD_RES = (_GoDsnPasswords(), _UrlPasswords(), _OracleThinPasswords())
 _QUERY_VALUE_END_RE = re.compile(r"[&#;\"'`\s<>)]")
-_MAX_BARE_VALUE = 1024  # characters read for one unquoted value: no password or key is longer
+_MAX_BARE_VALUE = 4096  # characters read for one unquoted value: no password or key is longer
 # where an unquoted value ends, by what separates the settings around it (see _bare_value_end)
 _LIST_VALUE_END_RE = re.compile(r";(?=[ \t]*(?:$|[A-Za-z][\w .\-]{0,40}?[ \t]*=))")
-_QUERY_BARE_END_RE = re.compile(r"[&#\s]")
 _PLAIN_VALUE_END_RE = re.compile(r"\s|;(?=\s|$)")
 # a setting that follows the password when it is the first one of a ';'-separated connection string
 _LIST_LATER_SETTING_RE = re.compile(
@@ -1663,9 +1664,9 @@ def _bare_value_end(text: str, quote: str, key_start: int, start: int, stop: int
 
     What separates the settings around it decides. In a ';'-separated connection string (the name follows a ';', or it
     opens the string and a known setting follows a later ';') the value runs to the ';' before the next setting or
-    at the end of the string, spaces included: a ';' that starts no setting is part of the value. In a URL's query
-    (the name follows '?' or '&') it runs to the next '&' or '#'. Anywhere else (libpq's key=value text, a shell or
-    properties line) it runs to white space, and a ';' ends it only before white space or at the end.
+    at the end of the string, spaces included: a ';' that starts no setting is part of the value. Anywhere else
+    (libpq's key=value text, a URL's query, a shell or properties line) it runs to white space, and a ';' ends it
+    only before white space or at the end: a password can hold '&' and '#', so neither ends it.
     quote is the literal the name is in: only the quote that closes it ends the value, other quotes are part of it."""
     stop = min(stop, start + _MAX_BARE_VALUE)
     line_end = text.find("\n", start, stop)
@@ -1676,11 +1677,8 @@ def _bare_value_end(text: str, quote: str, key_start: int, start: int, stop: int
     while before >= 0 and text[before] in " \t":
         before -= 1
     prev = text[before] if before >= 0 else "\n"
-    if prev in "?&":
-        end_re = _QUERY_BARE_END_RE
-    else:
-        listed = prev == ";" or (prev in "\n\"'`=:([{," and bool(_LIST_LATER_SETTING_RE.search(text, start, stop)))
-        end_re = _LIST_VALUE_END_RE if listed else _PLAIN_VALUE_END_RE
+    listed = prev == ";" or (prev in "\n\"'`=:([{," and bool(_LIST_LATER_SETTING_RE.search(text, start, stop)))
+    end_re = _LIST_VALUE_END_RE if listed else _PLAIN_VALUE_END_RE
     found = end_re.search(text, start, stop)
     return found.start() if found else stop
 
@@ -1738,35 +1736,50 @@ def _conn_password_spans(text: str) -> List[Tuple[int, int]]:
     return _value_spans(text, _CONN_PASSWORD_RE, ('\\"', '""', "''", '"', "'"), True, 1, False)
 
 
-def _secret_assignment_spans(text: str, env_names: bool = True) -> List[Tuple[int, int]]:
+def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
     """A quoted value assigned to a secret-looking name (api_key = '...', "db_password": "...", dbPassword = "...")
-    or passed as a credential's password, whole; with env_names, also the unquoted value of an upper-case
-    environment name for a secret."""
+    or passed as a credential's password, whole."""
     return [span for key_re in (_SECRET_KEY_RE, _CAMEL_SECRET_KEY_RE, _CREDENTIAL_ARG_RE, _AUTH_VALUE_RE, _SECRET_ARG_RE)
             for span in _value_spans(text, key_re, ("'", '"'), False, 4, True)] + \
         _value_spans(text, _AUTH_HEADER_RE, (), True, 4, True) + \
-        (_value_spans(text, _ENV_SECRET_RE, (), True, 4, True) if env_names else []) + \
         [(m.end(), e.start() if e else len(text)) for m in _QUERY_SECRET_RE.finditer(text)
          for e in [_QUERY_VALUE_END_RE.search(text, m.end())] if (e.start() if e else len(text)) - m.end() >= 8] + \
         [m.span(1) for dsn_re in _DSN_PASSWORD_RES for m in dsn_re.finditer(text)]
 
 
+def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
+    """Values masked to be safe in evidence that decide no finding: after a longer name ending in password
+    (PGPASSWORD=..., sslpassword=...) and, unquoted, after an upper-case environment name for a secret (API_KEY=...).
+    Both also match ordinary code (newPassword = $json.password) and placeholders (API_KEY=your_key_here)."""
+    return _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
+        _value_spans(text, _ENV_SECRET_RE, (), True, 4, True)
+
+
+def _outside(spans: List[Tuple[int, int]], tokens: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """spans without those that lie inside one of tokens (sorted by start): a known token keeps its own label."""
+    starts = [s for s, _ in tokens]
+    kept = []
+    for s, e in spans:
+        i = bisect.bisect_right(starts, s) - 1
+        if not (i >= 0 and e <= tokens[i][1]):
+            kept.append((s, e))
+    return kept
+
+
 def holds_credential(text: str) -> bool:
     """Whether text holds a credential in its own right: what decides a finding or refuses a site rule's text.
-
-    redact_secrets masks more than this counts, to be safe in evidence: the unquoted value after a longer name
-    ending in password and after an upper-case environment name for a secret. Those two also match ordinary code
-    (newPassword = $json.password) and placeholders (API_KEY=your_key_here), so they hide text but decide nothing."""
-    return bool(_value_spans(text, _CONN_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False)
-                or _secret_assignment_spans(text, False)) or any(pat.search(text) for pat in _TOKEN_RES)
+    redact_secrets masks more than this counts (_evidence_only_spans): those masks hide text but decide nothing."""
+    return bool(_conn_password_spans(text) or _secret_assignment_spans(text)) or any(pat.search(text) for pat in _TOKEN_RES)
 
 
 def redact_secrets(text: str) -> str:
     """text with every secret masked: connection-string passwords, values assigned to secret-looking names, and known
     token formats. Each is found in the original text and their union is masked, so a value read too far (a quote
     taken as escaped) can only hide more, never uncover the next secret."""
-    spans = [(s, e, "***REDACTED***") for s, e in _conn_password_spans(text) + _secret_assignment_spans(text)]
-    spans += [(m.start(), m.end(), "***REDACTED-TOKEN***") for pat in _TOKEN_RES for m in pat.finditer(text)]
+    tokens = sorted((m.start(), m.end()) for pat in _TOKEN_RES for m in pat.finditer(text))
+    spans = [(s, e, "***REDACTED***") for s, e in _conn_password_spans(text) + _secret_assignment_spans(text)
+             + _outside(_evidence_only_spans(text), tokens)]
+    spans += [(s, e, "***REDACTED-TOKEN***") for s, e in tokens]
     if not spans:
         return text
     spans.sort()
