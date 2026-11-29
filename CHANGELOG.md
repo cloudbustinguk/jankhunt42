@@ -10,6 +10,19 @@ A security release: connection values that hold a credential are never shown as 
 Earlier versions could copy a database user name and part or all of a password into map and passport output, the
 session-start briefing, an emitted sandbox policy and scan evidence; see Security below.
 
+Measured before release on the same 1,840 repositories, in locked-down containers, against 4.23.1. The scan reports
+the same 269,144 findings in every repository, and every Jank Score is unchanged. The evidence text of 56 findings
+differs, and each of them masks more: in 52 a mask now covers the rest of a value, and in 4 a value is newly
+masked. The reach map was measured the same way and differs in 16 repositories. Nine host values that were never
+hosts are gone (six `...` placeholders, a name ending in `-`, a fragment of code, and SQL Server's `.`, now
+`localhost`); eight hosts are new (seven `https://host?query` URLs that were unresolved targets, and that
+`localhost`); eight targets carry the new unreadable mark; no database name changed.
+
+The measurement also caught three faults in earlier candidates, corrected before release. The wider masks decided
+findings in n8n exports: 137 new critical findings, nearly all of them ordinary code such as
+`newPassword = $json.password`. The unreadable count fired in 116 repositories on wildcards and placeholders that
+were never shown as hosts. And two findings showed more of a password in a URL's query than 4.23.1 did.
+
 ### Changed
 
 - `references/soak.md` says which releases were measured on the full 1,840 repositories before they shipped
@@ -74,7 +87,9 @@ value may contain it.
     the user name.
 
   These values are now masked whole. Where an unquoted value ends is read from what separates the settings around
-  it (`references/connectivity.md`, "Redaction and safety").
+  it (`references/connectivity.md`, "Redaction and safety"). The two wider masks, after a longer name ending in
+  `password` and after an upper-case environment name, hide text in evidence and decide no finding: what counts as
+  a credential for a finding is as in 4.23.1.
 - **Control characters and oversized values.** A host with a control or bidi character
   (`Server=odbc<U+202E>x.example`) reached map JSON and HTML unchanged, and a 1.4 MB `Server=` value made a 2.8 MB
   report. Both are now refused as hosts. Text stored on a node, and allowlist entries from a repository's own
