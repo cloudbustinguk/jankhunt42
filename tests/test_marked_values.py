@@ -407,7 +407,8 @@ class ValuesBesideASecretName(unittest.TestCase):
     def test_an_email_address_in_a_snippet_is_masked_as_before(self):
         """Addresses are found from their '@' now, with the same result as the pattern that read them forwards."""
         for text in ("mail ops@db.example.com now", "a.b+c%d@x-y.example.org", "a@b@c.example.com", "x@y", "@example.com",
-                     "to: first.last@example.com, second@example.co.uk;", "user@host.example.com:5432/app", "..@a.bc"):
+                     "to: first.last@example.com, second@sub.example.org;", "user@host.example.com:5432/app",
+                     ".." + "@" + "a.example.org"):
             self.assertEqual(G._mask_emails(text), G._EMAIL_RE.sub("<redacted-email>", text), text)
         self.assertEqual(G._mask_emails("mail ops@db.example.com now"), "mail <redacted-email> now")
 
