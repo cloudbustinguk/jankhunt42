@@ -130,17 +130,22 @@ def _mask_named_values(text: str) -> str:
     return "".join(out) + text[pos:]
 
 
-def sanitize_text(text: str, limit: int = 200) -> str:
+def sanitize_text(text: str, limit: int = 200, source_line: bool = False, data: bool = False) -> str:
     """Redact credentials from free text (an evidence line, a config value).
 
     URLs lose userinfo, query, and fragment; key=value credentials lose their
     value; private keys, JWTs, long opaque tokens, and email addresses go too.
     The result is also stripped of control characters and length-capped.
+
+    source_line says the text is a line of the repository (a snippet): the value beside any name that marks a
+    secret is then masked too, as in scan evidence, and data says the line comes from a data file. A label or a
+    name the tool composed itself ("credential: deploy-key-2") is not read that way: what follows its colon is
+    what the thing is called.
     """
     from jh_core import redact_secrets, safe_text
     out = _PRIVATE_KEY_RE.sub("<redacted-private-key>", safe_text(text))
     # first, on the text as written: each pattern below would cut a value at a quote, ';' or '@' it cannot read
-    out = redact_secrets(out)
+    out = redact_secrets(out, data, source_line)
     out = _URL_RE.sub(_strip_url, out)
     out = _mask_named_values(out)
     out = _MASKED_DSN_USER_RE.sub("<redacted>", out)
@@ -508,8 +513,8 @@ class Graph:
     def add_evidence(self, path: str, line: int, adapter: str, snippet: str, state: str,
                      assumptions: Sequence[str] = (), counterevidence: Sequence[str] = (), *, json_pointer: Optional[str] = None,
                      code_line: Optional[int] = None) -> Optional[str]:
-        from jh_core import safe_text
-        clean = sanitize_text(snippet, 160)
+        from jh_core import DATA_LANGS, detect_lang, safe_text
+        clean = sanitize_text(snippet, 160, True, detect_lang(path) in DATA_LANGS)
         # the platform's own separator becomes "/"; on POSIX a backslash is part of a file name and stays
         path = safe_text(path).replace(os.sep, "/") if os.sep != "/" else safe_text(path)
         location = {}

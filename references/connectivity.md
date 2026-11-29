@@ -361,40 +361,74 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   about a secret (`token_url`, `secret_name`, `hasKey`) and a key that is no
   secret (`primary_key`, `cache_key`) do not. The value is masked:
   - after `=`, `:` or `=>`, quoted or not, also behind a subscript
-    (`config["db_pass"] = ...`), a type (`password: str = "..."`) or escaped
+    (`config["db_pass"] = ...`), a type (`password: str = "..."`,
+    `var dbPass string = "..."`), a conversion (`[]byte("...")`) or escaped
     quotes;
-  - as the string after a quoted name (`setenv("DB_PASS", "...")`) and the
-    string given to a call named for a secret (`setPassword("...")`);
-  - after a flag named for a secret (`--api-key ...`), in a URL's query, and
-    as a long token used as a URL's user name;
-  - on the password flags of `curl` and `wget` (`-u user:...`), `sshpass`
-    (`-p ...`), `mysql` (`-p...`), `docker login` (`-p ...`) and `redis-cli`
-    (`-a ...`), and in a Dockerfile's `ENV NAME value`.
+  - as the string after a quoted name (`setenv("DB_PASS", "...")`,
+    `["--password", "..."]`), the string given to a call named for a secret
+    (`setPassword("...")`), and a default written after the variable it stands
+    in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`);
+  - in an XML element or attribute pair named for a secret
+    (`<password>...</password>`, `<add key="DbPassword" value="..." />`), and
+    where a name and its value are two settings (`name: DB_PASS value: ...`).
+    In a data file a `value:` line is read with the `name:` line above it (a
+    Kubernetes container's environment);
+  - after a flag named for a secret (`--api-key ...`, `-Password '...'`), in
+    a URL's query, and as a long token used as a URL's user name;
+  - where a keyword or a well-known call marks it: SQL's `IDENTIFIED BY '...'`
+    and `PASSWORD '...'`; what follows `Bearer` or `Basic` when it has a digit
+    in it; the password argument of `mysqli_connect`, `mysql_connect`, `PDO`,
+    `oci_connect`, `ftp_login`, `getConnection`, `login`, `auth`,
+    `authenticate`, `setCredentials`, `SetBasicAuth`, `HTTPBasicAuth`,
+    `username_pw_set`, `PSCredential`, `createHmac` and `jwt.sign`, `verify`,
+    `encode` and `decode`; `auth=("user", "...")`; a `.netrc` line;
+    `ConvertTo-SecureString '...'`; curl's `CURLOPT_USERPWD`; and the password
+    flags of `curl` (`-u user:...`), `http` (`-a user:...`), `sshpass` and
+    `docker login` (`-p ...`), `mysql` (`-p...`), `mongosh` (`-p ...`),
+    `redis-cli` (`-a ...`), `sqlcmd` and `unzip` (`-P ...`), `ldapsearch`
+    (`-w ...`), `smbclient` (`-U user%...`) and `openssl` (`pass:...`);
+  - as a setting written `NAME value`: a Dockerfile's `ENV NAME value`, and
+    where it opens a line of a data file (`requirepass ...`,
+    `ssl_certificate_password ...;`, `db.pass ...`). Anywhere else a value
+    after a name and a space is masked only when it reads as a secret.
 
   In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile,
   `.ini`, `.properties`) every unquoted value beside such a name is masked.
   In code and prose an unquoted value is masked unless it reads as code or a
-  word (`token: userToken`, `password: must be longer`). A reference
-  (`$TOKEN`, `'${key}'`, `"%s"`), a switch and a short number are left alone.
+  word (`token: userToken`, `password: must be longer`). Beside a bare `key`
+  or `auth`, and beside a key that is no secret by its name (`cache_key`,
+  `storage_key`), a value is masked only when it reads as a secret: twelve or
+  more letters, digits and base64 punctuation with a letter and a digit among
+  them, and not a lower-case path. A reference (`$TOKEN`, `'${key}'`, `"%s"`),
+  a switch and a number of up to five digits are left alone. A quoted value
+  is read once and no further than 65,536 characters, so a line of repeated
+  names costs linear time.
 - Not covered. Evidence is the source line with the values this tool
   recognises masked: a name, a flag, a command or a token format has to mark
   a value. It still shows:
   - database user names, in scan evidence;
-  - a secret that no name marks: a function argument
-    (`login("deploy", "...")`), an argument of a command
-    (`htpasswd -b file user ...`), a short flag of a command other than those
-    above (`tool -p ...`), and a value on a line of its own (a Kubernetes
-    `value:` under `name: DB_PASSWORD`);
+  - a secret that nothing marks: an argument of a call or a command that is
+    not one of those above (`connect(host, user, "...")`,
+    `htpasswd -b file user ...`, `tool -p ...`), and a value alone on its
+    line with no name on the line above;
   - an unquoted value of letters only beside a lower-case or mixed-case name,
     in code or prose (a data file masks it);
-  - a value beside a name with a space in it (`API key: ...`), and beside a
-    bare `auth:` or `key:`;
+  - beside a bare `key` or `auth`, or a key that is no secret by its name, a
+    value that does not read as a secret;
+  - a quoted value that starts like a reference (`'$x'`, `"{{ x }}"`, `"%s"`,
+    `"<token>"`): it is read as one even where the file's own rules make it
+    a literal (single quotes in a shell script);
+  - a value beside a name written as several words (`pass phrase: ...`);
   - the rest of an unquoted value that has a space in it, outside a
     `;`-separated string;
   - a value that continues on the next line (a YAML block, the body of a
     key);
-  - in map and passport snippets, which do not know the kind of file: a
-    Dockerfile's `ENV NAME value`, and a letters-only unquoted value.
+  - in map and passport snippets: a Kubernetes `value:` line (it is not
+    read with the line above it there).
+
+  Map and passport snippets are read as source lines, like scan evidence. A
+  label or a name the tool writes itself (a host, a credential's name) is not:
+  what follows its colon is what the thing is called.
 
   A value in one of these places is still masked when it has a known token
   format. A connection string that is invalid under its own format can still

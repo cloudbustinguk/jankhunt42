@@ -89,6 +89,9 @@ class Rulesets(unittest.TestCase):
              "looks like it holds a secret"),
             (ruleset(rules=[dict(SITE_RULE, message="\u6570\u636e\u5e93https://app:" + "Qv4" + "Tz8@db.example.invalid")]),
              "looks like it holds a secret"),
+            # user:password after a bare ://, which nothing else reads as a URL
+            (ruleset(rules=[dict(SITE_RULE, title="mirror at ://app:" + "Qv4" + "Tz8@db.example.invalid/app")]),
+             "looks like it holds a secret"),
             (ruleset(rules=[dict(SITE_RULE, category="Not A Category!")]), "category"),
             (ruleset(rules=[dict(SITE_RULE, patterns=["a{1,999999999999999999999}"])]), "does not compile"),
             (ruleset(rules=[dict(SITE_RULE, patterns=["(a+)+$"],

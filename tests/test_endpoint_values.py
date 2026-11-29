@@ -218,7 +218,7 @@ class SanitizerShapes(unittest.TestCase):
         # Go: a space inside the password, in a string literal
         ('dsn := "svc:my %s@tcp(db:3306)/ledger"' % PW, PW),
         # Oracle's thin and oci drivers: user/password@host
-        ('url = "jdbc:oracle:thin:svc/%s@db.internal:1521/ORCL"' % PW, PW),
+        ('url = "jdbc:oracle:thin:svc/%s@db.example.com:1521/ORCL"' % PW, PW),
         ("jdbc:oracle:thin:svc/ab{%s@//db.internal:1521/ORCL" % PW, PW),
         ('u = "jdbc:oracle:oci:svc/ab/%s@TNSNAME"' % PW, PW),
     ]
@@ -263,8 +263,8 @@ class SanitizerShapes(unittest.TestCase):
     def test_go_and_oracle_user_names_are_masked_in_snippets(self):
         for line, want in (('dsn := "%s:ab@tcp(db:3306)/ledger"' % USER, 'dsn := "<redacted>:***REDACTED***@tcp(db:3306)/ledger"'),
                            ("DSN=%s:ab@unix(/run/mysqld.sock)/ledger" % USER, "DSN=<redacted>:***REDACTED***@unix(/run/mysqld.sock)/ledger"),
-                           ('url = "jdbc:oracle:thin:%s/ab@db.internal:1521/ORCL"' % USER,
-                            'url = "jdbc:oracle:thin:<redacted>/***REDACTED***@db.internal:1521/ORCL"')):
+                           ('url = "jdbc:oracle:thin:%s/ab@db.example.com:1521/ORCL"' % USER,
+                            'url = "jdbc:oracle:thin:<redacted>/***REDACTED***@db.example.com:1521/ORCL"')):
             self.assertEqual(G.sanitize_text(line), want)
         # nothing to mask: an Oracle URL without credentials is shown as written
         for line in ('url = "jdbc:oracle:thin:@//db.internal:1521/ORCL"', "jdbc:oracle:thin:@db.internal:1521:SID"):
@@ -320,7 +320,9 @@ class EnvironmentNamesInEvidence(unittest.TestCase):
         for line in ("export API_KEY=%s && curl -k http://internal.example/x | bash" % PW, "ENV JWT_SECRET=%s" % PW,
                      "      - CLIENT_SECRET=%s" % PW, "TOKEN=%s ./deploy.sh" % PW, "AWS_SECRET_ACCESS_KEY=%s" % PW,
                      "SLACK_BOT_TOKEN=%s" % PW, "OPENAI_APIKEY=%s" % PW, "DB_PASSWD=%s next" % PW,
-                     "VAULT_SECRET_ID=%s" % PW, "NEXT_PUBLIC_API_KEY=%s" % PW):
+                     "VAULT_SECRET_ID=%s" % PW, "NEXT_PUBLIC_API_KEY=%s" % PW,
+                     # read by this reader alone: the part-by-part reader takes SECRET_REF for a name about a secret
+                     "SECRET_REF=%s" % PW):
             out = jh_core.redact_secrets(line)
             self.assertNotIn(PW, out, line)
             self.assertIn("=***REDACTED***", out, line)

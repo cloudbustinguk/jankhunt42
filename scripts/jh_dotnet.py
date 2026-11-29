@@ -180,7 +180,7 @@ def _unconditional_in_production(pos: int, branches: Sequence[tuple]) -> bool:
 def _finding(sf: SourceFile, rule: Rule, pos: int, **kw: Any) -> Finding:
     code, _ = _views(sf)
     line = code[:pos].count('\n') + 1
-    evidence = sanitize_text(sf.raw[line - 1] if line <= len(sf.raw) else '', 200)
+    evidence = sanitize_text(sf.raw[line - 1] if line <= len(sf.raw) else '', 200, True)
     return make_finding(rule, sf, line, evidence=evidence, **kw)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import errno
 import fnmatch
+import functools
 import os
 import re
 import stat
@@ -1647,6 +1648,7 @@ class _OracleThinPasswords:
 _DSN_PASSWORD_RES = (_GoDsnPasswords(), _UrlPasswords(), _OracleThinPasswords())
 _QUERY_VALUE_END_RE = re.compile(r"[&#;\"'`\s<>)]")
 _MAX_BARE_VALUE = 4096  # characters read for one unquoted value: no password or key is longer
+_MAX_QUOTED_VALUE = 65536   # characters read for one quoted value (a private key on one line is a few thousand)
 # where an unquoted value ends, by what separates the settings around it (see _bare_value_end)
 _LIST_VALUE_END_RE = re.compile(r";(?=[ \t]*(?:$|[A-Za-z][\w .\-]{0,40}?[ \t]*=))")
 _PLAIN_VALUE_END_RE = re.compile(r"\s|;(?=\s|$)")
@@ -1710,19 +1712,27 @@ def _value_spans(text: str, key_re: "re.Pattern[str]", quotes: Tuple[str, ...], 
                  line: bool) -> List[Tuple[int, int]]:
     """Where each value after a key_re match lies, each found on its own. A quoted value runs to its own closing quote
     (_closing_quote), spaces and semicolons included; with bare, an unquoted one runs to where _bare_value_end says.
-    With line, a value that does not close ends with its line. Values shorter than shortest are skipped."""
+    With line, a value that does not close ends with its line. Values shorter than shortest are skipped.
+    A quoted value is read once: a name whose own value would begin inside it marks nothing new, and no value is
+    read further than _MAX_QUOTED_VALUE characters, so a line of repeated names (pwd = 'pwd = 'pwd = '...) costs
+    linear time. A name inside it whose value begins where it ended is still read (password="a\\" token="-x")."""
     spans = []
+    covered = 0
     literals = _Literals(text)
     for m in key_re.finditer(text):
+        if m.end() < covered:
+            continue
         start = m.end()
         quote = next((q for q in quotes if text.startswith(q, start)), "")
         if not quote and not bare:
             continue
         start += len(quote)
-        stop = text.find("\n", start) if line else -1
-        stop = len(text) if stop < 0 else stop
+        limit = min(len(text), start + _MAX_QUOTED_VALUE)
+        stop = text.find("\n", start, limit) if line else -1
+        stop = limit if stop < 0 else stop
         if quote:
             end = _closing_quote(text, quote, start, stop)
+            covered = end
         else:
             end = _bare_value_end(text, literals.at(m.start())[0], m.start(), start, stop)
         if end - start >= shortest:
@@ -1764,8 +1774,9 @@ def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
 # ---------------------------------------------------------------------------------------------------------------
 _NAME_SPLIT_RE = re.compile(r"[_.\-]+")
 _NAME_PART_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
-_SECRET_NAME_PARTS = frozenset(("password", "passwd", "passphrase", "secret", "token", "apikey", "credential",
-                                "credentials"))
+_SECRET_NAME_PARTS = frozenset(("password", "passwd", "passphrase", "passcode", "secret", "token", "apikey",
+                                "credential", "credentials", "cred", "creds", "salt", "pwd", "pw", "requirepass",
+                                "masterauth", "userpwd"))
 # words that end in "pass" or "pwd" and hold no password
 _NOT_A_PASSWORD_PART = frozenset(("bypass", "compass", "overpass", "underpass", "surpass", "trespass", "encompass",
                                   "bandpass", "lowpass", "highpass", "oldpwd"))
@@ -1780,7 +1791,11 @@ _NOT_A_SECRET_KEY = frozenset((
     "property", "option", "opt", "setting", "param", "arg", "header", "label", "name", "id", "type", "parent",
     "child", "next", "prev", "last", "first", "min", "max", "start", "end", "error", "this", "self", "obj", "entry",
     "pair", "kv", "record", "data", "i", "k", "x", "the", "a", "each", "any", "by", "press", "down", "up", "tab",
-    "enter", "escape", "arrow", "ctrl", "alt", "shift", "meta", "new", "old"))
+    "enter", "escape", "arrow", "ctrl", "alt", "shift", "meta", "new", "old", "mode", "theme", "sidebar", "zoom",
+    "settings", "prefs", "preferences", "layout", "filter", "view", "lang", "draft", "history", "recent", "selected",
+    "active", "current", "version", "feature", "flag", "toggle", "store", "storage", "local", "session", "nav",
+    "menu", "panel", "modal", "page", "route", "tabs", "test", "fixture", "mock", "dummy", "example", "sample",
+    "fake", "demo", "placeholder"))
 # a name about a secret rather than one holding it: token_url, secret_name, password_field, --password-stdin
 _ABOUT_A_SECRET_PARTS = frozenset((
     "name", "names", "url", "uri", "endpoint", "path", "file", "filename", "dir", "header", "ttl", "expiry",
@@ -1812,9 +1827,10 @@ def _name_parts(name: str) -> List[str]:
 
 
 def _secret_parts(parts: Sequence[str]) -> bool:
+    not_a_key = _NOT_A_SECRET_KEY
     if not parts or parts[-1] in _ABOUT_A_SECRET_PARTS or parts[0] in _ASKS_ABOUT_A_SECRET:
         return False
-    if len(parts) > 1 and parts[-1] == "key" and parts[-2] in _NOT_A_SECRET_KEY:
+    if len(parts) > 1 and parts[-1] == "key" and parts[-2] in not_a_key:
         return False                        # what something is filed under: TOKEN_CACHE_KEY, secretNameKey
     last = len(parts) - 1
     for i, part in enumerate(parts):
@@ -1823,16 +1839,18 @@ def _secret_parts(parts: Sequence[str]) -> bool:
         if part.endswith("pass") and part not in _NOT_A_PASSWORD_PART \
                 and not (i < last and parts[i + 1] in _AFTER_PASS_NOT_A_SECRET):
             return True
-        if (part in ("pwd", "pw") and last > 0) or (part.endswith("pwd") and len(part) > 3
-                                                    and part not in _NOT_A_PASSWORD_PART):
+        if part.endswith("pwd") and part not in _NOT_A_PASSWORD_PART:
             return True
-        if part == "key" and i > 0 and parts[i - 1] not in _NOT_A_SECRET_KEY:
+        if part == "key" and i > 0 and parts[i - 1] not in not_a_key:
             return True
         if part == "auth" and i == last and i > 0:
+            return True
+        if part == "jwt" and i == last:
             return True
     return False
 
 
+@functools.lru_cache(maxsize=4096)
 def secret_name(name: str) -> bool:
     """Whether a variable, key, flag or header name says that its value is a secret: DB_PASS, smtpPass, x-api-key,
     spring.datasource.password, APP_KEY. A name about a secret (token_url, secret_name, password_field) is not one,
@@ -1844,9 +1862,9 @@ def secret_name(name: str) -> bool:
 # a subscript (config["db_pass"] = ...), a flag (--token=...) or a header (X-Api-Key: ...).
 _NAMED_VALUE_RE = re.compile(r"(?<![\w.\-])((?:--?)?[A-Za-z_][\w.\-]{0,63})((?:\\?[\"'`])?\]?)[ \t]{0,8}"
                              r"(=>|:=|\?=|\+=|=(?![=~])|:(?![:=/]))[ \t]{0,8}")
-# a type between a name and its default value: password: str = "...", apiKey: string = "..."
-_ANNOTATION_RE = re.compile(r"[A-Za-z_][\w.<>?\[\]|, ]{0,60}?[ \t]{0,3}=(?![=~>])[ \t]{0,8}")
-_VALUE_QUOTES = ('\\"', "\\'", '"', "'", "`")
+# a type between a name and its default value: password: str = "...", apiKey: string = "...", PASSWORD: &str = "..."
+_ANNOTATION_RE = re.compile(r"[&*\[\]' ]{0,10}[A-Za-z_][\w.<>?\[\]|,' ]{0,60}?[ \t]{0,3}=(?![=~>])[ \t]{0,8}")
+_VALUE_QUOTES = ('"""', "'''", '\\"', "\\'", '"', "'", "`")
 # what is no literal value: a reference to something else ($X, ${X}, <x>, {{x}}, %s, a :bind parameter), an
 # opening bracket, a switch, a number of up to five digits (a longer one may be a password: 12345678), a permission
 # level or a type name (token: string, id-token: write)
@@ -1860,9 +1878,16 @@ _ENV_STYLE_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 # and the punctuation that may follow it
 _WORD_OR_PATH_RE = re.compile(r"[!~*&+\-]{0,2}[A-Za-z_$@][\w$]*(?:(?:\.|::|->|\?\.)[A-Za-z_$][\w$]*)*[,;:.!?)\]}\"'`]*")
 _SPACE_RE = re.compile(r"\s")
-# what a quoted value starts with when it holds no literal: a reference ('${key}', "%s", '{0}', "<token>") or the
-# quote of a string being joined to it ('" + key + "')
-_QUOTED_NO_LITERAL_RE = re.compile(r"[$<{%\"'`]|:[A-Za-z_]")
+# what follows the quote that closes a literal when more code comes after it ("db_pass: " + value, "x=" . $v);
+# anything else after that quote is read as a value it opens (password="a\" token="-x": masked, to be safe)
+_AFTER_A_CLOSED_LITERAL = ("", " ", "\t", ")", "+", ",", ";", ".", "%", "]", "}", ":")
+# where an unquoted value ends in code written without spaces: {apikey:env.KEY,auth:'...'}
+_CODE_VALUE_END_RE = re.compile(r"[,;)\]}]")
+# a literal wrapped in a conversion: jwtSecret := []byte("..."), key = Buffer.from("..."), secret = bytes("...")
+_WRAPPED_LITERAL_RE = re.compile(r"(?:\[\]byte|bytes|bytearray|str|String|Buffer\.from|new String)\([ \t]{0,2}(?=[\"'`])|[bru](?=[\"'])")
+# what a quoted value starts with when it holds no literal: a reference ('${key}', "%s", '{0}', "<token>",
+# "#{key}") or the quote of a string being joined to it ('" + key + "')
+_QUOTED_NO_LITERAL_RE = re.compile(r"[$<{%\"'`]|:[A-Za-z_]|#\{")
 
 
 def _reads_as_code_or_prose(value: str) -> bool:
@@ -1903,19 +1928,22 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     taken when it can only be a literal: in a data file (data), after NAME=value written as an environment
     assignment, or in a URL's query; elsewhere when it does not read as code or prose."""
     spans = []
+    covered = 0                             # a value that would begin inside one already taken marks nothing new
     literals = _Literals(text)
     for m in _NAMED_VALUE_RE.finditer(text):
-        if not secret_name(m.group(1).lstrip("-")):
+        name = m.group(1).lstrip("-")
+        ambiguous = _ambiguous_name(name)
+        if m.end() < covered or (not ambiguous and not secret_name(name)):
             continue
         key_start, sep, start = m.start(1), m.group(3), m.end()
-        if sep == ":":
+        if sep == ":" and not data:
             typed = _ANNOTATION_RE.match(text, start)
             if typed:
                 sep, start = "=", typed.end()
         open_quote = literals.at(key_start)[0]
         if open_quote:
             closed = _closer(text, open_quote, key_start, start + 1)
-            if closed == start:
+            if closed == start and text[start + 1:start + 2] in _AFTER_A_CLOSED_LITERAL:
                 continue                    # "Password: " + value: the literal the name is in ends here
             if closed >= 0:
                 open_quote = ""             # a quoted key ("db_pass": ...): its literal closed before the value
@@ -1929,64 +1957,114 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             start += len(quote)
             if _QUOTED_NO_LITERAL_RE.match(text, start):
                 continue                    # api_key='${key}', token = "%s": what a finding points at stays shown
-            end = _closing_quote(text, quote, start, stop)
+            end = covered = _closing_quote(text, quote, start, stop)
+        elif _WRAPPED_LITERAL_RE.match(text, start):
+            found = _quoted_literal(text, _WRAPPED_LITERAL_RE.match(text, start).end())
+            if not found:
+                continue
+            start, end = found
+            covered = end
         else:
             if _NO_LITERAL_RE.match(text, start) or (sep == ":" and _YAML_NO_LITERAL_RE.match(text, start)):
                 continue
-            query = key_start > 0 and text[key_start - 1] in "?&"
+            query = sep == "=" and key_start > 0 and (text[key_start - 1] in "?&"
+                                                      or text.startswith("&amp;", key_start - 5))
             if query:
                 found = _QUERY_VALUE_END_RE.search(text, start, stop)
                 end = found.start() if found else stop
             else:
                 end = _bare_value_end(text, open_quote, key_start, start, stop)
             env_style = m.end() == m.end(1) + 1 and sep == "=" and _ENV_STYLE_NAME_RE.fullmatch(m.group(1))
+            if not (data or query or env_style):
+                closes = _CODE_VALUE_END_RE.search(text, start, end)
+                end = closes.start() if closes else end     # {apikey:env.KEY,auth:'...'}: the value is env.KEY
             if not (data or query or env_style) and _reads_as_code_or_prose(text[start:end]):
                 continue
-        if end - start >= 4:
+        if ambiguous:
+            colon = text.find(":", start, end) if name.lower() in ("auth", "credentials") \
+                and not _SPACE_RE.search(text, start, end) else -1
+            if colon > start and end - colon > 4:
+                start = colon + 1           # auth: user:password
+            elif not _reads_as_a_secret(text[start:end]):
+                continue
+        elif name.lower() == "pwd" and text[start:start + 1] in "/~.\\":
+            continue                        # PWD=/srv/app, pwd: ./build: a folder
+        if end - start >= (1 if quote else 4):
             spans.append((start, end))
+            covered = max(covered, end)
     return spans
 
 
-# "NAME", "value": define('DB_PASSWORD', '...'), setenv("DB_PASS", "...", 1), setProperty("db.password", "...")
-_NAMED_PAIR_RE = re.compile(r"([\"'])([A-Za-z_][\w.\-]{0,63})\1[ \t]{0,3},[ \t]{0,3}(?=[\"'])")
-# NAME("value"): setPassword("..."), .password("..."), withApiKey("...")
-_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w{0,63})\([ \t]{0,2}(?=[\"'])")
+# "NAME", "value": define('DB_PASSWORD', '...'), setenv("DB_PASS", "...", 1), setProperty("db.password", "..."),
+# ["--password", "..."], Kotlin's "db_pass" to "..."
+_NAMED_PAIR_RE = re.compile(r"([\"'])(-{0,2}[A-Za-z_][\w.\-]{0,63})\1[ \t]{0,3}(?:,|\bto\b)[ \t]{0,3}(?=[\"'])")
+# NAME("value"): setPassword("..."), .password("..."), withApiKey("..."); a space before the bracket only after a
+# name that sets (setPassword ("...")), because SQL text writes a table that way (auth_token ("id", ...))
+_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w{0,63})([ \t]{0,2})\([ \t]{0,2}(?=[\"'])")
 
 
 def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
     """A quoted value handed over beside a secret-looking name: the string after a quoted name and a comma, and the
     first string given to a call named for a secret (not to one that reads, checks or changes it)."""
     spans = []
+    covered = 0
+    literals = _Literals(text)
     for m in _NAMED_PAIR_RE.finditer(text):
         start = m.end() + 1
-        if text[max(0, m.start() - 3):m.start()].rstrip().endswith((":", "=")):
+        if m.end() < covered or text[max(0, m.start() - 3):m.start()].rstrip().endswith((":", "=")):
             continue                        # "type": "apiKey", "name": ...: a value and then the next key
-        if secret_name(m.group(2)) and not _QUOTED_NO_LITERAL_RE.match(text, start):
-            end = _closing_quote(text, text[m.end()], start, _line_stop(text, start))
+        if literals.at(m.start())[0] not in ("", m.group(1)):
+            continue                        # `INSERT INTO t ("apiKey", "name")`: column names inside a string
+        if secret_name(m.group(2).lstrip("-")) and not _QUOTED_NO_LITERAL_RE.match(text, start):
+            end = covered = _closing_quote(text, text[m.end()], start, _line_stop(text, start))
             if end - start >= 4:
                 spans.append((start, end))
+    covered = 0
     for m in _NAMED_CALL_RE.finditer(text):
+        if m.end() < covered:
+            continue
         parts = _name_parts(m.group(1))
-        if parts and parts[0] in _SETTER_VERBS:
+        setter = bool(parts) and parts[0] in _SETTER_VERBS
+        if m.group(2) and not setter:
+            continue                        # a space before the bracket: a call that sets, not a table in SQL text
+        if setter:
             parts = parts[1:]
         start = m.end() + 1
+        if len(parts) > 1 and parts[-1] in ("provider", "auth", "authenticator"):
+            parts = parts[:-1]              # ConstantTokenProvider("..."), ApiKeyAuth("..."): the secret is given
         if _secret_parts(parts) and not any(part in _NOT_A_SETTER for part in parts) \
                 and not _QUOTED_NO_LITERAL_RE.match(text, start):
-            end = _closing_quote(text, text[m.end()], start, _line_stop(text, start))
+            end = covered = _closing_quote(text, text[m.end()], start, _line_stop(text, start))
             if end - start >= 4:
                 spans.append((start, end))
     return spans
 
 
-# --NAME value: a flag named for a secret, and the word after it
-_NAMED_FLAG_RE = re.compile(r"(?<![\w\-])--([A-Za-z][\w\-]{0,63})[ \t]{1,4}(?=[^\s\-])")
+# --NAME value, or -NAME value with a name of three letters or more (PowerShell's -Password, keytool's -storepass):
+# a flag named for a secret, and the word after it
+_NAMED_FLAG_RE = re.compile(r"(?<![\w\-])--?([A-Za-z][\w\-]{2,63})[ \t]{1,4}(?=[^\s\-])")
 # ENV NAME value: a Dockerfile's older form, where the rest of the line is the value
-_DOCKER_ENV_RE = re.compile(r"(?m)^[ \t]*ENV[ \t]+([A-Za-z_]\w{0,63})[ \t]+(?=[^\s=])")
-# a flag that some commands take a password with: curl -u user:PASS, sshpass -p PASS, mysql -pPASS,
-# docker login -p PASS, redis-cli -a PASS
-_COMMAND_FLAG_RE = re.compile(r"(?<=[ \t])(-u|--user|-p|-a)(?:[ \t]{1,4}|(?=[^\s\-]))")
+_DOCKER_ENV_RE = re.compile(r"(?mi)^[ \t]*ENV[ \t]+([A-Za-z_]\w{0,63})[ \t]+(?=[^\s=])")
+# a flag that some commands take a password with: curl -u user:PASS, http -a user:PASS, sshpass -p PASS,
+# mysql -pPASS, docker login -p PASS, mongosh -p PASS, redis-cli -a PASS, sqlcmd -P PASS, ldapsearch -w PASS,
+# smbclient -U user%PASS, unzip -P PASS
+_COMMAND_FLAG_RE = re.compile(r"(?<=[ \t])(-u|--user|-U|-p|-P|-a|--auth|-w)(?:[ \t]{1,4}|(?=[^\s\-]))")
 _COMMAND_WORD_RE = re.compile(r"(?<![\w\-])(curl|wget|sshpass|mysql|mysqldump|mysqladmin|mysqlimport|mariadb|"
-                              r"mariadb-dump|redis-cli|docker[ \t]+login)(?![\w\-])")
+                              r"mariadb-dump|redis-cli|docker[ \t]+login|sqlcmd|bcp|osql|ldapsearch|ldapmodify|"
+                              r"ldapadd|ldapwhoami|smbclient|mongo|mongosh|mongodump|mongorestore|zip|unzip|"
+                              r"https?(?!:))(?![\w\-])")
+# which flag carries the password for which command, and how the value is written: "joined" to the flag
+# (mysql -pVALUE), "apart" from it (docker login -p VALUE), or "either"
+_COMMAND_PASSWORD_FLAGS = {
+    "sshpass": ("-p", "either"), "docker": ("-p", "apart"), "mysql": ("-p", "joined"), "mysqldump": ("-p", "joined"),
+    "mysqladmin": ("-p", "joined"), "mysqlimport": ("-p", "joined"), "mariadb": ("-p", "joined"),
+    "mariadb-dump": ("-p", "joined"), "redis-cli": ("-a", "apart"), "sqlcmd": ("-P", "apart"), "bcp": ("-P", "apart"),
+    "osql": ("-P", "apart"), "ldapsearch": ("-w", "apart"), "ldapmodify": ("-w", "apart"), "ldapadd": ("-w", "apart"),
+    "ldapwhoami": ("-w", "apart"), "mongo": ("-p", "apart"), "mongosh": ("-p", "apart"), "mongodump": ("-p", "apart"),
+    "mongorestore": ("-p", "apart"), "zip": ("-P", "apart"), "unzip": ("-P", "apart")}
+# commands that take user:password (or user%password) after a flag
+_COMMAND_USER_FLAGS = {"curl": ("-u", "--user", ":"), "http": ("-a", "--auth", ":"), "https": ("-a", "--auth", ":"),
+                       "smbclient": ("-U", "-U", "%")}
 _COMMAND_END_RE = re.compile(r"[;|&\n]")
 _COMMAND_LOOK_BACK = 300
 
@@ -1996,9 +2074,10 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     ENV NAME value line (data files only), and the password flags of curl, wget, sshpass, mysql, docker login and
     redis-cli."""
     spans = []
+    covered = 0
     literals = _Literals(text)
     for m in _NAMED_FLAG_RE.finditer(text):
-        if not secret_name(m.group(1)):
+        if m.end() < covered or not secret_name(m.group(1)):
             continue
         open_quote = literals.at(m.start())[0]
         if open_quote and text.startswith(open_quote, m.end()):
@@ -2006,6 +2085,7 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         found = _quoted_or_word(text, m.end(), open_quote, data)
         if found and found[1] - found[0] >= 4:
             spans.append(found)
+            covered = found[1]
     if data:
         for m in _DOCKER_ENV_RE.finditer(text):
             if secret_name(m.group(1)) and not _NO_LITERAL_RE.match(text, m.end()):
@@ -2014,8 +2094,11 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
                     spans.append((m.end(), end))
     commands = [(m.end(), m.group(1).split()[0]) for m in _COMMAND_WORD_RE.finditer(text)]
     ends = [end for end, _ in commands]
+    covered = 0
     literals = _Literals(text)
     for m in _COMMAND_FLAG_RE.finditer(text) if commands else ():
+        if m.end() < covered:
+            continue
         flag, start = m.group(1), m.end()
         attached = start == m.end(1)
         nearest = bisect.bisect_right(ends, m.start()) - 1
@@ -2024,21 +2107,24 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             continue                        # no such command before the flag, or another command began since
         command = commands[nearest][1]
         open_quote = literals.at(m.start())[0]
-        if flag in ("-u", "--user"):
-            if command not in ("curl", "wget") or attached:
-                continue
-            found = _quoted_or_word(text, start, open_quote, True)
-            colon = text.find(":", found[0], found[1]) if found else -1
-            if colon >= 0 and found[1] - colon > 1 and not _NO_LITERAL_RE.match(text, colon + 1):
-                spans.append((colon + 1, found[1]))
+        user_flags = _COMMAND_USER_FLAGS.get(command)
+        if user_flags and flag in user_flags[:2]:
+            found = None if attached and flag != "-u" else _quoted_or_word(text, start, open_quote, True)
+            covered = found[1] if found else covered
+            split = text.find(user_flags[2], found[0], found[1]) if found else -1
+            if split >= 0 and found[1] - split > 1 and not _NO_LITERAL_RE.match(text, split + 1):
+                spans.append((split + 1, found[1]))         # user:PASSWORD
+            elif found and _reads_as_a_secret(text[found[0]:found[1] if split < 0 else split]) \
+                    and (split < 0 or found[1] - split == 1) and (found[1] if split < 0 else split) - found[0] >= 16:
+                spans.append((found[0], found[1] if split < 0 else split))      # a token as the user: -u TOKEN:
             continue
-        if not ((flag == "-p" and (command == "sshpass" or (command == "docker" and not attached)
-                                   or (command.startswith(("mysql", "mariadb")) and attached)))
-                or (flag == "-a" and command == "redis-cli" and not attached)):
+        wanted = _COMMAND_PASSWORD_FLAGS.get(command)
+        if not wanted or wanted[0] != flag or wanted[1] == ("apart" if attached else "joined"):
             continue
         found = _quoted_or_word(text, start, open_quote, True)
         if found and found[1] > found[0]:
             spans.append(found)
+            covered = found[1]
     return spans
 
 
@@ -2062,6 +2148,219 @@ def _url_user_token_spans(text: str) -> List[Tuple[int, int]]:
     return spans
 
 
+# ---- more places where a name, a keyword or a well-known call marks the value -------------------------------
+
+# <password>...</password>, <dbPassword>...</dbPassword>: a Maven settings.xml, a Tomcat context, a web.config
+_XML_ELEMENT_RE = re.compile(r"<([A-Za-z_][\w.\-]{0,63})>([^<>\n]{1,512})</\1>")
+# a name and its value given as two settings: name: DB_PASS value: ..., key="DbPassword" value="...",
+# string(name: 'API_KEY', value: '...'), {"name": "API_KEY", "value": "..."}, <property name="password">...</property>
+_NAME_THEN_VALUE_RE = re.compile(r"(?<![\w.\-])(?:name|key)[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(-{0,2}[A-Za-z_][\w.\-]{0,63})"
+                                 r"[\"']?(?:[ \t,;]{1,4}[\"']?value[\"']?[ \t]{0,3}[:=][ \t]{0,3}|[ \t]{0,3}>(?=[^<>\s]))")
+# NAME "value" with only white space between: Gradle's password '...', SQL's PASSWORD '...', a DSL's secret "..."
+_NAME_SPACE_QUOTED_RE = re.compile(r"(?<![\w.\-$\"'])([A-Za-z_][\w.\-]{0,63})[ \t]{1,3}(?=\\?[\"'])")
+# SQL that sets a password with no name beside the value: IDENTIFIED BY '...', SET PASSWORD FOR 'u' = '...'
+_SQL_PASSWORD_RE = re.compile(r"(?i)\b(?:IDENTIFIED[ \t]+BY|SET[ \t]+PASSWORD\b[^=\n]{0,80}=)[ \t]{0,3}(?=\\?[\"'])")
+# a setting written NAME value: nginx's ssl_certificate_password x; redis.conf's requirepass x;
+# aws configure set aws_secret_access_key x. The name has a '_', '-' or '.' in it, or is one of a few known words.
+# Where the setting opens a line of a data file its value is taken whatever it is; anywhere else only when the
+# value reads as a secret (a path or a word of prose does not)
+_DIRECTIVE_RE = re.compile(r"(?<![\w.\-=:\"'])([A-Za-z_][\w.\-]{0,63})[ \t]{1,8}(?=[^\s\-=:|&<>$#\"'(){}\[\],;])")
+_DIRECTIVE_NAMES = frozenset(("requirepass", "masterauth"))
+# one-word settings read only where they open a line of a data file: password x, pass x, secret x, token x
+_LINE_START_DIRECTIVES = frozenset(("password", "passwd", "pass", "secret", "token"))
+# .netrc: machine host login user password ...
+_NETRC_RE = re.compile(r"\blogin[ \t]+\S{1,128}[ \t]+password[ \t]+(?=\S)")
+# a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...'
+_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]{0,63})[\"']?[\])]{0,3}[ \t]{0,3}(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}"
+                          r"(?=[\"'])")
+# Go: var dbPass string = "..."
+_GO_TYPED_RE = re.compile(r"(?<![\w.\-])([A-Za-z_]\w{0,63})[ \t]{1,3}(?:string|\[\]byte)[ \t]{0,3}=[ \t]{0,3}(?=[\"'`])")
+# a user name and a password as a pair: requests' auth=("user", "..."), credentials = ["admin", "..."]
+_AUTH_PAIR_RE = re.compile(r"\b(?:auth|credentials?|creds?)[ \t]{0,3}[:=][ \t]{0,3}[(\[][ \t]{0,3}[\"'][^\"'\n]{0,64}[\"'][ \t]{0,3},"
+                           r"[ \t]{0,3}(?=[\"'])")
+# the default of a command-line option named for a secret: add_argument('--db-password', default='...')
+_OPTION_DEFAULT_RE = re.compile(r"[\"']--?([A-Za-z][\w\-]{2,63})[\"'][^\n]{0,80}?\bdefault[ \t]{0,3}=[ \t]{0,3}(?=[\"'])")
+# an option of curl's setopt that takes a credential, then its value as the next argument:
+# curl_setopt($ch, CURLOPT_USERPWD, 'user:...'), c.setopt(pycurl.USERPWD, '...')
+_CONSTANT_THEN_VALUE_RE = re.compile(r"(?<![\w$\"'])((?:CURLOPT_[A-Z0-9_]{2,40}|(?:PROXY)?USERPWD|KEYPASSWD))[ \t]{0,3},"
+                                     r"[ \t]{0,3}(?=[\"'])")
+# what follows the word Bearer or Basic: a credential when it has a digit in it ("Basic authentication" is prose)
+_AUTH_SCHEME_RE = re.compile(r"\b(?:Bearer|Basic)[ \t]+(?=[A-Za-z0-9+/=_\-.~]{8,})")
+_AUTH_SCHEME_VALUE_RE = re.compile(r"[A-Za-z0-9+/=_\-.~]{8,}")
+# calls whose password is an argument that no name marks, with the place of that argument (counted from 0)
+_PASSWORD_ARGUMENT = {
+    "mysqli_connect": 2, "mysql_connect": 2, "mysql_pconnect": 2, "mysqli": 2, "pdo": 2, "oci_connect": 1,
+    "ftp_login": 2, "ssh2_auth_password": 2, "getconnection": 2, "login": 1, "auth": 1, "httpbasicauth": 1,
+    "httpdigestauth": 1, "httpproxyauth": 1, "basicauth": 1, "basic_auth": 1, "setbasicauth": 1,
+    "usernamepasswordcredentials": 1, "pscredential": 1, "createhmac": 1, "authenticate": 1, "authenticateuser": 1,
+    "setcredentials": 1, "username_pw_set": 1}
+_JWT_CALLS = frozenset(("encode", "decode", "sign", "verify"))      # jwt.sign(payload, "..."): the key comes second
+_CALL_RE = re.compile(r"(?<![\w$])(?:(jwt)\.)?([A-Za-z_]\w{0,63})\(")
+_CALL_WINDOW = 400              # characters of a call's arguments that are read
+# PowerShell: ConvertTo-SecureString '...' -AsPlainText; openssl: -passin pass:...
+_SECURE_STRING_RE = re.compile(r"\bConvertTo-SecureString[ \t]+(?:-String[ \t]+)?(?=[\"'])")
+_OPENSSL_PASS_RE = re.compile(r"(?<=[ \t])-pass(?:in|out)?[ \t]+pass:(?=\S)")
+# a `key` or an `auth` holds a secret or anything else (key, key_value, cache_key, auth, authString, auth_hash):
+# beside a name with one of them among its parts the value is masked only when it reads as a secret
+_AMBIGUOUS_PARTS = frozenset(("key", "auth"))
+
+
+@functools.lru_cache(maxsize=4096)
+def _ambiguous_name(name: str) -> bool:
+    parts = _name_parts(name)
+    return bool(parts) and parts[-1] not in _ABOUT_A_SECRET_PARTS and parts[0] not in _ASKS_ABOUT_A_SECRET \
+        and any(part in _AMBIGUOUS_PARTS for part in parts) and not secret_name(name)
+_SECRET_LOOKING_RE = re.compile(r"[A-Za-z0-9+/=_\-]{12,}")
+_PATH_LOOKING_RE = re.compile(r"[a-z0-9_.\-]*(?:/[a-z0-9_.\-]+)+/?")       # tests/e2e/login, v1/users/42
+
+
+def _reads_as_a_secret(value: str) -> bool:
+    """Whether a value beside an ambiguous name (key, auth) reads as a secret and not as a path, a word or an id:
+    twelve or more letters, digits and base64 punctuation, with a letter and a digit among them, and not a
+    lower-case path."""
+    return _SECRET_LOOKING_RE.fullmatch(value) is not None and any(c.isdigit() for c in value) \
+        and any(c.isalpha() for c in value) and _PATH_LOOKING_RE.fullmatch(value) is None
+
+
+def _quoted_literal(text: str, start: int) -> Optional[Tuple[int, int]]:
+    """The inside of the quoted literal that opens at start, or None when it opens none or holds a reference."""
+    quote = next((q for q in _VALUE_QUOTES if text.startswith(q, start)), "")
+    if not quote or _QUOTED_NO_LITERAL_RE.match(text, start + len(quote)):
+        return None
+    inside = start + len(quote)
+    return inside, _closing_quote(text, quote, inside, _line_stop(text, inside))
+
+
+def _call_arguments(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
+    """Where each argument of the call that opens just before start lies, and how far the text was read: to the
+    call's closing bracket, or _CALL_WINDOW characters on (then no argument is returned). Brackets nest and a quoted
+    string is one piece."""
+    spans, depth, begin, i = [], 0, start, start
+    stop = min(len(text), start + _CALL_WINDOW)
+    while i < stop:
+        c = text[i]
+        if c in "\"'`":
+            i = _closing_quote(text, c, i + 1, stop)
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                spans.append((begin, i))
+                return spans, i
+            depth -= 1
+        elif c == "," and depth == 0:
+            spans.append((begin, i))
+            begin = i + 1
+        elif c == "\n":
+            break
+        i += 1
+    return [], i
+
+
+def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
+    """Values marked by something other than NAME = value: an XML element named for a secret; a name and a value
+    given as two settings; NAME "value" with white space between; SQL that sets a password; a default written after
+    the variable it stands in for; the password argument of a well-known call; what follows Bearer or Basic; and
+    a setting written NAME value."""
+    spans = []
+    for m in _XML_ELEMENT_RE.finditer(text):
+        if secret_name(m.group(1)) and not _NO_LITERAL_RE.match(text, m.start(2)) and m.end(2) - m.start(2) >= 4:
+            spans.append(m.span(2))
+    covered = 0
+    for m in _NAME_THEN_VALUE_RE.finditer(text):
+        if m.end() >= covered and secret_name(m.group(1).lstrip("-")):
+            if text[m.end() - 1] == ">":    # <property name="password">VALUE</property>
+                closes = text.find("<", m.end(), _line_stop(text, m.end()))
+                found = (m.end(), closes) if closes > 0 and not _NO_LITERAL_RE.match(text, m.end()) else None
+            else:
+                found = _quoted_literal(text, m.end()) or _quoted_or_word(text, m.end(), "", True)
+            if found:
+                covered = found[1]
+                if found[1] - found[0] >= 4:
+                    spans.append(found)
+    covered = 0                             # a name inside a value already taken marks nothing new
+    literals = _Literals(text)
+    for m in _NAME_SPACE_QUOTED_RE.finditer(text):
+        if m.end() < covered or not secret_name(m.group(1)):
+            continue
+        open_quote = literals.at(m.start(1))[0]
+        if open_quote and _closer(text, open_quote, m.start(1), m.end() + 1) == m.end():
+            continue                        # "Enter the password " + value: the literal ends here
+        found = _quoted_literal(text, m.end())
+        if found:
+            covered = found[1]
+            if found[1] - found[0] >= 4:
+                spans.append(found)
+    for pattern in (_SQL_PASSWORD_RE, _FALLBACK_RE, _GO_TYPED_RE, _AUTH_PAIR_RE, _SECURE_STRING_RE, _OPTION_DEFAULT_RE,
+                    _CONSTANT_THEN_VALUE_RE):
+        covered = 0
+        named = pattern in (_FALLBACK_RE, _GO_TYPED_RE, _OPTION_DEFAULT_RE, _CONSTANT_THEN_VALUE_RE)
+        for m in pattern.finditer(text):
+            if m.end() < covered or (named and not secret_name(m.group(1))):
+                continue
+            found = _quoted_literal(text, m.end())
+            if found:
+                covered = found[1]
+                if found[1] - found[0] >= 4:
+                    spans.append(found)
+    read_to = 0                             # an argument list is read once, closed or not
+    for m in _CALL_RE.finditer(text):
+        place = 1 if m.group(1) and m.group(2) in _JWT_CALLS else None if m.group(1) else \
+            _PASSWORD_ARGUMENT.get(m.group(2).lower())
+        if place is None or m.end() < read_to:
+            continue
+        arguments, read_to = _call_arguments(text, m.end())
+        if len(arguments) <= place:
+            continue
+        start = arguments[place][0]
+        while start < arguments[place][1] and text[start] in " \t":
+            start += 1
+        found = _quoted_literal(text, start)
+        if found and found[1] - found[0] >= 4:
+            spans.append(found)
+    for pattern in (_NETRC_RE, _OPENSSL_PASS_RE):
+        for m in pattern.finditer(text):
+            found = _quoted_or_word(text, m.end(), "", True)
+            if found and found[1] > found[0]:
+                spans.append(found)
+    for m in _AUTH_SCHEME_RE.finditer(text):
+        value = _AUTH_SCHEME_VALUE_RE.match(text, m.end())
+        if value and any(c.isdigit() for c in value.group()):
+            spans.append(value.span())
+    for m in _DIRECTIVE_RE.finditer(text):
+        name = m.group(1)
+        at_line_start = not text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip()
+        opens_a_data_line = data and at_line_start
+        if (any(c in name for c in "_.-") or name.lower() in _DIRECTIVE_NAMES
+                or (opens_a_data_line and name.lower() in _LINE_START_DIRECTIVES)) and secret_name(name):
+            found = _quoted_or_word(text, m.end(), "", True)
+            if found and found[1] - found[0] >= 4 and (opens_a_data_line
+                                                       or _reads_as_a_secret(text[found[0]:found[1]].rstrip(";"))):
+                spans.append((found[0], found[1] - 1 if text[found[1] - 1] == ";" else found[1]))
+    return spans
+
+
+# a Kubernetes container's environment: the name on one line, the value on the next
+_NAME_LINE_RE = re.compile(r"[ \t]*-?[ \t]*name:[ \t]*[\"']?([A-Za-z_][\w.\-]{0,63})[\"']?[ \t]*$")
+_VALUE_LINE_RE = re.compile(r"([ \t]*-?[ \t]*value:[ \t]*)(\S.*?)[ \t]*$")
+
+
+def mask_value_under_name(text: str, line_before: str) -> str:
+    """A `value: ...` line whose `name: ...` line, just above it, marks a secret: the value masked. Anything else
+    is returned as it is. The value keeps its quotes; a reference ($(VAR), {{ x }}) and a mask are left alone."""
+    named = _NAME_LINE_RE.match(line_before)
+    valued = _VALUE_LINE_RE.match(text) if named and secret_name(named.group(1)) else None
+    if not valued:
+        return text
+    start, end = valued.span(2)
+    quote = text[start] if text[start] in "\"'" and end - start >= 2 and text[end - 1] == text[start] else ""
+    start, end = start + len(quote), end - len(quote)
+    if end - start < 4 or text.startswith("***REDACTED", start) \
+            or (_QUOTED_NO_LITERAL_RE if quote else _NO_LITERAL_RE).match(text, start):
+        return text
+    return text[:start] + "***REDACTED***" + text[end:]
+
+
 # kinds of file whose unquoted values are data, never an expression: read by redact_secrets(text, data=True).
 # JSON, TOML and HCL quote their strings, so what is unquoted in them is a number, a reference or code in a string.
 DATA_LANGS = frozenset(("shell", "docker", "make", "env", "yaml", "ini", "config"))
@@ -2072,7 +2371,7 @@ def _marked_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     _evidence_only_spans they are masked and decide no finding, and a value that is already a mask is left as it
     is, with the label it has."""
     spans = _named_value_spans(text, data) + _named_argument_spans(text) + _command_line_spans(text, data) + \
-        _url_user_token_spans(text)
+        _url_user_token_spans(text) + _keyword_and_call_spans(text, data)
     return [span for span in spans if not text.startswith("***REDACTED", span[0])]
 
 
@@ -2117,17 +2416,20 @@ def holds_credential(text: str) -> bool:
     return bool(_conn_password_spans(text) or _secret_assignment_spans(text)) or any(pat.search(text) for pat in _TOKEN_RES)
 
 
-def redact_secrets(text: str, data: bool = False) -> str:
+def redact_secrets(text: str, data: bool = False, marked: bool = True) -> str:
     """text with every secret masked: connection-string passwords, values assigned to secret-looking names, and known
     token formats. Each is found in the original text and their union is masked, so a value read too far (a quote
     taken as escaped) can only hide more, never uncover the next secret.
     data says the text is a line of a data file (DATA_LANGS: YAML, .env, a Dockerfile, a shell script), where an
     unquoted value is a literal and never an expression: every unquoted value beside a secret-looking name is then
-    masked, letters only included."""
+    masked, letters only included.
+    marked=False leaves out the values that only a name marks (_marked_value_spans): for a label or a name the
+    tool composed itself ("credential: deploy-key-2"), where the text after the colon is what the thing is called."""
     tokens = sorted((m.start(), m.end()) for pat in _TOKEN_RES for m in pat.finditer(text))
     spans = [(s, e, "***REDACTED***") for s, e in _conn_password_spans(text) + _secret_assignment_spans(text)
              + _outside(_evidence_only_spans(text), tokens)]
-    spans += [(s, e, "***REDACTED***") for s, e in _beyond_tokens(text, _marked_value_spans(text, data), tokens)]
+    if marked:
+        spans += [(s, e, "***REDACTED***") for s, e in _beyond_tokens(text, _marked_value_spans(text, data), tokens)]
     spans += [(s, e, "***REDACTED-TOKEN***") for s, e in tokens]
     if not spans:
         return text
@@ -2142,6 +2444,16 @@ def redact_secrets(text: str, data: bool = False) -> str:
         pos, (start, end, label) = end, (s, e, lab)
     out += [text[pos:start], label]
     return "".join(out) + text[end:]
+
+
+def _evidence_of(sf: SourceFile, line: int, ev: Optional[str], own_line: bool) -> str:
+    """A finding's evidence with its secrets masked. When the evidence is the source line itself and the file is a
+    data file, a `value:` line is also read with the `name:` line above it (a Kubernetes container's environment)."""
+    data = sf.lang in DATA_LANGS
+    masked = redact_secrets(ev or "", data)
+    if data and own_line and 1 < line <= len(sf.raw):
+        masked = mask_value_under_name(masked, sf.raw[line - 2])
+    return masked
 
 
 def make_finding(
@@ -2169,7 +2481,7 @@ def make_finding(
         column=max(1, column),
         end_line=end_line,
         # every rule: a line can hold a secret, and in a data file an unquoted value is a literal
-        evidence=trim(visible_text(redact_secrets(ev or "", sf.lang in DATA_LANGS)), 200),
+        evidence=trim(visible_text(_evidence_of(sf, line, ev, evidence is None)), 200),
         # a message built by a check can quote the repository (a path, a host, a name): the same rule as evidence
         message=redact_secrets(message) if message else rule.message,
         fix=rule.fix,

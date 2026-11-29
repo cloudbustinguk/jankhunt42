@@ -103,20 +103,38 @@ value may contain it.
   printed the value. A name is now read part by part (`DB_PASS`, `smtpPass`, `x-api-key`,
   `spring.datasource.password`, `APP_KEY`), and the value beside it is masked:
   - after `=`, `:` or `=>`, quoted or not, also behind a subscript (`config["db_pass"] = ...`), a type
-    (`password: str = "..."`) or escaped quotes (`{\"api_key\": \"...\"}`);
-  - as the string after a quoted name (`setenv("DB_PASS", "...")`) and the string given to a call named for a
-    secret (`setPassword("...")`, `.password("...")`);
-  - after a flag named for a secret (`--api-key ...`), in a URL's query (`?client_secret=...`), and as a long token
-    used as a URL's user name (`https://TOKEN@host`);
-  - on the password flags of `curl` and `wget` (`-u user:...`), `sshpass` (`-p ...`), `mysql` (`-p...`),
-    `docker login` (`-p ...`) and `redis-cli` (`-a ...`), and in a Dockerfile's `ENV NAME value`.
+    (`password: str = "..."`, Go's `var dbPass string = "..."`), a conversion (`[]byte("...")`) or escaped quotes
+    (`{\"api_key\": \"...\"}`);
+  - as the string after a quoted name (`setenv("DB_PASS", "...")`, `["--password", "..."]`), the string given to
+    a call named for a secret (`setPassword("...")`, `.password("...")`), and a default written after the variable
+    it stands in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`);
+  - in an XML element or attribute pair named for a secret (`<password>...</password>`,
+    `<add key="DbPassword" value="..." />`), and where a name and its value are two settings
+    (`name: DB_PASS value: ...`; in a Kubernetes manifest a `value:` line is read with the `name:` line above it);
+  - after a flag named for a secret (`--api-key ...`, PowerShell's `-Password '...'`), in a URL's query
+    (`?client_secret=...`), and as a long token used as a URL's user name (`https://TOKEN@host`);
+  - where a keyword or a well-known call marks it: SQL's `IDENTIFIED BY '...'` and `PASSWORD '...'`, what follows
+    `Bearer` or `Basic`, the password argument of `mysqli_connect`, `PDO`, `getConnection`, `login`, `jwt.sign`
+    and similar calls, a `.netrc` line, `ConvertTo-SecureString '...'`, and the password flags of `curl`, `http`,
+    `sshpass`, `mysql`, `docker login`, `mongosh`, `redis-cli`, `sqlcmd`, `ldapsearch`, `smbclient`, `unzip` and
+    `openssl`;
+  - as a setting written `NAME value` (a Dockerfile's `ENV NAME value`, `requirepass ...` in `redis.conf`,
+    `ssl_certificate_password ...;`).
 
   In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile, `.ini`, `.properties`) every unquoted
   value beside such a name is masked. In code and prose an unquoted value is masked unless it reads as code or a
-  word: `token: userToken` and `password: must be longer` stay readable, `password: hunter2` does not. A reference
-  (`$TOKEN`, `${{ secrets.X }}`, `'${key}'`, `"%s"`), a switch, a short number and a name about a secret
-  (`token_url`, `secret_name`, `hasKey`, `primary_key`) are left alone. These masks hide text and decide no
-  finding.
+  word: `token: userToken` and `password: must be longer` stay readable, `password: hunter2` does not. Beside a
+  bare `key` or `auth`, and beside a key that is no secret by its name (`cache_key`, `storage_key`), a value is
+  masked only when it reads as a secret. A reference (`$TOKEN`, `${{ secrets.X }}`, `'${key}'`, `"%s"`), a switch,
+  a short number and a name about a secret (`token_url`, `secret_name`, `hasKey`) are left alone, so what a finding
+  points at stays readable. These masks hide text and decide no finding.
+
+  Tried on 2,647 invented lines that each hold a made-up credential, written for this purpose in 36 kinds of
+  file: 4.23.1 shows the credential in 1,943 of them, this release in 603. What is still shown is described under
+  "Not covered" below.
+- **A line of repeated names could take minutes to mask.** A change made earlier in this release let a quoted
+  value be read again from every name inside it: 20,000 repetitions of `pwd = '` on one line took 49 seconds. It
+  never shipped. A quoted value is now read once, and no value is read further than 65,536 characters.
 - **Control characters and oversized values.** A host with a control or bidi character
   (`Server=odbc<U+202E>x.example`) reached map JSON and HTML unchanged, and a 1.4 MB `Server=` value made a 2.8 MB
   report. Both are now refused as hosts. Text stored on a node, and allowlist entries from a repository's own
@@ -130,16 +148,22 @@ Not covered, and stated in `references/connectivity.md`. Evidence is the source 
 recognises masked: a name, a flag, a command or a token format has to mark a value. It still shows:
 
 - database user names, in scan evidence (map and passport snippets hide them);
-- a secret that no name marks: a function argument (`login("deploy", "...")`), an argument of a command
-  (`htpasswd -b file user ...`, `echo ... | docker login --password-stdin`), a short flag of a command other than
-  those above (`tool -p ...`), and a value on a line of its own (a Kubernetes `value:` under `name: DB_PASSWORD`);
+- a secret that nothing marks: an argument of a call or a command that is not one of those above
+  (`connect(host, user, "...")`, `htpasswd -b file user ...`, `echo ... | docker login --password-stdin`,
+  `tool -p ...`), and a value alone on its line with no name on the line above;
 - an unquoted value of letters only beside a lower-case or mixed-case name, in code or prose (`smtp_pass: hunter`
   in a `.md` or `.py` file; a data file masks it);
-- a value beside a name with a space in it (`API key: ...`), and beside a bare `auth:` or `key:`;
+- beside a bare `key` or `auth`, or a key that is no secret by its name, a value that does not read as a secret
+  (fewer than twelve characters, or no digit);
+- a quoted value that starts like a reference (`'$x'`, `"{{ x }}"`, `"%s"`, `"<token>"`): it is read as one even
+  where the file's own rules make it a literal (single quotes in a shell script);
+- a value beside a name written as several words (`pass phrase: ...`);
 - the rest of an unquoted value that has a space in it, outside a `;`-separated string;
 - a value that continues on the next line (a YAML block, the body of a key);
-- in map and passport snippets, which do not know the kind of file: a Dockerfile's `ENV NAME value`, and a
-  letters-only unquoted value.
+- in map and passport snippets: a Kubernetes `value:` line (it is not read with the line above it there).
+
+Map and passport snippets are read as source lines, like scan evidence. A label or a name the tool writes itself
+(a host, a credential's name) is not: what follows its colon is what the thing is called.
 
 A value in one of these places is still masked when it has a known token format. A connection string that is
 invalid under its own format can still be read in the wrong place. An unquoted secret on a YAML, `.env`,
