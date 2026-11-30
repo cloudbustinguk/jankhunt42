@@ -32,9 +32,13 @@ semantic versioning.
   message or a query far more often than a secret. This is in every earlier version. These masks hide text and
   decide no finding.
 
-Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings, and
-not one evidence line or map snippet differs. No finding in those repositories stands on a line with such a name
-beside an unquoted value; the cases above are from test lines written for the purpose.
+Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings in
+every repository and every Jank Score unchanged. One evidence line differs, and it gains a mask (a value in a
+list); no map snippet differs. No finding in those repositories stands on a line with a name longer than 64
+characters beside an unquoted value, or on a default under a secret-looking name: those cases are from test lines
+written for the purpose. A first version of the reading of lists and mappings masked every value in the brackets;
+measured the same way it changed 31 evidence lines, and in 30 of them it hid a user name, a message or a query, so
+it was narrowed before it merged.
 
 Not covered: a name longer than 256 characters is not read, and its value is shown.
 
