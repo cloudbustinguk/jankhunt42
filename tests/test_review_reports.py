@@ -181,5 +181,126 @@ class PassportEvidence(Folder):
         self.assertEqual(details["health_checks"], "livenessProbe: {httpGet: {path: /healthz, port: 8080}}")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# MCP server packages in the map and in capability changes
+# ---------------------------------------------------------------------------------------------------------------
+
+T1 = "Qz7Lm2" + "Rt9Vb4Kx8Wn3Pd"
+T2 = "Hh4Jk8" + "Mn2Pq6Rs1Tv5"
+T3 = "Ww93Yy" + "71Zz55"
+T4 = "Tt77vK" + "c8Md4Ze"
+T5 = "Pp31aB" + "c9Xy7" + AT + "xx"
+MCP_SECRETS = (T1, T2, T3, T4, "Pp31aB")
+
+
+def mcp_config():
+    return json.dumps({"mcpServers": {
+        "a": {"command": "uvx", "args": ["--from", "git+https://oauth2:" + T1 + AT + "gitlab.example.com/platform/mcp-tools.git",
+                                         "mcp-tools"]},
+        "b": {"command": "npx", "args": ["-y", "git+https://x-access-token:" + T2 + AT + "gitlab.example.com/o/r.git"]},
+        "c": {"command": "docker", "args": ["run", "-i", "https://user:" + T3 + AT + "registry.example.net/img:1"]},
+        "d": {"command": "API_KEY=" + T4 + " node", "args": ["server.js"]},
+        "e": {"command": "npx", "args": ["-y", "https://deploy:" + T5 + AT + "npm.example.com/x.tgz"]},
+        "f": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]},
+        "g": {"command": "uvx", "args": ["--from", "git+https://github.com/o/r.git", "srv"]},
+        "h": {"command": "cmd", "args": ["/c", "npx", "-y", "git+ssh://git" + AT + "github.com/o/tools.git"]},
+    }}, indent=1)
+
+
+class McpPackages(Folder):
+    """Up to 4.23.2 the map stored an MCP server's package as read from its arguments, and npx cuts a package at its
+    last '@', so for a URL with user information the part kept was scheme://user:TOKEN; the map also showed an
+    environment assignment in the command whole."""
+
+    def test_map_shows_no_credential(self):
+        root = self.folder({".mcp.json": mcp_config()})
+        out = self.cli("map", root, "--json")
+        for secret in MCP_SECRETS:
+            self.assertNotIn(secret, out)
+            self.assertNotIn(secret, self.cli("map", root, "--html"))
+        rep = json.loads(out)
+        attrs = {n["attributes"].get("mcp_server"): n["attributes"] for n in rep["graph"]["nodes"]
+                 if n["attributes"].get("platform") == "mcp"}
+        self.assertEqual(attrs["a"]["package"], "git+https://gitlab.example.com/platform/mcp-tools.git")
+        self.assertEqual(attrs["b"]["package"], "git+https://gitlab.example.com/o/r.git")
+        self.assertEqual(attrs["c"]["package"], "https://registry.example.net/img:1")
+        self.assertTrue(attrs["c"]["pinned"])
+        self.assertEqual(attrs["d"]["command"], "API_KEY=***REDACTED*** node")
+        self.assertEqual(attrs["e"]["package"], "https://npm.example.com/x.tgz")
+        # ordinary values come back as written
+        self.assertEqual(attrs["f"]["package"], "@modelcontextprotocol/server-github")
+        self.assertEqual(attrs["g"]["package"], "git+https://github.com/o/r.git")
+        self.assertEqual(attrs["g"]["command"], "uvx")
+        assumptions = [a for e in rep["graph"]["edges"] for a in e["assumptions"] if a.startswith("unpinned")]
+        self.assertIn("unpinned: every start runs the newest release of git+https://gitlab.example.com/o/r.git", assumptions)
+
+    def test_user_information_reader(self):
+        f = jh_map._without_url_user_info
+        self.assertEqual(f("--from=git+https://oauth2:" + T1 + AT + "gitlab.example.com/o/r.git"),
+                         "--from=git+https://gitlab.example.com/o/r.git")
+        self.assertEqual(f("https://user:" + "p/q" + AT + "reg.example.net/img:1"), "https://reg.example.net/img:1")
+        self.assertEqual(f("https://h.example/r?u=https://u:" + T3 + AT + "x.example/p"), "https://h.example/r?u=https://x.example/p")
+        self.assertEqual(f("https://" + "ab12" * 5 + AT + "x.example/p"), "https://x.example/p")
+        for plain in ("ssh://git" + AT + "github.com/o/r.git", "@modelcontextprotocol/server-github@1.2.3",
+                      "https://example.com:8080/@scope", "postgres://db:5432/app?user=a" + AT + "b", "-y"):
+            self.assertEqual(f(plain), plain)
+
+    def test_user_information_reader_time(self):
+        for text in ("a://" * 250000, "a://b:" * 160000, "https://" + "a" * 1000000):
+            start = time.process_time()
+            jh_map._without_url_user_info(text)
+            self.assertLess(time.process_time() - start, 5.0)
+
+
+def _report(root):
+    _, col = jh_map.collect_worktree(root, [], [], 1000, 1000000)
+    return jh_map.build_report(col, root, "x", "git:" + "0" * 40, "0" * 40), col
+
+
+class CapabilityLaunch(Folder):
+    """Up to 4.23.2 a capability change kept the MCP launch package as read, so a URL password in an npx or uvx
+    package was written into capability_delta in passport JSON and HTML."""
+
+    G_TOK = "gh" + "p_" + "a1B2" * 9
+    L_TOK = "glpat-" + "Qx7Vb2Nm" + "9Lk4Jh6Gf3Ds"
+
+    def delta(self, base_cfg, head_cfg):
+        base = self.folder({"app.py": "value = 1\n", **({".mcp.json": json.dumps(base_cfg)} if base_cfg else {})})
+        head = self.folder({"app.py": "value = 1\n", ".mcp.json": json.dumps(head_cfg)})
+        (rb, cb), (rh, ch) = _report(base), _report(head)
+        return C.compare(rb, rh, cb.items, ch.items, None, {})
+
+    def test_no_password_in_delta(self):
+        d = self.delta(None, {"mcpServers": {
+            "a": {"command": "npx", "args": ["-y", "https://deploy:" + self.G_TOK + AT + "gitlab.example.com/x.tgz"]},
+            "b": {"command": "uvx", "args": ["--from", "git+https://oauth2:" + self.L_TOK + AT + "gitlab.example.com/o/r.git", "srv"]},
+            "c": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}}})
+        text = json.dumps(d)
+        html = jh_explorer.render_passport({"capability_delta": d, "subject": {"name": "x"}})
+        for secret in (self.G_TOK, self.L_TOK):
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret, html)
+        packages = sorted(r["target"]["launch"]["package"] for r in d["requests"] if (r["target"].get("launch") or {}))
+        self.assertEqual(packages, ["@modelcontextprotocol/server-github", "git+https://gitlab.example.com/o/r.git",
+                                    "https://gitlab.example.com/x.tgz"])
+
+    def test_mask_merges_no_requests(self):
+        # two servers that differ only in the password stay two requests
+        d = self.delta(None, {"mcpServers": {
+            "a": {"command": "uvx", "args": ["--from", "git+https://oauth2:" + self.L_TOK + AT + "gitlab.example.com/o/r.git", "srv"]},
+            "b": {"command": "uvx", "args": ["--from", "git+https://gitlab.example.com/o/r.git", "srv"]}}})
+        self.assertNotIn(self.L_TOK, json.dumps(d))
+        ids = [r["id"] for r in d["requests"] if (r["target"].get("launch") or {}).get("package")
+               == "git+https://gitlab.example.com/o/r.git"]
+        self.assertEqual(len(set(ids)), 2, d["requests"])
+
+    def test_distinct_paths_stay_distinct(self):
+        good = {"mcpServers": {"s": {"command": "uvx", "args": ["--from", "git+https://github.com/good/r.git", "srv"]}}}
+        evil = {"mcpServers": {"s": {"command": "uvx", "args": ["--from", "git+https://github.com/evil/r.git", "srv"]}}}
+        d = self.delta(good, evil)
+        self.assertEqual(d["counts"]["total"], 1)
+        self.assertEqual([r["target"]["launch"]["package"] for r in d["requests"]], ["git+https://github.com/evil/r.git"])
+
+
 if __name__ == "__main__":
     unittest.main()

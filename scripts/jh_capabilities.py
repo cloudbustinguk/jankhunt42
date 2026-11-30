@@ -264,10 +264,13 @@ def inventory(report, items):
             else:
                 row["evidence_omitted"] = row.get("evidence_omitted", 0) + 1
 
-    def add(kind, principal, target, action, refs=(), path=(), uncertain=False, production=False, location=None):
+    def add(kind, principal, target, action, refs=(), path=(), uncertain=False, production=False, location=None,
+            identity=None):
+        # identity: the target as written, when what is shown has been masked; the id is computed from it, so a
+        # mask never merges two requests or changes an id an approval names
         nonlocal capped
         semantic = dict(kind=kind, principal=principal, target=target, action=action)
-        key = digest(semantic)
+        key = digest(semantic if identity is None else dict(semantic, target=identity))
         if key not in rows and len(rows) >= MAX_REQUESTS:
             capped = True
             return
@@ -391,7 +394,8 @@ def inventory(report, items):
         for server in servers:
             if server.disabled:
                 continue
-            launch = jh_agent.launch_source(server.command, server.args) or {}
+            raw_launch = jh_agent.launch_source(server.command, server.args) or {}
+            launch = jh_map.mcp_launch_source(server.command, server.args) or {}     # no URL password in the package
             ep = G.parse_endpoint(server.url) if server.url else None
             target = dict(name=G.sanitize_text(server.name), transport=server.transport,
                           command=G.sanitize_text(os.path.basename(server.command)),
@@ -399,7 +403,7 @@ def inventory(report, items):
             # General executable arguments/tool schemas are opaque. Do not hash
             # or disclose them: they may include credential literals.
             add("agent", "agent:" + jh_agent.client_for(item.rel), target, "start-mcp", uncertain=True,
-                location=(item.rel, server.line))
+                location=(item.rel, server.line), identity=dict(target, launch=raw_launch) if launch != raw_launch else None)
             for name in jh_agent.credential_names(server):
                 add("credential", "mcp:" + G.sanitize_text(server.name), {"logical_name": G.sanitize_text(name)}, "pass",
                     location=(item.rel, server.line))
