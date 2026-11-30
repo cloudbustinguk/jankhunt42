@@ -4,6 +4,28 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Security
+
+- **A name longer than 64 characters did not mark its value.** Every reader of a name stopped at 64 characters, and
+  a name it could not read whole was not read at all, so the value beside it stayed in evidence and in map and
+  passport snippets. Real names pass that length: `spring.security.oauth2.client.registration.keycloak.client-secret`
+  is 65 characters, and so is its environment form; the same property for a client called `google` is 63, so one
+  line of a file was masked and the next was not. A quoted value after `=` or `:` was masked at any length. An
+  unquoted value (a properties, YAML, `.env`, Compose, Dockerfile or shell line, a flag, a URL's query), a second
+  argument (`setProperty("...", "...")`), a call, a default after a variable, an XML element and a Kubernetes
+  `value:` line under such a name were not. This is in every earlier version, 4.23.2 included, whose notes did not
+  list it. A scan reports no finding of its own on most of these lines, so the value reached a report when
+  another finding was on the same line, or in a snippet. A name is now read up to 256 characters. These masks hide
+  text and decide no finding.
+
+Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings, and
+not one evidence line or map snippet differs. No finding in those repositories stands on a line with such a name
+beside an unquoted value; the cases above are from test lines written for the purpose.
+
+Not covered: a name longer than 256 characters is not read, and its value is shown.
+
 ## [4.23.2] — 2026-11-30
 
 A security release. A credential in a connection value is never shown as a host or a database name, evidence masks

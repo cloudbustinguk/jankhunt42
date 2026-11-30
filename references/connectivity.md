@@ -439,6 +439,9 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     `"<token>"`): it is read as one even where the file's own rules make it
     a literal (single quotes in a shell script);
   - a value beside a name written as several words (`pass phrase: ...`);
+  - a value beside a name longer than 256 characters (a name is read up to
+    that length; until 4.23.2 it was 64, which real Spring property names
+    pass);
   - the rest of an unquoted value that has a space in it, outside a
     `;`-separated string;
   - a value that continues on the next line (a YAML block, the body of a
