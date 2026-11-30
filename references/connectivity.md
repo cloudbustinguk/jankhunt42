@@ -442,6 +442,16 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   - a value beside a name longer than 256 characters (a name is read up to
     that length; until 4.23.2 it was 64, which real Spring property names
     pass);
+  - under a name whose value is a list, a tuple, a set or a mapping written
+    on the line: an item of a list that is a call or an expression
+    (`api_key = [f("...")]`, `["..." + x]`), an unquoted item of a list outside a data file,
+    anything in a list longer than 400 characters, and an item shorter than
+    four characters. Under a name for several secrets (`tokens`, `API_KEYS`)
+    an item is masked only when it reads as a secret (twelve or more
+    characters with a letter and a digit);
+  - the default of a reference or a template when it is shorter than four
+    characters, or a number (`${DB_PASS:0:8}` is a shell's offset and
+    length);
   - the rest of an unquoted value that has a space in it, outside a
     `;`-separated string;
   - a value that continues on the next line (a YAML block, the body of a

@@ -20,6 +20,16 @@ semantic versioning.
   another finding was on the same line, or in a snippet. A name is now read up to 256 characters. These masks hide
   text and decide no finding.
 
+- **What a secret-looking name holds was shown when it was not one plain value.** A name whose value opened with
+  `$`, `{`, `[` or `(` was passed over. Evidence and snippets therefore showed the default of a Spring reference
+  (`password: ${DB_PASSWORD:...}`; the Compose and shell forms `${NAME:-...}` and `${NAME:=...}` were read only
+  under a name inside the braces that itself looked like a secret), the default of a template
+  (`password: {{ .Values.password | default "..." }}`), and every item of a list, tuple or set and every value of a
+  mapping written on the line (`api_key = ["...", "..."]`, `token: [..., ...]` in a data file,
+  `secret = {"db": "..."}`). These are now masked. A name for several secrets (`tokens`, `API_KEYS`, `passwords`)
+  is read the same way, but an item under it is masked only when it reads as a secret, because such a name is also
+  a word for other things. This is in every earlier version. These masks hide text and decide no finding.
+
 Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings, and
 not one evidence line or map snippet differs. No finding in those repositories stands on a line with such a name
 beside an unquoted value; the cases above are from test lines written for the purpose.
