@@ -299,6 +299,13 @@ class Ctx:
                        evidence: Optional[str], label_suffix: str) -> Optional[str]:
         kind = ep["kind"]
         engine = ep.get("engine") or kind
+        # a value that is not a plain host or name is never stored or shown as one: the target becomes unresolved
+        # and the node says what could not be read, which the report counts (unknowns: unreadable-endpoint-values)
+        unreadable = [ep["unreadable"]] if ep.get("unreadable") else []
+        if ep.get("host") and not G.plain_host(ep["host"]):
+            ep, unreadable = dict(ep, host="", resolved=False), unreadable + ["host"]
+        if ep.get("path") and not G.plain_name(ep["path"]):
+            ep, unreadable = dict(ep, path=""), unreadable + ["name"]
         if ep.get("resolved"):
             env = G.infer_environment(ep.get("host", ""), ep.get("path", ""))
             if env == "unknown":
@@ -306,7 +313,7 @@ class Ctx:
             host = ep.get("host", "")
             td = G.trust_domain_for_host(host, engine)
             key = [engine, host, ep.get("port") or "", env]
-            attrs: Dict[str, Any] = {"engine": engine}
+            attrs: Dict[str, Any] = {"engine": engine, **({"unreadable": unreadable} if unreadable else {})}
             if host:
                 attrs["host"] = host
             if str(ep.get("port") or "").isdigit() and 0 < int(ep["port"]) < 65536:
@@ -321,7 +328,8 @@ class Ctx:
         return self.g.add_node(kind, [engine, "unresolved", hint], label, trust_domain="unknown",
                                environment=env_hint,
                                attributes={"engine": engine, "unresolved": True,
-                                           **({"via": [unresolved_hint]} if unresolved_hint else {})},
+                                           **({"via": [unresolved_hint]} if unresolved_hint else {}),
+                                           **({"unreadable": unreadable} if unreadable else {})},
                                evidence=evidence)
 
     def define(self, name: str, ep: Dict[str, Any], ev: str, env_hint: str, path: str) -> None:
@@ -648,9 +656,14 @@ _BOTO_SERVICES = {"s3": ("storage", "s3"), "sqs": ("queue", "sqs"), "sns": ("que
                   "dynamodb": ("database", "dynamodb"), "rds": ("database", "rds-api"),
                   "secretsmanager": ("external", "aws-secrets-manager"), "kinesis": ("queue", "kinesis")}
 _BUCKET_RE = re.compile(r"""\bBucket\s*=\s*["']([a-z0-9][a-z0-9.\-]{1,62})["']""")
-_DB_URL_RE = re.compile(r"""["'`]((?:jdbc:)?(?:%s)://[^"'`\s]+)""" % "|".join(
+# a data URL in a string literal: it runs to the quote that opened the literal or to white space, so a password can
+# hold another kind of quote, or the same kind escaped. Where the literal is itself escaped inside another one
+# (\"postgres://...\"), it ends at the next backslash or quote.
+_DB_URL_SCHEMES = "|".join(
     re.escape(s) for s in sorted(set(G.DB_SCHEMES) | set(G.QUEUE_SCHEMES) | {"s3", "gs", "abfss", "wasbs"},
-                                 key=len, reverse=True)), re.I)
+                                 key=len, reverse=True))
+_DB_URL_RE = re.compile(r"""(?:(?<!\\)(["'`])((?:jdbc:)?(?:%s)://(?:\\.|(?!\1)[^\s\\])+)|"""
+                        r"""\\["'`]((?:jdbc:)?(?:%s)://[^\s\\"'`]+))""" % (_DB_URL_SCHEMES, _DB_URL_SCHEMES), re.I)
 
 
 def _in_string(code_line: str, pos: int) -> bool:
@@ -822,9 +835,10 @@ def adapt_code(ctx: Ctx, item: Item, lang: str) -> None:
                     families.setdefault((fam[0], fam[1]), (fam[2], idx, line))
         # literal data endpoints in strings
         for m in _DB_URL_RE.finditer(line):
-            if not _in_string(code[idx - 1] if idx - 1 < len(code) else "", m.start(1)):
+            group = 2 if m.group(2) else 3
+            if not _in_string(code[idx - 1] if idx - 1 < len(code) else "", m.start(group)):
                 continue
-            ep = G.parse_endpoint(m.group(1))
+            ep = G.parse_endpoint(m.group(group))
             if not ep:
                 continue
             ev = ctx.evidence(item.rel, idx, adapter + ":endpoint-literal", line, "observed")
@@ -2494,6 +2508,12 @@ def _unknowns(g: G.Graph, ctx: Ctx) -> List[Dict[str, Any]]:
     if unres:
         out.append({"id": "unresolved-targets", "count": len(unres),
                     "detail": "%d endpoint(s) are resolved only at runtime (environment, secrets, or SDK defaults)" % len(unres)})
+    unreadable = [n for n in nodes if n["attributes"].get("unreadable")]
+    if unreadable:
+        out.append({"id": "unreadable-endpoint-values", "count": len(unreadable),
+                    "detail": "%d endpoint(s) hold a host or database name that is not a plain name: it may be other "
+                              "settings or a credential, so it is not shown; a target without a readable host counts "
+                              "as unresolved" % len(unreadable)})
     unk = [e for e in edges if e["capability"] == "unknown" and e["kind"] in ("connects", "calls")]
     if unk:
         out.append({"id": "unknown-capability", "count": len(unk),

@@ -392,6 +392,23 @@ class RedactorProperties(unittest.TestCase):
             for tail in ("; token = '%s'" % secret, ' password="%s"' % secret, ";Pwd=%s;" % secret):
                 self.assertNotIn(secret, jh_core.redact_secrets(noise + tail), noise + tail)
 
+    def test_each_reader_finds_its_values_on_its_own(self):
+        """Evidence is masked by several readers at once (the union of what each finds), so a fault in one can hide
+        behind another. These check the readers that also DECIDE findings, one at a time."""
+        import jh_core
+        secret = "Rz5Mv" + "2Kp8"
+        # an escaped quote does not end a value, whatever follows it (a space, not a letter)
+        text = "password='ab\\' %s!'" % secret
+        self.assertEqual([text[s:e] for s, e in jh_core._conn_password_spans(text)], ["ab\\' %s!" % secret])
+        self.assertNotIn(secret, jh_core.redact_secrets(text))
+        # a name inside a value read too far: its own value begins where that one ended, and is found
+        text = 'password="a\\" token="-%s"' % secret
+        self.assertIn("-" + secret, [text[s:e] for s, e in jh_core._secret_assignment_spans(text)])
+        # an Authorization header of any scheme holds a credential, and is masked by its own reader
+        text = "Authorization: Custom %sAbCd" % secret
+        self.assertTrue(jh_core.holds_credential(text))
+        self.assertNotIn(secret, jh_core.redact_secrets(text))
+
     def test_an_authorization_scheme_or_placeholder_alone_is_left_alone(self):
         # n8n exports count any redacted parameter as a secret, so a template must come back unchanged
         import jh_core

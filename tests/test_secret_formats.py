@@ -6,6 +6,7 @@ reported. Another secret scanner's allow marker on the line does not change the 
 
 Every token below is invented and assembled at run time, so this file holds none of them whole."""
 import json
+import re
 import os
 import shutil
 import tempfile
@@ -139,6 +140,13 @@ class Formats(unittest.TestCase):
             self.assertNotIn(other[-16:], out)
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_doppler_shape_the_rule_does_not_report_is_masked(self):
+        """The mask reads more Doppler tokens than the rule reports: another kind (dp.said.), a shorter body, and a
+        body with a '-' in it. None of the formats the rule reports matches them, so only the wider mask hides them."""
+        for other in ("dp.said." + ALNUM[:36], "dp.pt." + ALNUM[:34], "dp.ct." + ALNUM[:20] + "-" + ALNUM[20:34]):
+            self.assertFalse(any(re.search(shape, "value = %s" % other) for shape in jh_core.REPORTED_TOKEN_SHAPES), other[:8])
+            self.assertNotIn(other[-16:], jh_core.redact_secrets("value = %s" % other), other[:8])
 
     def test_a_shippo_test_key_is_left_alone(self):
         # test-mode keys reach no live account; like Stripe's sk_test_ they are not reported

@@ -623,6 +623,7 @@ class CopilotStudioComponents(unittest.TestCase):
             self.assertEqual([(f.line, f.severity) for f in hits], [(11, 'critical')] if hit else [], header)
             for f in hits:
                 self.assertNotIn(token, f.evidence + f.message)
+                self.assertIn("characters, not shown)", f.evidence)     # the rule's own words, not the source line
         text = topic_http('https://api.example.invalid/', '      headers:\n        x-api-key: %s\n' % token)
         self.assertEqual(found(text, 'JH101', 'notes/topic.yaml'), [])
 

@@ -72,6 +72,11 @@ class Redactor(unittest.TestCase):
                  '"X-Deploy-Credentials": "%s"' % CRED]
         for text in cases:
             self.assertNotIn("canary-", jh_core.redact_secrets(text), text)
+        # evidence masks more than a rule counts (names read part by part), so the readers that DECIDE are checked
+        # on their own: a prefixed passphrase and an Authorization value of any scheme each hold a credential
+        for text in ('"SSH_PASSPHRASE": "%s"' % PASS, '"backup-pass-phrase": "%s"' % PASS,
+                     "Authorization: Custom %s" % KEY):
+            self.assertTrue(jh_core.holds_credential(text), text)
 
     def test_ordinary_text_is_kept(self):
         for text in ('"type": "sse", "url": "https://mcp.example.com/sse"', '"allow": ["Bash(make:*)"]',

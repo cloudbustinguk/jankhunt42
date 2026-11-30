@@ -119,8 +119,8 @@ def _emit(fmt: str, decision: Optional[str] = None, reason: str = "", warning: s
 def _repo_top(path: str) -> Optional[str]:
     """The git worktree's top folder, or None: the hooks keep state only inside a repository."""
     try:
-        proc = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                              errors="surrogateescape", timeout=20)
+        proc = run_git(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                       errors="surrogateescape", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     top = proc.stdout.rstrip("\r\n")
@@ -130,8 +130,8 @@ def _repo_top(path: str) -> Optional[str]:
 def _head(root: str) -> Optional[str]:
     """The commit the worktree is on, or None before the first commit."""
     try:
-        proc = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                              capture_output=True, text=True, timeout=20)
+        proc = run_git(["git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                       capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     sha = proc.stdout.strip()
@@ -150,8 +150,8 @@ def _secrets_in_history(root: str, start: str, state_dir: str) -> List[str]:
     """Commits since the session began that added a secret, even one a later commit removed: it stays in the
     history, and anyone the branch is pushed to gets it."""
     try:
-        proc = subprocess.run(["git", "-C", root, "rev-list", "--reverse", "--max-count=%d" % HISTORY_COMMITS,
-                               "%s..HEAD" % start], capture_output=True, text=True, timeout=20)
+        proc = run_git(["git", "-C", root, "rev-list", "--reverse", "--max-count=%d" % HISTORY_COMMITS,
+                        "%s..HEAD" % start], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
@@ -410,8 +410,8 @@ def _saved_scan(root: str) -> Dict[str, Any]:
     if not os.path.isfile(saved) or link_inside(saved, [root]):
         return {}
     try:
-        tracked = subprocess.run(["git", "-C", root, "ls-files", "--error-unmatch", "--", ".jankhunt42/scan.json"],
-                                 capture_output=True, timeout=20).returncode == 0
+        tracked = run_git(["git", "-C", root, "ls-files", "--error-unmatch", "--", ".jankhunt42/scan.json"],
+                          capture_output=True, timeout=20).returncode == 0
     except (OSError, subprocess.SubprocessError):
         tracked = False
     if tracked:

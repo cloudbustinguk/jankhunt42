@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import jh_agent
 import jh_yaml
-from jh_core import _looks_like_sandbox_policy as looks_like_sandbox_policy, SUBSTRATE_TEMPLATE_EXTS, substrate_shape
+from jh_core import _looks_like_sandbox_policy as looks_like_sandbox_policy, SUBSTRATE_TEMPLATE_EXTS, safe_text, substrate_shape
 from jh_fence import DEFAULT_PORTS, split_claude_domain
 
 TIER = {3: "verified", 2: "supported", 1: "inferred", 0: "unknown"}
@@ -288,6 +288,13 @@ def matches(host: str, pattern: str) -> bool:
     return h == p
 
 
+def _shown(pattern: Any) -> str:
+    """An allowlist entry as the report shows it: control and bidi characters neutralized, at most 300 characters
+    (matching always uses the entry as written)."""
+    text = safe_text(pattern)
+    return text if len(text) <= 300 else text[:299] + "…"
+
+
 def _wild(pattern: str) -> bool:
     return "*" in pattern or pattern.strip() in ("0.0.0.0/0", "::/0")
 
@@ -377,9 +384,9 @@ def compare(bounds: Sequence[Dict[str, Any]], report: Dict[str, Any]) -> Dict[st
                 outside.append(dict(describe(row),
                     why="denied by %s" % boundary["path"] if denied else "not in the selected declared allowlist"))
         result.update(state="unknown" if unresolved else "declared", outside=outside[:100], unassessed=unresolved[:100],
-            unused=sorted({"%s (%s)" % (pattern, boundary["path"]) for pattern in allow
+            unused=sorted({"%s (%s)" % (_shown(pattern), boundary["path"]) for pattern in allow
                            if not _wild(pattern) and all(match(row, pattern) is False for row in reached.values())})[:100],
-            wildcards=sorted({"%s (%s)" % (pattern, boundary["path"]) for pattern in allow if _wild(pattern)})[:50])
+            wildcards=sorted({"%s (%s)" % (_shown(pattern), boundary["path"]) for pattern in allow if _wild(pattern)})[:50])
         return result
 
     contexts = [assess(boundary) for boundary in bounds[:50]]
@@ -406,7 +413,8 @@ def compare(bounds: Sequence[Dict[str, Any]], report: Dict[str, Any]) -> Dict[st
     else:
         note = "one selected declared context compared with mapped reach; effective settings and runtime enforcement are not verified"
     return {"state": "declared" if known else "unknown",
-            "boundaries": [dict(b, allow=b["allow"][:50], deny=b["deny"][:50]) for b in bounds[:50]],
+            "boundaries": [dict(b, allow=[_shown(p) for p in b["allow"][:50]], deny=[_shown(p) for p in b["deny"][:50]])
+                           for b in bounds[:50]],
             "contexts": contexts, "unassessed": [] if known else unassessed,
             "outside": [outside[key] for key in sorted(outside)][:100],
             "unused": sorted({row for c in chosen for row in c["unused"]})[:100] if known else [],

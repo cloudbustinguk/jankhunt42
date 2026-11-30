@@ -324,6 +324,155 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   fragment, and path; `.NET` connection strings lose `Password`/`User ID`/keys;
   private keys, JWTs, long opaque tokens, provider token formats, and email
   addresses are removed; control and bidi characters are neutralized.
+  Passwords are masked whole. Where an unquoted value ends is read from what
+  separates the settings around it: in a `;`-separated string it runs to the
+  `;` before the next setting, spaces included; elsewhere (a URL's query
+  included) to white space. A quote ends it only when it closes the
+  string literal the value is in. A quoted value runs to its closing quote
+  past escaped ones. Any name ending in `password` counts (`sslpassword=`,
+  `PGPASSWORD=`), and so does an upper-case environment name holding
+  `SECRET`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PASSWD`,
+  `PASSPHRASE` or `CREDENTIALS` (`API_KEY=`, `JWT_SECRET=`); these two are
+  masked in evidence and decide no finding. A URL's user information ends at
+  the last `@`
+  of its authority; in a database or queue URL a password may also hold `/`,
+  `?` or `#` unescaped, and the host is what follows the last `@`. Go's
+  `user:password@tcp(...)` form and Oracle's
+  `jdbc:oracle:thin:user/password@host` are read the same way. Map and
+  passport snippets also hide the user name of these forms; scan evidence
+  masks passwords and secrets but still shows database user names.
+- A host is kept only when it is a plain DNS name or IP address of at most 253
+  characters, and a database, bucket or path name only when it is at most 128
+  letters, digits, `_`, `$`, `.`, `-`, `%XX` escapes and single spaces.
+  Anything else (a libpq string split at a `;` inside its password, a name
+  holding other settings, a control or bidi character, an oversized value) is
+  never shown: the target becomes unresolved or loses the name, the node lists
+  what could not be read under `attributes.unreadable` (`host`, `name`), and
+  the `unreadable-endpoint-values` unknown counts those nodes. A URL whose
+  host part never read as a host (a placeholder, a wildcard, a list of hosts,
+  a URL that runs into the text after it) stays a plain unresolved target, as
+  before, and is not counted there. SQL
+  Server's `.`, `(local)` and `(localdb)` are `localhost`; an instance name
+  after a backslash, and a port or service after the host
+  (`db.internal:1521/ORCL`), are not part of the host.
+- The value beside a name that marks a secret is masked in evidence, and
+  decides no finding. A name is read part by part, so `DB_PASS`, `smtpPass`,
+  `x-api-key`, `spring.datasource.password` and `APP_KEY` all count; a name
+  about a secret (`token_url`, `secret_name`, `hasKey`) and a key that is no
+  secret (`primary_key`, `cache_key`) do not. The value is masked:
+  - after `=`, `:` or `=>`, quoted or not, also behind a subscript
+    (`config["db_pass"] = ...`), a type (`password: str = "..."`,
+    `var dbPass string = "..."`), a conversion (`[]byte("...")`) or escaped
+    quotes;
+  - as the string after a quoted name (`setenv("DB_PASS", "...")`,
+    `["--password", "..."]`), the string given to a call named for a secret
+    (`setPassword("...")`), and a default written after the variable it stands
+    in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`);
+  - in an XML element or attribute pair named for a secret
+    (`<password>...</password>`, `<add key="DbPassword" value="..." />`), and
+    where a name and its value are two settings (`name: DB_PASS value: ...`).
+    In a data file a `value:` line is read with the `name:` line above it (a
+    Kubernetes container's environment);
+  - after a flag named for a secret (`--api-key ...`, `-Password '...'`), in
+    a URL's query, and as a long token used as a URL's user name;
+  - where a keyword or a well-known call marks it: SQL's `IDENTIFIED BY '...'`
+    and `PASSWORD '...'`; what follows `Bearer` or `Basic` when it has a digit
+    in it; the password argument of `mysqli_connect`, `mysql_connect`, `PDO`,
+    `oci_connect`, `ftp_login`, `getConnection`, `login`, `auth`,
+    `authenticate`, `setCredentials`, `SetBasicAuth`, `HTTPBasicAuth`,
+    `username_pw_set`, `PSCredential`, `createHmac` and `jwt.sign`, `verify`,
+    `encode` and `decode`; `auth=("user", "...")`; a `.netrc` line;
+    `ConvertTo-SecureString '...'`; curl's `CURLOPT_USERPWD`; and the password
+    flags of `curl` (`-u user:...`), `http` (`-a user:...`), `sshpass` and
+    `docker login` (`-p ...`), `mysql` (`-p...`), `mongosh` (`-p ...`),
+    `redis-cli` (`-a ...`), `sqlcmd` and `unzip` (`-P ...`), `ldapsearch`
+    (`-w ...`), `smbclient` (`-U user%...`) and `openssl` (`pass:...`);
+  - as a setting written `NAME value`: a Dockerfile's `ENV NAME value`, and
+    where it opens a line of a data file (`requirepass ...`,
+    `ssl_certificate_password ...;`, `db.pass ...`). Anywhere else a value
+    after a name and a space is masked only when it reads as a secret.
+
+  In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile,
+  `.ini`, `.properties`) every unquoted value beside such a name is masked.
+  In code and prose an unquoted value is masked unless it reads as code or a
+  word (`token: userToken`, `password: must be longer`). Beside a bare `key`
+  or `auth`, and beside a key that is no secret by its name (`cache_key`,
+  `storage_key`), a value is masked only when it reads as a secret: twelve or
+  more letters, digits and base64 punctuation with a letter and a digit among
+  them, and not a lower-case path. A reference (`$TOKEN`, `'${key}'`, `"%s"`),
+  a switch and a number of up to five digits are left alone. A quoted value
+  is read once and no further than 65,536 characters, so a line of repeated
+  names costs linear time.
+- A default written into a shell or Compose reference is masked as far as its
+  closing brace (`${POSTGRES_PASSWORD:-...}`, `${ADMIN_TOKEN:=...}`), also
+  inside a default (`${A:-${B:-...}}`); `${NAME:?message}` and
+  `${NAME:+other}` hold no value of the name's and stay as written. White
+  space inside a reference does not end a URL, so the password of
+  `user:${DB_PASSWORD:?set it}@host` is read whole. The user name of a URL is
+  no setting: in `https://token:...@host` what follows the colon is the URL's
+  password, masked as far as the `@`.
+- A token in a format `JH101` reports is masked wherever it stands on a line,
+  also directly against another letter, a digit or an underscore
+  (`fooAKIA...`, `xghp_...`, `ghp_..._old`) and when it ends in `-`: the mask
+  reads every such format as the rule does. The other token formats are
+  masked at the edge of a word.
+- A map snippet shows no host for a URL when a mask has taken the rest of its
+  authority, its `@` included: what stands before the mask may be a user
+  name.
+- Masking a line takes time in step with its length. A name has at most 16
+  parts before the word that marks it (`MY_APP_DB_PASSWORD` has three), in the
+  mask and in `JH101`: without that limit a line of parts joined by `-` or
+  `_` was read again from every part.
+- Not covered. Evidence is the source line with the values this tool
+  recognises masked: a name, a flag, a command or a token format has to mark
+  a value. It still shows:
+  - database user names, in scan evidence;
+  - a secret that nothing marks: an argument of a call or a command that is
+    not one of those above (`connect(host, user, "...")`,
+    `htpasswd -b file user ...`, `tool -p ...`), and a value alone on its
+    line with no name on the line above;
+  - an unquoted value of letters only beside a lower-case or mixed-case name,
+    in code or prose (a data file masks it);
+  - beside a bare `key` or `auth`, or a key that is no secret by its name, a
+    value that does not read as a secret;
+  - a quoted value that starts like a reference (`'$x'`, `"{{ x }}"`, `"%s"`,
+    `"<token>"`): it is read as one even where the file's own rules make it
+    a literal (single quotes in a shell script);
+  - a value beside a name written as several words (`pass phrase: ...`);
+  - the rest of an unquoted value that has a space in it, outside a
+    `;`-separated string;
+  - a value that continues on the next line (a YAML block, the body of a
+    key);
+  - in map and passport snippets: a Kubernetes `value:` line (it is not
+    read with the line above it there);
+  - a token written directly against another letter, digit or underscore
+    when its format is reported only at the edge of a word (npm, Hugging
+    Face, Groq, SendGrid, DigitalOcean, Shopify, Sentry, CircleCI, Doppler,
+    Shippo, Brevo and Postman tokens, a JSON web token), or when it is too
+    short to be reported.
+
+  Map and passport snippets are read as source lines, like scan evidence. A
+  label or a name the tool writes itself (a host, a credential's name) is not:
+  what follows its colon is what the thing is called.
+
+  A value in one of these places is still masked when it has a known token
+  format. A connection string that is invalid under its own format can still
+  be read in the wrong place (a quoted value with an unescaped quote of the
+  same kind inside it; a database URL whose password holds a `/` and then
+  `?name=`). An unquoted secret on a YAML, `.env`, Dockerfile or shell line is
+  not reported as a finding of its own unless it has a known token format:
+  such a line reaches a report when another finding is on it.
+
+  Scan time is not covered either. A line of hundreds of thousands of
+  characters made of one piece repeated can still take minutes to scan:
+  `exec(` or `SELECT ... FROM` in any code file, `curl` in a shell script,
+  `a/` in a JavaScript or TypeScript file, `name.call(` in a C# file. Four
+  rule patterns (in `JH104`, `JH105` and `JH111`) and two language checks
+  read such a line again from every repeat, so time grows with the square of
+  its length. Give a scan of code you do not trust a time limit.
+- Allowlist entries from a repository's own sandbox settings are shown in
+  `egress` with control and bidi characters neutralized and at most 300
+  characters long; matching uses them as written.
 - `--redact` (shareable): ordinal pseudonyms for every node, edge, and receipt;
   labels reduced to engine + ordinal; snippets and hashes dropped; repository
   name replaced. The graph itself is sensitive architecture: share the
