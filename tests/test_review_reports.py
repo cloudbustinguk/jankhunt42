@@ -284,15 +284,19 @@ class CapabilityLaunch(Folder):
         self.assertEqual(packages, ["@modelcontextprotocol/server-github", "git+https://gitlab.example.com/o/r.git",
                                     "https://gitlab.example.com/x.tgz"])
 
-    def test_mask_merges_no_requests(self):
-        # two servers that differ only in the password stay two requests
-        d = self.delta(None, {"mcpServers": {
-            "a": {"command": "uvx", "args": ["--from", "git+https://oauth2:" + self.L_TOK + AT + "gitlab.example.com/o/r.git", "srv"]},
-            "b": {"command": "uvx", "args": ["--from", "git+https://gitlab.example.com/o/r.git", "srv"]}}})
-        self.assertNotIn(self.L_TOK, json.dumps(d))
-        ids = [r["id"] for r in d["requests"] if (r["target"].get("launch") or {}).get("package")
-               == "git+https://gitlab.example.com/o/r.git"]
-        self.assertEqual(len(set(ids)), 2, d["requests"])
+    def test_mask_changes_no_request(self):
+        # the id is computed from the package as written, as in 4.23.2: a server whose password changes is still a
+        # new request, although both packages are shown the same
+        other = "Zy98Xw76" + "Vu54Ts32"
+        server = lambda tok: {"mcpServers": {"s": {"command": "uvx", "args": [
+            "--from", "git+https://oauth2:" + tok + AT + "gitlab.example.com/o/r.git", "srv"]}}}
+        d = self.delta(server(self.L_TOK), server(other))
+        text = json.dumps(d)
+        self.assertNotIn(self.L_TOK, text)
+        self.assertNotIn(other, text)
+        self.assertEqual(d["counts"]["total"], 1)
+        self.assertEqual([r["target"]["launch"]["package"] for r in d["requests"]],
+                         ["git+https://gitlab.example.com/o/r.git"])
 
     def test_distinct_paths_stay_distinct(self):
         good = {"mcpServers": {"s": {"command": "uvx", "args": ["--from", "git+https://github.com/good/r.git", "srv"]}}}
