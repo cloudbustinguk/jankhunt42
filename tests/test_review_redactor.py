@@ -115,8 +115,23 @@ class EscapedSlashUrl(unittest.TestCase):
         self.assertIn("postgres:\\/\\/svc:***REDACTED***@10.0.0.7:5432\\/app", out)
 
     def test_a_token_as_the_user_is_masked(self):
-        token = "gh" + "p_" + "a1B2" * 9
-        masked_in_both(self, '"remote": "https:\\/\\/' + token + '@github.com\\/o\\/r.git"', token)
+        token = PW * 2 + "1234"         # no provider's shape: only its place as the user marks it
+        out = masked_in_both(self, '"remote": "https:\\/\\/' + token + '@github.com\\/o\\/r.git"', token)
+        self.assertIn("https:\\/\\/***REDACTED***@github.com", out)
+
+    def test_doubled_backslashes_are_read(self):
+        for line in ("const cfg = JSON.parse('{\"db\":\"postgres:\\\\/\\\\/svc:" + PW + "@10.0.0.7:5432\\\\/app\"}');",
+                     '{"Settings":"{\\"Url\\":\\"mysql:\\\\\\/\\\\\\/root:' + PW + '@10.0.0.5:3306\\\\\\/app\\"}"}'):
+            out = masked_in_both(self, line, PW)
+            self.assertIn(":***REDACTED***@10.0.0.", out)
+            snippet = G.sanitize_text(line, 300, True, True)
+            self.assertNotIn(PW, snippet)
+            self.assertIn("://10.0.0.", snippet)        # the user information is dropped with the password
+        for line in ("x = '{\"home\": \"https:\\\\/\\\\/example.com:8080\\\\/docs\\\\/a@b\"}'",
+                     "x = '{\"r\": \"https:\\\\/\\\\/registry.example.com\\\\/@scope\\\\/pkg\"}'",
+                     'x = "a share C:\\\\Users\\\\me and http:\\\\server\\\\share"'):
+            unchanged_in_both(self, line)
+            self.assertEqual(G.sanitize_text(line, 300, True, True), line)
 
     def test_snippet_drops_the_user_information(self):
         out = G.sanitize_text(self.APPSETTINGS.strip(), 300, True, True)

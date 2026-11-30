@@ -334,7 +334,8 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   `SECRET`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PASSWD`,
   `PASSPHRASE` or `CREDENTIALS` (`API_KEY=`, `JWT_SECRET=`); these two are
   masked in evidence and decide no finding. A URL whose slashes are escaped
-  as JSON may write them (`mysql:\/\/user:...@host`) is read the same way. A
+  as JSON may write them (`mysql:\/\/user:...@host`, also with two or three
+  backslashes before each slash) is read the same way. A
   URL's user information ends at the last `@` of its authority; in a
   database or queue URL a password may also hold `/`, `?` or `#` unescaped,
   and the host is what follows the last `@`. Go's

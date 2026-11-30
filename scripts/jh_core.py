@@ -1705,7 +1705,8 @@ class _UrlPasswords:
     """The password of scheme://user:PASS@host, with the user information read by url_user_info_end. The URL ends at
     white space or at the quote that closes the literal it is in, and text that runs from one literal into the next
     ("a:1","b@c") is no user information, so two neighbouring strings are never read as one URL."""
-    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30}):(?://|\\/\\/)")     # also mysql:\/\/ in JSON
+    # also mysql:\/\/ in JSON, mysql:\\/\\/ in a source literal of JSON, mysql:\\\/\\\/ in JSON inside JSON
+    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30}):(?://|\\{1,3}/\\{1,3}/)")
     _URL_END = re.compile(r"\s")
     _TWO_LITERALS = re.compile(r"[\"'`][,:;)\]}][\"'`]")
 

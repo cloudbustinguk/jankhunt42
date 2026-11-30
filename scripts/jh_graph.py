@@ -73,9 +73,12 @@ def sha(text: str, n: int = 16) -> str:
 # ---------------------------------------------------------------------------
 
 _URL_RE = re.compile(r"(?<![A-Za-z])([a-zA-Z][a-zA-Z0-9+.\-]{0,30})://([^\s'\"`<>(){},;\\]+)")
-# a URL whose slashes are escaped as JSON may write them (mysql:\/\/user:pass@host\/db): for masking only, the map
-# reads its endpoints from the JSON value itself
-_ESCAPED_URL_RE = re.compile(r"(?<![A-Za-z])([a-zA-Z][a-zA-Z0-9+.\-]{0,30}):\\/\\/((?:[^\s'\"`<>(){},;\\]|\\/)+)")
+# a URL whose slashes are escaped as JSON may write them (mysql:\/\/user:pass@host\/db), also with the backslash
+# doubled in a source literal (mysql:\\/\\/...) or in JSON inside JSON (mysql:\\\/\\\/...): for masking only, the
+# map reads its endpoints from the JSON value itself
+_ESCAPED_URL_RE = re.compile(r"(?<![A-Za-z])([a-zA-Z][a-zA-Z0-9+.\-]{0,30}):\\{1,3}/\\{1,3}/"
+                             r"((?:[^\s'\"`<>(){},;\\]|\\{1,3}/)+)")
+_ESCAPED_SLASH_RE = re.compile(r"\\{1,3}/")
 # names whose value is a credential or a user name: password=..., "user id" = ..., token: ...
 _KV_SECRET_RE = re.compile(
     r"(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
@@ -123,8 +126,9 @@ def _strip_url(match: "re.Match[str]") -> str:
 def _strip_escaped_url(match: "re.Match[str]") -> str:
     """_strip_url for a URL whose slashes are escaped (_ESCAPED_URL_RE), read as the URL it stands for, when it
     carries user information; any other such URL stays as it is written."""
-    url = "%s://%s" % (match.group(1), match.group(2).replace("\\/", "/"))
-    if "@" not in _URL_AUTHORITY_END_RE.split(match.group(2).replace("\\/", "/"), 1)[0]:
+    rest = _ESCAPED_SLASH_RE.sub("/", match.group(2))
+    url = "%s://%s" % (match.group(1), rest)
+    if "@" not in _URL_AUTHORITY_END_RE.split(rest, 1)[0]:
         return match.group(0)
     return _strip_url(_URL_RE.match(url))
 
