@@ -61,10 +61,11 @@ _CRED_DENY = (r"(?![^\s\"']*(?i:test|(?<![0-9a-f])e2e(?![0-9a-f])|mock|stub|fake
               r"sample|changeme|redact))")
 _CRED_SHAPE = r"(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
 _CRED_VALUE = r"([\"'])" + _CRED_SHAPE + r"[^\s\"']{8,}\1"
-# the same shape read at most 256 characters ahead, for a database URL's password: that pattern starts again at every
-# scheme:// on a line, and reading to the end of the line from each one makes a line of them slow (redis://:abcdef@...)
-_DSN_SHAPE_RUN = "[^\\s\\\"']{0,256}"
-_DSN_SHAPE = "(?=%s\\d)(?=%s[A-Za-z])" % (_DSN_SHAPE_RUN, _DSN_SHAPE_RUN) + _CRED_DENY.replace("[^\\s\\\"']*", _DSN_SHAPE_RUN, 1)
+# the same shape for a database URL's password, its letter and digit looked for at most 256 characters ahead: that
+# pattern starts again at every scheme:// on a line, and looking to the end of the line from each one made a line of
+# them with no digit slow (redis://:abcdef@...). _CRED_DENY still reads to the end of the line, as in every generic
+# pattern (tests/test_reported_tokens.py tells the generic patterns by it)
+_DSN_SHAPE = r"(?=[^\s\"']{0,256}\d)(?=[^\s\"']{0,256}[A-Za-z])" + _CRED_DENY
 # a bearer token: test doubles send short readable ones (session-1, tok_not_real_x), real ones are long and random
 _TOKEN_SHAPE = r"(?=(?:[^\s\"'\d]*\d){2})(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
 # a name that ends in a credential word, camelCase or PascalCase; the suffix is case-sensitive, so bypass, tokenCount
