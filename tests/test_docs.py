@@ -212,6 +212,16 @@ class SkillContract(unittest.TestCase):
 
 
 
+class MaskLimits(unittest.TestCase):
+    """The limits of the evidence mask that references/connectivity.md states are the ones the code has."""
+
+    def test_the_longest_name_read(self):
+        import jh_core
+        text = " ".join(read("references/connectivity.md").split())
+        self.assertEqual(jh_core.MAX_NAME_CHARS, 256)
+        self.assertIn("a name longer than %d characters" % jh_core.MAX_NAME_CHARS, text)
+
+
 class OwaspTable(unittest.TestCase):
     """references/ai-governance.md lists, for each OWASP risk, exactly the rules mapped to it."""
 
