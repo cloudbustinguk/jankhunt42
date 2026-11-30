@@ -1633,7 +1633,7 @@ def url_user_info_end(text: str, start: int, stop: int, scheme: str) -> int:
     if at >= 0 or text.startswith("[", start):
         return at
     colon = text.find(":", start, cut)
-    port = text[colon + 1:cut]
+    port = text[colon + 1:cut].rstrip("\\")     # host:8080\/ in a URL whose slashes are escaped
     if colon < 0 or port == "" or port.isdigit() or any(c in port for c in "${}%<>"):
         return -1
     first = text.find("@", cut, stop)
@@ -1686,7 +1686,7 @@ class _UrlPasswords:
     """The password of scheme://user:PASS@host, with the user information read by url_user_info_end. The URL ends at
     white space or at the quote that closes the literal it is in, and text that runs from one literal into the next
     ("a:1","b@c") is no user information, so two neighbouring strings are never read as one URL."""
-    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30})://")
+    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30}):(?://|\\/\\/)")     # also mysql:\/\/ in JSON
     _URL_END = re.compile(r"\s")
     _TWO_LITERALS = re.compile(r"[\"'`][,:;)\]}][\"'`]")
 

@@ -73,6 +73,9 @@ def sha(text: str, n: int = 16) -> str:
 # ---------------------------------------------------------------------------
 
 _URL_RE = re.compile(r"(?<![A-Za-z])([a-zA-Z][a-zA-Z0-9+.\-]{0,30})://([^\s'\"`<>(){},;\\]+)")
+# a URL whose slashes are escaped as JSON may write them (mysql:\/\/user:pass@host\/db): for masking only, the map
+# reads its endpoints from the JSON value itself
+_ESCAPED_URL_RE = re.compile(r"(?<![A-Za-z])([a-zA-Z][a-zA-Z0-9+.\-]{0,30}):\\/\\/((?:[^\s'\"`<>(){},;\\]|\\/)+)")
 # names whose value is a credential or a user name: password=..., "user id" = ..., token: ...
 _KV_SECRET_RE = re.compile(
     r"(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
@@ -115,6 +118,15 @@ def _strip_url(match: "re.Match[str]") -> str:
     if parts.query:
         out += "?<redacted>"
     return out
+
+
+def _strip_escaped_url(match: "re.Match[str]") -> str:
+    """_strip_url for a URL whose slashes are escaped (_ESCAPED_URL_RE), read as the URL it stands for, when it
+    carries user information; any other such URL stays as it is written."""
+    url = "%s://%s" % (match.group(1), match.group(2).replace("\\/", "/"))
+    if "@" not in _URL_AUTHORITY_END_RE.split(match.group(2).replace("\\/", "/"), 1)[0]:
+        return match.group(0)
+    return _strip_url(_URL_RE.match(url))
 
 
 # the user name of a credential whose password redact_secrets has already masked: Go's user:***@tcp( and Oracle's
@@ -175,6 +187,7 @@ def sanitize_text(text: str, limit: int = 200, source_line: bool = False, data: 
     # first, on the text as written: each pattern below would cut a value at a quote, ';' or '@' it cannot read
     out = redact_secrets(out, data, source_line)
     out = _URL_RE.sub(_strip_url, out)
+    out = _ESCAPED_URL_RE.sub(_strip_escaped_url, out)
     out = _mask_named_values(out)
     out = _MASKED_DSN_USER_RE.sub("<redacted>", out)
     out = _JWT_RE.sub("<redacted-token>", out)

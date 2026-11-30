@@ -333,10 +333,11 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   `PGPASSWORD=`), and so does an upper-case environment name holding
   `SECRET`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PASSWD`,
   `PASSPHRASE` or `CREDENTIALS` (`API_KEY=`, `JWT_SECRET=`); these two are
-  masked in evidence and decide no finding. A URL's user information ends at
-  the last `@`
-  of its authority; in a database or queue URL a password may also hold `/`,
-  `?` or `#` unescaped, and the host is what follows the last `@`. Go's
+  masked in evidence and decide no finding. A URL whose slashes are escaped
+  as JSON may write them (`mysql:\/\/user:...@host`) is read the same way. A
+  URL's user information ends at the last `@` of its authority; in a
+  database or queue URL a password may also hold `/`, `?` or `#` unescaped,
+  and the host is what follows the last `@`. Go's
   `user:password@tcp(...)` form and Oracle's
   `jdbc:oracle:thin:user/password@host` are read the same way. Map and
   passport snippets also hide the user name of these forms; scan evidence

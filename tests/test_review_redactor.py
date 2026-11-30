@@ -86,5 +86,50 @@ class OneLinePrivateKey(unittest.TestCase):
             self.assertLess(time.time() - started, 5.0)
 
 
+class EscapedSlashUrl(unittest.TestCase):
+    """JSON written by PHP's json_encode, and many JavaScript JSON.parse literals, escape the slashes of a URL
+    (mysql:\\/\\/user:pass@host). Until now neither evidence nor map snippets read such a URL, so its password
+    was shown."""
+
+    APPSETTINGS = ('{"ConnectionStrings":{"Default":"Server=db.internal;Database=app"},'
+                   '"Backup":{"Url":"mysql:\\/\\/root:' + PW + '@10.0.0.5:3306\\/app"}}\n')
+    JS_LINE = "const cfg = JSON.parse('{\"db\":\"postgres:\\/\\/svc:" + PW + "@10.0.0.7:5432\\/app\"}'); eval(cfg.code);"
+
+    def test_evidence_masks_the_password(self):
+        out = masked_in_both(self, self.JS_LINE, PW)
+        self.assertIn("postgres:\\/\\/svc:***REDACTED***@10.0.0.7:5432\\/app", out)
+
+    def test_a_token_as_the_user_is_masked(self):
+        token = "gh" + "p_" + "a1B2" * 9
+        masked_in_both(self, '"remote": "https:\\/\\/' + token + '@github.com\\/o\\/r.git"', token)
+
+    def test_snippet_drops_the_user_information(self):
+        out = G.sanitize_text(self.APPSETTINGS.strip(), 300, True, True)
+        self.assertNotIn(PW, out)
+        self.assertNotIn("root", out)
+        self.assertIn("mysql://10.0.0.5:3306", out)
+
+    def test_escaped_urls_without_user_information_stay(self):
+        for line in ('"resolved": "https:\\/\\/registry.npmjs.org\\/@babel\\/core\\/-\\/core-7.0.0.tgz"',
+                     '"registry": "http:\\/\\/localhost:4873\\/@scope\\/pkg"',
+                     '"homepage": "https:\\/\\/example.com\\/docs\\/install"'):
+            unchanged_in_both(self, line)
+            self.assertEqual(G.sanitize_text(line, 300, True, True), line)
+
+    def test_map_keeps_the_node_and_drops_the_password(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        with open(os.path.join(root, "appsettings.json"), "w", encoding="utf-8") as fh:
+            fh.write(self.APPSETTINGS)
+        proc = run_cli("map", root, "--json")
+        self.assertNotIn(PW, proc.stdout)
+        self.assertIn("10.0.0.5", proc.stdout)
+
+    def test_scan_evidence_masks_the_password(self):
+        report = scan_json(self, {"app.js": self.JS_LINE + "\n"})
+        self.assertTrue(report["findings"])
+        self.assertNotIn(PW, json.dumps(report))
+
+
 if __name__ == "__main__":
     unittest.main()
