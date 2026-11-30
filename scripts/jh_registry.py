@@ -34,22 +34,32 @@ _URL_RE = re.compile(r"https?://[^\s\"'<>,;)\]}]+", re.I)
 MAX_LOCK_BYTES = 8_000_000
 
 
-# Hosts that take an access token as the first segment of the path:
-# dl.cloudsmith.io/<token>/<org>/<repo>/ and pypi.fury.io/<token>/<org>/.
-# Cloudsmith's own route names stand there for public and basic-auth URLs.
-_PATH_TOKEN_ROUTES = {"public", "basic"}
+# Hosts that take an access token in the path: dl.cloudsmith.io/<token>/<org>/<repo>/ and pypi.fury.io/<token>/<org>/.
+# What else stands there is a lower-case name (an organisation, a route such as public or basic, a package), so a
+# segment is masked by its shape, wherever it stands in the path and whatever follows it: the URL a policy allows and
+# a lockfile URL under it are then masked alike.
+_PATH_TOKEN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+
+
+def _reads_as_path_token(seg: str) -> bool:
+    """Twelve or more letters, digits, '_' and '-' with a digit among them, and either both upper- and lower-case
+    letters (Ab3dE5fG7hJ9kL1m) or sixteen or more letters and digits alone (a lower-case token such as
+    a1b2c3d4e5f6a7b8). An organisation name (acme, acme-builds-2024) is neither."""
+    if len(seg) < 12 or not _PATH_TOKEN_CHARS.issuperset(seg) or not any(c.isdigit() for c in seg):
+        return False
+    if any(c.isupper() for c in seg) and any(c.islower() for c in seg):
+        return True
+    return len(seg) >= 16 and seg.isalnum()
 
 
 def _mask_path_token(host: str, path: str) -> str:
-    """The first path segment masked when the host puts an access token there
-    and more segments follow it (pypi.fury.io/<org>/ keeps its org name)."""
-    host = host.split(":")[0]
+    """Each path segment that reads as a token masked when the host takes an access token in the path. The host is
+    read without its port and without a trailing dot (dl.cloudsmith.io. is the same host), and an empty segment
+    (dl.cloudsmith.io//<token>/) moves nothing."""
+    host = host.split(":")[0].rstrip(".")
     if host != "dl.cloudsmith.io" and not host.endswith(".fury.io"):
         return path
-    segs = path.split("/")
-    if len(segs) > 3 and segs[1] and segs[1].lower() not in _PATH_TOKEN_ROUTES:
-        segs[1] = "***REDACTED***"
-    return "/".join(segs)
+    return "/".join("***REDACTED***" if _reads_as_path_token(seg) else seg for seg in path.split("/"))
 
 
 def normalize(url: str) -> str:
@@ -65,7 +75,7 @@ def normalize(url: str) -> str:
         at = url_user_info_end(url, scheme.end(), len(url), "https")
         if at >= 0:
             url = url[:scheme.end()] + url[at + 1:]
-    m = re.match(r"(?i)^(https?)://([^/\s?#]+)(/[^\s?#]*)?", url)
+    m = re.match(r"(?i)^(https?)://([^/\s?#]*)(/[^\s?#]*)?", url)    # an empty host keeps no query either
     if not m:
         return url
     host = m.group(2).lower()
