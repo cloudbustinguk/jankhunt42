@@ -1878,6 +1878,28 @@ def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
 _PEM_ONE_LINE_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,12} ){0,2}PRIVATE KEY(?: BLOCK)?-----"
                               r"((?:(?!-----(?:END|BEGIN) )[^\"'`\n]){1,65536})")
 _KEY_MATERIAL_RE = re.compile(r"[A-Za-z0-9+/=]{40,}")
+_PEM_HEADER_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,12} ){0,2}PRIVATE KEY(?: BLOCK)?-----")
+
+
+def _pem_line_spans(text: str) -> List[Tuple[int, int]]:
+    """The body of a private key on its header's line: what _PEM_ONE_LINE_RE reads, and every run of key material
+    with a letter and a digit after the header on its line, as JH101 reads that line, so that a body in a literal
+    of its own counts too
+    ("-----BEGIN PRIVATE KEY-----\\n" + "MIIE..." + ..., ["-----BEGIN ...-----", "MIIE...", ...].join("\\n")).
+    A line is read once, from its first header, so a line of repeated headers costs linear time."""
+    spans = [m.span(1) for m in _PEM_ONE_LINE_RE.finditer(text) if _key_material(text, *m.span(1))]
+    read_to = 0
+    for m in _PEM_HEADER_RE.finditer(text):
+        start = max(m.end(), read_to)
+        read_to = text.find("\n", start)
+        read_to = len(text) if read_to < 0 else read_to
+        spans += _key_material(text, start, read_to)
+    return spans
+
+
+def _key_material(text: str, start: int, end: int) -> List[Tuple[int, int]]:
+    """The runs of key material in text[start:end] that read as a secret: not a long word or a lower-case path."""
+    return [run.span() for run in _KEY_MATERIAL_RE.finditer(text, start, end) if _reads_as_a_secret(run.group())]
 
 
 def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
@@ -1889,7 +1911,7 @@ def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
     A value that is already a mask is left as it is, with the label it has."""
     spans = _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
         _value_spans(text, _ENV_SECRET_RE, (), True, 4, True)
-    spans += [m.span(1) for m in _PEM_ONE_LINE_RE.finditer(text) if _KEY_MATERIAL_RE.search(text, *m.span(1))]
+    spans += _pem_line_spans(text)
     spans += [m.span(1) for m in _AUTH_SCHEME_WORD_RE.finditer(text) if _reads_as_a_secret(m.group(1))]
     return [(start, end) for start, end in spans if not text.startswith("***REDACTED", start)]
 

@@ -68,8 +68,23 @@ class OneLinePrivateKey(unittest.TestCase):
     def test_a_header_without_key_material_stays(self):
         for line in ("Paste the block that starts with -----BEGIN PRIVATE KEY----- here.",
                      'if (pem.startsWith("-----BEGIN RSA PRIVATE KEY-----")) {',
-                     "-----BEGIN PUBLIC KEY-----\\n" + KEY_BODY):
+                     "-----BEGIN PUBLIC KEY-----\\n" + KEY_BODY,
+                     'if (pem.startsWith("-----BEGIN PRIVATE KEY-----")) return readPrivateKeyFromPemEncodedStringNow(pem);',
+                     'echo "-----BEGIN PRIVATE KEY----- is read from /usr/local/share/certificates/private/keys/server2"',
+                     'log("-----BEGIN RSA PRIVATE KEY----- seen", "SHA256:abcdefghijklmnopqrstuvwxyzabcdefghijklmn")'):
             unchanged_in_both(self, line)
+
+    def test_a_body_in_a_literal_of_its_own_is_masked(self):
+        for line in ('const k = "-----BEGIN PRIVATE KEY-----\\n" + "' + KEY_BODY + '" + "\\n-----END PRIVATE KEY-----";',
+                     'const k = ["-----BEGIN RSA PRIVATE KEY-----", "' + KEY_BODY
+                     + '", "-----END RSA PRIVATE KEY-----"].join("\\n");'):
+            out = masked_in_both(self, line, KEY_BODY[:40])
+            self.assertIn('"***REDACTED***"', out)
+            self.assertIn("-----END RSA PRIVATE KEY-----" if "RSA" in line else "-----END PRIVATE KEY-----", out)
+        report = scan_json(self, {"src/a.js": "import * as jose from 'jose';\nconst k = \"-----BEGIN PRIVATE KEY-----\\\\n\""
+                                              " + \"" + KEY_BODY + "\" + \"\\\\n-----END PRIVATE KEY-----\";\n"})
+        self.assertTrue([f for f in report["findings"] if f["rule"] == "JH101"], report["findings"])
+        self.assertNotIn(KEY_BODY[:40], json.dumps(report))
 
     def test_scan_evidence_does_not_hold_the_body(self):
         report = scan_json(self, {"src/sign.js": "import * as jose from 'jose';\n" + self.LINES[0] + "\n"})

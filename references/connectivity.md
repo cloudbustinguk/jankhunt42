@@ -429,8 +429,8 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   (`fooAKIA...`, `xghp_...`, `ghp_..._old`) and when it ends in `-`: the mask
   reads every such format as the rule does. The other token formats are
   masked at the edge of a word. The body of a private key written on its
-  header's line (`-----BEGIN PRIVATE KEY-----\nMIIE...`) is masked when it
-  holds key material.
+  header's line (`-----BEGIN PRIVATE KEY-----\nMIIE...`, or in a literal of
+  its own after the header's) is masked when it holds key material.
 - A map snippet shows no host for a URL when a mask has taken the rest of its
   authority, its `@` included: what stands before the mask may be a user
   name.
