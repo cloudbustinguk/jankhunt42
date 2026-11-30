@@ -2679,11 +2679,14 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
 # '\r')
 _NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[ \t\r]*$")
 _VALUE_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?value:[ \t]*(?=\S)")
+# where a command that follows the secret in its value starts: a ';', '|' or '&&' with white space after it
+_VALUE_COMMAND_RE = re.compile(r"(?:;|\|\|?|&&)[ \t]")
 
 
 def mask_value_under_name(text: str, line_before: str) -> str:
     """A `value: ...` line whose `name: ...` line, just above it, marks a secret: the value masked. Anything else
-    is returned as it is. The value keeps its quotes; a reference ($(VAR), {{ x }}) and a mask are left alone."""
+    is returned as it is. The value keeps its quotes; a reference ($(VAR), {{ x }}) and a mask are left alone. A
+    command written after the secret (TOKEN; curl ... | sh, TOKEN && ...) is no part of it and stays."""
     named = _NAME_LINE_RE.match(line_before)
     valued = _VALUE_LINE_RE.match(text) if named and secret_name(named.group(1)) else None
     if not valued:
@@ -2694,6 +2697,8 @@ def mask_value_under_name(text: str, line_before: str) -> str:
         return text                         # more than one line: not a `value:` line
     quote = text[start] if text[start] in "\"'" and end - start >= 2 and text[end - 1] == text[start] else ""
     start, end = start + len(quote), end - len(quote)
+    command = _VALUE_COMMAND_RE.search(text, start, end)
+    end = start + len(text[start:command.start()].rstrip(" \t")) if command else end
     if end - start < 4 or text.startswith("***REDACTED", start) \
             or (_QUOTED_NO_LITERAL_RE if quote else _NO_LITERAL_RE).match(text, start):
         return text

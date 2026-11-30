@@ -378,7 +378,8 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     (`<param-name>api_key</param-name><param-value>...</param-value>`), and
     where a name and its value are two settings (`name: DB_PASS value: ...`).
     In a data file a `value:` line is read with the `name:` line above it (a
-    Kubernetes container's environment);
+    Kubernetes container's environment), up to a `;`, `|` or `&&` that white
+    space follows, so a command written after the secret stays;
   - after a flag named for a secret (`--api-key ...`, `-Password '...'`), in
     a URL's query, and as a long token used as a URL's user name;
   - where a keyword or a well-known call marks it: SQL's `IDENTIFIED BY '...'`

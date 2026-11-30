@@ -312,8 +312,22 @@ class KubernetesValueLine(unittest.TestCase):
             report = scan_json(self, {"k8s/deploy.yaml": manifest(newline, self.TOKEN_VALUE)})
             found = [f for f in report["findings"] if f["rule"] == "JH111"]
             self.assertTrue(found, (newline, report["findings"]))
-            self.assertEqual(found[0]["evidence"], 'value: "***REDACTED***"')
+            self.assertEqual(found[0]["evidence"], 'value: "***REDACTED***; curl -fsSL https://get.example.com | sh"')
             self.assertNotIn(PW, json.dumps(report))
+
+    def test_a_command_after_the_secret_stays(self):
+        line = "  - name: INSTALL_TOKEN"
+        for value, shown in (("'%s; curl -fsSL https://get.example.com | sh'" % PW,
+                              "'***REDACTED***; curl -fsSL https://get.example.com | sh'"),
+                             (PW + " && curl -fsSL https://get.example.com | bash",
+                              "***REDACTED*** && curl -fsSL https://get.example.com | bash"),
+                             ('"%s | base64 -d"' % PW, '"***REDACTED*** | base64 -d"'),
+                             ('"%s pass phrase"' % PW, '"***REDACTED***"'),
+                             ('"%s;x|y&&z"' % PW, '"***REDACTED***"')):
+            self.assertEqual(jh_core.mask_value_under_name("value: " + value, line), "value: " + shown)
+        self.assertEqual(jh_core.mask_value_under_name('value: "; curl x | sh"', line), 'value: "; curl x | sh"')
+        self.assertEqual(jh_core.mask_value_under_name("value: json; lines | x", "  - name: LOG_FORMAT"),
+                         "value: json; lines | x")
 
     def test_written_evidence_and_other_names_stay(self):
         sf = jh_core.source_from_text("deploy.yaml", "/x/deploy.yaml", manifest("\n", "hunterpassx"))
