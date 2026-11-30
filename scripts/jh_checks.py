@@ -634,6 +634,9 @@ def _looks_secret_value(value: str, key: str = "") -> bool:
         and bool(re.search(r"\d", v)) and " " not in v and "://" not in v and "/" not in v
 
 
+_PEM_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]{1,60}-----")
+
+
 _SECRET_FILE_NAMES = {
     "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
     "credentials.json", "secrets.yml", "secrets.yaml",
@@ -709,6 +712,11 @@ def secret_file(sf: SourceFile, rule: Rule) -> List[Finding]:
     if is_env and "=" in ev:
         key = ev.split("=", 1)[0]
         ev = key + "=***REDACTED***"
+    elif is_key:
+        # a key file's line is the key itself (a Rails master.key, a WireGuard or Fernet key, a PEM written on one
+        # line), and nothing on the line marks it: only a PEM header is shown, never what follows it
+        header = _PEM_HEADER.match(ev)
+        ev = header.group(0) if header else "(key file: content not shown)"
     status = "tracked by git" if tracked else ("not tracked" if tracked is False else "git status unknown")
     return [make_finding(rule, sf, evidence_line, evidence=ev, severity=sev,
                          message="Credential-bearing file (%s). Rotate any real values before publishing." % status)]

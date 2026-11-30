@@ -62,5 +62,42 @@ class WebhookTokenInATopicUrl(unittest.TestCase):
         for path in ("/api/v1/orders", "/sites/x/_api/web", "/v1.0/me", "/api/webhooks/123456789012345678/x"):
             self.assertEqual(P._shown_path(path), path)
 
+
+class OneLineKeyFile(unittest.TestCase):
+    """JH401 quoted line 1 of a key file, and a key with no PEM header has nothing on its line that marks it."""
+    HEX = "5f1c0e9b" + "7a3d4c2e" + "8f6a1b0d9c7e5f3a"
+    WG = "qK7vX2mN9pL4" + "wR8tY1uI6oP3" + "aS5dF0gHjZ2xC4vB6nM="
+    FERNET = "Zm9vYmFyQmF6" + "UXV4MTIzNDU2" + "Nzg5MGFiY2RlZg=="
+    BODY = "MIIEvQIBADAN" + "BgkqhkiG9w0B" * 8
+
+    def test_the_key_is_not_shown(self):
+        files = {"config/master.key": self.HEX + "\n", "wg/wg0.key": self.WG + "\n", "app/fernet.key": self.FERNET + "\n"}
+        hits = scan(files, {"JH401"})
+        self.assertEqual(sorted((f.path, f.severity) for f in hits),
+                         [("app/fernet.key", "major"), ("config/master.key", "major"), ("wg/wg0.key", "major")])
+        for f in hits:
+            self.assertEqual(f.evidence, "(key file: content not shown)")
+
+    def test_a_one_line_pem_shows_its_header_only(self):
+        text = "-----BEGIN PRIVATE KEY-----" + self.BODY + "-----END PRIVATE KEY-----\n"
+        hits = scan({"tls/server.key": text}, {"JH401"})
+        self.assertEqual([f.evidence for f in hits], ["-----BEGIN PRIVATE KEY-----"])
+
+    def test_a_header_on_its_own_line_and_an_env_line_are_shown_as_before(self):
+        text = "-----BEGIN RSA PRIVATE KEY-----\n" + self.BODY + "\n-----END RSA PRIVATE KEY-----\n"
+        self.assertEqual([f.evidence for f in scan({"tls/server.pem": text}, {"JH401"})],
+                         ["-----BEGIN RSA PRIVATE KEY-----"])
+        env = scan({".env": "SESSION_SECRET=" + self.FERNET + "\n"}, {"JH401"})
+        self.assertEqual([f.evidence for f in env], ["SESSION_SECRET=***REDACTED***"])
+
+    def test_no_report_format_shows_the_key(self):
+        root = write_tree({"config/master.key": self.HEX + "\n", "wg/wg0.key": self.WG + "\n"})
+        self.addCleanup(shutil.rmtree, root, True)
+        for fmt in FORMATS:
+            r = run_cli("scan", root, "--no-config", "--no-progress", *fmt)
+            self.assertIn("JH401", r.stdout, fmt)
+            for value in (self.HEX, self.WG):
+                self.assertNotIn(value, r.stdout + r.stderr, fmt)
+
 if __name__ == "__main__":
     unittest.main()
