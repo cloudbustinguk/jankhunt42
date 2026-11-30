@@ -66,6 +66,12 @@ _CRED_VALUE = r"([\"'])" + _CRED_SHAPE + r"[^\s\"']{8,}\1"
 # them with no digit slow (redis://:abcdef@...). _CRED_DENY still reads to the end of the line, as in every generic
 # pattern (tests/test_reported_tokens.py tells the generic patterns by it)
 _DSN_SHAPE = r"(?=[^\s\"']{0,256}\d)(?=[^\s\"']{0,256}[A-Za-z])" + _CRED_DENY
+# with an empty user name (redis://:pass@host) the placeholder word too is looked for at most 256 characters ahead:
+# reading to the end of the line from every scheme:// made a line of them that ends in a placeholder word slow
+# (redis://:abc1ef@... test). The form with a user name keeps _CRED_DENY as written, and is still slow on such a line
+_DSN_SHAPE_NEAR = r"(?=[^\s\"']{0,256}\d)(?=[^\s\"']{0,256}[A-Za-z])" + \
+    _CRED_DENY.replace(r"(?![^\s\"']*", r"(?![^\s\"']{0,256}", 1)
+assert _DSN_SHAPE_NEAR.count("{0,256}") == 3
 # a bearer token: test doubles send short readable ones (session-1, tok_not_real_x), real ones are long and random
 _TOKEN_SHAPE = r"(?=(?:[^\s\"'\d]*\d){2})(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
 # a name that ends in a credential word, camelCase or PascalCase; the suffix is case-sensitive, so bypass, tokenCount
@@ -176,8 +182,9 @@ RULES: List[Rule] = [
           # a password inside a DSN: Go's user:pass@tcp(host:3306)/db, or a database URL scheme://user:pass@host
           r"[\"'`][\w.%+-]{1,64}:" + _CRED_SHAPE + r"[^\s\"'`]{6,}?@(?:tcp|unix)\(",
           # (the user name may be empty: redis://:pass@host)
-          r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://[^:@/\s\"']*:"
-          + r"(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r"[^@/\s\"']{6,}@",
+          r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://"
+          r"(?:[^:@/\s\"']+:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r"|:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE_NEAR + r")"
+          r"[^@/\s\"']{6,}@",
       ),
       ignore=r"(?i)(example|placeholder|changeme|change_me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|<[^>]+>|\$\{|%\(|process\.env|os\.environ|getenv|env\[|secret_key_base|notasecret)"),
     R("JH102", "Dynamic code execution", "major", "security",

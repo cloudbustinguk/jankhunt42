@@ -153,6 +153,20 @@ class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
         jh_agent.url_password("postgres://a:" * 100000, anchored=False)
         self.assertLess(time.monotonic() - start, 5.0)
 
+    def test_a_long_line_of_urls_with_an_empty_user_that_ends_in_a_placeholder_word_is_read_in_time(self):
+        """Each password holds a digit, and the line ends in a placeholder word: the word was looked for from every
+        scheme:// to the end of the line."""
+        line = 'x = "' + "redis://:abc1ef@" * 20000 + 'test"\n'
+        start = time.monotonic()
+        scan({"app.py": line}, {"JH101"})
+        took = time.monotonic() - start
+        self.assertLess(took, 5.0, "took %.1fs" % took)
+
+    def test_a_placeholder_word_near_an_empty_user_password_still_counts(self):
+        for url in ("redis://:abc1test@cache.internal:6379/0", "redis://:Kd8Lw3mQz9Ys@cache.internal:6379/test",
+                    "redis://:Kd8Lw3mQz9Ys@cache.example.com:6379/0"):
+            self.assertEqual(scan({"app/redis_url.py": 'url = "%s"\n' % url}, {"JH101"}), [], url)
+
 
 class SiteRuleText(unittest.TestCase):
     """A site rule's text with a value that only a name beside it marks (PGPASSWORD=..., DB_PASS: ...) was accepted
