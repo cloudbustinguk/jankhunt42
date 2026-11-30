@@ -90,13 +90,29 @@ class OneLineKeyFile(unittest.TestCase):
         env = scan({".env": "SESSION_SECRET=" + self.FERNET + "\n"}, {"JH401"})
         self.assertEqual([f.evidence for f in env], ["SESSION_SECRET=***REDACTED***"])
 
+    def test_jh101_shows_a_one_line_key_up_to_its_header(self):
+        """JH101 quoted the whole line of a key written on one line, in a key file or in code, body and all."""
+        text = "-----BEGIN PRIVATE KEY-----" + self.BODY + "-----END PRIVATE KEY-----\n"
+        hits = scan({"tls/server.key": text}, {"JH101"})
+        self.assertEqual([(f.evidence, f.severity) for f in hits], [("-----BEGIN PRIVATE KEY-----", "critical")])
+        code = 'KEY = "-----BEGIN RSA PRIVATE KEY-----\\n%s\\n-----END RSA PRIVATE KEY-----"\n' % self.BODY
+        hits = scan({"app/keys.py": code}, {"JH101"})
+        self.assertEqual([(f.evidence, f.severity) for f in hits], [('KEY = "-----BEGIN RSA PRIVATE KEY-----', "critical")])
+
+    def test_jh101_shows_a_header_on_its_own_line_as_before(self):
+        code = 'KEY = """-----BEGIN RSA PRIVATE KEY-----\n' + self.BODY + '\n-----END RSA PRIVATE KEY-----"""\n'
+        hits = scan({"app/keys.py": code}, {"JH101"})
+        self.assertEqual([f.evidence for f in hits], ['KEY = """-----BEGIN RSA PRIVATE KEY-----'])
+
     def test_no_report_format_shows_the_key(self):
-        root = write_tree({"config/master.key": self.HEX + "\n", "wg/wg0.key": self.WG + "\n"})
+        root = write_tree({"config/master.key": self.HEX + "\n", "wg/wg0.key": self.WG + "\n",
+                           "tls/server.key": "-----BEGIN PRIVATE KEY-----" + self.BODY + "-----END PRIVATE KEY-----\n"})
         self.addCleanup(shutil.rmtree, root, True)
         for fmt in FORMATS:
             r = run_cli("scan", root, "--no-config", "--no-progress", *fmt)
             self.assertIn("JH401", r.stdout, fmt)
-            for value in (self.HEX, self.WG):
+            self.assertIn("JH101", r.stdout, fmt)
+            for value in (self.HEX, self.WG, self.BODY[12:40]):
                 self.assertNotIn(value, r.stdout + r.stderr, fmt)
 
 

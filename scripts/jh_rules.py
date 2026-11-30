@@ -1779,6 +1779,10 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         if pem and ("test" in sf.kinds or is_test_path(sf.rel)):
                             severity = "major"
                             message = "This fixture contains private-key-shaped material. Confirm it is a throwaway test key."
+                        if pem:
+                            # the line up to the end of its header: on a key written on one line, what follows is the key
+                            header = pat.search(ev)
+                            ev = ev[:header.end()] if header else m.group(0)
                         ev = redact_secrets(ev)
                         # A generic `key = "..."` assignment in test code or
                         # docs is usually a fixture or an example, and in
