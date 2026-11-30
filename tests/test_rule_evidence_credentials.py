@@ -63,6 +63,45 @@ class WebhookTokenInATopicUrl(unittest.TestCase):
             self.assertEqual(P._shown_path(path), path)
 
 
+class UnpinnedMcpPackageUrl(unittest.TestCase):
+    """JH705 names the package an MCP server starts. A package given as a URL with a password was printed with it:
+    the package is cut at its '@', and what is left no longer reads as a URL with a password."""
+    SECRET = "Zq7x" + "K2mPw9" + "Lr4TnB"
+
+    def servers(self, *args):
+        return json.dumps({"mcpServers": {"internal": {"command": "npx", "args": ["-y"] + list(args)}}})
+
+    def hit(self, *args):
+        hits = [f for f in scan({".cursor/mcp.json": self.servers(*args)}, {"JH705"}) if f.rule == "JH705"]
+        self.assertEqual(len(hits), 1, args)
+        return hits[0]
+
+    def test_a_url_password_is_not_printed(self):
+        for package in ("git+https://deploy:%s@git.example.com/team/mcp-tools.git" % self.SECRET,
+                        "git+https://%s@git.example.com/team/mcp-tools.git" % (self.SECRET + "9x"),
+                        "https://deploy:%s@npm.example.com/mcp-tools/-/mcp-tools-1.2.3.tgz" % self.SECRET):
+            hit = self.hit(package)
+            self.assertNotIn(self.SECRET, hit.message + json.dumps(hit.extra), package[:20])
+            self.assertIn("example.com", hit.message)
+
+    def test_the_whole_scan_prints_it_nowhere(self):
+        root = write_tree({".cursor/mcp.json": self.servers(
+            "git+https://deploy:%s@git.example.com/team/mcp-tools.git" % self.SECRET)})
+        try:
+            for fmt in FORMATS:
+                r = run_cli("scan", root, *fmt)
+                self.assertIn("JH705", r.stdout, fmt)
+                self.assertNotIn(self.SECRET, r.stdout + r.stderr, fmt)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_an_ordinary_package_is_named_as_before(self):
+        self.assertIn("`npx @acme/mcp-server`", self.hit("@acme/mcp-server").message)
+        self.assertIn("`npx mcp-tools`", self.hit("mcp-tools@latest").message)
+        # a plain user name is no credential: the package is cut at its '@' as it always was
+        self.assertIn("`npx git+ssh://git`", self.hit("git+ssh://git@git.example.com/team/mcp-tools.git").message)
+
+
 class OneLineKeyFile(unittest.TestCase):
     """JH401 quoted line 1 of a key file, and a key with no PEM header has nothing on its line that marks it."""
     HEX = "5f1c0e9b" + "7a3d4c2e" + "8f6a1b0d9c7e5f3a"

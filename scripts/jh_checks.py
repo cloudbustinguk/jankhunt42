@@ -2630,14 +2630,20 @@ def mcp_unpinned(sf: SourceFile, rule: Rule) -> List[Finding]:
         src = jh_agent.launch_source(s.command, s.args) if s.transport == "stdio" else None
         if not src or src["pinned"]:
             continue
+        # What is printed is read again with the user information of a URL taken out. A package given as
+        # git+https://user:TOKEN@host/r.git is cut at its '@' when it is read, and what is left
+        # (git+https://user:TOKEN) no longer looks like a URL with a password to the masks. The finding itself is
+        # decided on the arguments as written.
+        import jh_map                       # late: jh_map reads this module
+        shown = jh_map.mcp_launch_source(s.command, s.args) or {"package": "***REDACTED***", "version": ""}
         if src["launcher"] in ("docker", "podman"):
             message = ("MCP server '%s' runs image '%s' by a mutable tag (%s), so every agent start can pull a "
-                       "different image." % (s.name, src["package"], src["version"] or "none, so latest"))
+                       "different image." % (s.name, shown["package"], shown["version"] or "none, so latest"))
         else:
             message = ("MCP server '%s' runs `%s %s` without an exact version, so every agent start downloads and "
-                       "executes the newest release." % (s.name, src["launcher"], src["package"]))
+                       "executes the newest release." % (s.name, src["launcher"], shown["package"]))
         out.append(make_finding(rule, sf, s.line, message=message,
-                                extra={"server": s.name, "launcher": src["launcher"], "package": src["package"]}))
+                                extra={"server": s.name, "launcher": src["launcher"], "package": shown["package"]}))
     return out
 
 

@@ -33,7 +33,7 @@ def write(root, files):
 
 class Folder(unittest.TestCase):
     def folder(self, files):
-        tmp = tempfile.TemporaryDirectory(prefix="jh-review-reports-")
+        tmp = tempfile.TemporaryDirectory(prefix="jh-report-credentials-")
         self.addCleanup(tmp.cleanup)
         root = os.path.join(tmp.name, "repo")
         os.makedirs(root)
