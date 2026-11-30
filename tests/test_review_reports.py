@@ -135,5 +135,51 @@ class RegistryUrls(Folder):
         self.assertIn("https://pypi.corp.example/simple/", md)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Passport evidence for observability and health checks
+# ---------------------------------------------------------------------------------------------------------------
+
+OBS_TOK = "Zq7x" + "K2mPw9" + "Lr4TnB"
+PROBE_TOK = "tok_" + "Wn5r" + "Y8kQ2cV"
+REDIS_PW = "Rq9v" + "K2mPw9Lr"
+
+
+class PassportEvidence(Folder):
+    """Up to 4.23.2 the passport kept the first observability or health-check line as evidence and masked it as a
+    label, not as a line of the repository, so a bearer token, a probe header value or a redis-cli password on it
+    was shown in passport JSON, HTML and text."""
+
+    CASES = (
+        ({"app.py": 'import x\nexporter = OTLPSpanExporter(headers="Authorization=Bearer ' + OBS_TOK + '")  # opentelemetry\n'},
+         OBS_TOK, "observability", "inferred"),
+        ({"k8s.yaml": 'spec:\n  livenessProbe: {httpGet: {path: "/healthz", httpHeaders: [{name: X-Token, value: "'
+                      + PROBE_TOK + '"}]}}\n'}, PROBE_TOK, "health_checks", "observed"),
+        ({"docker-compose.yml": 'services:\n  r:\n    healthcheck: {test: ["CMD-SHELL", "redis-cli -a ' + REDIS_PW
+                                + ' ping"]}\n'}, REDIS_PW, "health_checks", "observed"),
+    )
+
+    def test_values_on_the_line_are_masked(self):
+        for files, secret, area, state in self.CASES:
+            with self.subTest(area=area, secret=secret[:4]):
+                root = self.folder(files)
+                out = self.cli("passport", root, "--json")
+                self.assertNotIn(secret, out)
+                self.assertNotIn(secret, self.cli("passport", root, "--html"))
+                self.assertNotIn(secret, self.cli("passport", root))
+                p = json.loads(out)
+                details = [e["detail"] for e in p["evidence"] if e["area"] == area]
+                self.assertEqual(len(details), 1, details)
+                self.assertIn("***REDACTED***", details[0])
+                self.assertEqual(p["operations"][area]["state"], state)
+
+    def test_ordinary_line_unchanged(self):
+        line = 'sentry_sdk.init(dsn=os.environ["SENTRY_DSN"], traces_sample_rate=0.2)'
+        root = self.folder({"app.py": line + "\n", "k8s.yaml": "livenessProbe: {httpGet: {path: /healthz, port: 8080}}\n"})
+        p = json.loads(self.cli("passport", root, "--json"))
+        details = {e["area"]: e["detail"] for e in p["evidence"]}
+        self.assertEqual(details["observability"], line)
+        self.assertEqual(details["health_checks"], "livenessProbe: {httpGet: {path: /healthz, port: 8080}}")
+
+
 if __name__ == "__main__":
     unittest.main()
