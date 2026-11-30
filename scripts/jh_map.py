@@ -2164,6 +2164,12 @@ def mcp_launch_source(command: str, args: Sequence[str]) -> Optional[Dict[str, A
     return jh_agent.launch_source(command, [_without_url_user_info(a) if isinstance(a, str) else a for a in args])
 
 
+def _command_name(command: str) -> str:
+    """The last path part of an MCP server command, masked before the path is cut (so a URL password in an
+    environment assignment or a whole command line is still read as one, with its scheme) and again after."""
+    return redact_secrets(os.path.basename(redact_secrets(command).replace("\\", "/")))[:40]
+
+
 def _map_mcp_group(ctx: Ctx, item: Item, project: str, servers: List[jh_agent.McpServer]) -> None:
     g = ctx.g
     scope = [project] if project else []
@@ -2184,7 +2190,7 @@ def _map_mcp_group(ctx: Ctx, item: Item, project: str, servers: List[jh_agent.Mc
         if s.transport == "stdio":
             src = mcp_launch_source(s.command, s.args)
             attrs: Dict[str, Any] = {"platform": "mcp", "transport": "stdio", "mcp_server": s.name,
-                                     "command": redact_secrets(os.path.basename(s.command.replace("\\", "/")))[:40]}
+                                     "command": _command_name(s.command)}
             if src:
                 attrs.update({"launcher": src["launcher"], "package": src["package"][:120],
                               "pinned": src["pinned"]})
