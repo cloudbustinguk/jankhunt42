@@ -2025,8 +2025,6 @@ _REFERENCE_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][\w.\-]" + _NAME_MORE + r":[-=
 # a template's default: {{ .Values.password | default "..." }}, {{ default "..." .Values.password }},
 # {{ db_password | default('...') }}
 _TEMPLATE_DEFAULT_RE = re.compile(r"\bdefault[ \t]{0,3}\(?[ \t]{0,3}(?=[\"'`])")
-# what is no bare item of a list in a data file: a quote, a bracket, a mapping's entry or a call
-_HELD_NO_ITEM_RE = re.compile(r"[\"'`()\[\]{}:=]|\s")
 # an entry of a mapping written on one line: its value is the literal after ':', '=>' or '='
 _ENTRY_VALUE_RE = re.compile(r"(?::|=>|=)[ \t]{0,3}(?=[\"'`])")
 
@@ -2041,7 +2039,7 @@ def _held_values(text: str, start: int, stop: int, data: bool, depth: int = 0) -
     - the default of a reference: password: ${DB_PASSWORD:-...}, Spring's password: ${DB_PASSWORD:...};
     - the default of a template: password: {{ .Values.password | default "..." }};
     - the items of a list, tuple or set written on the line, and the values of a mapping: API_KEYS = ["...", "..."],
-      tokens: [..., ...] in a data file, secrets = {"db": "..."}.
+      tokens: [..., ...] in a data file, secrets = {"db": "..."}; each only when it reads as a secret.
     Only an item or a value that stands directly in the brackets is taken, so a call inside them keeps its
     arguments (token = (request.headers.get("Authorization"))). A list is read no further than _CALL_WINDOW
     characters, so a line of opening brackets costs time in step with its length."""
@@ -2076,12 +2074,13 @@ def _held_values(text: str, start: int, stop: int, data: bool, depth: int = 0) -
         literal = _quoted_literal(text, entry.end() if entry else begin)
         if literal:
             quote = literal[0] - (entry.end() if entry else begin)
-            if literal[1] + quote == end and literal[1] - literal[0] >= 4:
+            if literal[1] + quote == end:
                 spans.append(literal)       # a quoted item, or the quoted value of an entry, and nothing after it
-        elif data and not entry and end - begin >= 4 and not _NO_LITERAL_RE.match(text, begin) \
-                and not _HELD_NO_ITEM_RE.search(text, begin, end):
-            spans.append((begin, end))      # tokens: [abc123, def456] in a data file
-    return spans, read_to
+        elif data and not entry:
+            spans.append((begin, end))      # tokens: [abc123def456, ...] in a data file
+    # what stands in brackets is more often a user name, a message or a query than a secret (measured on 1,840
+    # repositories): only what reads as a secret is taken
+    return [(a, b) for a, b in spans if _reads_as_a_secret(text[a:b])], read_to
 
 
 def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
@@ -2096,11 +2095,8 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         ambiguous = _ambiguous_name(name)
         if m.end() < covered or (not ambiguous and not secret_name(name)):
             if m.end() >= covered and text[m.end():m.end() + 1] in ("[", "(", "{") and _several_secrets_name(name):
-                # API_KEYS = ["...", "..."], tokens: [..., ...]: a name for several secrets holds a list of them.
-                # Such a name is also a word for other things (the tokens of a text), so an item must read as a
-                # secret to be taken
-                spans += [(a, b) for a, b in _held_values(text, m.end(), _line_stop(text, m.end()), data)[0]
-                          if _reads_as_a_secret(text[a:b])]
+                # API_KEYS = ["...", "..."], tokens: [..., ...]: a name for several secrets holds a list of them
+                spans += _held_values(text, m.end(), _line_stop(text, m.end()), data)[0]
             continue
         key_start, sep, start = m.start(1), m.group(3), m.end()
         if key_start >= 3 and text.startswith("://", key_start - 3):

@@ -226,7 +226,8 @@ class MaskLimits(unittest.TestCase):
         text = " ".join(read("references/connectivity.md").split())
         self.assertEqual(jh_core._CALL_WINDOW, 400)
         for phrase in ("an item of a list that is a call or an expression", "a list longer than 400 characters",
-                       "an unquoted item of a list outside a data file"):
+                       "an unquoted item of a list outside a data file",
+                       "an item or a value that does not read as a secret"):
             self.assertIn(phrase, text)
 
 

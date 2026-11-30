@@ -76,6 +76,14 @@ LEFT_ALONE = [  # no secret is on these lines: the text is unchanged
     ("token: ${RAW_VALUE:10:20}", True),
     ('token = ("Bearer-prefix-" + raw)', False),
     ('key = ["alpha", "name"]', False),
+    ("key: ${SORT_FIELD:created-at-desc}", True),
+    ('auth: {{ .Values.mode | default "basic" }}', True),
+    # what stands in brackets is taken only when it reads as a secret
+    ("credentials = {'user': 'administrator', 'note': 'rotate every ninety days'}", False),
+    ('api_key = ["Enter your key here", "required"]', False),
+    ('api_key = ["%s"]' % WORD, False),
+    ("    token: [%s, other]" % WORD, True),
+    ('secret = {"query": "SELECT name FROM users WHERE id = 1"}', False),
     ('auth: [basic, digest]', True),
     ("token: (ask your administrator)", True),
     ("token: [see vault, then rotate]", True),
@@ -134,16 +142,18 @@ class WhatANameHolds(unittest.TestCase):
         self.assertEqual(jh_core.redact_secrets('password: {{ .Values.pw | default "%s" }}' % PW, True),
                          'password: {{ .Values.pw | default "***REDACTED***" }}')
         self.assertEqual(jh_core.redact_secrets('api_key = ["%s"]  # two' % PW), 'api_key = ["***REDACTED***"]  # two')
-        self.assertEqual(jh_core.redact_secrets("credentials = {'user': 'admin', 'pass': '%s'}" % PW).count("'pass'"), 1)
+        self.assertEqual(jh_core.redact_secrets("credentials = {'user': 'admin', 'pass': '%s'}" % PW),
+                         "credentials = {'user': 'admin', 'pass': '***REDACTED***'}")
 
     def test_a_line_with_no_secret_is_unchanged(self):
         for line, data in LEFT_ALONE:
             with self.subTest(line=line):
                 self.assertEqual(jh_core.redact_secrets(line, data), line)
 
-    def test_an_item_under_a_name_for_several_must_read_as_a_secret(self):
-        line = 'tokens = ["tokenizer", "%s"]' % PW
-        self.assertEqual(jh_core.redact_secrets(line), 'tokens = ["tokenizer", "***REDACTED***"]')
+    def test_an_item_must_read_as_a_secret(self):
+        for name in ("tokens", "api_key", "key"):
+            line = '%s = ["tokenizer", "%s"]' % (name, PW)
+            self.assertEqual(jh_core.redact_secrets(line), '%s = ["tokenizer", "***REDACTED***"]' % name)
 
     def test_what_is_not_covered_is_still_shown(self):
         """The other side of the documentation (tests/test_docs.py holds the list to these)."""

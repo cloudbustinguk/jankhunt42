@@ -443,12 +443,11 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     that length; until 4.23.2 it was 64, which real Spring property names
     pass);
   - under a name whose value is a list, a tuple, a set or a mapping written
-    on the line: an item of a list that is a call or an expression
-    (`api_key = [f("...")]`, `["..." + x]`), an unquoted item of a list
-    outside a data file, anything in a list longer than 400 characters, and
-    an item shorter than four characters. Under a name for several secrets (`tokens`, `API_KEYS`)
-    an item is masked only when it reads as a secret (twelve or more
-    characters with a letter and a digit);
+    on the line: an item or a value that does not read as a secret (fewer
+    than twelve characters, no digit, or white space in it), an item of a
+    list that is a call or an expression (`api_key = [f("...")]`,
+    `["..." + x]`), an unquoted item of a list outside a data file, and
+    anything in a list longer than 400 characters;
   - the default of a reference when it is shorter than four characters, or
     a number (`${DB_PASS:0:8}` is a shell's offset and length), and the
     default of a template that is not a quoted literal;
