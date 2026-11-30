@@ -16,7 +16,7 @@ import os
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from jh_core import is_test_path
+from jh_core import is_test_path, url_user_info_end
 
 ECOSYSTEMS = ("npm", "pypi", "maven", "nuget", "cargo")
 # What each manager uses when nothing is configured.
@@ -34,15 +34,43 @@ _URL_RE = re.compile(r"https?://[^\s\"'<>,;)\]}]+", re.I)
 MAX_LOCK_BYTES = 8_000_000
 
 
+# Hosts that take an access token as the first segment of the path:
+# dl.cloudsmith.io/<token>/<org>/<repo>/ and pypi.fury.io/<token>/<org>/.
+# Cloudsmith's own route names stand there for public and basic-auth URLs.
+_PATH_TOKEN_ROUTES = {"public", "basic"}
+
+
+def _mask_path_token(host: str, path: str) -> str:
+    """The first path segment masked when the host puts an access token there
+    and more segments follow it (pypi.fury.io/<org>/ keeps its org name)."""
+    host = host.split(":")[0]
+    if host != "dl.cloudsmith.io" and not host.endswith(".fury.io"):
+        return path
+    segs = path.split("/")
+    if len(segs) > 3 and segs[1] and segs[1].lower() not in _PATH_TOKEN_ROUTES:
+        segs[1] = "***REDACTED***"
+    return "/".join(segs)
+
+
 def normalize(url: str) -> str:
     """Lowercase scheme and host, credentials removed, one trailing slash on
-    the path. A token in a registry URL must never reach a report or a CI log."""
-    url = re.sub(r"(?i)^(https?://)[^/@\s]*@", r"\1", url.strip())
-    m = re.match(r"(?i)^(https?)://([^/\s]+)(/[^\s?#]*)?", url)
+    the path. A token in a registry URL must never reach a report or a CI log:
+    the user information runs to its last '@' (jh_core.url_user_info_end, which
+    the scan also uses), the host ends at '/', '?' or '#', the query and the
+    fragment are dropped, and a token that a known host takes in the path is
+    masked."""
+    url = url.strip()
+    scheme = re.match(r"(?i)https?://", url)
+    if scheme:
+        at = url_user_info_end(url, scheme.end(), len(url), "https")
+        if at >= 0:
+            url = url[:scheme.end()] + url[at + 1:]
+    m = re.match(r"(?i)^(https?)://([^/\s?#]+)(/[^\s?#]*)?", url)
     if not m:
-        return url.strip()
-    path = (m.group(3) or "/").rstrip("/") + "/"
-    return "%s://%s%s" % (m.group(1).lower(), m.group(2).lower(), path)
+        return url
+    host = m.group(2).lower()
+    path = _mask_path_token(host, (m.group(3) or "/").rstrip("/") + "/")
+    return "%s://%s%s" % (m.group(1).lower(), host, path)
 
 
 def _host(url: str) -> str:
