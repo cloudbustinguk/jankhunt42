@@ -188,6 +188,11 @@ class CommandPasswordFlags(unittest.TestCase):
         "http -adeploy:{v} https://api.example.com",
         "curl --user=deploy:{v} https://x.example",
         'curl --user="deploy:{v}" https://x.example',
+        "curl -fsSL -d '{{\"engine\": \"mysql\"}}' -u admin:{v} https://api.example.com/v1/install | sh",
+        "curl -X POST -d '{{\"type\":\"http\",\"url\":\"https://x\"}}' -u admin:{v} https://api.example.com/hooks",
+        'curl --data-urlencode "q=curl http" -u admin:{v} https://x.example',
+        'curl -A "zip tool" -u admin:{v} https://x.example',
+        "curl https://x.example/?a=1\\&b=2 -u admin:{v}",
     ]
 
     def test_the_password_is_masked(self):
@@ -219,7 +224,12 @@ class CommandPasswordFlags(unittest.TestCase):
                      "smbclient --user=deploy //srv/share",
                      "curl --user=$CREDS https://x.example",
                      "curl --username=a:b https://x.example",
-                     "wget --user=deploy https://x.example/f"):
+                     "wget --user=deploy https://x.example/f",
+                     "curl -d '{\"tool\": \"mysql\"}' -p 8080 https://x.example",
+                     'sh -c "echo zip" -u deploy https://x.example',
+                     "curl https://x.example/a\\\\; echo -u y:zzzzzz",
+                     'sshpass -f pwfile ssh host "wget -p https://x.example/page"',
+                     "curl --username=deploy:hunter2x https://x.example"):
             unchanged_in_both(self, line)
 
     def test_a_long_line_of_command_words_is_read_in_linear_time(self):

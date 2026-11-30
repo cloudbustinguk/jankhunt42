@@ -395,9 +395,10 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     (`-w ...`), `smbclient` (`-U user%...`, `--user=user%...`) and `openssl`
     (`pass:...`), also with the value attached (`-Uuser%...`, `--user=...`).
     A flag belongs to the nearest command before it, in the same command: a
-    `;`, `|` or `&` inside a quoted argument ends nothing, and a command word
-    inside an earlier argument (`backup.zip`, `db.mongo.internal`,
-    `$(wget ...)`) is passed over;
+    `;`, `|` or `&` inside a quoted argument or after a backslash ends
+    nothing, and a command word inside an earlier argument (`backup.zip`,
+    `db.mongo.internal`, `$(wget ...)`, `-d '{"engine": "mysql"}'`) is passed
+    over;
   - as a setting written `NAME value`: a Dockerfile's `ENV NAME value`, and
     where it opens a line of a data file (`requirepass ...`,
     `ssl_certificate_password ...;`, `db.pass ...`, and a one-word setting

@@ -2330,10 +2330,34 @@ _COMMAND_PASSWORD_FLAGS = {
 # commands that take user:password (or user%password) after a flag
 _COMMAND_USER_FLAGS = {"curl": ("-u", "--user", ":"), "http": ("-a", "--auth", ":"), "https": ("-a", "--auth", ":"),
                        "smbclient": ("-U", "--user", "%")}
-_COMMAND_END_RE = re.compile(r"[;|&\n]")
+
+
+class _CommandEnds:
+    """Where a command ends: at a line's end, or at a ';', '|' or '&' outside a quoted argument (curl "...?a=1&b=2"
+    -u ...) that no backslash escapes (curl https://x/?a=1\\&b=2 -u ...). search(text, pos, endpos) answers as a
+    pattern's search does: whether such an end lies between pos and endpos. The ends of the text last asked about
+    are kept, so asking many times about one text costs linear time in all."""
+    _BREAK = re.compile(r"\\[^\n]|[;|&\n]")
+
+    def __init__(self) -> None:
+        self._last: Tuple[Optional[str], List[int]] = (None, [])
+
+    def search(self, text: str, pos: int, endpos: int) -> bool:
+        last, ends = self._last
+        if last is not text:
+            literals = _Literals(text)
+            ends = [b.start() for b in self._BREAK.finditer(text)
+                    if b.group() == "\n" or (len(b.group()) == 1 and not literals.at(b.start())[0])]
+            self._last = (text, ends)
+        i = bisect.bisect_left(ends, pos)
+        return i < len(ends) and ends[i] < endpos
+
+
+_COMMAND_END_RE = _CommandEnds()
 _COMMAND_LOOK_BACK = 300
 # what stands just before a command word that is part of another argument: a file name (backup.zip), a path
-# (/api/http), a host (db.mongo.internal), a value (--file=zip) or a command substitution ($(wget ...), `wget ...`)
+# (/api/http), a host (db.mongo.internal), a value (--file=zip) or a command substitution ($(wget ...), `wget ...`).
+# A command word in a quoted argument that closes before the flag (-d '{"engine": "mysql"}') is one too.
 _INSIDE_AN_ARGUMENT = "./@=:(`"
 
 
@@ -2348,7 +2372,8 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     """A secret given on a command line: the word after a flag named for a secret, the rest of a Dockerfile's
     ENV NAME value line (data files only), and the password flags of the commands in _COMMAND_PASSWORD_FLAGS and
     _COMMAND_USER_FLAGS. A flag belongs to the nearest command word before it in the same command; a command word
-    inside an earlier argument (backup.zip, $(wget ...)) is passed over when it takes no such flag. Other listed
+    inside an earlier argument (backup.zip, $(wget ...), -d '{"engine": "mysql"}') is passed over when it takes no
+    such flag. Other listed
     words (wget) take no password flag here: they end the reach of an earlier command, so that their own flags are
     not read as its password."""
     spans = []
@@ -2370,13 +2395,12 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
                 end = _line_stop(text, m.end())
                 if end - m.end() >= 4:
                     spans.append((m.end(), end))
-    commands = [(m.end(), m.group(1).split()[0], m.start() > 0 and text[m.start() - 1] in _INSIDE_AN_ARGUMENT)
-                for m in _COMMAND_WORD_RE.finditer(text)]
+    words = _Literals(text)
+    # each command word: where it ends, the command, whether a character before it puts it inside an argument, and
+    # the quoted literal it stands in
+    commands = [(m.end(), m.group(1).split()[0], m.start() > 0 and text[m.start() - 1] in _INSIDE_AN_ARGUMENT,
+                 words.at(m.start())) for m in _COMMAND_WORD_RE.finditer(text)]
     ends = [command[0] for command in commands]
-    # where a command ends: a ';', '|', '&' outside a quoted argument (curl "...?a=1&b=2" -u ...), or a line's end
-    outside = _Literals(text) if commands else None
-    breaks = [b.start() for b in _COMMAND_END_RE.finditer(text)
-              if b.group() == "\n" or not outside.at(b.start())[0]] if commands else []
     covered = 0
     literals = _Literals(text)
     for m in _COMMAND_FLAG_RE.finditer(text) if commands else ():
@@ -2385,20 +2409,23 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         flag, start = m.group(1), m.end()
         attached = start == m.end(1)
         nearest = bisect.bisect_right(ends, m.start()) - 1
-        k = bisect.bisect_right(breaks, m.start()) - 1
-        floor = max(breaks[k] if k >= 0 else -1, m.start() - _COMMAND_LOOK_BACK - 1)
-        while nearest >= 0 and ends[nearest] > floor and commands[nearest][2] \
+        in_literal = literals.at(m.start())
+        open_quote = in_literal[0]
+        while nearest >= 0 and m.start() - ends[nearest] <= _COMMAND_LOOK_BACK \
+                and (commands[nearest][2] or (commands[nearest][3][0] and commands[nearest][3] != in_literal)) \
                 and not _takes_flag(commands[nearest][1], flag, attached):
             nearest -= 1                    # a command word inside an earlier argument: the command is before it
-        if nearest < 0 or ends[nearest] <= floor:
+        if nearest < 0 or m.start() - ends[nearest] > _COMMAND_LOOK_BACK \
+                or _COMMAND_END_RE.search(text, ends[nearest], m.start()):
             continue                        # no such command before the flag, or another command began since
         command = commands[nearest][1]
-        open_quote = literals.at(m.start())[0]
         user_flags = _COMMAND_USER_FLAGS.get(command)
         if user_flags and flag in user_flags[:2]:
-            if attached and flag.startswith("--"):
-                start = start + 1 if text.startswith("=", start) else len(text)     # --user=VALUE; --username: none
-            found = _quoted_or_word(text, start, open_quote, True) if start < len(text) else None
+            if attached and flag.startswith("--"):      # --user=VALUE is read after its '='; --username is no flag
+                attached, start = not text.startswith("=", start), start + 1
+            elif attached:
+                flag = "-u"                 # -uUSER:PASS, -UUSER%PASS, -aUSER:PASS: a short flag with its value joined
+            found = None if attached and flag != "-u" else _quoted_or_word(text, start, open_quote, True)
             covered = found[1] if found else covered
             split = text.find(user_flags[2], found[0], found[1]) if found else -1
             if split >= 0 and found[1] - split > 1 and not _NO_LITERAL_RE.match(text, split + 1):
