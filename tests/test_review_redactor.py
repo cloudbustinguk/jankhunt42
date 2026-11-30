@@ -200,5 +200,49 @@ class CommandPasswordFlags(unittest.TestCase):
             self.assertLess(time.time() - started, 10.0)
 
 
+class CommandTablesAsDocumented(unittest.TestCase):
+    """The description of the command-line reader named wget among the commands whose password flags are read,
+    though wget has no entry in either table."""
+
+    def test_the_description_names_the_tables_and_wget_has_no_entry(self):
+        doc = jh_core._command_line_spans.__doc__
+        self.assertIn("_COMMAND_PASSWORD_FLAGS", doc)
+        self.assertIn("_COMMAND_USER_FLAGS", doc)
+        self.assertNotIn("curl, wget", doc)
+        self.assertNotIn("wget", jh_core._COMMAND_PASSWORD_FLAGS)
+        self.assertNotIn("wget", jh_core._COMMAND_USER_FLAGS)
+
+
+class TemplateLiteralDefault(unittest.TestCase):
+    """A default after a secret-named variable (`process.env.JWT_SECRET || ...`) and the string given to a call
+    named for a secret (`setPassword(...)`) were masked in quotes but shown in a JavaScript template literal."""
+
+    def test_the_value_is_masked(self):
+        for line in ("const g = process.env.VITE_ADMIN_SECRET || `%s`;",
+                     "const g = process.env.VITE_ADMIN_SECRET ?? `%s`;",
+                     "const g = getenv('DB_PASS') ?: `%s`;",
+                     "user.setPassword(`%s`);",
+                     "client.password(`%s`)"):
+            out = masked_in_both(self, line % PW, PW)
+            self.assertIn("`***REDACTED***`", out)
+
+    def test_expressions_commands_and_prose_stay(self):
+        for line in ("x = process.env.DB_PASS || `${a}`;",
+                     "const header = token || `Bearer ${raw}`;",
+                     "connect(db_password || `cat /run/secrets/db`)",
+                     "Enter the token or `npm login` first.",
+                     "The secret or `config.secret` value",
+                     "x = getPassword(`abcdefgh`);",
+                     "SELECT auth_token (`id`, `value`) FROM t",
+                     "const label = apiKey ? `set` : `missing`;"):
+            unchanged_in_both(self, line)
+
+    def test_scan_evidence_masks_the_value(self):
+        line = "const g = process.env.VITE_ADMIN_SECRET || `%s`;\n" % PW
+        report = scan_json(self, {"src/a.ts": "export const x = 1;\n" + line})
+        self.assertTrue(report["findings"])
+        self.assertNotIn(PW, json.dumps(report))
+
+
 if __name__ == "__main__":
     unittest.main()

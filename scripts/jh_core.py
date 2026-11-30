@@ -2199,9 +2199,15 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
 # "NAME", "value": define('DB_PASSWORD', '...'), setenv("DB_PASS", "...", 1), setProperty("db.password", "..."),
 # ["--password", "..."], Kotlin's "db_pass" to "..."
 _NAMED_PAIR_RE = re.compile(r"([\"'])(-{0,2}[A-Za-z_][\w.\-]" + _NAME_MORE + r")\1[ \t]{0,3}(?:,|\bto\b)[ \t]{0,3}(?=[\"'])")
-# NAME("value"): setPassword("..."), .password("..."), withApiKey("..."); a space before the bracket only after a
+# NAME("value"): setPassword("..."), .password(`...`), withApiKey("..."); a space before the bracket only after a
 # name that sets (setPassword ("...")), because SQL text writes a table that way (auth_token ("id", ...))
-_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w" + _NAME_MORE + r")([ \t]{0,2})\([ \t]{0,2}(?=[\"'])")
+_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w" + _NAME_MORE + r")([ \t]{0,2})\([ \t]{0,2}(?=[\"'`])")
+
+
+def _template_expression(text: str, start: int, end: int) -> bool:
+    """Whether the backtick literal whose inside is text[start:end] is no plain value: it holds a ${...} or white
+    space (a message, `Bearer ${token}`; a Ruby or shell command, `cat /run/secrets/db`)."""
+    return text[start - 1] == "`" and ("${" in text[start:end] or _SPACE_RE.search(text, start, end) is not None)
 
 
 def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
@@ -2236,7 +2242,7 @@ def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
         if _secret_parts(parts) and not any(part in _NOT_A_SETTER for part in parts) \
                 and not _QUOTED_NO_LITERAL_RE.match(text, start):
             end = covered = _closing_quote(text, text[m.end()], start, _line_stop(text, start))
-            if end - start >= 4:
+            if end - start >= 4 and not _template_expression(text, start, end):
                 spans.append((start, end))
     return spans
 
@@ -2396,9 +2402,10 @@ _LINE_START_DIRECTIVES = frozenset(("password", "passwd", "pass", "secret", "tok
 _LINE_OPENING_RE = re.compile(r"(?m)^[^\S\n]*")       # the white space a line begins with: it ends where the line's text opens
 # .netrc: machine host login user password ...
 _NETRC_RE = re.compile(r"\blogin[ \t]+\S{1,128}[ \t]+password[ \t]+(?=\S)")
-# a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...'
-_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[\])]{0,3}[ \t]{0,3}(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}"
-                          r"(?=[\"'])")
+# a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...',
+# and a template literal after ||, ?? or ?: (after the word or, a backtick opens inline code in prose)
+_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[\])]{0,3}[ \t]{0,3}"
+                          r"(?:(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}(?=[\"'])|(?:\?:|\?\?|\|\|)[ \t]{0,3}(?=`))")
 # Go: var dbPass string = "..."
 _GO_TYPED_RE = re.compile(r"(?<![\w.\-])([A-Za-z_]\w" + _NAME_MORE + r")[ \t]{1,3}(?:string|\[\]byte)[ \t]{0,3}=[ \t]{0,3}(?=[\"'`])")
 # a user name and a password as a pair: requests' auth=("user", "..."), credentials = ["admin", "..."]
@@ -2528,7 +2535,7 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             found = _quoted_literal(text, m.end())
             if found:
                 covered = found[1]
-                if found[1] - found[0] >= 4:
+                if found[1] - found[0] >= 4 and not (pattern is _FALLBACK_RE and _template_expression(text, *found)):
                     spans.append(found)
     read_to = 0                             # an argument list is read once, closed or not
     for m in _CALL_RE.finditer(text):

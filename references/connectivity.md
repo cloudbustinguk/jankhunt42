@@ -368,7 +368,9 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   - as the string after a quoted name (`setenv("DB_PASS", "...")`,
     `["--password", "..."]`), the string given to a call named for a secret
     (`setPassword("...")`), and a default written after the variable it stands
-    in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`);
+    in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`).
+    The last two are read in a template literal too (``setPassword(`...`)``,
+    after `||`, `??` or `?:`) when it holds no `${...}` and no white space;
   - in an XML element or attribute pair named for a secret
     (`<password>...</password>`, `<add key="DbPassword" value="..." />`), and
     where a name and its value are two settings (`name: DB_PASS value: ...`).
