@@ -298,7 +298,9 @@ is unchanged. In 4.23.2 the evidence of 103 findings in 8 repositories showed te
 header, up to 166 characters of it; now two do, both on a test fixture's placeholder. Fifty-one other evidence
 lines lose only the closing quote after a mask, one gains a mask on a value in a list, and five `JH401` lines on
 one-line key files show a note in place of the key. The reach map differs in no node, host or edge; two snippets
-are masked more and none shows more. No finding in those repositories stands on a line with a name longer than 64
+are masked more and none shows more. The passport gives the same decision in every repository; nine passports
+differ, in the counts that follow from the new findings and in one reference to the map. No finding in those
+repositories stands on a line with a name longer than 64
 characters beside an unquoted value, on a default under a secret-looking name, on an escaped-slash URL or on one
 of the command lines above: those cases are from test lines written for the purpose. A first version of the
 reading of lists and mappings masked every value in the brackets; measured the same way it changed 31 evidence
