@@ -1569,9 +1569,24 @@ def _closer(text: str, quote: str, start: int, stop: int) -> int:
 class _GoDsnPasswords:
     """The password of Go's user:PASS@tcp(...) DSN. The driver splits at the last @, so the password can hold quotes,
     colons, spaces and @: it runs from the first colon of the DSN to the @ before tcp( or unix(. The DSN starts where
-    its string literal opens, or after the last white space when it is in none. Each search looks back no further
-    than the previous @tcp(, so a long line costs linear time."""
+    its string literal opens, or after the last white space when it is in none; when no colon follows that white
+    space (a space in the password), it starts at its line, past a 'name: ' key (_spaced). Each search looks back
+    no further than the previous @tcp(, so a long line costs linear time."""
     _AT = re.compile(r"@(?:tcp|unix)\(")
+
+    @staticmethod
+    def _spaced(text: str, line: int, at: int) -> int:
+        """The colon of a DSN with a space in its unquoted password (dsn: user:pa ss@tcp(...)), read from the start
+        of its line, past a 'name: ' key; -1 unless the DSN is a value there: it opens the line, or follows '=' or
+        such a key."""
+        colon = text.find(":", line, at)
+        if 0 <= colon < at - 1 and text[colon + 1] in " \t":
+            colon = text.find(":", colon + 1, at)
+        user = colon
+        while user > line and text[user - 1] not in " \t=":
+            user -= 1
+        before = text[line:user].rstrip(" \t")
+        return colon if colon >= 0 and (before in ("", "-") or before.endswith(("=", ":"))) else -1
 
     def finditer(self, text: str) -> Iterable[_Found]:
         prev, literals = 0, _Literals(text)
@@ -1583,6 +1598,8 @@ class _GoDsnPasswords:
             else:
                 start = max([prev] + [text.rfind(c, prev, at) + 1 for c in " \t\n\r\f\v"])
             colon = text.find(":", start, at)
+            if colon < 0 and opened < prev:
+                colon = self._spaced(text, max(prev, text.rfind("\n", prev, at) + 1), at)
             prev = m.end()
             if 0 <= colon < at - 1:
                 yield _Found(colon + 1, at)

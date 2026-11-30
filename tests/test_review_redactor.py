@@ -286,5 +286,38 @@ class KubernetesValueLine(unittest.TestCase):
         self.assertEqual(own.evidence, "value: ***REDACTED***")
 
 
+class GoDsnWithASpace(unittest.TestCase):
+    """Go's user:password@tcp(...) outside a string literal was read from the last white space before the @. With a
+    space in the password no colon followed that space, and nothing was masked, not even the part before it."""
+
+    SPACED = "my " + PW[:8]
+
+    def test_the_password_is_masked_whole(self):
+        for line, want in (("dsn: svc:%s@tcp(db:3306)/ledger", "dsn: svc:***REDACTED***@tcp(db:3306)/ledger"),
+                           ("DSN=svc:%s@tcp(db:3306)/ledger", "DSN=svc:***REDACTED***@tcp(db:3306)/ledger"),
+                           ("  - DB_DSN=svc:%s@unix(/run/mysql.sock)/x",
+                            "  - DB_DSN=svc:***REDACTED***@unix(/run/mysql.sock)/x")):
+            line = line % self.SPACED
+            masked_in_both(self, line, PW[:8])
+            self.assertEqual(jh_core.redact_secrets(line), want)
+        out = G.sanitize_text("DB_DSN: svc:%s@tcp(db:3306)/app" % self.SPACED, 200, True, True)
+        self.assertEqual(out, "DB_DSN: <redacted>:***REDACTED***@tcp(db:3306)/app")
+
+    def test_prose_and_dsns_without_a_password_stay(self):
+        for line in ("see https://example.com then connect as app host@tcp(h)",
+                     "at 10:30 the job used user@tcp(db:3306)/app",
+                     "Error: could not reach db x@tcp(h)",
+                     "// mysql driver: user@tcp(localhost:3306)/db?parseTime=true",
+                     "dsn: root@tcp(db:3306)/app"):
+            unchanged_in_both(self, line)
+
+    def test_a_long_line_is_read_in_linear_time(self):
+        for piece in ("a b@tcp(", "dsn: a b@tcp(", "\na b@tcp(", "x: y z@tcp(", "a=b c@tcp("):
+            line = piece * (320000 // len(piece))
+            started = time.time()
+            jh_core.redact_secrets(line, True)
+            self.assertLess(time.time() - started, 10.0)
+
+
 if __name__ == "__main__":
     unittest.main()
