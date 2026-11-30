@@ -20,9 +20,25 @@ semantic versioning.
   another finding was on the same line, or in a snippet. A name is now read up to 256 characters. These masks hide
   text and decide no finding.
 
-Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings, and
-not one evidence line or map snippet differs. No finding in those repositories stands on a line with such a name
-beside an unquoted value; the cases above are from test lines written for the purpose.
+- **What a secret-looking name holds was shown when it was not one plain value.** A name whose value opened with
+  `$`, `{`, `[` or `(` was passed over. Evidence and snippets therefore showed the default of a Spring reference
+  (`password: ${DB_PASSWORD:...}`; the Compose and shell forms `${NAME:-...}` and `${NAME:=...}` were read only
+  under a name inside the braces that itself looked like a secret), the default of a template
+  (`password: {{ .Values.password | default "..." }}`), and the items of a list, tuple or set and the values of a
+  mapping written on the line (`api_key = ["...", "..."]`, `token: [..., ...]` in a data file,
+  `secret = {"db": "..."}`). The defaults are now masked. An item or a value in brackets is masked when it reads as
+  a secret (twelve or more characters with a letter and a digit), also under a name for several secrets (`tokens`,
+  `API_KEYS`, `passwords`): on the 1,840 repositories, what stands in brackets under such a name was a user name, a
+  message or a query far more often than a secret. This is in every earlier version. These masks hide text and
+  decide no finding.
+
+Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings in
+every repository and every Jank Score unchanged. One evidence line differs, and it gains a mask (a value in a
+list); no map snippet differs. No finding in those repositories stands on a line with a name longer than 64
+characters beside an unquoted value, or on a default under a secret-looking name: those cases are from test lines
+written for the purpose. A first version of the reading of lists and mappings masked every value in the brackets;
+measured the same way it changed 31 evidence lines, and in 30 of them it hid a user name, a message or a query, so
+it was narrowed before it merged.
 
 Not covered: a name longer than 256 characters is not read, and its value is shown.
 

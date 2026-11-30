@@ -221,6 +221,15 @@ class MaskLimits(unittest.TestCase):
         self.assertEqual(jh_core.MAX_NAME_CHARS, 256)
         self.assertIn("a name longer than %d characters" % jh_core.MAX_NAME_CHARS, text)
 
+    def test_what_a_name_holds(self):
+        import jh_core
+        text = " ".join(read("references/connectivity.md").split())
+        self.assertEqual(jh_core._CALL_WINDOW, 400)
+        for phrase in ("an item of a list that is a call or an expression", "a list longer than 400 characters",
+                       "an unquoted item of a list outside a data file",
+                       "an item or a value that does not read as a secret"):
+            self.assertIn(phrase, text)
+
 
 class OwaspTable(unittest.TestCase):
     """references/ai-governance.md lists, for each OWASP risk, exactly the rules mapped to it."""

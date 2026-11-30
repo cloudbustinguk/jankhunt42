@@ -2020,6 +2020,69 @@ def _quoted_or_word(text: str, start: int, open_quote: str, data: bool) -> Optio
     return start, end
 
 
+# ${NAME:-default}, ${NAME:=default} and Spring's ${name:default}, as the value of a name
+_REFERENCE_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][\w.\-]" + _NAME_MORE + r":[-=]?(?![?+])")
+# a template's default: {{ .Values.password | default "..." }}, {{ default "..." .Values.password }},
+# {{ db_password | default('...') }}
+_TEMPLATE_DEFAULT_RE = re.compile(r"\bdefault[ \t]{0,3}\(?[ \t]{0,3}(?=[\"'`])")
+# an entry of a mapping written on one line: its value is the literal after ':', '=>' or '='
+_ENTRY_VALUE_RE = re.compile(r"(?::|=>|=)[ \t]{0,3}(?=[\"'`])")
+
+
+def _several_secrets_name(name: str) -> bool:
+    """A name for several secrets: api_keys, API_KEYS, tokens, passwords, secrets."""
+    return len(name) > 3 and name[-1] in "sS" and name[-2] not in "sS" and secret_name(name[:-1])
+
+
+def _held_values(text: str, start: int, stop: int, data: bool, depth: int = 0) -> Tuple[List[Tuple[int, int]], int]:
+    """What a secret-looking name holds when its value is no plain literal, and how far the text was read:
+    - the default of a reference: password: ${DB_PASSWORD:-...}, Spring's password: ${DB_PASSWORD:...};
+    - the default of a template: password: {{ .Values.password | default "..." }};
+    - the items of a list, tuple or set written on the line, and the values of a mapping: API_KEYS = ["...", "..."],
+      tokens: [..., ...] in a data file, secrets = {"db": "..."}; each only when it reads as a secret.
+    Only an item or a value that stands directly in the brackets is taken, so a call inside them keeps its
+    arguments (token = (request.headers.get("Authorization"))). A list is read no further than _CALL_WINDOW
+    characters, so a line of opening brackets costs time in step with its length."""
+    if text.startswith("${", start):
+        m = _REFERENCE_DEFAULT_RE.match(text, start)
+        closes = reference_end(text, m.end(), stop) if m else -1
+        if closes < 0:
+            return [], start
+        if text.startswith("${", m.end()) and depth < _MAX_REFERENCE_DEPTH:
+            return _held_values(text, m.end(), closes, data, depth + 1)[0], closes
+        if closes - m.end() >= 4 and not _NO_LITERAL_RE.match(text, m.end()) \
+                and (data or not _reads_as_code_or_prose(text[m.end():closes])):
+            return [(m.end(), closes)], closes
+        return [], closes
+    if text.startswith("{{", start):
+        closes = text.find("}}", start, min(stop, start + _CALL_WINDOW))
+        m = _TEMPLATE_DEFAULT_RE.search(text, start, closes) if closes >= 0 else None
+        found = _quoted_literal(text, m.end()) if m else None
+        return ([found] if found and found[1] < closes and found[1] > found[0] else []), max(closes, start)
+    if text[start:start + 1] not in ("[", "(", "{") or text.startswith(("{%", "{#"), start):
+        return [], start
+    items, read_to = _call_arguments(text, start + 1)
+    spans = []
+    for begin, end in items:
+        while begin < end and text[begin] in " \t":
+            begin += 1
+        while end > begin and text[end - 1] in " \t":
+            end -= 1
+        entry = None
+        for entry in _ENTRY_VALUE_RE.finditer(text, begin, end):
+            pass
+        literal = _quoted_literal(text, entry.end() if entry else begin)
+        if literal:
+            quote = literal[0] - (entry.end() if entry else begin)
+            if literal[1] + quote == end:
+                spans.append(literal)       # a quoted item, or the quoted value of an entry, and nothing after it
+        elif data and not entry:
+            spans.append((begin, end))      # tokens: [abc123def456, ...] in a data file
+    # what stands in brackets is more often a user name, a message or a query than a secret (measured on 1,840
+    # repositories): only what reads as a secret is taken
+    return [(a, b) for a, b in spans if _reads_as_a_secret(text[a:b])], read_to
+
+
 def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     """The value after a secret-looking name and '=', ':' or '=>'. A quoted value is taken whole. An unquoted one is
     taken when it can only be a literal: in a data file (data), after NAME=value written as an environment
@@ -2031,6 +2094,9 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         name = m.group(1).lstrip("-")
         ambiguous = _ambiguous_name(name)
         if m.end() < covered or (not ambiguous and not secret_name(name)):
+            if m.end() >= covered and text[m.end():m.end() + 1] in ("[", "(", "{") and _several_secrets_name(name):
+                # API_KEYS = ["...", "..."], tokens: [..., ...]: a name for several secrets holds a list of them
+                spans += _held_values(text, m.end(), _line_stop(text, m.end()), data)[0]
             continue
         key_start, sep, start = m.start(1), m.group(3), m.end()
         if key_start >= 3 and text.startswith("://", key_start - 3):
@@ -2038,10 +2104,16 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         if key_start >= 2 and text.startswith("${", key_start - 2):
             # ${NAME:-default}, ${NAME:=default}: a default written into a shell or Compose reference. It ends at
             # the closing brace, never beyond: the text after it (@host:5432/db) is not part of it.
-            default = start if sep in (":=", "=") else start + 1 if sep == ":" and m.end() == m.end(3) \
-                and text.startswith("-", start) else -1
+            default = -1
+            if sep in (":=", "="):
+                default = start
+            elif sep == ":" and m.end() == m.end(3):
+                # ${NAME:-default}; and Spring's ${name:default}. A shell reads that as ${NAME:offset}: a number,
+                # which is no literal value (_NO_LITERAL_RE)
+                default = start + 1 if text.startswith("-", start) else -1 if text[start:start + 1] in ("?", "+") \
+                    else start
             if default < 0:
-                continue                    # ${NAME:?message}, ${NAME:+other}, ${NAME:0:8}: no value of the name's
+                continue                    # ${NAME:?message}, ${NAME:+other}: no value of the name's
             closes = reference_end(text, default, _line_stop(text, default))
             if closes >= 0:
                 if closes - default >= 4 and not _NO_LITERAL_RE.match(text, default) and not (
@@ -2081,6 +2153,9 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             covered = end
         else:
             if _NO_LITERAL_RE.match(text, start) or (sep == ":" and _YAML_NO_LITERAL_RE.match(text, start)):
+                # a bare key or auth is too often no secret's name: what it holds must read as a secret
+                spans += [(a, b) for a, b in _held_values(text, start, stop, data)[0]
+                          if not ambiguous or _reads_as_a_secret(text[a:b])]
                 continue
             query = sep == "=" and key_start > 0 and (text[key_start - 1] in "?&"
                                                       or text.startswith("&amp;", key_start - 5))

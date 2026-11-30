@@ -32,6 +32,13 @@ LONG_NAMES = (
     ('"' + "a" * _N, 3000), ("<" + "a" * _N, 3000), ("--" + "a" * _N + " ", 3000), ("name: " + "a" * _N, 3000),
     ("a" * _N + "(", 3000), ("a" * _N + " ?: ", 3000), ("ENV " + "a" * _N, 3000), ("a_pass" * 43 + " x ", 3000),
 )
+# what a name holds: brackets, references and templates that open and never close, or close late
+HELD = (
+    ("a_pass = [", 60000), ("a_pass = ['x', ", 40000), ("tokens = [", 60000), ("a_pass: ${x:", 50000),
+    ("a_pass: ${x:${y:", 30000), ("a_pass: {{ ", 50000), ("a_pass: {{ default ", 30000), ("a_pass = {'a': ", 40000),
+    ("a_pass = [" + "x" * 390, 1500), ("a_pass = ((((", 40000), ("a_pass: ${" + "x" * 250 + ":", 2500),
+    ("a_pass = ['" + "x" * 30 + "', ", 20000), ("tokens: [" + "x1" * 8 + ", ", 30000),
+)
 # a unit, and how many times it is repeated for the whole line
 LINES = (
     ("password: a = ", 60000), ("curl -u a:b -p x ", 50000), ("DB_PASS=" + "x" * 30 + " ", 20000),
@@ -44,7 +51,7 @@ LINES = (
     ("a-", 300000), ("A_", 300000), ("a_b-", 150000), ("name: DB_PASS ", 60000), ("\n  password x", 60000),
     ("x" + " " * 500, 1500), (" ", 700000), ("auth=", 40000), ("key:", 50000), ("?token=", 100000),
     ("POSTGRES_PASSWORD", 50000), ("txtPasswordPwd", 50000), ("Set(aPassword", 50000),
-) + LONG_NAMES
+) + LONG_NAMES + HELD
 # long lines of one repeated word, for the rule patterns
 WORDS = ("xoxb-", "sk-", "a-", "a_", "a.", "a ", "a1", "ab-cd_", "A-", "a/", "a:", "a=", "a,", "x-y ", "-", "_",
          '"a" ', "a.b ", "(", "a(", " ", "\t", " \t", "- ", " - ", "  a", "a  ", ": ", "= ", "a = ", '"', "'", "`",
