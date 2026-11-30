@@ -4,7 +4,7 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [4.23.2] — 2026-11-29
+## [4.23.2] — 2026-11-30
 
 A security release. A credential in a connection value is never shown as a host or a database name, evidence masks
 the value beside any name that marks a secret, quoted or not, and a token that a finding reports is masked wherever
