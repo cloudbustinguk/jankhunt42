@@ -1367,6 +1367,12 @@ def load_source_why(path: Path, root: Path) -> Tuple[Optional[SourceFile], Optio
 # the word that marks it: with no limit, a long line of parts joined by '-' or '_' (a-b-c-...) is read again from
 # every part, which costs time that grows with the square of its length.
 MAX_NAME_PARTS = 16
+# A name is read up to MAX_NAME_CHARS characters. It is a bound on work, not on what a name may be: a Spring property
+# (spring.security.oauth2.client.registration.keycloak.client-secret) or its environment form passes 64 characters,
+# and a name that is not read leaves its value shown.
+MAX_NAME_CHARS = 256
+_NAME_MORE = "{0,%d}" % (MAX_NAME_CHARS - 1)       # after a name's first character
+_FLAG_MORE = "{2,%d}" % (MAX_NAME_CHARS - 1)       # after a flag's first letter: at least three letters
 _SECRET_KEY_RE = re.compile(
     r"(?i)\b(?:[a-z0-9]+[_-]){0,%d}(?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|pass[_-]?phrase|"
     r"credentials?|pwd|access[_-]?key|"
@@ -1472,7 +1478,7 @@ _SECRET_ARG_RE = re.compile(
 # ENV JWT_SECRET=..., - CLIENT_SECRET=...). A reference to another variable ($X, ${X}, <x>), a switch or a plain
 # number is no secret, and neither is a name about a secret (TOKEN_URL, SECRET_NAME) or one that only holds the
 # letters (MAX_TOKENS, TOKENIZER).
-_ENV_ASSIGN_RE = re.compile(r"\b([A-Z][A-Z0-9_]{0,63})="
+_ENV_ASSIGN_RE = re.compile(r"\b([A-Z][A-Z0-9_]" + _NAME_MORE + r")="
                             r"(?![$<{%\s\"'`]|(?i:true|false|yes|no|none|null|on|off|\d+)(?![\w.\-]))")
 _ENV_SECRET_PART_RE = re.compile(r"(?:^|_)(?:SECRET|TOKEN|APIKEY|API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|PASSWD|"
                                  r"PASSPHRASE|CREDENTIALS?)(?:_|$)")
@@ -1483,7 +1489,7 @@ _ENV_ABOUT_A_SECRET_RE = re.compile(r"_(?:NAME|URL|URI|ENDPOINT|PATH|FILE|DIR|HE
 
 class _EnvSecretNames:
     """NAME= where NAME is an upper-case environment name for a secret, found the way a pattern's finditer finds it.
-    The name is at most 64 characters, so a long line costs linear time."""
+    The name is at most MAX_NAME_CHARS characters, so a long line costs linear time."""
 
     def finditer(self, text: str) -> Iterable["re.Match[str]"]:
         for m in _ENV_ASSIGN_RE.finditer(text):
@@ -1949,7 +1955,7 @@ def secret_name(name: str) -> bool:
 
 # NAME, then what assigns to it: '=', ':', ':=', '?=', '+=' or '=>'. The name may be a quoted key ("db_pass": ...),
 # a subscript (config["db_pass"] = ...), a flag (--token=...) or a header (X-Api-Key: ...).
-_NAMED_VALUE_RE = re.compile(r"(?<![\w.\-])((?:--?)?[A-Za-z_][\w.\-]{0,63})((?:\\?[\"'`])?\]?)[ \t]{0,8}"
+_NAMED_VALUE_RE = re.compile(r"(?<![\w.\-])((?:--?)?[A-Za-z_][\w.\-]" + _NAME_MORE + r")((?:\\?[\"'`])?\]?)[ \t]{0,8}"
                              r"(=>|:=|\?=|\+=|=(?![=~])|:(?![:=/]))[ \t]{0,8}")
 # a type between a name and its default value: password: str = "...", apiKey: string = "...", PASSWORD: &str = "..."
 _ANNOTATION_RE = re.compile(r"[&*\[\]' ]{0,10}[A-Za-z_][\w.<>?\[\]|,' ]{0,60}?[ \t]{0,3}=(?![=~>])[ \t]{0,8}")
@@ -2106,10 +2112,10 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
 
 # "NAME", "value": define('DB_PASSWORD', '...'), setenv("DB_PASS", "...", 1), setProperty("db.password", "..."),
 # ["--password", "..."], Kotlin's "db_pass" to "..."
-_NAMED_PAIR_RE = re.compile(r"([\"'])(-{0,2}[A-Za-z_][\w.\-]{0,63})\1[ \t]{0,3}(?:,|\bto\b)[ \t]{0,3}(?=[\"'])")
+_NAMED_PAIR_RE = re.compile(r"([\"'])(-{0,2}[A-Za-z_][\w.\-]" + _NAME_MORE + r")\1[ \t]{0,3}(?:,|\bto\b)[ \t]{0,3}(?=[\"'])")
 # NAME("value"): setPassword("..."), .password("..."), withApiKey("..."); a space before the bracket only after a
 # name that sets (setPassword ("...")), because SQL text writes a table that way (auth_token ("id", ...))
-_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w{0,63})([ \t]{0,2})\([ \t]{0,2}(?=[\"'])")
+_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w" + _NAME_MORE + r")([ \t]{0,2})\([ \t]{0,2}(?=[\"'])")
 
 
 def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
@@ -2151,9 +2157,9 @@ def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
 
 # --NAME value, or -NAME value with a name of three letters or more (PowerShell's -Password, keytool's -storepass):
 # a flag named for a secret, and the word after it
-_NAMED_FLAG_RE = re.compile(r"(?<![\w\-])--?([A-Za-z][\w\-]{2,63})[ \t]{1,4}(?=[^\s\-])")
+_NAMED_FLAG_RE = re.compile(r"(?<![\w\-])--?([A-Za-z][\w\-]" + _FLAG_MORE + r")[ \t]{1,4}(?=[^\s\-])")
 # ENV NAME value: a Dockerfile's older form, where the rest of the line is the value
-_DOCKER_ENV_RE = re.compile(r"(?mi)^[ \t]*ENV[ \t]+([A-Za-z_]\w{0,63})[ \t]+(?=[^\s=])")
+_DOCKER_ENV_RE = re.compile(r"(?mi)^[ \t]*ENV[ \t]+([A-Za-z_]\w" + _NAME_MORE + r")[ \t]+(?=[^\s=])")
 # a flag that some commands take a password with: curl -u user:PASS, http -a user:PASS, sshpass -p PASS,
 # mysql -pPASS, docker login -p PASS, mongosh -p PASS, redis-cli -a PASS, sqlcmd -P PASS, ldapsearch -w PASS,
 # smbclient -U user%PASS, unzip -P PASS
@@ -2260,20 +2266,20 @@ def _url_user_token_spans(text: str) -> List[Tuple[int, int]]:
 # ---- more places where a name, a keyword or a well-known call marks the value -------------------------------
 
 # <password>...</password>, <dbPassword>...</dbPassword>: a Maven settings.xml, a Tomcat context, a web.config
-_XML_ELEMENT_RE = re.compile(r"<([A-Za-z_][\w.\-]{0,63})>([^<>\n]{1,512})</\1>")
+_XML_ELEMENT_RE = re.compile(r"<([A-Za-z_][\w.\-]" + _NAME_MORE + r")>([^<>\n]{1,512})</\1>")
 # a name and its value given as two settings: name: DB_PASS value: ..., key="DbPassword" value="...",
 # string(name: 'API_KEY', value: '...'), {"name": "API_KEY", "value": "..."}, <property name="password">...</property>
-_NAME_THEN_VALUE_RE = re.compile(r"(?<![\w.\-])(?:name|key)[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(-{0,2}[A-Za-z_][\w.\-]{0,63})"
+_NAME_THEN_VALUE_RE = re.compile(r"(?<![\w.\-])(?:name|key)[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(-{0,2}[A-Za-z_][\w.\-]" + _NAME_MORE + r")"
                                  r"[\"']?(?:[ \t,;]{1,4}[\"']?value[\"']?[ \t]{0,3}[:=][ \t]{0,3}|[ \t]{0,3}>(?=[^<>\s]))")
 # NAME "value" with only white space between: Gradle's password '...', SQL's PASSWORD '...', a DSL's secret "..."
-_NAME_SPACE_QUOTED_RE = re.compile(r"(?<![\w.\-$\"'])([A-Za-z_][\w.\-]{0,63})[ \t]{1,3}(?=\\?[\"'])")
+_NAME_SPACE_QUOTED_RE = re.compile(r"(?<![\w.\-$\"'])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[ \t]{1,3}(?=\\?[\"'])")
 # SQL that sets a password with no name beside the value: IDENTIFIED BY '...', SET PASSWORD FOR 'u' = '...'
 _SQL_PASSWORD_RE = re.compile(r"(?i)\b(?:IDENTIFIED[ \t]+BY|SET[ \t]+PASSWORD\b[^=\n]{0,80}=)[ \t]{0,3}(?=\\?[\"'])")
 # a setting written NAME value: nginx's ssl_certificate_password x; redis.conf's requirepass x;
 # aws configure set aws_secret_access_key x. The name has a '_', '-' or '.' in it, or is one of a few known words.
 # Where the setting opens a line of a data file its value is taken whatever it is; anywhere else only when the
 # value reads as a secret (a path or a word of prose does not)
-_DIRECTIVE_RE = re.compile(r"(?<![\w.\-=:\"'])([A-Za-z_][\w.\-]{0,63})[ \t]{1,8}(?=[^\s\-=:|&<>$#\"'(){}\[\],;])")
+_DIRECTIVE_RE = re.compile(r"(?<![\w.\-=:\"'])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[ \t]{1,8}(?=[^\s\-=:|&<>$#\"'(){}\[\],;])")
 _DIRECTIVE_NAMES = frozenset(("requirepass", "masterauth"))
 # one-word settings read only where they open a line of a data file: password x, pass x, secret x, token x
 _LINE_START_DIRECTIVES = frozenset(("password", "passwd", "pass", "secret", "token"))
@@ -2281,15 +2287,15 @@ _LINE_OPENING_RE = re.compile(r"(?m)^[^\S\n]*")       # the white space a line b
 # .netrc: machine host login user password ...
 _NETRC_RE = re.compile(r"\blogin[ \t]+\S{1,128}[ \t]+password[ \t]+(?=\S)")
 # a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...'
-_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]{0,63})[\"']?[\])]{0,3}[ \t]{0,3}(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}"
+_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[\])]{0,3}[ \t]{0,3}(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}"
                           r"(?=[\"'])")
 # Go: var dbPass string = "..."
-_GO_TYPED_RE = re.compile(r"(?<![\w.\-])([A-Za-z_]\w{0,63})[ \t]{1,3}(?:string|\[\]byte)[ \t]{0,3}=[ \t]{0,3}(?=[\"'`])")
+_GO_TYPED_RE = re.compile(r"(?<![\w.\-])([A-Za-z_]\w" + _NAME_MORE + r")[ \t]{1,3}(?:string|\[\]byte)[ \t]{0,3}=[ \t]{0,3}(?=[\"'`])")
 # a user name and a password as a pair: requests' auth=("user", "..."), credentials = ["admin", "..."]
 _AUTH_PAIR_RE = re.compile(r"\b(?:auth|credentials?|creds?)[ \t]{0,3}[:=][ \t]{0,3}[(\[][ \t]{0,3}[\"'][^\"'\n]{0,64}[\"'][ \t]{0,3},"
                            r"[ \t]{0,3}(?=[\"'])")
 # the default of a command-line option named for a secret: add_argument('--db-password', default='...')
-_OPTION_DEFAULT_RE = re.compile(r"[\"']--?([A-Za-z][\w\-]{2,63})[\"'][^\n]{0,80}?\bdefault[ \t]{0,3}=[ \t]{0,3}(?=[\"'])")
+_OPTION_DEFAULT_RE = re.compile(r"[\"']--?([A-Za-z][\w\-]" + _FLAG_MORE + r")[\"'][^\n]{0,80}?\bdefault[ \t]{0,3}=[ \t]{0,3}(?=[\"'])")
 # an option of curl's setopt that takes a credential, then its value as the next argument:
 # curl_setopt($ch, CURLOPT_USERPWD, 'user:...'), c.setopt(pycurl.USERPWD, '...')
 _CONSTANT_THEN_VALUE_RE = re.compile(r"(?<![\w$\"'])((?:CURLOPT_[A-Z0-9_]{2,40}|(?:PROXY)?USERPWD|KEYPASSWD))[ \t]{0,3},"
@@ -2305,7 +2311,7 @@ _PASSWORD_ARGUMENT = {
     "usernamepasswordcredentials": 1, "pscredential": 1, "createhmac": 1, "authenticate": 1, "authenticateuser": 1,
     "setcredentials": 1, "username_pw_set": 1}
 _JWT_CALLS = frozenset(("encode", "decode", "sign", "verify"))      # jwt.sign(payload, "..."): the key comes second
-_CALL_RE = re.compile(r"(?<![\w$])(?:(jwt)\.)?([A-Za-z_]\w{0,63})\(")
+_CALL_RE = re.compile(r"(?<![\w$])(?:(jwt)\.)?([A-Za-z_]\w{0,63})\(")     # a short list of known calls
 _CALL_WINDOW = 400              # characters of a call's arguments that are read
 # PowerShell: ConvertTo-SecureString '...' -AsPlainText; openssl: -passin pass:...
 _SECURE_STRING_RE = re.compile(r"\bConvertTo-SecureString[ \t]+(?:-String[ \t]+)?(?=[\"'])")
@@ -2454,7 +2460,7 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
 
 
 # a Kubernetes container's environment: the name on one line, the value on the next
-_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]{0,63})[\"']?[ \t]*$")
+_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[ \t]*$")
 _VALUE_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?value:[ \t]*(?=\S)")
 
 
