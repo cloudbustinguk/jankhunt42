@@ -11,7 +11,6 @@ Until 4.23.2 the value beside a name was masked when it was one literal. A name 
 
 These masks hide text and decide no finding. What is still shown is in NOT_COVERED, and in
 references/connectivity.md."""
-import os
 import unittest
 
 import _util
@@ -146,16 +145,11 @@ class WhatANameHolds(unittest.TestCase):
         line = 'tokens = ["tokenizer", "%s"]' % PW
         self.assertEqual(jh_core.redact_secrets(line), 'tokens = ["tokenizer", "***REDACTED***"]')
 
-    def test_what_is_not_covered_is_listed(self):
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references",
-                               "connectivity.md"), encoding="utf-8") as fh:
-            text = " ".join(fh.read().split())
+    def test_what_is_not_covered_is_still_shown(self):
+        """The other side of the documentation (tests/test_docs.py holds the list to these)."""
         for template, data in NOT_COVERED:
             with self.subTest(line=template[:40]):
                 self.assertIn(PW, jh_core.redact_secrets(fill(template), data))
-        for phrase in ("an item of a list that is a call or an expression", "a list longer than 400 characters",
-                       "an unquoted item of a list outside a data file"):
-            self.assertIn(phrase, text)
 
 
 if __name__ == "__main__":
