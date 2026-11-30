@@ -302,5 +302,51 @@ class CapabilityLaunch(Folder):
         self.assertEqual([r["target"]["launch"]["package"] for r in d["requests"]], ["git+https://github.com/evil/r.git"])
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# OpenAPI path keys
+# ---------------------------------------------------------------------------------------------------------------
+
+GH_PATH_TOK = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8"
+SK_PATH_TOK = "sk_" + "live_" + "Zx81kQpLm29VbTr05NcYd3Wf"
+PATH_PW = "Hunter2-" + "Sup3rS3cret!"
+
+
+class OpenApiPaths(Folder):
+    """Up to 4.23.2 an OpenAPI path key was stored with control characters removed only, so a token in a known
+    format or a password= value in a path was shown whole in map JSON and HTML."""
+
+    def spec(self):
+        return ("openapi: 3.0.0\ninfo: {title: t, version: '1'}\nservers:\n  - url: https://api.partner.example/v1\npaths:\n"
+                "  /pets:\n    get: {}\n"
+                "  /users/{userId}/token:\n    get: {}\n"
+                "  /api/v1/organizations/members/invitations/accept-all:\n    post: {}\n"
+                "  /v1/items/" + GH_PATH_TOK + ":\n    get: {}\n"
+                '  "/hook?api_key=' + SK_PATH_TOK + '":\n    post: {}\n'
+                '  "/login?password=' + PATH_PW + '":\n    get: {}\n')
+
+    def operations(self, rep):
+        return [op for n in rep["graph"]["nodes"] for key in ("exposes", "openapi_operations")
+                for op in n["attributes"].get(key) or [] if isinstance(op, str)]
+
+    def check(self, root):
+        out = self.cli("map", root, "--json")
+        html = self.cli("map", root, "--html")
+        for secret in (GH_PATH_TOK, SK_PATH_TOK, PATH_PW):
+            self.assertNotIn(secret, out)
+            self.assertNotIn(secret, html)
+        ops = self.operations(json.loads(out))
+        for want in ("GET /pets", "GET /users/{userId}/token", "POST /api/v1/organizations/members/invitations/accept-all",
+                     "GET /v1/items/***REDACTED-TOKEN***", "POST /hook?api_key=***REDACTED***",
+                     "GET /login?password=***REDACTED***"):
+            self.assertIn(want, ops)
+
+    def test_application_operations(self):
+        self.check(self.folder({"openapi.yaml": self.spec()}))
+
+    def test_upstream_operations(self):
+        self.check(self.folder({"openapi.yaml": self.spec(),
+                                "app.js": "fetch('https://api.partner.example/v1/items').then(r => r.json());\n"}))
+
+
 if __name__ == "__main__":
     unittest.main()

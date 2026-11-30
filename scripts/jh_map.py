@@ -1896,7 +1896,8 @@ def adapt_openapi(ctx: Ctx, item: Item, docs: List[Any]) -> None:
         if isinstance(spec, dict):
             for method in _HTTP_METHODS:
                 if method in spec:
-                    ops.append("%s %s" % (method.upper(), safe_text(str(path))[:80]))
+                    # masked before it is cut, so a token cut at the limit still matches its format
+                    ops.append("%s %s" % (method.upper(), safe_text(redact_secrets(str(path)[:1000]))[:80]))
     ctx.openapi.append((item.rel, servers, ops[:100]))
 
 
