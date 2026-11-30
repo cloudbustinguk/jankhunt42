@@ -1504,6 +1504,8 @@ _QUERY_SECRET_RE = re.compile(r"(?i)(?<!alt=media)[?&](?:sig|signature|api_?key|
                               r"password)=(?!(?:eq|neq|gt|gte|lt|lte|like|ilike|in|is|not)\.|[$<{%@])")
 # a header written out in one string ("Authorization: Bearer ..."): the credential after the scheme, bare
 _AUTH_HEADER_RE = re.compile(r"(?i)\bAuthorization:\s*(?:[A-Za-z][\w-]{1,20}\s+)?(?=[\w.~+/=-]{8,}(?:[\s\"'`\\]|$))")
+# the word _AUTH_HEADER_RE takes as the scheme: a token when it reads as one (Authorization: TOKEN required)
+_AUTH_SCHEME_WORD_RE = re.compile(r"(?i)\bAuthorization:\s*([A-Za-z][\w-]{1,20})\s+(?=[\w.~+/=-]{8,}(?:[\s\"'`\\]|$))")
 # a literal Authorization value ({Authorization: "Bearer ..."}), whole; not "Bearer " + token, not a placeholder
 _AUTH_VALUE_RE = re.compile(r"(?i)\bAuthorization[\"']?\s*\]?\s*[:=,]\s*(?=[\"'](?:[A-Za-z][\w-]{1,20}\s+)?[^\s\"']{8,}[\"'])")
 class _Found:
@@ -1881,12 +1883,14 @@ _KEY_MATERIAL_RE = re.compile(r"[A-Za-z0-9+/=]{40,}")
 def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
     """Values masked to be safe in evidence that decide no finding: after a longer name ending in password
     (PGPASSWORD=..., sslpassword=...), unquoted, after an upper-case environment name for a secret (API_KEY=...),
-    and the body of a private key on its header's line. The first two also match ordinary code
+    the body of a private key on its header's line, and a token that an Authorization header's reading took for
+    its scheme word. The first two also match ordinary code
     (newPassword = $json.password) and placeholders (API_KEY=your_key_here).
     A value that is already a mask is left as it is, with the label it has."""
     spans = _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
         _value_spans(text, _ENV_SECRET_RE, (), True, 4, True)
     spans += [m.span(1) for m in _PEM_ONE_LINE_RE.finditer(text) if _KEY_MATERIAL_RE.search(text, *m.span(1))]
+    spans += [m.span(1) for m in _AUTH_SCHEME_WORD_RE.finditer(text) if _reads_as_a_secret(m.group(1))]
     return [(start, end) for start, end in spans if not text.startswith("***REDACTED", start)]
 
 
@@ -2048,8 +2052,13 @@ def _quoted_or_word(text: str, start: int, open_quote: str, data: bool) -> Optio
     return start, end
 
 
-# ${NAME:-default}, ${NAME:=default} and Spring's ${name:default}, as the value of a name
-_REFERENCE_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][\w.\-]" + _NAME_MORE + r":[-=]?(?![?+])")
+# ${NAME:-default}, ${NAME:=default} and Spring's ${name:default}, as the value of a name; also a shell's
+# ${NAME-default} and ${NAME=default} under an environment-style name (${db-password} is a property's name)
+_REFERENCE_DEFAULT_RE = re.compile(r"\$\{(?:[A-Za-z_][\w.\-]" + _NAME_MORE + r":[-=]?|[A-Z_][A-Z0-9_]" + _NAME_MORE
+                                   + r"[-=])(?![?+])")
+# a shell's ${NAME-default}, without the colon, under an environment-style name for a secret inside the braces
+# (${NAME=default} is read as NAME=default)
+_SHELL_DEFAULT_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]" + _NAME_MORE + r")-")
 # a template's default: {{ .Values.password | default "..." }}, {{ default "..." .Values.password }},
 # {{ db_password | default('...') }}
 _TEMPLATE_DEFAULT_RE = re.compile(r"\bdefault[ \t]{0,3}\(?[ \t]{0,3}(?=[\"'`])")
@@ -2210,6 +2219,15 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         if end - start >= (1 if quote else 4):
             spans.append((start, end))
             covered = max(covered, end)
+    covered = 0
+    for m in _SHELL_DEFAULT_RE.finditer(text):
+        if m.end() < covered or not secret_name(m.group(1)):
+            continue
+        closes = reference_end(text, m.end(), _line_stop(text, m.end()))
+        if closes - m.end() >= 4 and not _NO_LITERAL_RE.match(text, m.end()) \
+                and (data or not _reads_as_code_or_prose(text[m.end():closes])):
+            spans.append((m.end(), closes))
+            covered = closes
     return spans
 
 
@@ -2400,6 +2418,9 @@ def _url_user_token_spans(text: str) -> List[Tuple[int, int]]:
 
 # <password>...</password>, <dbPassword>...</dbPassword>: a Maven settings.xml, a Tomcat context, a web.config
 _XML_ELEMENT_RE = re.compile(r"<([A-Za-z_][\w.\-]" + _NAME_MORE + r")>([^<>\n]{1,512})</\1>")
+# a servlet's parameter written on one line: <param-name>db.password</param-name><param-value>...</param-value>
+_PARAM_PAIR_RE = re.compile(r"<param-name>[ \t]{0,8}([A-Za-z_][\w.\-]" + _NAME_MORE + r")[ \t]{0,8}</param-name>[ \t]{0,8}"
+                            r"<param-value>(?=[^<>\s])")
 # a name and its value given as two settings: name: DB_PASS value: ..., key="DbPassword" value="...",
 # string(name: 'API_KEY', value: '...'), {"name": "API_KEY", "value": "..."}, <property name="password">...</property>
 _NAME_THEN_VALUE_RE = re.compile(r"(?<![\w.\-])(?:name|key)[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(-{0,2}[A-Za-z_][\w.\-]" + _NAME_MORE + r")"
@@ -2416,6 +2437,9 @@ _DIRECTIVE_RE = re.compile(r"(?<![\w.\-=:\"'])([A-Za-z_][\w.\-]" + _NAME_MORE + 
 _DIRECTIVE_NAMES = frozenset(("requirepass", "masterauth"))
 # one-word settings read only where they open a line of a data file: password x, pass x, secret x, token x
 _LINE_START_DIRECTIVES = frozenset(("password", "passwd", "pass", "secret", "token"))
+# a one-word camelCase setting whose last word is one of these is read there too: AuthLDAPBindPassword x (not
+# ProxyPass /app, SSLPassPhraseDialog builtin, PasswordAuthentication no)
+_LINE_START_DIRECTIVE_ENDS = frozenset(("password", "passwd", "passphrase", "secret", "token"))
 _LINE_OPENING_RE = re.compile(r"(?m)^[^\S\n]*")       # the white space a line begins with: it ends where the line's text opens
 # .netrc: machine host login user password ...
 _NETRC_RE = re.compile(r"\blogin[ \t]+\S{1,128}[ \t]+password[ \t]+(?=\S)")
@@ -2509,14 +2533,20 @@ def _call_arguments(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
 
 
 def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
-    """Values marked by something other than NAME = value: an XML element named for a secret; a name and a value
-    given as two settings; NAME "value" with white space between; SQL that sets a password; a default written after
+    """Values marked by something other than NAME = value: an XML element named for a secret, or a servlet parameter
+    whose param-name names one; a name and a value given as two settings; NAME "value" with white space between; SQL that sets a password; a default written after
     the variable it stands in for; the password argument of a well-known call; what follows Bearer or Basic; and
     a setting written NAME value."""
     spans = []
     for m in _XML_ELEMENT_RE.finditer(text):
         if secret_name(m.group(1)) and not _NO_LITERAL_RE.match(text, m.start(2)) and m.end(2) - m.start(2) >= 4:
             spans.append(m.span(2))
+    for m in _PARAM_PAIR_RE.finditer(text):
+        stop = _line_stop(text, m.end())
+        closes = text.find("<", m.end(), stop)
+        closes = stop if closes < 0 else closes     # the value runs to the next tag, or to its line's end
+        if secret_name(m.group(1)) and closes - m.end() >= 4 and not _NO_LITERAL_RE.match(text, m.end()):
+            spans.append((m.end(), closes))
     covered = 0
     for m in _NAME_THEN_VALUE_RE.finditer(text):
         if m.end() >= covered and secret_name(m.group(1).lstrip("-")):
@@ -2585,7 +2615,9 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             opening = frozenset(o.end() for o in _LINE_OPENING_RE.finditer(text))
         opens_a_data_line = data and m.start() in opening
         if (any(c in name for c in "_.-") or name.lower() in _DIRECTIVE_NAMES
-                or (opens_a_data_line and name.lower() in _LINE_START_DIRECTIVES)) and secret_name(name):
+                or (opens_a_data_line and (name.lower() in _LINE_START_DIRECTIVES
+                                           or (_name_parts(name) or [""])[-1] in _LINE_START_DIRECTIVE_ENDS))) \
+                and secret_name(name):
             found = _quoted_or_word(text, m.end(), "", True)
             if found and found[1] - found[0] >= 4 and (opens_a_data_line
                                                        or _reads_as_a_secret(text[found[0]:found[1]].rstrip(";"))):
@@ -2769,13 +2801,18 @@ def cut(text: object, limit: int) -> str:
 
 
 def _redact_tree(value: object, depth: int = 0) -> object:
-    """A finding's extra data with every string redacted, keys included (a job or server name is repository text)."""
+    """A finding's extra data with every string redacted, keys included (a job or server name is repository text).
+    A set becomes a list; what lies deeper than six levels is kept as its masked text."""
     if isinstance(value, str):
         return redact_secrets(value)
-    if depth < 6 and isinstance(value, dict):
+    if depth >= 6 and isinstance(value, (dict, list, tuple, set, frozenset)):
+        return redact_secrets(repr(value))
+    if isinstance(value, dict):
         return {(redact_secrets(k) if isinstance(k, str) else k): _redact_tree(v, depth + 1) for k, v in value.items()}
-    if depth < 6 and isinstance(value, (list, tuple)):
+    if isinstance(value, (list, tuple)):
         return [_redact_tree(v, depth + 1) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return [_redact_tree(v, depth + 1) for v in sorted(value, key=repr)]
     return value
 
 

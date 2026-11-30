@@ -372,7 +372,9 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     The last two are read in a template literal too (``setPassword(`...`)``,
     after `||`, `??` or `?:`) when it holds no `${...}` and no white space;
   - in an XML element or attribute pair named for a secret
-    (`<password>...</password>`, `<add key="DbPassword" value="..." />`), and
+    (`<password>...</password>`, `<add key="DbPassword" value="..." />`), a
+    servlet parameter written on one line
+    (`<param-name>api_key</param-name><param-value>...</param-value>`), and
     where a name and its value are two settings (`name: DB_PASS value: ...`).
     In a data file a `value:` line is read with the `name:` line above it (a
     Kubernetes container's environment);
@@ -397,7 +399,9 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     `$(wget ...)`) is passed over;
   - as a setting written `NAME value`: a Dockerfile's `ENV NAME value`, and
     where it opens a line of a data file (`requirepass ...`,
-    `ssl_certificate_password ...;`, `db.pass ...`). Anywhere else a value
+    `ssl_certificate_password ...;`, `db.pass ...`, and a one-word setting
+    whose last word is `Password`, `Secret` or `Token`:
+    `AuthLDAPBindPassword ...`). Anywhere else a value
     after a name and a space is masked only when it reads as a secret.
 
   In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile,
@@ -412,7 +416,8 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   is read once and no further than 65,536 characters, so a line of repeated
   names costs linear time.
 - A default written into a shell or Compose reference is masked as far as its
-  closing brace (`${POSTGRES_PASSWORD:-...}`, `${ADMIN_TOKEN:=...}`), also
+  closing brace (`${POSTGRES_PASSWORD:-...}`, `${ADMIN_TOKEN:=...}`, and a
+  shell's `${POSTGRES_PASSWORD-...}` under an environment-style name), also
   inside a default (`${A:-${B:-...}}`); `${NAME:?message}` and
   `${NAME:+other}` hold no value of the name's and stay as written. White
   space inside a reference does not end a URL, so the password of
@@ -423,7 +428,9 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   also directly against another letter, a digit or an underscore
   (`fooAKIA...`, `xghp_...`, `ghp_..._old`) and when it ends in `-`: the mask
   reads every such format as the rule does. The other token formats are
-  masked at the edge of a word.
+  masked at the edge of a word. The body of a private key written on its
+  header's line (`-----BEGIN PRIVATE KEY-----\nMIIE...`) is masked when it
+  holds key material.
 - A map snippet shows no host for a URL when a mask has taken the rest of its
   authority, its `@` included: what stands before the mask may be a user
   name.

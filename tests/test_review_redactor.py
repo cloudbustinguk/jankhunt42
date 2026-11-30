@@ -319,5 +319,90 @@ class GoDsnWithASpace(unittest.TestCase):
             self.assertLess(time.time() - started, 10.0)
 
 
+class ShellDefaultWithoutColon(unittest.TestCase):
+    """A shell reads ${NAME-default} like ${NAME:-default}. Only the form with the colon was masked."""
+
+    def test_the_default_is_masked(self):
+        for line in ("password: ${DB_PASSWORD-%s}", "DB=${DB_PASSWORD-%s}", "password: ${DB_HOST_PASS_X=%s}",
+                     "password: ${APP_DB-%s}"):
+            out = masked_in_both(self, line % PW, PW)
+            self.assertTrue(out.endswith("***REDACTED***}"), out)
+
+    def test_other_references_stay(self):
+        for line in ('echo "${HOME-/root}"', "n=${TOKEN_COUNT-0}", "x=${API_TOKEN-}", "x=${API_TOKEN-$FALLBACK}",
+                     "x=${SECRET_KEY?missing}", "const s = `${secret-offset}`;", "password: ${db-password}"):
+            self.assertEqual(jh_core.redact_secrets(line), line)
+        for line in ('echo "${HOME-/root}"', "n=${TOKEN_COUNT-0}", "x=${API_TOKEN-$FALLBACK}", "password: ${db-password}"):
+            self.assertEqual(jh_core.redact_secrets(line, True), line)
+
+
+class AuthorizationTokenTakenForTheScheme(unittest.TestCase):
+    """Authorization: TOKEN word, with a token of up to 21 characters that starts with a letter: the token was read
+    as the scheme word (Bearer, Basic) and the word after it was masked in its place."""
+
+    def test_the_token_is_masked(self):
+        for line in ("Authorization: %s required", "-H 'Authorization: %s expected'"):
+            masked_in_both(self, line % PW, PW)
+
+    def test_scheme_words_stay(self):
+        for line, want in (("Authorization: Bearer abcdefgh12345678", "Authorization: Bearer ***REDACTED***"),
+                           ("Authorization: HMAC-SHA256 abcdefgh12345678", "Authorization: HMAC-SHA256 ***REDACTED***"),
+                           ("Authorization: Negotiate YIIabcdefgh123", "Authorization: Negotiate ***REDACTED***"),
+                           ("Authorization: Token token required here", "Authorization: Token token required here")):
+            for data in (True, False):
+                self.assertEqual(jh_core.redact_secrets(line, data), want)
+
+
+class ExtraDataAtAnyDepth(unittest.TestCase):
+    """A finding's extra data was redacted to six levels, and a set in it not at all."""
+
+    def test_deep_values_and_sets_are_redacted(self):
+        tree = {"password": "token=" + PW}
+        for i in range(8):
+            tree = {"k%d" % i: tree}
+        self.assertNotIn(PW, repr(jh_core._redact_tree(tree)))
+        out = jh_core._redact_tree({"s": {"token=" + PW, "plain"}, "t": frozenset(["token=" + PW])})
+        self.assertNotIn(PW, repr(out))
+        self.assertIn("plain", out["s"])
+
+    def test_shallow_data_keeps_its_shape(self):
+        extra = {"server": "db", "events": ["push", "pull_request"], "count": 3, "nested": {"a": ("x", "y")}}
+        self.assertEqual(jh_core._redact_tree(extra),
+                         {"server": "db", "events": ["push", "pull_request"], "count": 3, "nested": {"a": ["x", "y"]}})
+
+
+class ServletParameterOnOneLine(unittest.TestCase):
+    """<param-name>api_key</param-name><param-value>...</param-value> on one line: the value was shown."""
+
+    def test_the_value_is_masked(self):
+        for line in ("<param-name>api_key</param-name><param-value>%s</param-value>",
+                     "  <param-name>db.password</param-name> <param-value>%s</param-value>",
+                     "<param-name>secret</param-name><param-value>%s"):
+            out = masked_in_both(self, line % PW, PW)
+            self.assertIn("<param-value>***REDACTED***", out)
+
+    def test_other_parameters_stay(self):
+        for line in ("<param-name>contextConfigLocation</param-name><param-value>/WEB-INF/app.xml</param-value>",
+                     "<param-name>tokenHeader</param-name><param-value>X-Auth-Token</param-value>",
+                     "<param-name>password</param-name><param-value>${DB_PASS}</param-value>"):
+            unchanged_in_both(self, line)
+
+
+class CamelCaseSettingOpensADataLine(unittest.TestCase):
+    """A one-word camelCase setting with an unquoted value where it opens a line of a data file
+    (AuthLDAPBindPassword ...) was shown; the quoted form was masked."""
+
+    def test_the_value_is_masked(self):
+        for line in ("AuthLDAPBindPassword %s", "  AuthLDAPBindPassword %s", "RedisPassword %s"):
+            out = jh_core.redact_secrets(line % PW, True)
+            self.assertNotIn(PW, out)
+
+    def test_other_settings_stay(self):
+        for line in ("ProxyPass /app http://backend:8080/", "ProxyPassReverse /app http://backend:8080/",
+                     "SSLPassPhraseDialog exec:/usr/libexec/pass", "PasswordAuthentication no",
+                     "PassengerAppRoot /srv/app"):
+            self.assertEqual(jh_core.redact_secrets(line, True), line)
+
+
 if __name__ == "__main__":
     unittest.main()
