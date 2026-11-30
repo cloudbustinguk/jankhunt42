@@ -291,13 +291,18 @@ semantic versioning.
   Masked operations that become equal are listed once. Not covered: a token of no known format in a path segment
   is shown.
 
-Measured on the same 1,840 repositories against 4.23.2, in locked-down containers: the same 269,144 findings in
-every repository and every Jank Score unchanged. One evidence line differs, and it gains a mask (a value in a
-list); no map snippet differs. No finding in those repositories stands on a line with a name longer than 64
-characters beside an unquoted value, or on a default under a secret-looking name: those cases are from test lines
-written for the purpose. A first version of the reading of lists and mappings masked every value in the brackets;
-measured the same way it changed 31 evidence lines, and in 30 of them it hid a user name, a message or a query, so
-it was narrowed before it merged.
+Measured on the same 1,840 repositories against 4.23.2, in locked-down containers. The scan reports 58 findings
+more, all `JH101` at minor severity, in 8 repositories: each is a connection string whose password stands after an
+empty user name (`redis://:...@host`), which no earlier version reported. No finding is gone and every Jank Score
+is unchanged. In 4.23.2 the evidence of 103 findings in 8 repositories showed text of a private key after its
+header, up to 166 characters of it; now two do, both on a test fixture's placeholder. Fifty-one other evidence
+lines lose only the closing quote after a mask, one gains a mask on a value in a list, and five `JH401` lines on
+one-line key files show a note in place of the key. The reach map differs in no node, host or edge; two snippets
+are masked more and none shows more. No finding in those repositories stands on a line with a name longer than 64
+characters beside an unquoted value, on a default under a secret-looking name, on an escaped-slash URL or on one
+of the command lines above: those cases are from test lines written for the purpose. A first version of the
+reading of lists and mappings masked every value in the brackets; measured the same way it changed 31 evidence
+lines, and in 30 of them it hid a user name, a message or a query, so it was narrowed before it merged.
 
 Not covered: a name longer than 256 characters is not read, and its value is shown.
 
