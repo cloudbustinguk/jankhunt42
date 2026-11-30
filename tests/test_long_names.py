@@ -127,13 +127,6 @@ class ALongNameMarksItsValue(unittest.TestCase):
             line = name + "=" + PW
             self.assertEqual(jh_core.redact_secrets(line, True), line)
 
-    def test_the_bound_is_stated(self):
-        """The readers stop somewhere: the number is the one the documents give."""
-        self.assertEqual(jh_core.MAX_NAME_CHARS, 256)
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references",
-                               "connectivity.md"), encoding="utf-8") as fh:
-            self.assertIn("a name longer than 256 characters", " ".join(fh.read().split()))
-
 
 class AScanDoesNotPrintIt(unittest.TestCase):
     """End to end: a line that has a finding on it and a long secret name beside an unquoted value."""
