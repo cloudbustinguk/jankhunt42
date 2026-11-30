@@ -2576,8 +2576,9 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     return spans
 
 
-# a Kubernetes container's environment: the name on one line, the value on the next
-_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[ \t]*$")
+# a Kubernetes container's environment: the name on one line, the value on the next (a CRLF file's line keeps its
+# '\r')
+_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[ \t\r]*$")
 _VALUE_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?value:[ \t]*(?=\S)")
 
 
@@ -2732,7 +2733,9 @@ def make_finding(
         column=max(1, column),
         end_line=end_line,
         # every rule: a line can hold a secret, and in a data file an unquoted value is a literal
-        evidence=trim(visible_text(_evidence_of(sf, line, ev, evidence is None)), 200),
+        # evidence a rule copied from the source line is that line: a pattern rule's
+        evidence=trim(visible_text(_evidence_of(sf, line, ev, evidence is None or (
+            0 < line <= len(sf.raw) and evidence == sf.raw[line - 1].strip()))), 200),
         # a message built by a check can quote the repository (a path, a host, a name): the same rule as evidence
         message=redact_secrets(message) if message else rule.message,
         fix=rule.fix,
