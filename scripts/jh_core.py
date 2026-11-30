@@ -1852,13 +1852,24 @@ def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
         [m.span(1) for dsn_re in _DSN_PASSWORD_RES for m in dsn_re.finditer(text)]
 
 
+# the body of a private key written on the header's own line ("-----BEGIN PRIVATE KEY-----\nMIIE..."): what
+# follows the header up to a quote, the line's end, the END line or the next header, when it holds key material (a
+# run of 40 base64 characters, as JH101 asks). The body never starts again inside itself, so a line of repeated
+# headers costs linear time.
+_PEM_ONE_LINE_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,12} ){0,2}PRIVATE KEY(?: BLOCK)?-----"
+                              r"((?:(?!-----(?:END|BEGIN) )[^\"'`\n]){1,65536})")
+_KEY_MATERIAL_RE = re.compile(r"[A-Za-z0-9+/=]{40,}")
+
+
 def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
     """Values masked to be safe in evidence that decide no finding: after a longer name ending in password
-    (PGPASSWORD=..., sslpassword=...) and, unquoted, after an upper-case environment name for a secret (API_KEY=...).
-    Both also match ordinary code (newPassword = $json.password) and placeholders (API_KEY=your_key_here).
+    (PGPASSWORD=..., sslpassword=...), unquoted, after an upper-case environment name for a secret (API_KEY=...),
+    and the body of a private key on its header's line. The first two also match ordinary code
+    (newPassword = $json.password) and placeholders (API_KEY=your_key_here).
     A value that is already a mask is left as it is, with the label it has."""
     spans = _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
         _value_spans(text, _ENV_SECRET_RE, (), True, 4, True)
+    spans += [m.span(1) for m in _PEM_ONE_LINE_RE.finditer(text) if _KEY_MATERIAL_RE.search(text, *m.span(1))]
     return [(start, end) for start, end in spans if not text.startswith("***REDACTED", start)]
 
 
