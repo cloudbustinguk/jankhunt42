@@ -99,5 +99,59 @@ class OneLineKeyFile(unittest.TestCase):
             for value in (self.HEX, self.WG):
                 self.assertNotIn(value, r.stdout + r.stderr, fmt)
 
+
+class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
+    """A URL password was missed when the user name was empty (redis://:PASS@host), and JH706 and JH401 missed one
+    that holds '@' or '/'. These are new findings."""
+    PW = "Qm7vT2pL" + "x9WkRz4N"
+
+    def server(self, args=(), url=""):
+        return jh_agent.McpServer(name="db", line=1, transport="stdio", args=list(args), url=url)
+
+    def test_jh706_reads_the_password(self):
+        self.assertEqual(jh_agent.credential_literals(self.server(["--url", "redis://:%s@cache.internal:6379/0" % self.PW])),
+                         [("arg", "connection-string password")])
+        self.assertEqual(jh_agent.credential_literals(self.server(url="https://:%s@mcp.internal/sse" % self.PW)),
+                         [("url", "password")])
+        for pw in ("Kd8@" + "Lw3mQz9Ys", "Kd8/" + "Lw3mQz9Ys", "Kd8" + "Lw3mQz9Ys"):
+            arg = "postgresql://app:%s@db.corp.example:5432/app" % pw
+            self.assertEqual(jh_agent.credential_literals(self.server([arg])), [("arg", "connection-string password")])
+
+    def test_no_password_and_a_placeholder_are_not_reported(self):
+        for arg in ("postgresql://app:changeme@db/app", "redis://cache.internal:6379/0", "https://example.com:8080/@scope",
+                    "redis://:${REDIS_PASSWORD}@cache.internal:6379/0", "--port"):
+            self.assertEqual(jh_agent.credential_literals(self.server([arg], url=arg)), [], arg)
+        self.assertIsNone(jh_agent.url_password("https://example.com:8080/@scope"))
+        self.assertEqual(jh_agent.url_password("redis://:%s@cache.internal:6379/0" % self.PW), self.PW)
+
+    def test_a_scan_reports_and_masks_it(self):
+        mcp = {"mcpServers": {"redis": {"command": "uvx", "args": [
+            "mcp-redis==1.2.0", "--url", "redis://:%s@cache.internal:6379/0" % self.PW]}}}
+        hits = scan({".mcp.json": json.dumps(mcp, indent=2)}, {"JH706", "JH101"})
+        self.assertEqual(sorted(f.rule for f in hits), ["JH101", "JH706"])
+        code = scan({"app/redis_url.py": 'url = "redis://:%s@cache.internal:6379/0"\n' % self.PW}, {"JH101"})
+        self.assertEqual([f.evidence for f in code], ['url = "redis://:***REDACTED***@cache.internal:6379/0"'])
+        for f in hits + code:
+            self.assertNotIn(self.PW, f.evidence + f.message)
+        plain = scan({"app/redis_url.py": 'url = "redis://cache.internal:6379/0"\n'}, {"JH101"})
+        self.assertEqual(plain, [])
+
+    def test_jh401_reads_a_password_with_a_slash(self):
+        for pw in ("Kd8/" + "Lw3mQz9Ys", "admin@" + "Kd8Lw3mQz9Ys"):
+            hits = scan({".env": "DATABASE_URL=postgres://app:%s@db.corp.example:5432/app\n" % pw}, {"JH401"})
+            self.assertEqual([f.evidence for f in hits], ["DATABASE_URL=***REDACTED***"], pw)
+        self.assertEqual(scan({".env": "DATABASE_URL=postgres://app:changeme@db.corp.example:5432/app\n"}, {"JH401"}), [])
+
+    def test_a_long_line_of_urls_is_read_in_time(self):
+        for piece in ("redis://:abcdef@", "redis://a:abcdef@", "redis://:"):
+            line = 'x = "' + piece * 20000 + '"\n'
+            start = time.monotonic()
+            scan({"app.py": line}, {"JH101"})
+            took = time.monotonic() - start
+            self.assertLess(took, 5.0, "%r took %.1fs" % (piece, took))
+        start = time.monotonic()
+        jh_agent.url_password("postgres://a:" * 100000, anchored=False)
+        self.assertLess(time.monotonic() - start, 5.0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,6 +61,10 @@ _CRED_DENY = (r"(?![^\s\"']*(?i:test|(?<![0-9a-f])e2e(?![0-9a-f])|mock|stub|fake
               r"sample|changeme|redact))")
 _CRED_SHAPE = r"(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
 _CRED_VALUE = r"([\"'])" + _CRED_SHAPE + r"[^\s\"']{8,}\1"
+# the same shape read at most 256 characters ahead, for a database URL's password: that pattern starts again at every
+# scheme:// on a line, and reading to the end of the line from each one makes a line of them slow (redis://:abcdef@...)
+_DSN_SHAPE_RUN = "[^\\s\\\"']{0,256}"
+_DSN_SHAPE = "(?=%s\\d)(?=%s[A-Za-z])" % (_DSN_SHAPE_RUN, _DSN_SHAPE_RUN) + _CRED_DENY.replace("[^\\s\\\"']*", _DSN_SHAPE_RUN, 1)
 # a bearer token: test doubles send short readable ones (session-1, tok_not_real_x), real ones are long and random
 _TOKEN_SHAPE = r"(?=(?:[^\s\"'\d]*\d){2})(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
 # a name that ends in a credential word, camelCase or PascalCase; the suffix is case-sensitive, so bypass, tokenCount
@@ -170,8 +174,9 @@ RULES: List[Rule] = [
           r"KBHBeksoGMGw==)[A-Za-z0-9+/]{30,}={0,2}",
           # a password inside a DSN: Go's user:pass@tcp(host:3306)/db, or a database URL scheme://user:pass@host
           r"[\"'`][\w.%+-]{1,64}:" + _CRED_SHAPE + r"[^\s\"'`]{6,}?@(?:tcp|unix)\(",
-          r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://[^:@/\s\"']+:"
-          + _CRED_SHAPE + r"[^@/\s\"']{6,}@",
+          # (the user name may be empty: redis://:pass@host)
+          r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://[^:@/\s\"']*:"
+          + r"(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r"[^@/\s\"']{6,}@",
       ),
       ignore=r"(?i)(example|placeholder|changeme|change_me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|<[^>]+>|\$\{|%\(|process\.env|os\.environ|getenv|env\[|secret_key_base|notasecret)"),
     R("JH102", "Dynamic code execution", "major", "security",

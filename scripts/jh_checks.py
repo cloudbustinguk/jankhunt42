@@ -620,9 +620,14 @@ def _looks_secret_value(value: str, key: str = "") -> bool:
     v = value.strip().strip("'\"")
     if len(v) < 8 or _FAKE_VALUES.match(v):
         return False
-    m = _URL_PASSWORD.search(v)
-    if m:
-        return not _FAKE_VALUES.match(m.group(1))
+    # a URL's password, read the way evidence reads it (it may hold '@' or '/'), or the older way, which stops at the
+    # first '@' or '/' and decides as before when it finds one
+    password = jh_agent.url_password(v, anchored=False)
+    if password is not None and not _FAKE_VALUES.match(password):
+        return True
+    older = _URL_PASSWORD.search(v)
+    if older:
+        return not _FAKE_VALUES.match(older.group(1))
     # public by design: Supabase publishable and anon keys
     if v.startswith("sb_publishable_") or _jwt_role(v) == "anon" or (key and _PUBLIC_BY_DESIGN.search(key.upper())):
         return False

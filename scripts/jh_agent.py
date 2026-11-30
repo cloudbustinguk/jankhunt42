@@ -16,6 +16,8 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from jh_core import url_user_info_end
+
 MAX_SERVERS = 200
 # files whose server list reached MAX_SERVERS, with how many definitions were left out: the inventory is partial and
 # the map says so (it reads this after each call)
@@ -465,13 +467,42 @@ _SECRET_NAME_RE = re.compile(r"(?i)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API[
 _REFERENCE_RE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%|\{env:[^}]+\}|\{file:[^}]+\}|<[^>]*>|\{\{[^}]*\}\}")
 _PLACEHOLDER_RE = re.compile(r"(?i)(your[_-]|example|placeholder|changeme|change_me|xxx|dummy|fake|sample|"
                              r"redacted|replace[_-]?me|\*\*\*)")
-_URL_PASSWORD_RE = re.compile(r"^[a-z][a-z0-9+.\-]*://[^/:@\s]+:([^@/\s]+)@", re.I)
+# the older reading of a URL's password, which stops at the first '@' or '/' (it is kept beside url_password, so a
+# password reported before is still reported); the user name may be empty, as in redis://:PASS@host
+_URL_PASSWORD_RE = re.compile(r"^[a-z][a-z0-9+.\-]*://[^/:@\s]*:([^@/\s]+)@", re.I)
+_URL_SCHEME_RE = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30})://")
+_URL_SPACE_RE = re.compile(r"\s")
+_URL_AUTHORITY_MAX = 600    # characters of a URL read after :// for its user information
+
+
+def url_password(value: str, anchored: bool = True) -> Optional[str]:
+    """The password of scheme://user:PASS@host, or None when there is none. The URL starts value (anchored), or is
+    the first one in it that holds a password. The user information is read the way evidence reads it
+    (jh_core.url_user_info_end), so the user name may be empty (redis://:PASS@host) and the password may hold '@'
+    or '/'."""
+    for m in (_URL_SCHEME_RE.finditer(value) if not anchored else filter(None, [_URL_SCHEME_RE.match(value)])):
+        start = m.end()
+        limit = min(len(value), start + _URL_AUTHORITY_MAX)
+        space = _URL_SPACE_RE.search(value, start, limit)
+        at = url_user_info_end(value, start, space.start() if space else limit, m.group(1))
+        colon = value.find(":", start, at) if at >= 0 else -1
+        if 0 <= colon < at - 1:
+            return value[colon + 1:at]
+    return None
+
+
 _SECRET_FLAG_RE = re.compile(r"(?i)^--?(?:token|api[-_]?key|access[-_]?token|password|secret|auth[-_]?token|pat)(?:=(.*))?$")
 
 
 def _literal(value: str) -> bool:
     v = re.sub(r"(?i)^(?:bearer|token|basic)\s+", "", value.strip())
     return len(v) >= 8 and not _REFERENCE_RE.search(v) and not _PLACEHOLDER_RE.search(v)
+
+
+def _url_password_literal(value: str) -> bool:
+    """Whether value is a URL with a password written into it (not a reference or a placeholder), read either way."""
+    older = _URL_PASSWORD_RE.match(value)
+    return any(p is not None and _literal(p) for p in (url_password(value), older.group(1) if older else None))
 
 
 def credential_literals(server: McpServer) -> List[Tuple[str, str]]:
@@ -489,11 +520,9 @@ def credential_literals(server: McpServer) -> List[Tuple[str, str]]:
             if _literal(value):
                 out.append(("arg", arg.split("=", 1)[0]))
             continue
-        pm = _URL_PASSWORD_RE.match(arg)
-        if pm and _literal(pm.group(1)):
+        if _url_password_literal(arg):
             out.append(("arg", "connection-string password"))
-    pm = _URL_PASSWORD_RE.match(server.url)
-    if pm and _literal(pm.group(1)):
+    if _url_password_literal(server.url):
         out.append(("url", "password"))
     return out
 
