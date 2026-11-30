@@ -9,7 +9,8 @@ semantic versioning.
 A security release. A credential in a connection value is never shown as a host or a database name, evidence masks
 the value beside any name that marks a secret, quoted or not, and a token that a finding reports is masked wherever
 it stands. Earlier versions could copy a database user name and part or all of a password or a token into map and
-passport output, the session-start briefing, an emitted sandbox policy and scan evidence; see Security below.
+passport output, the session-start briefing, an emitted sandbox policy and scan evidence, and the hook command could
+run a program named in a scanned folder's git settings; see Security below.
 Evidence can still show a secret that no name marks, and some long lines are still slow to scan: "Not covered", at
 the end of that section, lists what remains.
 
@@ -170,6 +171,12 @@ value may contain it.
 - **A line of repeated names could take minutes to mask.** A change made earlier in this release let a quoted
   value be read again from every name inside it: 20,000 repetitions of `pwd = '` on one line took 49 seconds. It
   never shipped. A quoted value is now read once, and no value is read further than 65,536 characters.
+- **The hook command let a scanned folder's git settings run a program.** In 4.23.0 and 4.23.1, `jankhunt42 hook
+  start` and `hook stop` started git four times without the settings every other git call applies, so a program
+  named in the folder's own `.git/config` (`core.fsmonitor`, hooks) ran with the user's rights. A repository
+  cloned with git does not carry its `.git/config`; a folder unpacked from an archive, copied from elsewhere or
+  shared with others can. Every git call now goes through one helper that switches those settings off, and a test
+  checks that no module starts git any other way.
 - **Control characters and oversized values.** A host with a control or bidi character
   (`Server=odbc<U+202E>x.example`) reached map JSON and HTML unchanged, and a 1.4 MB `Server=` value made a 2.8 MB
   report. Both are now refused as hosts. Text stored on a node, and allowlist entries from a repository's own
