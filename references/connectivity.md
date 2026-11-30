@@ -387,7 +387,12 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     flags of `curl` (`-u user:...`), `http` (`-a user:...`), `sshpass` and
     `docker login` (`-p ...`), `mysql` (`-p...`), `mongosh` (`-p ...`),
     `redis-cli` (`-a ...`), `sqlcmd` and `unzip` (`-P ...`), `ldapsearch`
-    (`-w ...`), `smbclient` (`-U user%...`) and `openssl` (`pass:...`);
+    (`-w ...`), `smbclient` (`-U user%...`, `--user=user%...`) and `openssl`
+    (`pass:...`), also with the value attached (`-Uuser%...`, `--user=...`).
+    A flag belongs to the nearest command before it, in the same command: a
+    `;`, `|` or `&` inside a quoted argument ends nothing, and a command word
+    inside an earlier argument (`backup.zip`, `db.mongo.internal`,
+    `$(wget ...)`) is passed over;
   - as a setting written `NAME value`: a Dockerfile's `ENV NAME value`, and
     where it opens a line of a data file (`requirepass ...`,
     `ssl_certificate_password ...;`, `db.pass ...`). Anywhere else a value

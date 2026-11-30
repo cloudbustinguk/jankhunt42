@@ -131,5 +131,74 @@ class EscapedSlashUrl(unittest.TestCase):
         self.assertNotIn(PW, json.dumps(report))
 
 
+class CommandPasswordFlags(unittest.TestCase):
+    """The password flag of curl, mysql, redis-cli and the rest went unread when a command word stood inside an
+    earlier argument (backup.zip, /api/http, db.mongo.internal, $(wget ...)), or when a quoted argument before the
+    flag held a ';', '|' or '&'. smbclient's password went unread when written -Uuser%..., --user=user%... or
+    --user user%..., and so did curl's --user=user:... and http's -auser:..."""
+
+    SHOWN_BEFORE = [
+        "curl -o backup.zip -u admin:{v} https://x.example/f",
+        "curl -T site.zip -u deploy:{v} ftp://x.example/",
+        "curl https://x.example/api/http -u admin:{v}",
+        "mysql -h db.mongo.internal -p{v} app",
+        "mysqldump --result-file=/backups/db.zip -p{v} app",
+        "redis-cli -h redis.zip.internal -a {v} ping",
+        'curl "$(wget -qO- https://x.example/u)" -u admin:{v}',
+        'curl "https://api.example.com/v1/items?limit=10&offset=0" -u deploy:{v}',
+        'curl -H "Accept: a; q=1" -u deploy:{v} https://x.example',
+        "curl -d 'a=1&b=2' --user deploy:{v} https://x.example",
+        'curl -H "X: a|b" -u deploy:{v} https://x.example',
+        'mysql -h "h;x" -p{v}',
+        'cmd = "curl -d a=1&b=2 -u deploy:{v} https://x.example"',
+        "smbclient //srv/share -Udeploy%{v}",
+        "smbclient //srv/share --user=deploy%{v}",
+        "smbclient //srv/share --user deploy%{v}",
+        'smbclient //srv/share -U"deploy%{v}"',
+        "http -adeploy:{v} https://api.example.com",
+        "curl --user=deploy:{v} https://x.example",
+        'curl --user="deploy:{v}" https://x.example',
+    ]
+
+    def test_the_password_is_masked(self):
+        for line in self.SHOWN_BEFORE:
+            out = masked_in_both(self, line.format(v=PW), PW)
+            self.assertIn("***REDACTED***", out)
+
+    def test_the_user_name_and_the_rest_stay(self):
+        out = jh_core.redact_secrets("curl -o backup.zip -u admin:%s https://x.example/f" % PW)
+        self.assertEqual(out, "curl -o backup.zip -u admin:***REDACTED*** https://x.example/f")
+        out = jh_core.redact_secrets("smbclient //srv/share --user=deploy%" + PW)
+        self.assertEqual(out, "smbclient //srv/share --user=deploy%***REDACTED***")
+
+    def test_flags_of_another_command_stay(self):
+        for line in ("sshpass -p %s ssh host wget -p https://x.example/page" % PW,
+                     "sshpass -p %s ssh host mysql -u root -p app" % PW):
+            out = jh_core.redact_secrets(line, True)
+            self.assertNotIn(PW, out)
+            self.assertTrue(out.endswith(line.split(PW)[1]), out)
+        for line in ("sshpass -f pwfile ssh host wget -p https://x.example/page",
+                     "curl https://x.example; echo -u y:zzzzzz",
+                     'curl "a;b" https://x.example; echo "x" -u y:zzzzzz',
+                     "mysql -u root -p app",
+                     "zip -r backup.zip . -x node_modules",
+                     "echo \"it's done\"; tar -czf a.tgz -p dir",
+                     "curl --user-agent foo https://x.example",
+                     "http --auth-type=basic https://x.example",
+                     "curl -u deploy: https://x.example",
+                     "smbclient --user=deploy //srv/share",
+                     "curl --user=$CREDS https://x.example",
+                     "curl --username=a:b https://x.example",
+                     "wget --user=deploy https://x.example/f"):
+            unchanged_in_both(self, line)
+
+    def test_a_long_line_of_command_words_is_read_in_linear_time(self):
+        for piece in (" a.zip -u", " a.zip a.zip a.zip a.zip -u", ' curl "a;b" -u x:y', " .zip -u"):
+            line = "curl" + piece * (400000 // len(piece))
+            started = time.time()
+            jh_core.redact_secrets(line, True)
+            self.assertLess(time.time() - started, 10.0)
+
+
 if __name__ == "__main__":
     unittest.main()
