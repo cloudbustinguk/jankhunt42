@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence, Set
 
 import jh_ceiling
-from jh_core import SEVERITIES, Rule, holds_credential
+from jh_core import SEVERITIES, Rule, holds_credential, redact_secrets
 
 SCHEMA = "jankhunt.ruleset.v1"
 MAX_BYTES = 1000000
@@ -48,7 +48,9 @@ _URL_CREDENTIALS = re.compile(r"://[^/\s@]*:[^/\s@]*@")
 
 
 def _secret_in(value: str) -> bool:
-    """Text a report would print that carries a credential: anything the redactor masks, or a URL's user:password."""
+    """Text a report would print that carries a credential in its own right (holds_credential), or a URL's
+    user:password: such a ruleset is refused. A value that only a name beside it marks (PGPASSWORD=..., DB_PASS: ...)
+    refuses nothing; it is masked in the text a report prints (_shown)."""
     return holds_credential(value) or bool(_URL_CREDENTIALS.search(value))
 _KEYS = {"schema_version", "name", "description", "ignore", "severity", "rules"}
 _RULE_KEYS = {"id", "title", "severity", "category", "message", "fix", "confidence", "patterns", "target", "files",
@@ -84,6 +86,11 @@ def _text(value: Any, where: str, limit: int, required: bool = True) -> str:
         # this text is printed in every report: it must not carry a credential
         raise RulesetError("%s: looks like it holds a secret, which every report would print" % where)
     return value.strip()
+
+
+def _shown(value: str) -> str:
+    """Rule text a report prints (a ruleset's name, a rule's title, message and fix), with its secrets masked."""
+    return redact_secrets(value)
 
 
 class _Overrun(Exception):
@@ -158,7 +165,7 @@ def load(path: str, root: str, known: Set[str]) -> Ruleset:
     extra = sorted(set(doc) - _KEYS)
     if extra:
         raise RulesetError("%s: unknown keys %s" % (path, ", ".join(extra)))
-    rs = Ruleset(path=path, name=_text(doc.get("name"), "name", 80), sha256=hashlib.sha256(raw).hexdigest(),
+    rs = Ruleset(path=path, name=_shown(_text(doc.get("name"), "name", 80)), sha256=hashlib.sha256(raw).hexdigest(),
                  trusted=not jh_ceiling.inside_repository(path, root))
     # a field that is present is checked as written (null, false or "" is a mistake, not "nothing"); only a field
     # left out takes its default
@@ -234,10 +241,10 @@ def _rule(spec: Any, where: str) -> Rule:
     except _Overrun:
         raise RulesetError("%s: its patterns take over %g seconds on its own examples; a scan would stall"
                            % (where, EXAMPLE_SECONDS))
-    return Rule(id=rid, title=_text(spec.get("title"), where + ".title", 120), severity=sev,
+    return Rule(id=rid, title=_shown(_text(spec.get("title"), where + ".title", 120)), severity=sev,
                 category=_category(spec.get("category", "site"), where),
-                message=_text(spec.get("message"), where + ".message", 600),
-                fix=_text(spec.get("fix"), where + ".fix", 600, required=False), confidence=confidence,
+                message=_shown(_text(spec.get("message"), where + ".message", 600)),
+                fix=_shown(_text(spec.get("fix"), where + ".fix", 600, required=False)), confidence=confidence,
                 langs=tuple(_strings(spec.get("langs", _ABSENT), where + ".langs", 32, 30)),
                 files=tuple(_strings(spec.get("files", _ABSENT), where + ".files", 200, 50)),
                 patterns=tuple(patterns), target=target, ignore=exclude, tags=("site",))

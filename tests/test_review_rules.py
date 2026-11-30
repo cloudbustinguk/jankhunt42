@@ -153,5 +153,43 @@ class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
         jh_agent.url_password("postgres://a:" * 100000, anchored=False)
         self.assertLess(time.monotonic() - start, 5.0)
 
+
+class SiteRuleText(unittest.TestCase):
+    """A site rule's text with a value that only a name beside it marks (PGPASSWORD=..., DB_PASS: ...) was accepted
+    and printed as written."""
+    V = "Xk9vQ2" + "mZ7pLw4"
+
+    def rule(self):
+        return {"id": "ACME001", "title": "Internal hostname in code", "severity": "major", "category": "security",
+                "message": "connect with PGPASSWORD=%s only from CI." % self.V, "fix": "Set DB_PASS: %s in the vault" % self.V,
+                "patterns": [r"\b[a-z0-9-]+\.corp\.acme\.internal\b"], "target": "raw", "files": ["*.py"],
+                "examples": {"match": ['host = "db1.corp.acme.internal"'], "no_match": ["see acme.com"]}}
+
+    def setUp(self):
+        self.root = write_tree({"app.py": 'DB_HOST = "db1.corp.acme.internal"\n'})
+        self.outside = tempfile.mkdtemp(prefix="jh-rr-ops-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.addCleanup(shutil.rmtree, self.outside, True)
+        self.path = os.path.join(self.outside, "site.json")
+        with open(self.path, "w") as fh:
+            json.dump({"schema_version": "jankhunt.ruleset.v1", "name": "acme-site-policy", "rules": [self.rule()]}, fh)
+
+    def test_the_value_is_masked_and_the_rest_is_kept(self):
+        rs = jh_ruleset.load(self.path, self.root, set())
+        rule = rs.rules[0]
+        self.assertEqual(rule.message, "connect with PGPASSWORD=***REDACTED*** only from CI.")
+        self.assertEqual(rule.fix, "Set DB_PASS: ***REDACTED*** in the vault")
+        self.assertEqual(rule.title, "Internal hostname in code")
+        self.assertEqual(rs.name, "acme-site-policy")
+        self.assertFalse(jh_ruleset._secret_in("Set DB_PASSWORD=changeme in .env before the first run"))
+
+    def test_no_report_format_shows_the_value(self):
+        for fmt in FORMATS:
+            r = run_cli("scan", self.root, "--no-config", "--no-progress", "--ruleset", self.path, *fmt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("ACME001", r.stdout, fmt)
+            self.assertNotIn(self.V, r.stdout + r.stderr, fmt)
+
+
 if __name__ == "__main__":
     unittest.main()
