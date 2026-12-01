@@ -4,9 +4,32 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [Unreleased]
+## [4.23.3] — 2026-12-01
+
+A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,
+`map --base`, `passport --base` and the stop hook; a repository cloned with git does not carry those settings, a
+folder unpacked from an archive, copied or shared can. Reports could also still show a credential from the scanned
+project in the places listed below, among them the text of a private key written on one line. Evidence can still
+show a secret that nothing marks, and each entry says what it does not cover.
 
 ### Security
+
+- **A scanned folder's git settings could still run a program, in two ways.** `review`, `map --base`,
+  `passport --base` and the stop hook run git on the folder with the settings that name programs switched off.
+  Two were not. A filter whose name is not valid UTF-8: the names of the filters a folder configures were listed
+  by a pattern match that skips a name which is not valid text, so that filter stayed on, and `review` and
+  `hook stop` ran its program on the files the folder's `.gitattributes` gives it. And an object the repository
+  lacks: a folder marked as a partial clone makes git fetch a missing object from the remote the folder names,
+  and that remote's transport is a program (`ext::command`, `core.sshCommand`, `remote.<name>.uploadpack`).
+  `protocol.allow=never` on the command line did not stop it, because the folder's own `protocol.<name>.allow`
+  outranks it; every form of `review`, `map --base`, `passport --base` and `hook stop` ran the program. As with
+  the hook command fixed in 4.23.2, a repository cloned with git does not carry its `.git/config`; a folder
+  unpacked from an archive, copied from elsewhere or shared with others can. This is in every earlier version,
+  4.23.2 included. Filter names are now read from the whole configuration byte for byte, git is not run on a
+  repository whose settings cannot be read, and git is told to fetch no missing object and to refuse every
+  transport, whatever the folder's settings say.
+- **`map --base` and `passport --base` crashed on a repository that lacks an object.** A tree that names an object
+  the repository does not hold ended both commands with a Python traceback. They now stop with an error.
 
 - **A name longer than 64 characters did not mark its value.** Every reader of a name stopped at 64 characters, and
   a name it could not read whole was not read at all, so the value beside it stayed in evidence and in map and
@@ -306,7 +329,10 @@ of the command lines above: those cases are from test lines written for the purp
 reading of lists and mappings masked every value in the brackets; measured the same way it changed 31 evidence
 lines, and in 30 of them it hid a user name, a message or a query, so it was narrowed before it merged.
 
-Not covered: a name longer than 256 characters is not read, and its value is shown.
+Not covered: a name longer than 256 characters is not read, and its value is shown. A named pipe put in place of
+a file that git reads inside the `.git` folder (`objects/info/alternates`, `packed-refs`, `shallow`, `info/grafts`),
+or of a file its settings name (`core.attributesFile`, `diff.orderFile`, an included configuration file), holds a
+command until git's time limit ends it, 45 to 150 seconds; nothing is run and nothing outside the folder is read.
 
 ## [4.23.2] — 2026-11-30
 

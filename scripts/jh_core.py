@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 TOOL = "jankhunt42"
-VERSION = "4.23.2"
+VERSION = "4.23.3"
 
 SEVERITIES = ("blocker", "critical", "major", "minor", "info")
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -776,7 +776,7 @@ _GIT_NO_FILTER_COMMANDS = {"rev-parse", "symbolic-ref", "rev-list", "ls-tree", "
 # GIT_INDEX_FILE in a hook) are their own and are kept
 _GIT_PROGRAM_ENV = {"GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EDITOR",
                     "GIT_SEQUENCE_EDITOR", "GIT_PROXY_COMMAND", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
-_git_filter_cache: Dict[str, List[Tuple[str, str]]] = {}
+_git_filter_cache: Dict[str, Optional[List[Tuple[str, str]]]] = {}
 
 
 def git_env(extra: Sequence[Tuple[str, str]] = ()) -> Dict[str, str]:
@@ -785,6 +785,13 @@ def git_env(extra: Sequence[Tuple[str, str]] = ()) -> Dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if k not in _GIT_PROGRAM_ENV and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat")
+    # Nothing here fetches. A folder's own settings can make git fetch all the same: marked as a partial clone, a
+    # read of an object it lacks goes to the remote the folder names, and a remote's transport starts a program
+    # (ext::command, core.sshCommand, remote.<name>.uploadpack). protocol.allow=never on the command line does not
+    # stop it: the folder's protocol.<name>.allow is more specific and wins. These two variables do: git 2.45 and
+    # later fetch no missing object, and every git since 2.12 refuses each transport not named in the list, whatever
+    # the configuration says. No transport is called "none".
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
     if extra:
         # GIT_CONFIG_KEY_n/VALUE_n keep key and value apart, so a filter named "a=b" is still overridden
         env["GIT_CONFIG_COUNT"] = str(len(extra))
@@ -793,21 +800,33 @@ def git_env(extra: Sequence[Tuple[str, str]] = ()) -> Dict[str, str]:
     return env
 
 
-def _git_filter_overrides(root: str) -> List[Tuple[str, str]]:
+def _git_filter_overrides(root: str) -> Optional[List[Tuple[str, str]]]:
     """Every configured filter driver, blanked: a clean, smudge or process command of "" runs nothing,
-    and required=false lets git carry on without it (git-lfs marks its filter required)."""
+    and required=false lets git carry on without it (git-lfs marks its filter required).
+    A name is kept byte for byte (os.fsdecode, and os.fsencode when it is handed back to git): a filter whose name
+    is not valid UTF-8 was read with its bytes replaced, so the override named another filter and git ran the real
+    one. None when the names could not be read (git failed on the folder's settings, or took too long): no command
+    that applies filters is then run on this repository."""
     if root not in _git_filter_cache:
         names: Set[str] = set()
         try:
+            # every setting, picked out here: git's own --get-regexp matches a name as text in the user's locale,
+            # and a name that is not valid text there is not matched at all
             proc = subprocess.run(["git", "-C", root] + [a for kv in _GIT_SAFE_CONFIG for a in ("-c", kv)] +
-                                  ["config", "-z", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"],
+                                  ["config", "-z", "--list"],
                                   capture_output=True, timeout=10, env=git_env(), stdin=subprocess.DEVNULL)
-            for entry in proc.stdout.decode("utf-8", "replace").split("\0"):
-                key = entry.split("\n", 1)[0]
-                if key.startswith("filter.") and key.count(".") >= 2:
-                    names.add(key[len("filter."):key.rfind(".")])
-        except (OSError, subprocess.SubprocessError):
-            pass
+        except OSError:
+            return []                       # git cannot be started: the caller's own call says so
+        except subprocess.SubprocessError:
+            _git_filter_cache[root] = None
+            return None
+        if proc.returncode != 0:
+            _git_filter_cache[root] = None
+            return None
+        for entry in proc.stdout.split(b"\0"):
+            key = os.fsdecode(entry.split(b"\n", 1)[0])
+            if key.startswith("filter.") and key.endswith((".clean", ".smudge", ".process")) and key.count(".") >= 2:
+                names.add(key[len("filter."):key.rfind(".")])
         _git_filter_cache[root] = [("filter.%s.%s" % (n, part), value) for n in sorted(names)
                                    for part, value in (("clean", ""), ("smudge", ""), ("process", ""),
                                                        ("required", "false"))]
@@ -831,6 +850,15 @@ def run_git(argv: Sequence[str], **kwargs: object) -> "subprocess.CompletedProce
         kwargs["stdin"] = subprocess.DEVNULL
     opts = [a for kv in _GIT_SAFE_CONFIG for a in ("-c", kv)]
     filters = [] if command in _GIT_NO_FILTER_COMMANDS else _git_filter_overrides(root)
+    if filters is None:
+        # the filters this repository names are not known, so none can be switched off: git is not run
+        text = any(kwargs.get(k) for k in ("text", "universal_newlines", "encoding", "errors"))
+        note = "fatal: this repository's git settings could not be read; git was not run on it\n"
+        if kwargs.get("check"):
+            raise subprocess.CalledProcessError(128, ["git", "-C", root] + rest, "" if text else b"",
+                                                note if text else note.encode())
+        return subprocess.CompletedProcess(["git", "-C", root] + rest, 128, "" if text else b"",
+                                           note if text else note.encode())
     # the environment carries every filter override (git 2.31+); -c repeats those whose names can be
     # written as key=value, for older git
     opts += [a for key, value in filters if "=" not in key and "\n" not in key for a in ("-c", key + "=" + value)]
