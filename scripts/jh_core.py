@@ -1504,6 +1504,8 @@ _QUERY_SECRET_RE = re.compile(r"(?i)(?<!alt=media)[?&](?:sig|signature|api_?key|
                               r"password)=(?!(?:eq|neq|gt|gte|lt|lte|like|ilike|in|is|not)\.|[$<{%@])")
 # a header written out in one string ("Authorization: Bearer ..."): the credential after the scheme, bare
 _AUTH_HEADER_RE = re.compile(r"(?i)\bAuthorization:\s*(?:[A-Za-z][\w-]{1,20}\s+)?(?=[\w.~+/=-]{8,}(?:[\s\"'`\\]|$))")
+# the word _AUTH_HEADER_RE takes as the scheme: a token when it reads as one (Authorization: TOKEN required)
+_AUTH_SCHEME_WORD_RE = re.compile(r"(?i)\bAuthorization:\s*([A-Za-z][\w-]{1,20})\s+(?=[\w.~+/=-]{8,}(?:[\s\"'`\\]|$))")
 # a literal Authorization value ({Authorization: "Bearer ..."}), whole; not "Bearer " + token, not a placeholder
 _AUTH_VALUE_RE = re.compile(r"(?i)\bAuthorization[\"']?\s*\]?\s*[:=,]\s*(?=[\"'](?:[A-Za-z][\w-]{1,20}\s+)?[^\s\"']{8,}[\"'])")
 class _Found:
@@ -1569,9 +1571,24 @@ def _closer(text: str, quote: str, start: int, stop: int) -> int:
 class _GoDsnPasswords:
     """The password of Go's user:PASS@tcp(...) DSN. The driver splits at the last @, so the password can hold quotes,
     colons, spaces and @: it runs from the first colon of the DSN to the @ before tcp( or unix(. The DSN starts where
-    its string literal opens, or after the last white space when it is in none. Each search looks back no further
-    than the previous @tcp(, so a long line costs linear time."""
+    its string literal opens, or after the last white space when it is in none; when no colon follows that white
+    space (a space in the password), it starts at its line, past a 'name: ' key (_spaced). Each search looks back
+    no further than the previous @tcp(, so a long line costs linear time."""
     _AT = re.compile(r"@(?:tcp|unix)\(")
+
+    @staticmethod
+    def _spaced(text: str, line: int, at: int) -> int:
+        """The colon of a DSN with a space in its unquoted password (dsn: user:pa ss@tcp(...)), read from the start
+        of its line, past a 'name: ' key; -1 unless the DSN is a value there: it opens the line, or follows '=' or
+        such a key."""
+        colon = text.find(":", line, at)
+        if 0 <= colon < at - 1 and text[colon + 1] in " \t":
+            colon = text.find(":", colon + 1, at)
+        user = colon
+        while user > line and text[user - 1] not in " \t=":
+            user -= 1
+        before = text[line:user].rstrip(" \t")
+        return colon if colon >= 0 and (before in ("", "-") or before.endswith(("=", ":"))) else -1
 
     def finditer(self, text: str) -> Iterable[_Found]:
         prev, literals = 0, _Literals(text)
@@ -1583,6 +1600,8 @@ class _GoDsnPasswords:
             else:
                 start = max([prev] + [text.rfind(c, prev, at) + 1 for c in " \t\n\r\f\v"])
             colon = text.find(":", start, at)
+            if colon < 0 and opened < prev:
+                colon = self._spaced(text, max(prev, text.rfind("\n", prev, at) + 1), at)
             prev = m.end()
             if 0 <= colon < at - 1:
                 yield _Found(colon + 1, at)
@@ -1633,7 +1652,7 @@ def url_user_info_end(text: str, start: int, stop: int, scheme: str) -> int:
     if at >= 0 or text.startswith("[", start):
         return at
     colon = text.find(":", start, cut)
-    port = text[colon + 1:cut]
+    port = text[colon + 1:cut].rstrip("\\")     # host:8080\/ in a URL whose slashes are escaped
     if colon < 0 or port == "" or port.isdigit() or any(c in port for c in "${}%<>"):
         return -1
     first = text.find("@", cut, stop)
@@ -1686,7 +1705,8 @@ class _UrlPasswords:
     """The password of scheme://user:PASS@host, with the user information read by url_user_info_end. The URL ends at
     white space or at the quote that closes the literal it is in, and text that runs from one literal into the next
     ("a:1","b@c") is no user information, so two neighbouring strings are never read as one URL."""
-    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30})://")
+    # also mysql:\/\/ in JSON, mysql:\\/\\/ in a source literal of JSON, mysql:\\\/\\\/ in JSON inside JSON
+    _SCHEME = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30}):(?://|\\{1,3}/\\{1,3}/)")
     _URL_END = re.compile(r"\s")
     _TWO_LITERALS = re.compile(r"[\"'`][,:;)\]}][\"'`]")
 
@@ -1852,13 +1872,48 @@ def _secret_assignment_spans(text: str) -> List[Tuple[int, int]]:
         [m.span(1) for dsn_re in _DSN_PASSWORD_RES for m in dsn_re.finditer(text)]
 
 
+# the body of a private key written on the header's own line ("-----BEGIN PRIVATE KEY-----\nMIIE..."): what
+# follows the header up to a quote, the line's end, the END line or the next header, when it holds key material (a
+# run of 40 base64 characters, as JH101 asks). The body never starts again inside itself, so a line of repeated
+# headers costs linear time.
+_PEM_ONE_LINE_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,12} ){0,2}PRIVATE KEY(?: BLOCK)?-----"
+                              r"((?:(?!-----(?:END|BEGIN) )[^\"'`\n]){1,65536})")
+_KEY_MATERIAL_RE = re.compile(r"[A-Za-z0-9+/=]{40,}")
+_PEM_HEADER_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,12} ){0,2}PRIVATE KEY(?: BLOCK)?-----")
+
+
+def _pem_line_spans(text: str) -> List[Tuple[int, int]]:
+    """The body of a private key on its header's line: what _PEM_ONE_LINE_RE reads, and every run of key material
+    with a letter and a digit after the header on its line, as JH101 reads that line, so that a body in a literal
+    of its own counts too
+    ("-----BEGIN PRIVATE KEY-----\\n" + "MIIE..." + ..., ["-----BEGIN ...-----", "MIIE...", ...].join("\\n")).
+    A line is read once, from its first header, so a line of repeated headers costs linear time."""
+    spans = [m.span(1) for m in _PEM_ONE_LINE_RE.finditer(text) if _key_material(text, *m.span(1))]
+    read_to = 0
+    for m in _PEM_HEADER_RE.finditer(text):
+        start = max(m.end(), read_to)
+        read_to = text.find("\n", start)
+        read_to = len(text) if read_to < 0 else read_to
+        spans += _key_material(text, start, read_to)
+    return spans
+
+
+def _key_material(text: str, start: int, end: int) -> List[Tuple[int, int]]:
+    """The runs of key material in text[start:end] that read as a secret: not a long word or a lower-case path."""
+    return [run.span() for run in _KEY_MATERIAL_RE.finditer(text, start, end) if _reads_as_a_secret(run.group())]
+
+
 def _evidence_only_spans(text: str) -> List[Tuple[int, int]]:
     """Values masked to be safe in evidence that decide no finding: after a longer name ending in password
-    (PGPASSWORD=..., sslpassword=...) and, unquoted, after an upper-case environment name for a secret (API_KEY=...).
-    Both also match ordinary code (newPassword = $json.password) and placeholders (API_KEY=your_key_here).
+    (PGPASSWORD=..., sslpassword=...), unquoted, after an upper-case environment name for a secret (API_KEY=...),
+    the body of a private key on its header's line, and a token that an Authorization header's reading took for
+    its scheme word. The first two also match ordinary code
+    (newPassword = $json.password) and placeholders (API_KEY=your_key_here).
     A value that is already a mask is left as it is, with the label it has."""
     spans = _value_spans(text, _LONGER_PASSWORD_NAME_RE, ('\\"', '""', "''", '"', "'"), True, 1, False) + \
         _value_spans(text, _ENV_SECRET_RE, (), True, 4, True)
+    spans += _pem_line_spans(text)
+    spans += [m.span(1) for m in _AUTH_SCHEME_WORD_RE.finditer(text) if _reads_as_a_secret(m.group(1))]
     return [(start, end) for start, end in spans if not text.startswith("***REDACTED", start)]
 
 
@@ -2020,8 +2075,13 @@ def _quoted_or_word(text: str, start: int, open_quote: str, data: bool) -> Optio
     return start, end
 
 
-# ${NAME:-default}, ${NAME:=default} and Spring's ${name:default}, as the value of a name
-_REFERENCE_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][\w.\-]" + _NAME_MORE + r":[-=]?(?![?+])")
+# ${NAME:-default}, ${NAME:=default} and Spring's ${name:default}, as the value of a name; also a shell's
+# ${NAME-default} and ${NAME=default} under an environment-style name (${db-password} is a property's name)
+_REFERENCE_DEFAULT_RE = re.compile(r"\$\{(?:[A-Za-z_][\w.\-]" + _NAME_MORE + r":[-=]?|[A-Z_][A-Z0-9_]" + _NAME_MORE
+                                   + r"[-=])(?![?+])")
+# a shell's ${NAME-default}, without the colon, under an environment-style name for a secret inside the braces
+# (${NAME=default} is read as NAME=default)
+_SHELL_DEFAULT_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]" + _NAME_MORE + r")-")
 # a template's default: {{ .Values.password | default "..." }}, {{ default "..." .Values.password }},
 # {{ db_password | default('...') }}
 _TEMPLATE_DEFAULT_RE = re.compile(r"\bdefault[ \t]{0,3}\(?[ \t]{0,3}(?=[\"'`])")
@@ -2182,15 +2242,30 @@ def _named_value_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         if end - start >= (1 if quote else 4):
             spans.append((start, end))
             covered = max(covered, end)
+    covered = 0
+    for m in _SHELL_DEFAULT_RE.finditer(text):
+        if m.end() < covered or not secret_name(m.group(1)):
+            continue
+        closes = reference_end(text, m.end(), _line_stop(text, m.end()))
+        if closes - m.end() >= 4 and not _NO_LITERAL_RE.match(text, m.end()) \
+                and (data or not _reads_as_code_or_prose(text[m.end():closes])):
+            spans.append((m.end(), closes))
+            covered = closes
     return spans
 
 
 # "NAME", "value": define('DB_PASSWORD', '...'), setenv("DB_PASS", "...", 1), setProperty("db.password", "..."),
 # ["--password", "..."], Kotlin's "db_pass" to "..."
 _NAMED_PAIR_RE = re.compile(r"([\"'])(-{0,2}[A-Za-z_][\w.\-]" + _NAME_MORE + r")\1[ \t]{0,3}(?:,|\bto\b)[ \t]{0,3}(?=[\"'])")
-# NAME("value"): setPassword("..."), .password("..."), withApiKey("..."); a space before the bracket only after a
+# NAME("value"): setPassword("..."), .password(`...`), withApiKey("..."); a space before the bracket only after a
 # name that sets (setPassword ("...")), because SQL text writes a table that way (auth_token ("id", ...))
-_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w" + _NAME_MORE + r")([ \t]{0,2})\([ \t]{0,2}(?=[\"'])")
+_NAMED_CALL_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w" + _NAME_MORE + r")([ \t]{0,2})\([ \t]{0,2}(?=[\"'`])")
+
+
+def _template_expression(text: str, start: int, end: int) -> bool:
+    """Whether the backtick literal whose inside is text[start:end] is no plain value: it holds a ${...} or white
+    space (a message, `Bearer ${token}`; a Ruby or shell command, `cat /run/secrets/db`)."""
+    return text[start - 1] == "`" and ("${" in text[start:end] or _SPACE_RE.search(text, start, end) is not None)
 
 
 def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
@@ -2225,7 +2300,7 @@ def _named_argument_spans(text: str) -> List[Tuple[int, int]]:
         if _secret_parts(parts) and not any(part in _NOT_A_SETTER for part in parts) \
                 and not _QUOTED_NO_LITERAL_RE.match(text, start):
             end = covered = _closing_quote(text, text[m.end()], start, _line_stop(text, start))
-            if end - start >= 4:
+            if end - start >= 4 and not _template_expression(text, start, end):
                 spans.append((start, end))
     return spans
 
@@ -2254,15 +2329,53 @@ _COMMAND_PASSWORD_FLAGS = {
     "mongorestore": ("-p", "apart"), "zip": ("-P", "apart"), "unzip": ("-P", "apart")}
 # commands that take user:password (or user%password) after a flag
 _COMMAND_USER_FLAGS = {"curl": ("-u", "--user", ":"), "http": ("-a", "--auth", ":"), "https": ("-a", "--auth", ":"),
-                       "smbclient": ("-U", "-U", "%")}
-_COMMAND_END_RE = re.compile(r"[;|&\n]")
+                       "smbclient": ("-U", "--user", "%")}
+
+
+class _CommandEnds:
+    """Where a command ends: at a line's end, or at a ';', '|' or '&' outside a quoted argument (curl "...?a=1&b=2"
+    -u ...) that no backslash escapes (curl https://x/?a=1\\&b=2 -u ...). search(text, pos, endpos) answers as a
+    pattern's search does: whether such an end lies between pos and endpos. The ends of the text last asked about
+    are kept, so asking many times about one text costs linear time in all."""
+    _BREAK = re.compile(r"\\[^\n]|[;|&\n]")
+
+    def __init__(self) -> None:
+        self._last: Tuple[Optional[str], List[int]] = (None, [])
+
+    def search(self, text: str, pos: int, endpos: int) -> bool:
+        last, ends = self._last
+        if last is not text:
+            literals = _Literals(text)
+            ends = [b.start() for b in self._BREAK.finditer(text)
+                    if b.group() == "\n" or (len(b.group()) == 1 and not literals.at(b.start())[0])]
+            self._last = (text, ends)
+        i = bisect.bisect_left(ends, pos)
+        return i < len(ends) and ends[i] < endpos
+
+
+_COMMAND_END_RE = _CommandEnds()
 _COMMAND_LOOK_BACK = 300
+# what stands just before a command word that is part of another argument: a file name (backup.zip), a path
+# (/api/http), a host (db.mongo.internal), a value (--file=zip) or a command substitution ($(wget ...), `wget ...`).
+# A command word in a quoted argument that closes before the flag (-d '{"engine": "mysql"}') is one too.
+_INSIDE_AN_ARGUMENT = "./@=:(`"
+
+
+def _takes_flag(command: str, flag: str, attached: bool) -> bool:
+    """Whether command takes a password, or user:password, with flag written that way."""
+    user_flags, wanted = _COMMAND_USER_FLAGS.get(command), _COMMAND_PASSWORD_FLAGS.get(command)
+    return bool(user_flags and flag in user_flags[:2]) \
+        or bool(wanted and wanted[0] == flag and wanted[1] != ("apart" if attached else "joined"))
 
 
 def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     """A secret given on a command line: the word after a flag named for a secret, the rest of a Dockerfile's
-    ENV NAME value line (data files only), and the password flags of curl, wget, sshpass, mysql, docker login and
-    redis-cli."""
+    ENV NAME value line (data files only), and the password flags of the commands in _COMMAND_PASSWORD_FLAGS and
+    _COMMAND_USER_FLAGS. A flag belongs to the nearest command word before it in the same command; a command word
+    inside an earlier argument (backup.zip, $(wget ...), -d '{"engine": "mysql"}') is passed over when it takes no
+    such flag. Other listed
+    words (wget) take no password flag here: they end the reach of an earlier command, so that their own flags are
+    not read as its password."""
     spans = []
     covered = 0
     literals = _Literals(text)
@@ -2282,8 +2395,12 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
                 end = _line_stop(text, m.end())
                 if end - m.end() >= 4:
                     spans.append((m.end(), end))
-    commands = [(m.end(), m.group(1).split()[0]) for m in _COMMAND_WORD_RE.finditer(text)]
-    ends = [end for end, _ in commands]
+    words = _Literals(text)
+    # each command word: where it ends, the command, whether a character before it puts it inside an argument, and
+    # the quoted literal it stands in
+    commands = [(m.end(), m.group(1).split()[0], m.start() > 0 and text[m.start() - 1] in _INSIDE_AN_ARGUMENT,
+                 words.at(m.start())) for m in _COMMAND_WORD_RE.finditer(text)]
+    ends = [command[0] for command in commands]
     covered = 0
     literals = _Literals(text)
     for m in _COMMAND_FLAG_RE.finditer(text) if commands else ():
@@ -2292,13 +2409,22 @@ def _command_line_spans(text: str, data: bool) -> List[Tuple[int, int]]:
         flag, start = m.group(1), m.end()
         attached = start == m.end(1)
         nearest = bisect.bisect_right(ends, m.start()) - 1
+        in_literal = literals.at(m.start())
+        open_quote = in_literal[0]
+        while nearest >= 0 and m.start() - ends[nearest] <= _COMMAND_LOOK_BACK \
+                and (commands[nearest][2] or (commands[nearest][3][0] and commands[nearest][3] != in_literal)) \
+                and not _takes_flag(commands[nearest][1], flag, attached):
+            nearest -= 1                    # a command word inside an earlier argument: the command is before it
         if nearest < 0 or m.start() - ends[nearest] > _COMMAND_LOOK_BACK \
                 or _COMMAND_END_RE.search(text, ends[nearest], m.start()):
             continue                        # no such command before the flag, or another command began since
         command = commands[nearest][1]
-        open_quote = literals.at(m.start())[0]
         user_flags = _COMMAND_USER_FLAGS.get(command)
         if user_flags and flag in user_flags[:2]:
+            if attached and flag.startswith("--"):      # --user=VALUE is read after its '='; --username is no flag
+                attached, start = not text.startswith("=", start), start + 1
+            elif attached:
+                flag = "-u"                 # -uUSER:PASS, -UUSER%PASS, -aUSER:PASS: a short flag with its value joined
             found = None if attached and flag != "-u" else _quoted_or_word(text, start, open_quote, True)
             covered = found[1] if found else covered
             split = text.find(user_flags[2], found[0], found[1]) if found else -1
@@ -2342,6 +2468,9 @@ def _url_user_token_spans(text: str) -> List[Tuple[int, int]]:
 
 # <password>...</password>, <dbPassword>...</dbPassword>: a Maven settings.xml, a Tomcat context, a web.config
 _XML_ELEMENT_RE = re.compile(r"<([A-Za-z_][\w.\-]" + _NAME_MORE + r")>([^<>\n]{1,512})</\1>")
+# a servlet's parameter written on one line: <param-name>db.password</param-name><param-value>...</param-value>
+_PARAM_PAIR_RE = re.compile(r"<param-name>[ \t]{0,8}([A-Za-z_][\w.\-]" + _NAME_MORE + r")[ \t]{0,8}</param-name>[ \t]{0,8}"
+                            r"<param-value>(?=[^<>\s])")
 # a name and its value given as two settings: name: DB_PASS value: ..., key="DbPassword" value="...",
 # string(name: 'API_KEY', value: '...'), {"name": "API_KEY", "value": "..."}, <property name="password">...</property>
 _NAME_THEN_VALUE_RE = re.compile(r"(?<![\w.\-])(?:name|key)[\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?(-{0,2}[A-Za-z_][\w.\-]" + _NAME_MORE + r")"
@@ -2358,12 +2487,16 @@ _DIRECTIVE_RE = re.compile(r"(?<![\w.\-=:\"'])([A-Za-z_][\w.\-]" + _NAME_MORE + 
 _DIRECTIVE_NAMES = frozenset(("requirepass", "masterauth"))
 # one-word settings read only where they open a line of a data file: password x, pass x, secret x, token x
 _LINE_START_DIRECTIVES = frozenset(("password", "passwd", "pass", "secret", "token"))
+# a one-word camelCase setting whose last word is one of these is read there too: AuthLDAPBindPassword x (not
+# ProxyPass /app, SSLPassPhraseDialog builtin, PasswordAuthentication no)
+_LINE_START_DIRECTIVE_ENDS = frozenset(("password", "passwd", "passphrase", "secret", "token"))
 _LINE_OPENING_RE = re.compile(r"(?m)^[^\S\n]*")       # the white space a line begins with: it ends where the line's text opens
 # .netrc: machine host login user password ...
 _NETRC_RE = re.compile(r"\blogin[ \t]+\S{1,128}[ \t]+password[ \t]+(?=\S)")
-# a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...'
-_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[\])]{0,3}[ \t]{0,3}(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}"
-                          r"(?=[\"'])")
+# a default written after the variable it stands in for: getenv('DB_PASS') ?: '...', process.env.JWT_SECRET || '...',
+# and a template literal after ||, ?? or ?: (after the word or, a backtick opens inline code in prose)
+_FALLBACK_RE = re.compile(r"(?<![\w.\-])([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[\])]{0,3}[ \t]{0,3}"
+                          r"(?:(?:\?:|\?\?|\|\||\bor\b)[ \t]{0,3}(?=[\"'])|(?:\?:|\?\?|\|\|)[ \t]{0,3}(?=`))")
 # Go: var dbPass string = "..."
 _GO_TYPED_RE = re.compile(r"(?<![\w.\-])([A-Za-z_]\w" + _NAME_MORE + r")[ \t]{1,3}(?:string|\[\]byte)[ \t]{0,3}=[ \t]{0,3}(?=[\"'`])")
 # a user name and a password as a pair: requests' auth=("user", "..."), credentials = ["admin", "..."]
@@ -2450,14 +2583,20 @@ def _call_arguments(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
 
 
 def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
-    """Values marked by something other than NAME = value: an XML element named for a secret; a name and a value
-    given as two settings; NAME "value" with white space between; SQL that sets a password; a default written after
+    """Values marked by something other than NAME = value: an XML element named for a secret, or a servlet parameter
+    whose param-name names one; a name and a value given as two settings; NAME "value" with white space between; SQL that sets a password; a default written after
     the variable it stands in for; the password argument of a well-known call; what follows Bearer or Basic; and
     a setting written NAME value."""
     spans = []
     for m in _XML_ELEMENT_RE.finditer(text):
         if secret_name(m.group(1)) and not _NO_LITERAL_RE.match(text, m.start(2)) and m.end(2) - m.start(2) >= 4:
             spans.append(m.span(2))
+    for m in _PARAM_PAIR_RE.finditer(text):
+        stop = _line_stop(text, m.end())
+        closes = text.find("<", m.end(), stop)
+        closes = stop if closes < 0 else closes     # the value runs to the next tag, or to its line's end
+        if secret_name(m.group(1)) and closes - m.end() >= 4 and not _NO_LITERAL_RE.match(text, m.end()):
+            spans.append((m.end(), closes))
     covered = 0
     for m in _NAME_THEN_VALUE_RE.finditer(text):
         if m.end() >= covered and secret_name(m.group(1).lstrip("-")):
@@ -2493,7 +2632,7 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             found = _quoted_literal(text, m.end())
             if found:
                 covered = found[1]
-                if found[1] - found[0] >= 4:
+                if found[1] - found[0] >= 4 and not (pattern is _FALLBACK_RE and _template_expression(text, *found)):
                     spans.append(found)
     read_to = 0                             # an argument list is read once, closed or not
     for m in _CALL_RE.finditer(text):
@@ -2526,7 +2665,9 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
             opening = frozenset(o.end() for o in _LINE_OPENING_RE.finditer(text))
         opens_a_data_line = data and m.start() in opening
         if (any(c in name for c in "_.-") or name.lower() in _DIRECTIVE_NAMES
-                or (opens_a_data_line and name.lower() in _LINE_START_DIRECTIVES)) and secret_name(name):
+                or (opens_a_data_line and (name.lower() in _LINE_START_DIRECTIVES
+                                           or (_name_parts(name) or [""])[-1] in _LINE_START_DIRECTIVE_ENDS))) \
+                and secret_name(name):
             found = _quoted_or_word(text, m.end(), "", True)
             if found and found[1] - found[0] >= 4 and (opens_a_data_line
                                                        or _reads_as_a_secret(text[found[0]:found[1]].rstrip(";"))):
@@ -2534,14 +2675,18 @@ def _keyword_and_call_spans(text: str, data: bool) -> List[Tuple[int, int]]:
     return spans
 
 
-# a Kubernetes container's environment: the name on one line, the value on the next
-_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[ \t]*$")
+# a Kubernetes container's environment: the name on one line, the value on the next (a CRLF file's line keeps its
+# '\r')
+_NAME_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?([A-Za-z_][\w.\-]" + _NAME_MORE + r")[\"']?[ \t\r]*$")
 _VALUE_LINE_RE = re.compile(r"[ \t]*(?:-[ \t]*)?value:[ \t]*(?=\S)")
+# where a command that follows the secret in its value starts: a ';', '|' or '&&' with white space after it
+_VALUE_COMMAND_RE = re.compile(r"(?:;|\|\|?|&&)[ \t]")
 
 
 def mask_value_under_name(text: str, line_before: str) -> str:
     """A `value: ...` line whose `name: ...` line, just above it, marks a secret: the value masked. Anything else
-    is returned as it is. The value keeps its quotes; a reference ($(VAR), {{ x }}) and a mask are left alone."""
+    is returned as it is. The value keeps its quotes; a reference ($(VAR), {{ x }}) and a mask are left alone. A
+    command written after the secret (TOKEN; curl ... | sh, TOKEN && ...) is no part of it and stays."""
     named = _NAME_LINE_RE.match(line_before)
     valued = _VALUE_LINE_RE.match(text) if named and secret_name(named.group(1)) else None
     if not valued:
@@ -2552,6 +2697,8 @@ def mask_value_under_name(text: str, line_before: str) -> str:
         return text                         # more than one line: not a `value:` line
     quote = text[start] if text[start] in "\"'" and end - start >= 2 and text[end - 1] == text[start] else ""
     start, end = start + len(quote), end - len(quote)
+    command = _VALUE_COMMAND_RE.search(text, start, end)
+    end = start + len(text[start:command.start()].rstrip(" \t")) if command else end
     if end - start < 4 or text.startswith("***REDACTED", start) \
             or (_QUOTED_NO_LITERAL_RE if quote else _NO_LITERAL_RE).match(text, start):
         return text
@@ -2690,7 +2837,9 @@ def make_finding(
         column=max(1, column),
         end_line=end_line,
         # every rule: a line can hold a secret, and in a data file an unquoted value is a literal
-        evidence=trim(visible_text(_evidence_of(sf, line, ev, evidence is None)), 200),
+        # evidence a rule copied from the source line is that line: a pattern rule's
+        evidence=trim(visible_text(_evidence_of(sf, line, ev, evidence is None or (
+            0 < line <= len(sf.raw) and evidence == sf.raw[line - 1].strip()))), 200),
         # a message built by a check can quote the repository (a path, a host, a name): the same rule as evidence
         message=redact_secrets(message) if message else rule.message,
         fix=rule.fix,
@@ -2707,13 +2856,18 @@ def cut(text: object, limit: int) -> str:
 
 
 def _redact_tree(value: object, depth: int = 0) -> object:
-    """A finding's extra data with every string redacted, keys included (a job or server name is repository text)."""
+    """A finding's extra data with every string redacted, keys included (a job or server name is repository text).
+    A set becomes a list; what lies deeper than six levels is kept as its masked text."""
     if isinstance(value, str):
         return redact_secrets(value)
-    if depth < 6 and isinstance(value, dict):
+    if depth >= 6 and isinstance(value, (dict, list, tuple, set, frozenset)):
+        return redact_secrets(repr(value))
+    if isinstance(value, dict):
         return {(redact_secrets(k) if isinstance(k, str) else k): _redact_tree(v, depth + 1) for k, v in value.items()}
-    if depth < 6 and isinstance(value, (list, tuple)):
+    if isinstance(value, (list, tuple)):
         return [_redact_tree(v, depth + 1) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return [_redact_tree(v, depth + 1) for v in sorted(value, key=repr)]
     return value
 
 

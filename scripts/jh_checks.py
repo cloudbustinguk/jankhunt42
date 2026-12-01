@@ -620,9 +620,14 @@ def _looks_secret_value(value: str, key: str = "") -> bool:
     v = value.strip().strip("'\"")
     if len(v) < 8 or _FAKE_VALUES.match(v):
         return False
-    m = _URL_PASSWORD.search(v)
-    if m:
-        return not _FAKE_VALUES.match(m.group(1))
+    # a URL's password, read the way evidence reads it (it may hold '@' or '/'), or the older way, which stops at the
+    # first '@' or '/' and decides as before when it finds one
+    password = jh_agent.url_password(v, anchored=False)
+    if password is not None and not _FAKE_VALUES.match(password):
+        return True
+    older = _URL_PASSWORD.search(v)
+    if older:
+        return not _FAKE_VALUES.match(older.group(1))
     # public by design: Supabase publishable and anon keys
     if v.startswith("sb_publishable_") or _jwt_role(v) == "anon" or (key and _PUBLIC_BY_DESIGN.search(key.upper())):
         return False
@@ -632,6 +637,9 @@ def _looks_secret_value(value: str, key: str = "") -> bool:
     # counts; hex ids, hashes and UUIDs are not secrets
     return len(v) >= 24 and bool(re.search(r"[a-z]", v)) and bool(re.search(r"[A-Z]", v)) \
         and bool(re.search(r"\d", v)) and " " not in v and "://" not in v and "/" not in v
+
+
+_PEM_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]{1,60}-----")
 
 
 _SECRET_FILE_NAMES = {
@@ -709,6 +717,11 @@ def secret_file(sf: SourceFile, rule: Rule) -> List[Finding]:
     if is_env and "=" in ev:
         key = ev.split("=", 1)[0]
         ev = key + "=***REDACTED***"
+    elif is_key:
+        # a key file's line is the key itself (a Rails master.key, a WireGuard or Fernet key, a PEM written on one
+        # line), and nothing on the line marks it: only a PEM header is shown, never what follows it
+        header = _PEM_HEADER.match(ev)
+        ev = header.group(0) if header else "(key file: content not shown)"
     status = "tracked by git" if tracked else ("not tracked" if tracked is False else "git status unknown")
     return [make_finding(rule, sf, evidence_line, evidence=ev, severity=sev,
                          message="Credential-bearing file (%s). Rotate any real values before publishing." % status)]
@@ -2617,14 +2630,20 @@ def mcp_unpinned(sf: SourceFile, rule: Rule) -> List[Finding]:
         src = jh_agent.launch_source(s.command, s.args) if s.transport == "stdio" else None
         if not src or src["pinned"]:
             continue
+        # What is printed is read again with the user information of a URL taken out. A package given as
+        # git+https://user:TOKEN@host/r.git is cut at its '@' when it is read, and what is left
+        # (git+https://user:TOKEN) no longer looks like a URL with a password to the masks. The finding itself is
+        # decided on the arguments as written.
+        import jh_map                       # late: jh_map reads this module
+        shown = jh_map.mcp_launch_source(s.command, s.args) or {"package": "***REDACTED***", "version": ""}
         if src["launcher"] in ("docker", "podman"):
             message = ("MCP server '%s' runs image '%s' by a mutable tag (%s), so every agent start can pull a "
-                       "different image." % (s.name, src["package"], src["version"] or "none, so latest"))
+                       "different image." % (s.name, shown["package"], shown["version"] or "none, so latest"))
         else:
             message = ("MCP server '%s' runs `%s %s` without an exact version, so every agent start downloads and "
-                       "executes the newest release." % (s.name, src["launcher"], src["package"]))
+                       "executes the newest release." % (s.name, src["launcher"], shown["package"]))
         out.append(make_finding(rule, sf, s.line, message=message,
-                                extra={"server": s.name, "launcher": src["launcher"], "package": src["package"]}))
+                                extra={"server": s.name, "launcher": src["launcher"], "package": shown["package"]}))
     return out
 
 

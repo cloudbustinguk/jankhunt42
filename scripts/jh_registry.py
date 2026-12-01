@@ -16,7 +16,7 @@ import os
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from jh_core import is_test_path
+from jh_core import is_test_path, url_user_info_end
 
 ECOSYSTEMS = ("npm", "pypi", "maven", "nuget", "cargo")
 # What each manager uses when nothing is configured.
@@ -34,15 +34,53 @@ _URL_RE = re.compile(r"https?://[^\s\"'<>,;)\]}]+", re.I)
 MAX_LOCK_BYTES = 8_000_000
 
 
+# Hosts that take an access token in the path: dl.cloudsmith.io/<token>/<org>/<repo>/ and pypi.fury.io/<token>/<org>/.
+# What else stands there is a lower-case name (an organisation, a route such as public or basic, a package), so a
+# segment is masked by its shape, wherever it stands in the path and whatever follows it: the URL a policy allows and
+# a lockfile URL under it are then masked alike.
+_PATH_TOKEN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+
+
+def _reads_as_path_token(seg: str) -> bool:
+    """Twelve or more letters, digits, '_' and '-' with a digit among them, and either both upper- and lower-case
+    letters (Ab3dE5fG7hJ9kL1m) or sixteen or more letters and digits alone (a lower-case token such as
+    a1b2c3d4e5f6a7b8). An organisation name (acme, acme-builds-2024) is neither."""
+    if len(seg) < 12 or not _PATH_TOKEN_CHARS.issuperset(seg) or not any(c.isdigit() for c in seg):
+        return False
+    if any(c.isupper() for c in seg) and any(c.islower() for c in seg):
+        return True
+    return len(seg) >= 16 and seg.isalnum()
+
+
+def _mask_path_token(host: str, path: str) -> str:
+    """Each path segment that reads as a token masked when the host takes an access token in the path. The host is
+    read without its port and without a trailing dot (dl.cloudsmith.io. is the same host), and an empty segment
+    (dl.cloudsmith.io//<token>/) moves nothing."""
+    host = host.split(":")[0].rstrip(".")
+    if host != "dl.cloudsmith.io" and not host.endswith(".fury.io"):
+        return path
+    return "/".join("***REDACTED***" if _reads_as_path_token(seg) else seg for seg in path.split("/"))
+
+
 def normalize(url: str) -> str:
     """Lowercase scheme and host, credentials removed, one trailing slash on
-    the path. A token in a registry URL must never reach a report or a CI log."""
-    url = re.sub(r"(?i)^(https?://)[^/@\s]*@", r"\1", url.strip())
-    m = re.match(r"(?i)^(https?)://([^/\s]+)(/[^\s?#]*)?", url)
+    the path. A token in a registry URL must never reach a report or a CI log:
+    the user information runs to its last '@' (jh_core.url_user_info_end, which
+    the scan also uses), the host ends at '/', '?' or '#', the query and the
+    fragment are dropped, and a token that a known host takes in the path is
+    masked."""
+    url = url.strip()
+    scheme = re.match(r"(?i)https?://", url)
+    if scheme:
+        at = url_user_info_end(url, scheme.end(), len(url), "https")
+        if at >= 0:
+            url = url[:scheme.end()] + url[at + 1:]
+    m = re.match(r"(?i)^(https?)://([^/\s?#]*)(/[^\s?#]*)?", url)    # an empty host keeps no query either
     if not m:
-        return url.strip()
-    path = (m.group(3) or "/").rstrip("/") + "/"
-    return "%s://%s%s" % (m.group(1).lower(), m.group(2).lower(), path)
+        return url
+    host = m.group(2).lower()
+    path = _mask_path_token(host, (m.group(3) or "/").rstrip("/") + "/")
+    return "%s://%s%s" % (m.group(1).lower(), host, path)
 
 
 def _host(url: str) -> str:

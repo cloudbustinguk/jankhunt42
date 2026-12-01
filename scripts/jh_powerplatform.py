@@ -31,7 +31,8 @@ import urllib.parse
 import zipfile
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from jh_core import MAX_ARCHIVE_BYTES, Finding, Rule, SourceFile, cut, display_path, make_finding, source_from_text
+from jh_core import MAX_ARCHIVE_BYTES, Finding, Rule, SourceFile, _reads_as_a_secret, cut, display_path, make_finding, \
+    source_from_text
 
 MAX_ZIP_BYTES = MAX_ARCHIVE_BYTES        # a solution zip larger than this is not opened
 MAX_MEMBERS = 5000                       # entries in the central directory
@@ -599,6 +600,12 @@ def _literal_url(value: str) -> Optional[str]:
     return v if re.match(r"(?i)^https?://", v) else None
 
 
+def _shown_path(path: str) -> str:
+    """A URL path for evidence, with each segment that reads as a secret masked: a webhook carries its token as a
+    path segment (hooks.slack.com/services/T../B../<token>), and the token masks know it only over https on 443."""
+    return "/".join("***REDACTED***" if _reads_as_a_secret(seg) else seg for seg in path.split("/"))
+
+
 def _http_request(sf: SourceFile, rule: Rule) -> List[Finding]:
     name = _component(sf)
     if name is None:
@@ -618,7 +625,7 @@ def _http_request(sf: SourceFile, rule: Rule) -> List[Finding]:
             continue
         if not host or host in _LOOPBACK:
             continue
-        shown = "%s://%s%s%s" % (parts.scheme.lower(), host, ":%d" % port if port else "", cut(parts.path, 60))
+        shown = "%s://%s%s%s" % (parts.scheme.lower(), host, ":%d" % port if port else "", cut(_shown_path(parts.path), 60))
         if parts.scheme.lower() == "http":
             out.append(make_finding(rule, sf, at + 1, evidence="url: " + shown, message=(
                 "The topic '%s' sends an HTTP request over plain HTTP (%s): what it sends and receives, including any "

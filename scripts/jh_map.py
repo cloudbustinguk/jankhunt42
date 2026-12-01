@@ -38,7 +38,8 @@ import jh_n8n_code
 import jh_rule2
 import jh_yaml
 from jh_core import (TOOL, VERSION, run_git, display_path, tree_skip_reason, DEFAULT_SKIP_DIRS, discover_files, is_mcp_config, is_test_path,
-                     safe_text, sanitize, detect_lang, _is_skipped_file, git_inputs_unsafe)
+                     safe_text, sanitize, detect_lang, _is_skipped_file, git_inputs_unsafe, url_user_info_end,
+                     redact_secrets)
 
 
 # ---------------------------------------------------------------------------
@@ -1895,7 +1896,8 @@ def adapt_openapi(ctx: Ctx, item: Item, docs: List[Any]) -> None:
         if isinstance(spec, dict):
             for method in _HTTP_METHODS:
                 if method in spec:
-                    ops.append("%s %s" % (method.upper(), safe_text(str(path))[:80]))
+                    # masked before it is cut, so a token cut at the limit still matches its format
+                    ops.append("%s %s" % (method.upper(), safe_text(redact_secrets(str(path)[:1000]))[:80]))
     ctx.openapi.append((item.rel, servers, ops[:100]))
 
 
@@ -2128,6 +2130,46 @@ def adapt_mcp(ctx: Ctx, item: Item) -> None:
                        % (safe_text(item.rel), jh_agent.OMITTED[item.rel], jh_agent.MAX_SERVERS))
 
 
+_ARG_URL_SCHEME_RE = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,30})://")
+_ARG_SPACE_RE = re.compile(r"\s")
+_ARG_AUTHORITY_MAX = 600          # characters read after :// for the user information, as jh_core reads a URL
+
+
+def _without_url_user_info(arg: str) -> str:
+    """arg with the user information of each URL in it removed when it holds a credential: a password
+    (git+https://user:TOKEN@host/r.git becomes git+https://host/r.git) or a user name that reads as a token (16
+    characters or more with a digit, as jh_core reads https://TOKEN@host). A plain user name (git@, deploy@) stays.
+    The user information ends where jh_core.url_user_info_end says (a password can hold '@' or '/'); a URL ends at
+    white space and at most 600 characters are read after each '://'."""
+    out: List[str] = []
+    pos = 0
+    for m in _ARG_URL_SCHEME_RE.finditer(arg):
+        start = m.end()
+        if start <= pos:
+            continue
+        limit = min(len(arg), start + _ARG_AUTHORITY_MAX)
+        space = _ARG_SPACE_RE.search(arg, start, limit)
+        at = url_user_info_end(arg, start, space.start() if space else limit, m.group(1))
+        user = arg[start:max(at, start)]
+        if at >= 0 and (":" in user or len(user) >= 16 and any(c.isdigit() for c in user)):
+            out.append(arg[pos:start])
+            pos = at + 1
+    out.append(arg[pos:])
+    return "".join(out)
+
+
+def mcp_launch_source(command: str, args: Sequence[str]) -> Optional[Dict[str, Any]]:
+    """jh_agent.launch_source read from the arguments with URL user information removed, so the package it names
+    never carries a password or token (npx cuts a package at its last '@', which would keep scheme://user:TOKEN)."""
+    return jh_agent.launch_source(command, [_without_url_user_info(a) if isinstance(a, str) else a for a in args])
+
+
+def _command_name(command: str) -> str:
+    """The last path part of an MCP server command, masked before the path is cut (so a URL password in an
+    environment assignment or a whole command line is still read as one, with its scheme) and again after."""
+    return redact_secrets(os.path.basename(redact_secrets(command).replace("\\", "/")))[:40]
+
+
 def _map_mcp_group(ctx: Ctx, item: Item, project: str, servers: List[jh_agent.McpServer]) -> None:
     g = ctx.g
     scope = [project] if project else []
@@ -2146,9 +2188,9 @@ def _map_mcp_group(ctx: Ctx, item: Item, project: str, servers: List[jh_agent.Mc
         sev = g.add_evidence(item.rel, s.line, "mcp:server", snippet, "declared",
                              assumptions=["an MCP server definition; whether the agent starts it is not verified"])
         if s.transport == "stdio":
-            src = jh_agent.launch_source(s.command, s.args)
+            src = mcp_launch_source(s.command, s.args)
             attrs: Dict[str, Any] = {"platform": "mcp", "transport": "stdio", "mcp_server": s.name,
-                                     "command": os.path.basename(s.command.replace("\\", "/"))[:40]}
+                                     "command": _command_name(s.command)}
             if src:
                 attrs.update({"launcher": src["launcher"], "package": src["package"][:120],
                               "pinned": src["pinned"]})

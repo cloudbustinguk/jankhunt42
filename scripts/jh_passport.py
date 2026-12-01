@@ -30,7 +30,8 @@ import jh_frameworks
 import jh_policy
 import jh_registry
 import jh_supply
-from jh_core import SEV_RANK, TOOL, VERSION, is_agent_context, is_mcp_config, is_test_path, safe_text
+from jh_core import (DATA_LANGS, SEV_RANK, TOOL, VERSION, detect_lang, is_agent_context, is_mcp_config,
+                     is_test_path, safe_text)
 
 PASSPORT_SCHEMA = "jankhunt.passport.v1"
 
@@ -451,11 +452,15 @@ def plain_brief(p: Dict[str, Any]) -> List[str]:
     return lines
 
 
-def _ev(evidence: List[Dict[str, Any]], area: str, state: str, path: str, line: int, detail: str) -> str:
+def _ev(evidence: List[Dict[str, Any]], area: str, state: str, path: str, line: int, detail: str,
+        source_line: bool = False) -> str:
+    """One evidence entry. source_line says detail is a line of the repository, masked as scan evidence is
+    (the value beside a name that marks a secret too); otherwise it is a label the passport composed."""
     eid = "pv:" + G.sha(G.canonical_json([area, path, line, detail]))
     if not any(e["id"] == eid for e in evidence):
         evidence.append({"id": eid, "area": area, "state": state, "path": safe_text(path), "line": line,
-                         "detail": G.sanitize_text(detail, 160)})
+                         "detail": G.sanitize_text(detail, 160, source_line,
+                                                   source_line and detect_lang(path) in DATA_LANGS)})
     return eid
 
 
@@ -526,7 +531,7 @@ def operations(items: Sequence[jh_map.Item], declared: Dict[str, Any], evidence:
     for area in ("ci", "tests", "observability", "health_checks", "runbook", "security_policy"):
         if area in found:
             state, rel, idx, detail = found[area]
-            ref = _ev(evidence, area, state, rel, idx, detail)
+            ref = _ev(evidence, area, state, rel, idx, detail, source_line=area in ("observability", "health_checks"))
             out[area] = {"state": state, "evidence_refs": [ref], "note": notes.get(area, "")}
             if area == "tests":
                 out[area]["count"] = tests

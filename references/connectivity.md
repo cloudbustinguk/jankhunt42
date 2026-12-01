@@ -333,10 +333,12 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   `PGPASSWORD=`), and so does an upper-case environment name holding
   `SECRET`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PASSWD`,
   `PASSPHRASE` or `CREDENTIALS` (`API_KEY=`, `JWT_SECRET=`); these two are
-  masked in evidence and decide no finding. A URL's user information ends at
-  the last `@`
-  of its authority; in a database or queue URL a password may also hold `/`,
-  `?` or `#` unescaped, and the host is what follows the last `@`. Go's
+  masked in evidence and decide no finding. A URL whose slashes are escaped
+  as JSON may write them (`mysql:\/\/user:...@host`, also with two or three
+  backslashes before each slash) is read the same way. A
+  URL's user information ends at the last `@` of its authority; in a
+  database or queue URL a password may also hold `/`, `?` or `#` unescaped,
+  and the host is what follows the last `@`. Go's
   `user:password@tcp(...)` form and Oracle's
   `jdbc:oracle:thin:user/password@host` are read the same way. Map and
   passport snippets also hide the user name of these forms; scan evidence
@@ -367,12 +369,17 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   - as the string after a quoted name (`setenv("DB_PASS", "...")`,
     `["--password", "..."]`), the string given to a call named for a secret
     (`setPassword("...")`), and a default written after the variable it stands
-    in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`);
+    in for (`getenv('DB_PASS') ?: '...'`, `process.env.JWT_SECRET || '...'`).
+    The last two are read in a template literal too (``setPassword(`...`)``,
+    after `||`, `??` or `?:`) when it holds no `${...}` and no white space;
   - in an XML element or attribute pair named for a secret
-    (`<password>...</password>`, `<add key="DbPassword" value="..." />`), and
+    (`<password>...</password>`, `<add key="DbPassword" value="..." />`), a
+    servlet parameter written on one line
+    (`<param-name>api_key</param-name><param-value>...</param-value>`), and
     where a name and its value are two settings (`name: DB_PASS value: ...`).
     In a data file a `value:` line is read with the `name:` line above it (a
-    Kubernetes container's environment);
+    Kubernetes container's environment), up to a `;`, `|` or `&&` that white
+    space follows, so a command written after the secret stays;
   - after a flag named for a secret (`--api-key ...`, `-Password '...'`), in
     a URL's query, and as a long token used as a URL's user name;
   - where a keyword or a well-known call marks it: SQL's `IDENTIFIED BY '...'`
@@ -386,10 +393,18 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
     flags of `curl` (`-u user:...`), `http` (`-a user:...`), `sshpass` and
     `docker login` (`-p ...`), `mysql` (`-p...`), `mongosh` (`-p ...`),
     `redis-cli` (`-a ...`), `sqlcmd` and `unzip` (`-P ...`), `ldapsearch`
-    (`-w ...`), `smbclient` (`-U user%...`) and `openssl` (`pass:...`);
+    (`-w ...`), `smbclient` (`-U user%...`, `--user=user%...`) and `openssl`
+    (`pass:...`), also with the value attached (`-Uuser%...`, `--user=...`).
+    A flag belongs to the nearest command before it, in the same command: a
+    `;`, `|` or `&` inside a quoted argument or after a backslash ends
+    nothing, and a command word inside an earlier argument (`backup.zip`,
+    `db.mongo.internal`, `$(wget ...)`, `-d '{"engine": "mysql"}'`) is passed
+    over;
   - as a setting written `NAME value`: a Dockerfile's `ENV NAME value`, and
     where it opens a line of a data file (`requirepass ...`,
-    `ssl_certificate_password ...;`, `db.pass ...`). Anywhere else a value
+    `ssl_certificate_password ...;`, `db.pass ...`, and a one-word setting
+    whose last word is `Password`, `Secret` or `Token`:
+    `AuthLDAPBindPassword ...`). Anywhere else a value
     after a name and a space is masked only when it reads as a secret.
 
   In a data file (YAML, `.env`, a Dockerfile, a shell script, a Makefile,
@@ -404,7 +419,8 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   is read once and no further than 65,536 characters, so a line of repeated
   names costs linear time.
 - A default written into a shell or Compose reference is masked as far as its
-  closing brace (`${POSTGRES_PASSWORD:-...}`, `${ADMIN_TOKEN:=...}`), also
+  closing brace (`${POSTGRES_PASSWORD:-...}`, `${ADMIN_TOKEN:=...}`, and a
+  shell's `${POSTGRES_PASSWORD-...}` under an environment-style name), also
   inside a default (`${A:-${B:-...}}`); `${NAME:?message}` and
   `${NAME:+other}` hold no value of the name's and stay as written. White
   space inside a reference does not end a URL, so the password of
@@ -415,7 +431,9 @@ enforcement are not verified; `--redact` keeps counts and preserves unknown stat
   also directly against another letter, a digit or an underscore
   (`fooAKIA...`, `xghp_...`, `ghp_..._old`) and when it ends in `-`: the mask
   reads every such format as the rule does. The other token formats are
-  masked at the edge of a word.
+  masked at the edge of a word. The body of a private key written on its
+  header's line (`-----BEGIN PRIVATE KEY-----\nMIIE...`, or in a literal of
+  its own after the header's) is masked when it holds key material.
 - A map snippet shows no host for a URL when a mask has taken the rest of its
   authority, its `@` included: what stands before the mask may be a user
   name.
