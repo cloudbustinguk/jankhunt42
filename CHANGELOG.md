@@ -4,7 +4,13 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [Unreleased]
+## [4.23.3] — 2026-12-01
+
+A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,
+`map --base`, `passport --base` and the stop hook; a repository cloned with git does not carry those settings, a
+folder unpacked from an archive, copied or shared can. Reports could also still show a credential from the scanned
+project in the places listed below, among them the text of a private key written on one line. Evidence can still
+show a secret that nothing marks, and each entry says what it does not cover.
 
 ### Security
 
@@ -323,7 +329,10 @@ of the command lines above: those cases are from test lines written for the purp
 reading of lists and mappings masked every value in the brackets; measured the same way it changed 31 evidence
 lines, and in 30 of them it hid a user name, a message or a query, so it was narrowed before it merged.
 
-Not covered: a name longer than 256 characters is not read, and its value is shown.
+Not covered: a name longer than 256 characters is not read, and its value is shown. A named pipe put in place of
+a file that git reads inside the `.git` folder (`objects/info/alternates`, `packed-refs`, `shallow`, `info/grafts`),
+or of a file its settings name (`core.attributesFile`, `diff.orderFile`, an included configuration file), holds a
+command until git's time limit ends it, 45 to 150 seconds; nothing is run and nothing outside the folder is read.
 
 ## [4.23.2] — 2026-11-30
 
