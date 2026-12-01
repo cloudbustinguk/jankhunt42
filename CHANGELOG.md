@@ -22,6 +22,13 @@ semantic versioning.
   (`dockerfile.js`, `dockerfile.md`) is still a source file. This changes results: findings appear in files that
   were not read this way before.
 
+Measured on the same 1,840 repositories against 4.23.3, in locked-down containers. 146 base-image findings in 64
+repositories move from info to minor: 80 on `latest` and 66 with no tag, 29 of them through a build argument's
+default. 21 findings are gone, each a base image whose build argument defaults to a digest. 29 findings are new, in
+the `Containerfile` and lower-case `dockerfile` files of 7 repositories. The Jank Score rises in 9 repositories and
+is unchanged in 1,831. The reach map differs in no node, host, edge or snippet. A first version reported five
+`FROM` lines whose argument defaults to an earlier build stage; it was corrected before it merged.
+
 Not covered: an image in a Compose file (`image: nginx:latest`) is not reported; in a Kubernetes manifest it is
 reported at info (`JH412`).
 
