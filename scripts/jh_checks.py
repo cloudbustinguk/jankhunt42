@@ -796,8 +796,8 @@ def dockerfile_base(sf: SourceFile, rule: Rule) -> List[Finding]:
         image = image.strip("\"'")
         resolved = _DOCKER_VAR_RE.sub(lambda v: defaults.get(v.group(1) or v.group(2), v.group(0)) if v.group(3) is None
                                       else defaults.get(v.group(2)) or v.group(3), image)
-        if "@sha256:" in resolved:
-            continue
+        if "@sha256:" in resolved or resolved.lower() == "scratch" or resolved.lower() in earlier:
+            continue                        # the argument's default is pinned, or names scratch or an earlier stage
         name = resolved.rsplit("/", 1)[-1]
         by_default = " by the default of its build argument" if resolved != image else ""
         if "$" in resolved:

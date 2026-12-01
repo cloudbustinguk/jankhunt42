@@ -1526,6 +1526,7 @@ MUTANTS = [
     ('M1259-build-argument-default-unread', 'the default of a build argument is not read, so FROM node:${TAG} with ARG TAG=latest stays hidden', 'jh_checks.py', '            if value:\n                defaults[arg.group(1)] = value\n', '            if value and False:\n                defaults[arg.group(1)] = value\n', 'test_base_image.py'),
     ('M1260-containerfile-not-read', 'a Containerfile is not read as a Dockerfile', 'jh_core.py', '            or base == "Containerfile" or base.startswith("Containerfile.") or low.endswith(".containerfile") \\\n', '            or False \\\n', 'test_base_image.py'),
     ('M1261-lower-case-dockerfile-not-read', 'a file named dockerfile in lower case is not read as a Dockerfile', 'jh_core.py', '            or low in ("dockerfile", "containerfile"):\n', '            or False:\n', 'test_base_image.py'),
+    ('M1262-build-argument-default-names-a-stage', 'a build argument whose default names an earlier stage is reported as an image with no tag', 'jh_checks.py', '        if "@sha256:" in resolved or resolved.lower() == "scratch" or resolved.lower() in earlier:\n', '        if "@sha256:" in resolved:\n', 'test_base_image.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

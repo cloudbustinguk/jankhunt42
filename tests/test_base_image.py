@@ -81,6 +81,14 @@ class BuildArguments(unittest.TestCase):
         found = base_findings("FROM alpine:3.20\nARG TAG=latest\nFROM node:${TAG}\n")
         self.assertEqual([(n, s) for n, s, _ in found], [(1, "info"), (3, "info")])
 
+    def test_a_default_that_names_an_earlier_stage_or_scratch_is_no_image(self):
+        found = base_findings("ARG RUNTIME=base\nFROM node:20.11.1 AS base\nRUN true\nFROM ${RUNTIME}\nRUN true\n")
+        self.assertEqual([(n, s) for n, s, _ in found], [(2, "info")])
+        self.assertEqual(base_findings("ARG BASE=scratch\nFROM ${BASE}\n"), [])
+        # a default that names a stage defined LATER is an image pulled from a registry, as for a literal name
+        found = base_findings("ARG RUNTIME=later\nFROM ${RUNTIME}\nRUN true\nFROM alpine:3.20 AS later\n")
+        self.assertEqual([(n, s) for n, s, _ in found], [(2, "minor"), (4, "info")])
+
     def test_a_default_holding_a_digest_is_pinned(self):
         self.assertEqual(base_findings("ARG BASE=python@sha256:" + "0" * 64 + "\nFROM ${BASE}\n"), [])
 

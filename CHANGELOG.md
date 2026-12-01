@@ -13,7 +13,8 @@ semantic versioning.
   included `FROM python:latest` and `FROM ubuntu`, so a default scan of such a Dockerfile said nothing about its
   base image, only that one finding was set aside. Those two are now minor: every build pulls whatever is newest
   that day. A version tag without a digest (`python:3.12`) stays info. `ARG NAME=default` above the first `FROM`
-  is read as what `${NAME}` stands for in a `FROM` line; an argument with no default is not guessed. This changes
+  is read as what `${NAME}` stands for in a `FROM` line; an argument with no default is not guessed, and a
+  default that holds a digest, or names an earlier stage, is not reported. This changes
   results: such a finding now counts at minor.
 - **A `Containerfile` and a file named `dockerfile` in lower case are read as Dockerfiles.** Podman's name for the
   file, `Containerfile` (also `Containerfile.prod`, `app.Containerfile`), and the bare lower-case name were not
