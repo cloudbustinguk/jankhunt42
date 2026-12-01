@@ -217,8 +217,11 @@ def collect_git(root: str, rev: str, excludes: Sequence[str], max_files: int,
     out = _git(root, ["cat-file", "--batch"], data="".join(s + "\n" for _, s in wanted).encode(), timeout=120)
     pos = 0
     for rel, _ in wanted:
-        nl = out.index(b"\n", pos)
-        header = out[pos:nl].split()
+        nl = out.find(b"\n", pos)
+        header = out[pos:nl].split() if nl >= 0 else []
+        if len(header) != 3 or not header[2].isdigit():
+            # "<object> missing": the repository lacks an object its own tree names (a partial clone, or damage)
+            raise GitError("git has no object for %s at this revision" % G.sanitize_text(rel, 120))
         size = int(header[2])
         body = out[nl + 1: nl + 1 + size]
         pos = nl + 1 + size + 1
