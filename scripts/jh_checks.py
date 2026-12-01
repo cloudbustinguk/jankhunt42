@@ -758,15 +758,27 @@ def dockerfile_user(sf: SourceFile, rule: Rule) -> List[Finding]:
 
 @check("dockerfile_base")
 def dockerfile_base(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """A base image that is not pinned by digest. One with no tag or the latest tag is minor: every build pulls
+    whatever is newest that day. One with a version tag is info: the tag can be moved, but it says what was meant."""
     # a multi-stage build names earlier stages (`FROM python:3.12 AS compiler`, then `FROM compiler`);
     # Docker resolves a FROM name against stages defined ABOVE it, case-insensitively, so only those
     # count: a stage named later (`AS node`) cannot hide an earlier `FROM node` registry pull
     aliases: Set[str] = set()
+    # ARG NAME=default above the first FROM is what ${NAME} in a FROM line stands for when the build gives no value
+    defaults: Dict[str, str] = {}
+    seen_from = False
     out: List[Finding] = []
     for i, line in enumerate(sf.nocomment):
+        arg = _DOCKER_ARG_RE.match(line)
+        if arg and not seen_from:
+            value = (arg.group(2) or "").strip("\"'")
+            if value:
+                defaults[arg.group(1)] = value
+            continue
         m = re.match(r"^\s*FROM\s+(.+)$", line, re.IGNORECASE)
         if not m:
             continue
+        seen_from = True
         defined = re.search(r"\bAS\s+([A-Za-z0-9_.\-]+)\s*$", m.group(1), re.IGNORECASE)
         earlier = set(aliases)
         if defined:
@@ -781,10 +793,33 @@ def dockerfile_base(sf: SourceFile, rule: Rule) -> List[Finding]:
             continue
         if "@sha256:" in image:
             continue
-        note = "no tag" if ":" not in image.rsplit("/", 1)[-1] else "mutable tag"
-        out.append(make_finding(rule, sf, i + 1,
-                                message="Base image '%s' is not digest-pinned (%s)." % (image, note)))
+        image = image.strip("\"'")
+        resolved = _DOCKER_VAR_RE.sub(lambda v: defaults.get(v.group(1) or v.group(2), v.group(0)) if v.group(3) is None
+                                      else defaults.get(v.group(2)) or v.group(3), image)
+        if "@sha256:" in resolved:
+            continue
+        name = resolved.rsplit("/", 1)[-1]
+        by_default = " by the default of its build argument" if resolved != image else ""
+        if "$" in resolved:
+            out.append(make_finding(rule, sf, i + 1,
+                                    message="Base image '%s' is not digest-pinned (its tag is a build argument)." % image))
+        elif ":" not in name:
+            out.append(make_finding(rule, sf, i + 1, severity="minor",
+                                    message="Base image '%s' has no tag%s, so every build pulls whatever is newest."
+                                            % (image, by_default)))
+        elif name.rsplit(":", 1)[1].lower() == "latest":
+            out.append(make_finding(rule, sf, i + 1, severity="minor",
+                                    message="Base image '%s' uses the latest tag%s, so every build pulls whatever is newest."
+                                            % (image, by_default)))
+        else:
+            out.append(make_finding(rule, sf, i + 1,
+                                    message="Base image '%s' is not digest-pinned (mutable tag)." % image))
     return out
+
+
+_DOCKER_ARG_RE = re.compile(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]{0,127})(?:=(\S{0,512}))?\s*$", re.IGNORECASE)
+# $NAME, ${NAME} and ${NAME:-default} in a FROM line
+_DOCKER_VAR_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]{0,127})|\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-([^}]{0,512}))?\})")
 
 
 _K8S_NOT_SECRET = {"type", "provider", "host", "hostname", "port", "database", "dbname", "db", "username", "user",

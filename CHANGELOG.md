@@ -4,6 +4,26 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- **A base image on `latest`, or with no tag, is shown by a default scan.** `JH404` reports a Dockerfile base image
+  that is not pinned by digest, at info: below what a scan shows unless asked (`--min-severity info`). That
+  included `FROM python:latest` and `FROM ubuntu`, so a default scan of such a Dockerfile said nothing about its
+  base image, only that one finding was set aside. Those two are now minor: every build pulls whatever is newest
+  that day. A version tag without a digest (`python:3.12`) stays info. `ARG NAME=default` above the first `FROM`
+  is read as what `${NAME}` stands for in a `FROM` line; an argument with no default is not guessed. This changes
+  results: such a finding now counts at minor.
+- **A `Containerfile` and a file named `dockerfile` in lower case are read as Dockerfiles.** Podman's name for the
+  file, `Containerfile` (also `Containerfile.prod`, `app.Containerfile`), and the bare lower-case name were not
+  read as Dockerfiles, so no Dockerfile rule saw them. A lower-case name with something after the dot
+  (`dockerfile.js`, `dockerfile.md`) is still a source file. This changes results: findings appear in files that
+  were not read this way before.
+
+Not covered: an image in a Compose file (`image: nginx:latest`) is not reported; in a Kubernetes manifest it is
+reported at info (`JH412`).
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,
