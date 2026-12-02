@@ -94,15 +94,32 @@ def _bounded(value):
             todo.extend((x, depth + 1) for x in v)
 
 
+# text a person is meant to replace: PASTE_KEY_HERE, your-api-key, undefined, XXXXXXXX, ********, $API_KEY
+_FILL_IN = re.compile(r'HERE|(?i:your|undefined|x{4})|\*{3}|\$\{?[A-Za-z_]')
+_AUTH_SCHEME = re.compile(r'(?i)(?:Bearer|Basic)[ \t]{1,8}')
+_QUOTED = re.compile(r'(["\'])((?:(?i:Bearer|Basic) {1,8})?[^"\'\s]{8,512})\1')
+
+
+def _credential_shaped(value):
+    """A value beside a secret-looking name, read as the line patterns read a quoted credential (_CRED_SHAPE): at
+    least eight characters, no spaces or quotes, a letter and a digit, none of their placeholder words, after a
+    leading Bearer or Basic; and none of the fill-in markers (HERE, your, undefined, XXXX, ***, $NAME)."""
+    from jh_rules import _CRED_SHAPE              # late: jh_rules imports this module
+    v = _AUTH_SCHEME.sub('', value.strip(), count=1) if _AUTH_SCHEME.match(value.strip()) else value.strip()
+    return bool(re.fullmatch(_CRED_SHAPE + r'[^\s"\']{8,}', v)) and not _FILL_IN.search(v)
+
+
 def _secret_value(value, name):
     # Local import avoids the checks -> core -> rule-registration dependency.
     from jh_checks import _looks_secret_value
     if not isinstance(value, str):
         return False
+    if dynamic(value):
+        # an expression is not a literal (password={{ $json.password }} holds no secret); a quoted literal written
+        # inside it ({{ {"apiKey": "..."} }}) still is, when it is shaped like a credential
+        return holds_credential(value) and any(_credential_shaped(q.group(2)) for q in _QUOTED.finditer(value))
     if holds_credential(value):
         return True
-    if dynamic(value):
-        return False
     if 'header' in name.lower() and value.lstrip().startswith(('{', '[')):
         try:
             headers = json.loads(value, object_pairs_hook=_pairs)
@@ -110,7 +127,7 @@ def _secret_value(value, name):
             return bool(secret_sites(headers))
         except (ValueError, RecursionError):
             return False
-    return _secret_name(name) and _looks_secret_value(value, 'AUTH_TOKEN')
+    return _secret_name(name) and _looks_secret_value(value, 'AUTH_TOKEN') and _credential_shaped(value)
 
 
 def secret_sites(value, parts=()):

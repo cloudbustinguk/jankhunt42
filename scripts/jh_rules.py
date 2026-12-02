@@ -1623,6 +1623,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         continue            # a flag in a list of strings, not in a container command
                     if rule.id == "JH104" and not _dynamic_sql(sf, idx, line, m, pat.pattern):
                         continue
+                    if rule.id == "JH101" and sf.basename.lower() == ".secrets.baseline" and \
+                            re.match(r'hashed_secret"?\s{0,8}:', m.group(0)):
+                        continue            # a hash a secret scanner wrote into its baseline, not a secret
                     if rule.id == "JH109" and "CORS_ORIGIN_ALLOW_ALL" not in pat.pattern and \
                             not _CORS_CREDENTIALS_RE.search(sf.text):
                         severity, confidence = "minor", "medium"

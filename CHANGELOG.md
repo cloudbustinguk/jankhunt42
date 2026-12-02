@@ -85,6 +85,19 @@ there.
   covered: a server that calls `process.exit` (in a shutdown handler, say) is taken for a command-line program, so
   a debugging `console.log` left in it is no longer reported; a command-line program with none of the three
   signals and outside a script folder, without a shebang, is still reported.
+- **`JH101` in n8n exports no longer reports fill-in text and expressions.** A value beside a secret-looking name was
+  reported when it had eight characters or more, so `YOUR_API_KEY_HERE`, `Bearer <token>` and
+  `=password={{ $json.password }}` were reported as hardcoded secrets. Such a value is now read as the line patterns
+  read a quoted credential: no spaces, a letter and a digit, none of their placeholder words, after a leading
+  `Bearer ` or `Basic `; and it holds none of the fill-in markers `HERE`, `your`, `undefined`, `XXXX`, `***` or
+  `$NAME`. An expression is no longer taken for a literal, but a quoted value written inside one is still reported
+  when it is shaped like a credential. A key of letters and digits, a hex key and a known token format are
+  reported as before. The map's `literal parameter` references follow the same reading. Separately, a
+  `hashed_secret` line of a `.secrets.baseline` file holds a hash a secret scanner wrote and is no longer reported;
+  another token on such a line still is. Not covered: a password of letters only beside a secret-looking name is
+  no longer reported in an n8n export, as it is not by the line patterns; sticky notes are still read as
+  parameters, because the line patterns do not read a key written inside a note's text, so a note's example key
+  shaped like a real one is still reported.
 
 ## [4.23.3] — 2026-12-01
 

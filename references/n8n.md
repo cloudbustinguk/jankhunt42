@@ -136,7 +136,16 @@ jankhunt42 shows credentials by type and name only.
 
 A secret-shaped literal in a node's parameters (a token in a header, say) is
 reported as a JH101 lead that points at the parameter (a JSON pointer) but
-never contains the value or a fingerprint of it. Normal scan suppressions
+never contains the value or a fingerprint of it. A value counts when it
+holds a credential in its own right (a known token format, a connection
+string's password), or when it sits beside a secret-looking name and is
+shaped like one: at least eight characters with no spaces, a letter and a
+digit, none of the placeholder words the line patterns refuse, after a
+leading `Bearer ` or `Basic `. Fill-in text (`HERE`, `your`, `undefined`,
+`XXXX`, `***`, `$NAME`) is not a secret, and an expression
+(`={{ ... }}`) is not a literal; a quoted value written inside an
+expression is, when it is shaped like a credential. The same reading
+decides the map's `literal parameter` references. Normal scan suppressions
 apply; `passport --base` compares the unsuppressed requests. Shareable
 outputs strip graph attributes and access labels.
 

@@ -107,5 +107,84 @@ class DebugLeftover(unittest.TestCase):
         self.assertEqual(self.lines("import sys\nargs = sys.argv\nbreakpoint()\n", "app/run.py"), [3])
 
 
+def n8n_export(*nodes):
+    return json.dumps({"name": "flow", "nodes": [dict({"id": str(i), "name": "n%d" % i, "typeVersion": 1,
+                                                         "position": [0, 0]}, **n) for i, n in enumerate(nodes)],
+                       "connections": {}}, indent=2)
+
+
+def http_node(**params):
+    return {"type": "n8n-nodes-base.httpRequest", "parameters": dict({"url": "https://api.example.invalid/v1"}, **params)}
+
+
+class N8nSecrets(unittest.TestCase):
+    """JH101 in n8n exports: a value beside a secret-looking name is read as the line patterns read a quoted
+    credential, fill-in text is not a secret, and an expression is never a literal."""
+
+    KEY14 = "a8Kd03" + "LmZq71Px"
+    HEX64 = "3f9a1c7e" * 8
+
+    def sites(self, *nodes):
+        out = [f.extra["json_pointers"] for f in scan_sources([source_from_text("flows/export.json", "/fixture/flows/export.json",
+               n8n_export(*nodes))], ScanOptions(rule_ids={"JH101"})).findings if f.extra.get("json_pointers")]
+        return out[0] if out else []
+
+    def test_a_key_of_letters_and_digits_and_a_hex_key_are_reported(self):
+        for value in (self.KEY14, self.HEX64, "Bearer " + self.KEY14, "Basic " + self.HEX64):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(apiKey=value)), ["/nodes/0/parameters/apiKey"])
+                self.assertEqual(self.sites(http_node(headerParameters={"parameters": [
+                    {"name": "Authorization", "value": value}]})), ["/nodes/0/parameters/headerParameters/parameters/0/value"])
+
+    def test_fill_in_text_is_not_reported(self):
+        for value in ("YOUR_API_KEY_HERE", "PASTE_TOKEN_HERE_1", "your-api-key-1", "Bearer your_token_1", "undefined",
+                      "XXXXXXXXXXXX", "sk-xxxx1234xxxx", "12345678********", "$API_KEY_1", "${N8N_TOKEN}1",
+                      "Bearer <token>", "abcdefghijkl", "1234567890123", "my test token 1", "sk_test_4eC39HqLyjWDarjtT1",
+                      "demo1234demo"):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(apiKey=value)), [])
+
+    def test_an_expression_is_not_a_literal(self):
+        for value in ("={{ $env.API_TOKEN }}", "={{ 'Bearer ' + $json.token }}", "Bearer {{ $credentials.key }}",
+                      "={{ 'password: Hunter2xyz9' }}"):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(apiKey=value)), [])
+        for value in ("=password={{ $json.password }}&user=svc", "=Server=db;Password={{ $json.pw }};",
+                      '={{ { "apiKey": "YOUR_API_KEY_HERE" } }}'):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(body=value)), [])
+
+    def test_a_quoted_literal_inside_an_expression_is_still_a_secret(self):
+        for value in ('={{ { "apiKey": "%s" } }}' % self.KEY14, "={{ { 'api_key': 'Bearer %s' } }}" % self.KEY14):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(body=value)), ["/nodes/0/parameters/body"])
+
+    def test_a_sticky_note_is_still_read(self):
+        # a note can hold a real key, and the line patterns do not read `apiKey = \"...\"` inside a JSON string, so
+        # sticky notes are still read as parameters; their fill-in text is not a secret
+        note = {"type": "n8n-nodes-base.stickyNote", "parameters": {"content": 'apiKey = "%s"' % self.KEY14}}
+        self.assertEqual(self.sites(note), ["/nodes/0/parameters/content"])
+        for text in ("## Setup\nSet your api_key: YOUR_API_KEY_HERE", "Replace token: xxxxxxxx",
+                     "Use Authorization: Bearer <token>"):
+            with self.subTest(text=text):
+                self.assertEqual(self.sites({"type": "n8n-nodes-base.stickyNote", "parameters": {"content": text}}), [])
+
+
+class SecretsBaseline(unittest.TestCase):
+    """JH101: a hashed_secret line of a .secrets.baseline holds a hash a secret scanner wrote."""
+
+    LINE = '      "hashed_secret": "%s",\n' % ("9d4e1e23bd5b727046a9e3b4b7db57bd8d6ee684")
+    TEXT = '{\n  "results": {\n    "app/settings.py": [\n    {\n%s      "line_number": 12\n    }\n  ]}\n}\n'
+
+    def test_a_hash_in_the_baseline_is_not_reported(self):
+        self.assertEqual(found({".secrets.baseline": self.TEXT % self.LINE}, "JH101"), [])
+
+    def test_the_same_line_elsewhere_and_a_real_token_in_the_baseline_are_reported(self):
+        self.assertEqual(len(found({"config/scanner.json": self.TEXT % self.LINE}, "JH101")), 1)
+        token = "ghp" + "_" + "a1B2" * 10
+        self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "note": "%s",\n' % token)}, "JH101")), 1)
+        self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "hashed_secret": "%s",\n' % token)}, "JH101")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
