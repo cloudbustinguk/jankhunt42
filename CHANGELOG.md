@@ -8,29 +8,45 @@ semantic versioning.
 
 ### Changed
 
-- **A base image on `latest`, or with no tag, is shown by a default scan.** `JH404` reports a Dockerfile base image
-  that is not pinned by digest, at info: below what a scan shows unless asked (`--min-severity info`). That
-  included `FROM python:latest` and `FROM ubuntu`, so a default scan of such a Dockerfile said nothing about its
-  base image, only that one finding was set aside. Those two are now minor: every build pulls whatever is newest
-  that day. A version tag without a digest (`python:3.12`) stays info. `ARG NAME=default` above the first `FROM`
-  is read as what `${NAME}` stands for in a `FROM` line; an argument with no default is not guessed, and a
-  default that holds a digest, or names an earlier stage, is not reported. This changes
-  results: such a finding now counts at minor.
+- **Pinning findings sit on one ladder, and none is rated above minor.** A pinning finding is a reference to someone
+  else's code or image that can be moved under the project: a tag, a branch, a version range, a package with no
+  version. Two rungs. Info, below what a default scan shows (`--min-severity info` shows it): every container image
+  whatever its tag, an official CI action on a tag, an open npm peer range and a missing lockfile. Some ways of
+  running containers at scale call for `latest` on purpose. Minor, shown by a default scan: a reference through
+  which a third party's code runs with the project's credentials, or on the developer's machine. Ratings that
+  change: `JH417` "Third-party action ..." findings from major to minor, and "Official action ..." findings from
+  minor to info (the rule's rating in `rules`, the highest it gives, is now minor); `JH705` (an MCP server from an
+  unpinned package), `JH421` (a GitLab remote include) and `JH142` (a floating NuGet package version) from major to
+  minor. Unchanged: `JH404`, `JH412` and `JH422` (container images) at info, `JH423` (no lockfile) at info, and
+  `JH424` at minor for a dependency on `*` or `latest` and at info for an open peer range. This changes results:
+  these findings count less in the Jank Score and its advisory policy; an official action on a tag is no longer
+  shown by a default scan; and none of these findings now meets `--fail-on major`, the threshold the stop hook
+  uses unless told otherwise, the passport's agent-guardrail rule `P-AGT-001`, or the passport brief's list of the
+  most serious problems.
+- **`JH404` says which kind of base image it reports, and reads build arguments.** Every `JH404` finding is still
+  info. Its message now says whether the base image uses the latest tag, has no tag, takes its tag from a build
+  argument, or has a version tag that can be moved. `ARG NAME=default` above the first `FROM` is read as what
+  `${NAME}` stands for in a `FROM` line, and `${NAME:-default}` as its default; an argument with no default is not
+  guessed. This changes results: a base image whose build argument defaults to a digest, to `scratch` or to an
+  earlier build stage is no longer reported.
 - **A `Containerfile` and a file named `dockerfile` in lower case are read as Dockerfiles.** Podman's name for the
   file, `Containerfile` (also `Containerfile.prod`, `app.Containerfile`), and the bare lower-case name were not
   read as Dockerfiles, so no Dockerfile rule saw them. A lower-case name with something after the dot
   (`dockerfile.js`, `dockerfile.md`) is still a source file. This changes results: findings appear in files that
   were not read this way before.
 
-Measured on the same 1,840 repositories against 4.23.3, in locked-down containers. 146 base-image findings in 64
-repositories move from info to minor: 80 on `latest` and 66 with no tag, 29 of them through a build argument's
-default. 21 findings are gone, each a base image whose build argument defaults to a digest. 29 findings are new, in
-the `Containerfile` and lower-case `dockerfile` files of 7 repositories. The Jank Score rises in 9 repositories and
-is unchanged in 1,831. The reach map differs in no node, host, edge or snippet. A first version reported five
-`FROM` lines whose argument defaults to an earlier build stage; it was corrected before it merged.
+### Added
 
-Not covered: an image in a Compose file (`image: nginx:latest`) is not reported; in a Kubernetes manifest it is
-reported at info (`JH412`).
+- **`JH435`: a Compose image on `latest`, or with no tag.** A service's `image:` in a Compose file
+  (`compose.yaml`, `docker-compose.yml` and their variants) is reported at info when its tag is `latest` or it has
+  no tag, as `JH404` does for a Dockerfile base image. A version tag or a digest is not reported. A registry with a
+  port (`registry.example:5000/app`) is not taken for a tag. `${NAME:-default}` is read as its default; a variable
+  with no default written in the file (`app:${TAG}`) is not guessed, and not reported. This changes results: new
+  findings at info, shown with `--min-severity info`.
+
+Not covered: in a Compose file, a variable written `${NAME-default}` or `${NAME:?message}` is not read, so such an
+image is not reported. In a Kubernetes manifest or a GitLab CI file, an image is reported (at info) only on `latest`
+(`JH412`, `JH422`), not with no tag.
 
 ## [4.23.3] — 2026-12-01
 

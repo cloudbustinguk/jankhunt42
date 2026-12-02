@@ -67,6 +67,31 @@ stops at the root of the git work tree, and without git only the scanned
 folder itself is searched, so a stray config in a parent folder never
 filters another project.
 
+## How pinning findings are rated
+
+A pinning finding is a reference to someone else's code or image that
+can be moved after it was written: a tag, a branch, a version range, a
+package with no version. Each sits on one of two rungs, and none is
+rated above minor.
+
+- **Info**, under the default floor (`--min-severity info` shows it):
+  every container image, whatever its tag (`JH404` a Dockerfile base
+  image, `JH412` Kubernetes, `JH422` GitLab CI, `JH435` Compose); an
+  official CI action (`actions/...`, `github/...`) on a tag (`JH417`);
+  an open npm peer range (`JH424`); a missing lockfile (`JH423`). Some
+  ways of running containers at scale call for `latest` on purpose.
+- **Minor**, shown by a default scan: a third-party CI action not pinned
+  to a commit SHA (`JH417`); an MCP server started from a package with
+  no exact version (`JH705`); a GitLab remote include (`JH421`); a
+  floating NuGet version (`JH142`); an npm dependency on `*` or `latest`
+  (`JH424`). Here a third party's code runs with the project's
+  credentials, or on the developer's machine, through a reference that
+  can be moved.
+
+Being at most minor, these findings do not meet `--fail-on major`, the
+stop hook's default threshold. A site that wants them higher can say so
+in a ruleset's `severity` (below) or in the repository's config.
+
 ## `--ruleset FILE.json`
 
 A ruleset is your site policy in one file: rules of your own, and shipped
