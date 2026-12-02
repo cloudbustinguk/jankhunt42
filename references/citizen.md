@@ -21,7 +21,7 @@ jankhunt42 passport . --profile citizen     # a strict release decision, explain
 | Secret shipped to every visitor | a payments secret key in client-side JavaScript of an AI-built app (reported February 2026) | `JH132`: secrets under `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_` and similar prefixes, including Supabase `service_role` keys; `JH133`: `dangerouslyAllowBrowser` LLM clients |
 | Agent runs without asking | the s1ngularity npm malware (August 2025) ran installed AI CLIs with their permission-bypass flags | `JH702`: agent CLIs started with approvals disabled in scripts, CI, and package scripts |
 | Repository config that disables approvals or runs code on open | VS Code agent auto-approve written by prompt injection (CVE-2025-53773); project settings that rerouted Claude Code's API traffic before the trust prompt (CVE-2026-21852); a trusted Cursor MCP config swapped after approval (MCPoison, CVE-2025-54136) | `JH703`: auto-approve and bypass settings, the Cursor CLI's project permissions ([`.cursor/cli.json`](https://cursor.com/docs/cli/reference/permissions): `Shell(bash)`, `Mcp(*:*)`, `WebFetch(*)`), and `skipDangerousModePermissionPrompt` in a committed local file; `JH704`: plugin marketplaces a project registers and turns plugins on from (`extraKnownMarketplaces` with `enabledPlugins`), a marketplace over plain HTTP, or an https one with a `headersHelper`, tasks that run on folder open, dev container `initializeCommand` (runs on the host), project hooks, credential helpers, base-URL and proxy overrides |
-| Agent tools that change under you | MCP servers started with `npx -y package` with no version | `JH705`: unpinned `npx`/`uvx`/`docker` launchers; `JH706`: credentials written into MCP config; `JH715`: servers on the deprecated SSE transport; `JH707`: plaintext remote MCP |
+| Agent tools that change under you | MCP servers started with `npx -y package` with no version | `JH705`: `npx`/`uvx`/`docker` launchers with no fixed version (minor; in the passport, advice that blocks nothing); `JH706`: credentials written into MCP config; `JH715`: servers on the deprecated SSE transport; `JH707`: plaintext remote MCP |
 | Instructions the reader cannot see | hidden instructions in agent skills and rules files (2026 skill-ecosystem studies) | `JH701`: hidden HTML comments with commands or credential references, instruction overrides, "do not tell the user", pipe-to-shell, credential exfiltration; `JH131`: Unicode tag characters (decoded for the reviewer), bidi controls, invisible characters |
 | A skill that turns off the prompt | agent skills that pre-approve `Bash` in `allowed-tools`: Claude Code then runs any shell command without asking during the turn that invokes the skill ([docs](https://code.claude.com/docs/en/skills)) | `JH712`: `allowed-tools` in a `SKILL.md` or a `.claude/commands/` file that names bare `Bash`, `Bash(*)`, or a shell or interpreter followed only by a wildcard (`Bash(python3:*)`, `Bash(sh -c *)`) |
 | Untrusted text, private data and a way out in one agent | Invariant Labs (May 2025): an issue on a public repository steered an agent with a GitHub MCP server into copying a private repository into a public pull request | `JH714`: one agent configuration (MCP servers with their Claude Code or VS Code settings, or an n8n AI Agent node) that grants untrusted input, sensitive data and a way to act, with nothing approving the step that acts ([impact-model.md](impact-model.md)) |
@@ -172,7 +172,7 @@ operator policy, and a repository can opt in with `passport.profile:
 | `P-DAT-001` sensitive external export | review | **block** |
 | `P-DAT-003` data classification | not required | every reachable data store needs a declared sensitivity (insufficient-evidence) |
 | `P-SEC-001` secrets or data exposed to the public | review | **block** |
-| `P-AGT-001` agent guardrails bypassed, agent tooling unpinned | review | **block** |
+| `P-AGT-001` agent guardrails bypassed or weakened (an MCP server without a fixed version is reported beside it as advice, never as a reason) | review | **block** |
 | `P-AGT-002` an agent holds untrusted input, private data and a way to act | review | **block** (K3); review when every acting step asks a person (K4) |
 | `P-AI-001` sensitive data reachable alongside an external AI service | review | **block** until the provider's data handling is decided and recorded (an operator exception) |
 | `P-OPS-001` tests and CI | not required | must be **observed**; a declaration is not enough |
@@ -211,7 +211,12 @@ include a scan of the shipped rules that ignores repository scan config
 ignore` pragmas, joined with the repository-tuned scan: the repository can
 add or raise leads but never remove them. The passport reports exactly how
 many leads repository tuning would have hidden
-(`governance.repository_suppressed_leads`), under either profile. If that
+(`governance.repository_suppressed_leads`), under either profile. The
+advice about MCP servers fetched without a fixed version
+(`governance.unpinned_mcp_servers`) is treated the same way: the standard
+profile honours repository tuning and counts what it hides
+(`repository_suppressed`), the citizen profile does not let the
+repository remove it. If that
 untuned scan reaches `--max-files`, the citizen passport is
 `insufficient-evidence` (coverage) rather than quietly scanning less.
 
@@ -242,14 +247,19 @@ Markdown, the HTML, and `governance.brief` in JSON:
 Not ready to ship. Fix every blocking item below; then an engineering custodian must review and sign off.
 - No engineer is named as its custodian, so nobody with engineering responsibility answers for it.
 - Secret keys or data are exposed to the public.
-- The AI agent set-up can act without asking, or pulls tools that can change without notice.
+- The AI agent set-up can act without asking, runs commands on its own, or leaves its keys, traffic or sandbox open.
 Its AI agent set-up connects to 2 tool server(s): postgres (unpinned), reaching postgresql crm-db.prod.internal; github with GITHUB_PERSONAL_ACCESS_TOKEN.
+Worth knowing, blocks nothing: 1 AI tool server(s) are fetched without a fixed version, so what runs can change without anyone changing this project; fixing the version means it changes only when you change it, and gets no fixes until you do.
 Custodian: not named.
 ```
 
 `governance` in the JSON also lists the public-exposure and agent leads that
 drove `P-SEC-001` and `P-AGT-001`, and the agent tooling (servers,
 transports, pinning, credential names, what each server reaches).
+`governance.unpinned_mcp_servers` lists the servers fetched without a fixed
+version (`count`, `rows` with rule, path, line, severity and server, at most
+50, `repository_suppressed`, and `affects_decision`, always false): advice
+that changes no outcome, present whether `P-AGT-001` passes or not.
 `--redact` replaces server names, credentials, endpoints, and custodians
 with ordinals, and strips the hostnames, paths, and names that rule
 messages quote.

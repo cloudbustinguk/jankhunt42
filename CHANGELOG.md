@@ -22,7 +22,10 @@ semantic versioning.
   these findings count less in the Jank Score and its advisory policy; an official action on a tag is no longer
   shown by a default scan; and none of these findings now meets `--fail-on major`, the threshold the stop hook
   uses unless told otherwise, the passport's agent-guardrail rule `P-AGT-001`, or the passport brief's list of the
-  most serious problems.
+  most serious problems. The passport reports an MCP server fetched without a fixed version as advice that changes
+  no outcome: in `P-AGT-001`'s message and evidence whether the rule passes or not, in the new field
+  `governance.unpinned_mcp_servers`, in a Markdown section and in a line of the citizen brief. As with leads, the
+  citizen profile does not let the repository's config or inline pragmas remove it.
 - **`JH404` says which kind of base image it reports, and reads build arguments.** Every `JH404` finding is still
   info. Its message now says whether the base image uses the latest tag, has no tag, takes its tag from a build
   argument, or has a version tag that can be moved. `ARG NAME=default` above the first `FROM` is read as what

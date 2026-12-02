@@ -88,6 +88,11 @@ rated above minor.
   credentials, or on the developer's machine, through a reference that
   can be moved.
 
+A pinned reference changes only when you change it, and receives no
+fixes until you do; an unpinned one follows its publisher, fixes and
+mistakes alike. These findings say where a reference can move; which of
+the two is wanted is your decision.
+
 Being at most minor, these findings do not meet `--fail-on major`, the
 stop hook's default threshold. A site that wants them higher can say so
 in a ruleset's `severity` (below) or in the repository's config.
