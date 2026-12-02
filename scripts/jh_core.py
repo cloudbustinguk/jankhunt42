@@ -259,7 +259,11 @@ def is_mcp_config(rel: str, text: str = "") -> bool:
 def detect_lang(path: str) -> str:
     base = os.path.basename(path)
     low = base.lower()
-    if base == "Dockerfile" or base.startswith("Dockerfile.") or low.endswith(".dockerfile"):
+    # Podman's name for the same file is Containerfile; the bare name is also written in lower case. A lower-case
+    # name with something after the dot (dockerfile.js, dockerfile.md) is a source file about Dockerfiles, not one
+    if base == "Dockerfile" or base.startswith("Dockerfile.") or low.endswith(".dockerfile") \
+            or base == "Containerfile" or base.startswith("Containerfile.") or low.endswith(".containerfile") \
+            or low in ("dockerfile", "containerfile"):
         return "docker"
     if base in ("Makefile", "GNUmakefile"):
         return "make"

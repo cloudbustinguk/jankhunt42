@@ -4,6 +4,34 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- **A base image on `latest`, or with no tag, is shown by a default scan.** `JH404` reports a Dockerfile base image
+  that is not pinned by digest, at info: below what a scan shows unless asked (`--min-severity info`). That
+  included `FROM python:latest` and `FROM ubuntu`, so a default scan of such a Dockerfile said nothing about its
+  base image, only that one finding was set aside. Those two are now minor: every build pulls whatever is newest
+  that day. A version tag without a digest (`python:3.12`) stays info. `ARG NAME=default` above the first `FROM`
+  is read as what `${NAME}` stands for in a `FROM` line; an argument with no default is not guessed, and a
+  default that holds a digest, or names an earlier stage, is not reported. This changes
+  results: such a finding now counts at minor.
+- **A `Containerfile` and a file named `dockerfile` in lower case are read as Dockerfiles.** Podman's name for the
+  file, `Containerfile` (also `Containerfile.prod`, `app.Containerfile`), and the bare lower-case name were not
+  read as Dockerfiles, so no Dockerfile rule saw them. A lower-case name with something after the dot
+  (`dockerfile.js`, `dockerfile.md`) is still a source file. This changes results: findings appear in files that
+  were not read this way before.
+
+Measured on the same 1,840 repositories against 4.23.3, in locked-down containers. 146 base-image findings in 64
+repositories move from info to minor: 80 on `latest` and 66 with no tag, 29 of them through a build argument's
+default. 21 findings are gone, each a base image whose build argument defaults to a digest. 29 findings are new, in
+the `Containerfile` and lower-case `dockerfile` files of 7 repositories. The Jank Score rises in 9 repositories and
+is unchanged in 1,831. The reach map differs in no node, host, edge or snippet. A first version reported five
+`FROM` lines whose argument defaults to an earlier build stage; it was corrected before it merged.
+
+Not covered: an image in a Compose file (`image: nginx:latest`) is not reported; in a Kubernetes manifest it is
+reported at info (`JH412`).
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,
