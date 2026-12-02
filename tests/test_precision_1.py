@@ -350,6 +350,50 @@ class AssertingHelpers(unittest.TestCase):
                     self.assertEqual(self.lines({"tests/test_login.py": self.PY_TEST, where: helper},
                                                 "tests/test_login.py"), [])
 
+    def test_a_raise_is_an_assertion_only_when_it_says_so(self):
+        # what is raised is named for an assertion, or the helper is named for checking
+        test = "def test_login():\n    step(make_user())\n"
+        for raised in ("AssertionError('no session')", "self.failureException('no session')", "errors.ExpectationFailed()",
+                       "ResultMismatch(user)"):
+            with self.subTest(raised=raised):
+                helper = "def step(user):\n    if not user.session:\n        raise %s\n" % raised
+                self.assertEqual(self.lines({"tests/test_login.py": test, "tests/steps.py": helper}, "tests/test_login.py"), [])
+        for name in ("check_step", "verify_user", "must_be_in", "assertSession"):
+            with self.subTest(name=name):
+                helper = "def %s(user):\n    if not user.session:\n        raise ValueError('no session')\n" % name
+                self.assertEqual(self.lines({"tests/test_login.py": test.replace("step(", name + "("), "tests/steps.py": helper},
+                                            "tests/test_login.py"), [])
+        # a loader that raises on a missing file, a builder that raises on bad arguments: nothing about the result
+        for raised in ("ValueError('no session')", "RuntimeError('no database')", "FileNotFoundError(path)", "KeyError(name)"):
+            with self.subTest(raised=raised):
+                helper = "def step(user):\n    if not user.session:\n        raise %s\n    return user\n" % raised
+                self.assertEqual(self.lines({"tests/test_login.py": test, "tests/steps.py": helper}, "tests/test_login.py"), [1])
+
+    def test_a_throw_is_an_assertion_only_when_it_says_so(self):
+        spec = "test('logs in', async () => {\n  await step('ann');\n});\n"
+        for thrown, lines in (("new AssertionError({ message: 'x' })", []), ("new assert.AssertionError({})", []),
+                              ("new ExpectationFailed('x')", []), ("new Error('no name')", [1]), ("err", [1])):
+            with self.subTest(thrown=thrown):
+                helper = "export function step(name) {\n  if (!name) throw %s;\n  return name;\n}\n" % thrown
+                self.assertEqual(self.lines({"tests/login.spec.js": spec, "tests/support/steps.js": helper},
+                                            "tests/login.spec.js"), lines)
+        helper = "export function checkStep(name) {\n  if (!name) throw new Error('no name');\n}\n"
+        self.assertEqual(self.lines({"tests/login.spec.js": spec.replace("step(", "checkStep("),
+                                     "tests/support/steps.js": helper}, "tests/login.spec.js"), [])
+
+    def test_a_file_named_for_testing_holds_helpers_wherever_it_lies(self):
+        test = "def test_export():\n    link_all(build())\n"
+        helper = "def link_all(jobs):\n    for job in jobs:\n        assert job.ok\n"
+        for where in ("app/scorecard/export_testing_utils.py", "app/testing.py", "pkg/TestHelpers.py", "pkg/testutils.py",
+                      "pkg/test_support.py", "pkg/apiTestingTools.py"):
+            with self.subTest(where=where):
+                self.assertEqual(self.lines({"tests/test_export.py": test, where: helper}, "tests/test_export.py"), [])
+        # the letters t-e-s-t inside another word name nothing
+        for where in ("app/contest.py", "app/latest_utils.py", "app/attestation.py", "app/protesting.py", "app/export.py",
+                      "app/test.py"):
+            with self.subTest(where=where):
+                self.assertEqual(self.lines({"tests/test_export.py": test, where: helper}, "tests/test_export.py"), [1])
+
     def test_a_helper_named_test_and_one_in_the_same_file(self):
         helper = "def test_session_of(user):\n    assert user.session\n"
         self.assertEqual(self.lines({"tests/test_login.py": "def test_login():\n    test_session_of(make_user())\n",
@@ -384,7 +428,7 @@ class AssertingHelpers(unittest.TestCase):
         for where, helper in (("cypress/pages/login.js", "class LoginPage {\n  loginAs(name) {\n    cy.get('#u').type(name);\n"
                                                           "    cy.get('#ok').should('be.visible');\n  }\n}\n"),
                               ("tests/support/login.ts", "export async function loginAs(name: string) {\n"
-                                                         "  if (!name) throw new Error('no name');\n}\n"),
+                                                         "  if (!name) throw new AssertionError({ message: 'no name' });\n}\n"),
                               ("test/helpers.js", "const loginAs = async (name) => {\n  expect(name).toBeTruthy();\n};\n")):
             with self.subTest(where=where):
                 self.assertEqual(self.lines({"tests/login.spec.js": spec, where: helper}, "tests/login.spec.js"), [])
@@ -411,7 +455,8 @@ class AssertingHelpers(unittest.TestCase):
         # an asserting test_create in one file does not make another file's test_create assert through it
         self.assertEqual(self.lines({"tests/test_a.py": "def test_create():\n    assert make() == 1\n",
                                      "tests/test_b.py": "def test_create():\n    make()\n"}, "tests/test_b.py"), [1])
-        raising = "def test_create():\n    if make() != 1:\n        raise ValueError('bad')\n"
+        # nor does a test's own def line count as a call of itself, when its body would make it a helper
+        raising = "def test_create():\n    if make() != 1:\n        raise ResultMismatch('bad')\n"
         self.assertEqual(self.lines({"tests/test_b.py": raising}, "tests/test_b.py"), [1])
         alias = "import pytest as _pytest\n\n\ndef test_bad():\n    with _pytest.warns(UserWarning):\n        parse('x')\n"
         self.assertEqual(self.lines({"tests/test_parse.py": alias}, "tests/test_parse.py"), [])

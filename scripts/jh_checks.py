@@ -3048,21 +3048,50 @@ _PY_ASSERT_RE = re.compile(r"\b(?:assert\w*|_{0,4}pytest\.(?:raises|warns|deprec
                            r"\bself\.\w*(?:rejected|refused|denied|forbidden|raises|fails|blocked)\s*\(")
 
 
-# JH502 across the project: functions defined in test files or test-support folders whose body asserts. Collected once
-# per scan (begin_test_helpers), from at most HELPER_FILES files of at most HELPER_FILE_LINES lines and
-# HELPER_FILE_BYTES bytes each, and HELPER_TOTAL_LINES lines in all. A test that calls one of them by name, in its own
-# file or another, asserts through it, unless its own file defines a function of that name that does not assert.
+# JH502 across the project: functions defined in test files, test-support folders or files named for testing, whose
+# body asserts. Collected once per scan (begin_test_helpers), from at most HELPER_FILES files of at most
+# HELPER_FILE_LINES lines and HELPER_FILE_BYTES bytes each, and HELPER_TOTAL_LINES lines in all. A test that calls
+# one of them by name, in its own file or another, asserts through it, unless its own file defines a function of
+# that name that does not assert.
 TEST_HELPERS: frozenset = frozenset()
 HELPER_FILES, HELPER_FILE_LINES, HELPER_FILE_BYTES, HELPER_TOTAL_LINES = 5000, 5000, 512 * 1024, 2000000
 HELPER_BODY_LINES = 200
 _TEST_SUPPORT_RE = re.compile(r"(^|/)(?:helpers?|harness|cypress|page[-_]?objects?)(/|$)", re.IGNORECASE)
-# what makes a helper's body an assertion: assert, expect(, should, a raise or a throw, an assert macro (not unwrap)
+# a file named for testing, wherever it lies: testing_utils.py, export_testing.py, TestHelpers.ts, testutils.go
+_SUPPORT_NAME_WORDS = frozenset(("testing", "testutil", "testutils", "testlib", "testhelper", "testhelpers", "testsupport"))
+_SUPPORT_AFTER_TEST = frozenset(("util", "utils", "helper", "helpers", "support", "lib", "common", "base", "harness"))
+# what makes a helper's body an assertion: assert, expect(, should, an assert macro (not unwrap)
 _HELPER_ASSERT = {
     "python": re.compile(r"\bassert\w*\b|\b_{0,4}pytest\.(?:raises|warns|fail)\b|\bself\.(?:assert|fail)\w*|"
-                         r"\braise\b|\bexpect\s{0,4}\(|\bshould\b"),
-    "js": re.compile(r"\bassert\b|\bexpect\s{0,4}\(|\bshould\b|\bthrow\b"),
+                         r"\bexpect\s{0,4}\(|\bshould\b"),
+    "js": re.compile(r"\bassert\b|\bexpect\s{0,4}\(|\bshould\b"),
     "rust": re.compile(r"\b(?:assert\w*|debug_assert\w*|prop_assert\w*|panic|unreachable)!"),
 }
+# a raise or a throw is an assertion when what is raised is named for one (AssertionError, ExpectationFailed,
+# self.failureException, a Mismatch), or when the helper itself is named for checking (check_ok, verifyTotals). A
+# helper that raises anything else (a loader that raises on a missing file) checks nothing about the test's result
+_HELPER_RAISES = {
+    "python": re.compile(r"\braise\s{1,4}[\w.]{0,80}(?i:assert|expect|mismatch|fail)"),
+    "js": re.compile(r"\bthrow\s{1,4}(?:new\s{1,4})?[\w.$]{0,80}(?i:assert|expect|mismatch|fail)"),
+}
+_HELPER_RAISES_ANY = {"python": re.compile(r"\braise\b"), "js": re.compile(r"\bthrow\b")}
+_CHECKING_NAME_RE = re.compile(r"(?i)assert|check|verif|expect|must|should")
+
+
+def _helper_asserts(lang: str, name: str, body: str) -> bool:
+    """Whether a function's body (code view) asserts: see _HELPER_ASSERT and _HELPER_RAISES."""
+    if _HELPER_ASSERT[lang].search(body):
+        return True
+    raises = _HELPER_RAISES.get(lang)
+    if raises is None:
+        return False
+    return bool(raises.search(body) or (_CHECKING_NAME_RE.search(name) and _HELPER_RAISES_ANY[lang].search(body)))
+
+
+def _support_name(rel: str) -> bool:
+    words = [w.lower() for w in re.findall(r"[A-Za-z][a-z0-9]*|[A-Z0-9]+", os.path.basename(rel).rsplit(".", 1)[0][:120])]
+    return any(w in _SUPPORT_NAME_WORDS or (w == "test" and after in _SUPPORT_AFTER_TEST)
+               for w, after in zip(words, words[1:] + [""]))
 _JS_FUNCTION_RE = re.compile(r"^\s{0,80}(?:export\s{1,4})?(?:default\s{1,4})?(?:async\s{1,4})?(?:function\s{0,4}\*?\s{0,4}"
                              r"([A-Za-z_$][\w$]{0,80})\s{0,4}\(|(?:const|let|var)\s{1,4}([A-Za-z_$][\w$]{0,80})\s{0,4}="
                              r"\s{0,4}(?:async\s{1,4})?(?:function\b|\([^()\n]{0,300}\)\s{0,4}=>|[A-Za-z_$][\w$]{0,40}\s{0,4}=>)|"
@@ -3083,7 +3112,7 @@ _GENERIC_NAMES = frozenset((
 
 
 def _support_file(sf: SourceFile) -> bool:
-    return "test" in sf.kinds or is_test_path(sf.rel) or bool(_TEST_SUPPORT_RE.search(sf.rel))
+    return "test" in sf.kinds or is_test_path(sf.rel) or bool(_TEST_SUPPORT_RE.search(sf.rel)) or _support_name(sf.rel)
 
 
 def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
@@ -3125,9 +3154,8 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
             continue
         files += 1
         total += len(sf.code)
-        asserts = _HELPER_ASSERT[lang]
         for name, body in _defined_functions(sf):
-            if name and name not in _GENERIC_NAMES and asserts.search(body):
+            if name and name not in _GENERIC_NAMES and _helper_asserts(lang, name, body):
                 names.add(name)
     TEST_HELPERS = frozenset(names)
 
@@ -3166,7 +3194,7 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
                 break
             helpers |= more
         calls = _helper_call_re(helpers)
-        shadowed = {name for name in bodies if name not in helpers and not _HELPER_ASSERT["python"].search(bodies[name])}
+        shadowed = {name for name in bodies if name not in helpers and not _helper_asserts("python", name, bodies[name])}
         tests = [(start, end) for start, end, name, _a in funcs if name.startswith("test")]
         for start, end, name, _async in funcs:
             if not name.startswith("test"):
@@ -3224,7 +3252,7 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
                 names.append(d.group(1) or d.group(2))
     helper_re = re.compile(r"(?<![\w.$])(?:%s)\s*\(" % "|".join(map(re.escape, names))) if names else None
     js_shadowed = {name for name, body in _defined_functions(sf) if name and name not in names
-                   and not _HELPER_ASSERT["js"].search(body)} if TEST_HELPERS else set()
+                   and not _helper_asserts("js", name, body)} if TEST_HELPERS else set()
     for i, line in enumerate(lines):
         # a test call with a title: test("...", ...) / it('...') / test.only(`...`);
         # not regex.test(x), a Rust #[tokio::test(...)] attribute, or prose
@@ -3280,7 +3308,7 @@ _RUST_ASSERT_RE = re.compile(r"\b(?:assert\w*|debug_assert\w*|prop_assert\w*|pan
 def _rust_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     lines = sf.code
-    shadowed = {name for name, body in _defined_functions(sf) if not _HELPER_ASSERT["rust"].search(body)} \
+    shadowed = {name for name, body in _defined_functions(sf) if not _helper_asserts("rust", name, body)} \
         if TEST_HELPERS else set()
     for i, line in enumerate(lines):
         if not _RUST_TEST_ATTR_RE.match(line):
