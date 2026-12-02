@@ -3729,17 +3729,29 @@ _JS_CHALK_RE = re.compile(r"""\brequire\s{0,8}\(\s{0,8}['"]chalk['"]\s{0,8}\)|\b
                           r"""\bimport\s{0,8}(?:\(\s{0,8})?['"]chalk['"]""")
 
 
+# a file that starts a server or declares routes is a service, whatever else it does: a shutdown handler calls
+# process.exit too, and console output left in a service is still reported
+_JS_SERVICE_CODE_RE = re.compile(r"\.\s{0,8}listen\s{0,8}\(|\bcreateServer\s{0,8}\(|"
+                                 r"\b(?:app|router|server)\s{0,8}\.\s{0,8}(?:get|post|put|delete|patch|use)\s{0,8}\(")
+_JS_SERVICE_IMPORT_RE = re.compile(r"""(?:\bfrom\s{0,8}|\brequire\s{0,8}\(\s{0,8}|\bimport\s{0,8}\(\s{0,8})"""
+                                   r"""['"](?:express|fastify|koa|hono|@nestjs/[\w-]{1,40}|next/server|socket\.io)['"]""")
+
+
 def _js_command_line_program(sf: SourceFile) -> bool:
     """JH204: a JS/TS file that reads process.argv, calls process.exit or imports chalk is a command-line program,
-    whose console output is what it is for."""
-    return bool(_JS_CLI_CODE_RE.search("\n".join(sf.code)) or _JS_CHALK_RE.search("\n".join(sf.nocomment)))
+    whose console output is what it is for; unless it starts a server or declares routes, which makes it a service."""
+    code, text = "\n".join(sf.code), "\n".join(sf.nocomment)
+    if _JS_SERVICE_CODE_RE.search(code) or _JS_SERVICE_IMPORT_RE.search(text):
+        return False
+    return bool(_JS_CLI_CODE_RE.search(code) or _JS_CHALK_RE.search(text))
 
 
 @check("debug_leftover")
 def debug_leftover(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH204. Each language's own debug hooks; console.log only in app code,
     not in CLI scripts, examples, or migrations whose output is the point, nor in a JS/TS command-line program
-    (one that reads process.argv, calls process.exit or imports chalk)."""
+    (one that reads process.argv, calls process.exit or imports chalk, and neither starts a server nor declares
+    routes)."""
     lang = "js" if sf.lang in ("js", "ts", "vue", "svelte") else sf.lang
     pats = _DEBUG_HOOKS.get(lang)
     if not pats:

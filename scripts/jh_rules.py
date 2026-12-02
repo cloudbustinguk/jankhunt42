@@ -763,9 +763,9 @@ RULES: List[Rule] = [
                 # `.skip(` is a skipped test only on a runner (describe/test/context/...); on another receiver
                 # it is a library call such as Rust's Iterator::skip(n). `it` and `t` are also common iterator
                 # names, so for them the first argument must be a title string: it.skip('...', fn)
-                # test.skip(condition, reason) skips the test it is written in (Playwright): only a title makes one
-                r"\b(?:describe|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
-                r"(?<![\w$.])(?:it|t|test)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
+                # test.skip(condition, reason) inside a test (Playwright) is a skip too: the test stops there
+                r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
+                r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
                 r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",

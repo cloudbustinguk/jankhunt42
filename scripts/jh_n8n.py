@@ -10,7 +10,8 @@ import json
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from jh_core import cut, holds_credential, redact_secrets
+from jh_core import (_conn_password_spans, _secret_assignment_spans, _TOKEN_RES, cut, holds_credential,
+                     redact_secrets)
 from jh_graph import sanitize_text
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -94,19 +95,49 @@ def _bounded(value):
             todo.extend((x, depth + 1) for x in v)
 
 
-# text a person is meant to replace: PASTE_KEY_HERE, your-api-key, undefined, XXXXXXXX, ********, $API_KEY
-_FILL_IN = re.compile(r'HERE|(?i:your|undefined|x{4})|\*{3}|\$\{?[A-Za-z_]')
+# text a person is meant to replace: PASTE_KEY_HERE, your-api-key, undefined, XXXXXXXX, ********, <token>
+_FILL_IN = re.compile(r'HERE|(?i:your|undefined|x{4})|\*{3}|<[A-Za-z][A-Za-z0-9 _-]{0,40}>')
+# a value that is one variable reference and nothing else, $API_KEY or ${N8N_TOKEN}. A '$' inside a longer value is
+# part of that value (a password may hold one), and so is a '$' before lower-case letters
+_VARIABLE = re.compile(r'\$\{[A-Za-z_][\w.]{0,80}\}|\$[A-Z_][A-Z0-9_]{0,80}')
 _AUTH_SCHEME = re.compile(r'(?i)(?:Bearer|Basic)[ \t]{1,8}')
 _QUOTED = re.compile(r'(["\'])((?:(?i:Bearer|Basic) {1,8})?[^"\'\s]{8,512})\1')
 
 
+def _without_scheme(value):
+    v = value.strip()
+    return _AUTH_SCHEME.sub('', v, count=1) if _AUTH_SCHEME.match(v) else v
+
+
+def _fill_in_text(value):
+    """Whether a value is text a person is meant to replace, on what it says and not on what it lacks: a fill-in
+    marker anywhere in it (HERE, your, undefined, XXXX, ***, <token>), one variable reference standing alone
+    ($API_KEY, ${N8N_TOKEN}), or a word holding one of the placeholder words the line patterns refuse (_CRED_DENY:
+    test, demo, example, passw, changeme...). A value of letters only, of digits only or with spaces in it is none of
+    these: in an export it is a literal, and beside a secret-looking name it is still reported."""
+    from jh_rules import _CRED_DENY               # late: jh_rules imports this module
+    v = _without_scheme(value)
+    if _FILL_IN.search(v) or _VARIABLE.fullmatch(v):
+        return True
+    return any(not re.match(_CRED_DENY, word) for word in v.split()[:64])
+
+
 def _credential_shaped(value):
-    """A value beside a secret-looking name, read as the line patterns read a quoted credential (_CRED_SHAPE): at
-    least eight characters, no spaces or quotes, a letter and a digit, none of their placeholder words, after a
-    leading Bearer or Basic; and none of the fill-in markers (HERE, your, undefined, XXXX, ***, $NAME)."""
+    """A quoted value written inside an expression, read as the line patterns read a quoted credential (_CRED_SHAPE):
+    at least eight characters, no spaces or quotes, a letter and a digit, after a leading Bearer or Basic, and not
+    fill-in text. Inside an expression a quoted word is more often a field name or a piece of text than a secret."""
     from jh_rules import _CRED_SHAPE              # late: jh_rules imports this module
-    v = _AUTH_SCHEME.sub('', value.strip(), count=1) if _AUTH_SCHEME.match(value.strip()) else value.strip()
-    return bool(re.fullmatch(_CRED_SHAPE + r'[^\s"\']{8,}', v)) and not _FILL_IN.search(v)
+    v = _without_scheme(value)
+    return bool(re.fullmatch(_CRED_SHAPE + r'[^\s"\']{8,}', v)) and not _fill_in_text(v)
+
+
+def _holds_a_credential(value):
+    """holds_credential, except when everything it found is fill-in text: a URL or a body written with
+    api_key=YOUR_API_KEY_HERE holds a place for a credential, not one. A known token format always counts."""
+    if any(pat.search(value) for pat in _TOKEN_RES):
+        return True
+    spans = _conn_password_spans(value) + _secret_assignment_spans(value)
+    return any(not _fill_in_text(value[s:e]) for s, e in spans)
 
 
 def _secret_value(value, name):
@@ -118,7 +149,7 @@ def _secret_value(value, name):
         # an expression is not a literal (password={{ $json.password }} holds no secret); a quoted literal written
         # inside it ({{ {"apiKey": "..."} }}) still is, when it is shaped like a credential
         return holds_credential(value) and any(_credential_shaped(q.group(2)) for q in _QUOTED.finditer(value))
-    if holds_credential(value):
+    if _holds_a_credential(value):
         return True
     if 'header' in name.lower() and value.lstrip().startswith(('{', '[')):
         try:
@@ -127,7 +158,7 @@ def _secret_value(value, name):
             return bool(secret_sites(headers))
         except (ValueError, RecursionError):
             return False
-    return _secret_name(name) and _looks_secret_value(value, 'AUTH_TOKEN') and _credential_shaped(value)
+    return _secret_name(name) and _looks_secret_value(value, 'AUTH_TOKEN') and not _fill_in_text(value)
 
 
 def secret_sites(value, parts=()):

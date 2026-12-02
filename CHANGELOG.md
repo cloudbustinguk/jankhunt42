@@ -81,23 +81,31 @@ there.
 - **`JH204` leaves out console output in a JavaScript or TypeScript command-line program.** A file that reads
   `process.argv`, calls `process.exit` or imports `chalk` is a command-line program, and its `console.log` is the
   output it exists to print, not a leftover. Those three signals are read in code, not in comments or strings. A
-  `debugger` statement in such a file is still reported, and so is `console.log` of a value in any other file. Not
-  covered: a server that calls `process.exit` (in a shutdown handler, say) is taken for a command-line program, so
-  a debugging `console.log` left in it is no longer reported; a command-line program with none of the three
-  signals and outside a script folder, without a shebang, is still reported.
-- **`JH101` in n8n exports no longer reports fill-in text and expressions.** A value beside a secret-looking name was
-  reported when it had eight characters or more, so `YOUR_API_KEY_HERE`, `Bearer <token>` and
-  `=password={{ $json.password }}` were reported as hardcoded secrets. Such a value is now read as the line patterns
-  read a quoted credential: no spaces, a letter and a digit, none of their placeholder words, after a leading
-  `Bearer ` or `Basic `; and it holds none of the fill-in markers `HERE`, `your`, `undefined`, `XXXX`, `***` or
-  `$NAME`. An expression is no longer taken for a literal, but a quoted value written inside one is still reported
-  when it is shaped like a credential. A key of letters and digits, a hex key and a known token format are
-  reported as before. The map's `literal parameter` references follow the same reading. Separately, a
+  file that starts a server or declares routes (`.listen(`, `createServer(`, `app.get(`, or an import of Express,
+  Fastify, Koa, Hono, NestJS, `next/server` or Socket.IO) is a service whatever else it does, since a shutdown
+  handler calls `process.exit` too, and console output in it is reported as before. A `debugger` statement in a
+  command-line program is still reported, and so is `console.log` of a value in any other file. Not covered: a
+  service that shows none of those signs and calls `process.exit` is taken for a command-line program, so a
+  debugging `console.log` left in it is no longer reported; a command-line program with none of the three signals
+  and outside a script folder, without a shebang, is still reported; a deliberate start-up or status line in a
+  service is still reported.
+- **`JH101` in n8n exports no longer reports fill-in text and expressions.** A value beside a secret-looking name
+  was reported when it had eight characters or more, so `PASTE_TOKEN_HERE`, `Bearer <token>` and `=password={{
+  $json.password }}` were reported as hardcoded secrets, and so was a URL written with `api_key=YOUR_API_KEY_HERE`.
+  A value is now fill-in text, and not reported, on what it says: it holds one of the markers `HERE`, `your`,
+  `undefined`, `XXXX`, `***` or `<name>`; it holds one of the placeholder words the line patterns refuse (`test`,
+  `demo`, `example`, `changeme`...); or it is one variable reference standing alone (`$API_KEY`, `${N8N_TOKEN}`: a
+  `$` inside a longer value is part of it). The same reading is applied to each credential found inside a longer
+  value, so a URL, a header or a connection string whose every credential is fill-in text is not reported, and one
+  that holds a real key beside a fill-in one still is. An expression is no longer taken for a literal, but a quoted
+  value written inside one is still reported when it is shaped like a credential. A known token format always
+  counts. A value that only lacks something (letters only, digits only, a phrase with spaces) is reported as before:
+  in an export it is a literal. The map's `literal parameter` references follow the same reading. Separately, a
   `hashed_secret` line of a `.secrets.baseline` file holds a hash a secret scanner wrote and is no longer reported;
-  another token on such a line still is. Not covered: a password of letters only beside a secret-looking name is
-  no longer reported in an n8n export, as it is not by the line patterns; sticky notes are still read as
-  parameters, because the line patterns do not read a key written inside a note's text, so a note's example key
-  shaped like a real one is still reported.
+  another token on such a line still is. Not covered: a real secret that holds one of the markers or placeholder
+  words (a password with `your` or `test` in it) is no longer reported in an n8n export; an example value with none
+  of them is still reported; sticky notes are still read as parameters, because the line patterns do not read a key
+  written inside a note's text, so a note's example key shaped like a real one is still reported.
 - **`JH104` no longer reports SQL built only from fixed text.** Each name a SQL line puts into its text (an
   interpolation, an operand of `+`, `%` or `.format`) is now looked up in the 60 lines above, back to the start of
   its function. The line is not reported when every assignment of every such name is fixed text: a string literal
@@ -118,8 +126,8 @@ there.
   common to stand for one helper (`run`, `get`, `click`...) do not count, and a function of that name in the
   test's own file that does not assert takes its place. Also: `pytest` imported under an underscore name
   (`_pytest.raises`) is read as pytest; a `def` nested inside a test is part of it, not a test of its own; and
-  `test.skip(condition, reason)`, which skips the test it is written in, is neither a skipped test (`JH501`) nor a
-  test without assertions, while `test.skip("title", ...)` is still a skipped test. Collection reads at most 5,000
+  `test.skip(condition, reason)`, which skips the test it is written in, is not read as a test block of its own
+  (it is still a skipped test, `JH501`). Collection reads at most 5,000
   files of up to 5,000 lines and 512 KB each, and 2,000,000 lines in all. Not covered: a helper is matched by name
   alone, across files, so a test whose only call is to a function that shares its name with an asserting helper
   elsewhere, one this test does not import, is no longer reported; a helper in an application folder named

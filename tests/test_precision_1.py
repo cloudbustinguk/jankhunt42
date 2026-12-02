@@ -99,6 +99,21 @@ class DebugLeftover(unittest.TestCase):
             with self.subTest(near=near):
                 self.assertEqual(self.lines(self.APP % near), [3])
 
+    def test_a_service_is_not_a_command_line_program(self):
+        # a server calls process.exit in its shutdown handler and may read its port from process.argv
+        for service in ("app.listen(3000);\n", "const server = http.createServer(handler);\n",
+                        "router.get('/health', ok);\n", "import express from 'express';\n",
+                        "const fastify = require('fastify');\n", "import { NextResponse } from 'next/server';\n"):
+            for signal in ("process.on('SIGTERM', () => process.exit(0));\n", "const port = process.argv[2];\n",
+                           "import chalk from 'chalk';\n"):
+                with self.subTest(service=service, signal=signal):
+                    self.assertEqual(self.lines(self.APP % (service + signal)), [4])
+        # the words in a comment or in a string make no service
+        for near in ("// app.listen(3000) is in server.js\n", "const help = 'run createServer() first';\n",
+                     "// import express from 'express'\n", "const listener = makeListener();\n"):
+            with self.subTest(near=near):
+                self.assertEqual(self.lines(self.APP % (near + "if (!ok) process.exit(1);\n")), [])
+
     def test_a_debugger_statement_is_still_reported_in_a_command_line_program(self):
         self.assertEqual(self.lines("const args = process.argv;\ndebugger;\nconsole.log(args);\n"), [2])
         self.assertEqual(self.lines("const args = process.argv;\nconsole.log(args);\ndebugger;\n"), [3])
@@ -138,11 +153,45 @@ class N8nSecrets(unittest.TestCase):
 
     def test_fill_in_text_is_not_reported(self):
         for value in ("YOUR_API_KEY_HERE", "PASTE_TOKEN_HERE_1", "your-api-key-1", "Bearer your_token_1", "undefined",
-                      "XXXXXXXXXXXX", "sk-xxxx1234xxxx", "12345678********", "$API_KEY_1", "${N8N_TOKEN}1",
-                      "Bearer <token>", "abcdefghijkl", "1234567890123", "my test token 1", "sk_test_4eC39HqLyjWDarjtT1",
-                      "demo1234demo"):
+                      "XXXXXXXXXXXX", "sk-xxxx1234xxxx", "12345678********", "$API_KEY_1", "${N8N_TOKEN_2}", "${secrets.token1}",
+                      "Bearer <token>", "<api-key>", "Bearer $API_TOKEN_1", "my test token 1",
+                      "sk_test_4eC39HqLyjWDarjtT1", "demo1234demo"):
             with self.subTest(value=value):
                 self.assertEqual(self.sites(http_node(apiKey=value)), [])
+
+    def test_a_value_is_fill_in_text_on_what_it_says_not_on_what_it_lacks(self):
+        # letters only, digits only, or a phrase: in an export these are literals, and beside a secret-looking
+        # name they are reported as before
+        for value in ("correct" + "horse" + "battery", "correct horse battery staple", "1234567890123", "abcdefghijkl",
+                      "Bearer " + "correct" + "horse" + "battery"):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(apiKey=value)), ["/nodes/0/parameters/apiKey"])
+
+    def test_a_place_for_a_credential_inside_a_longer_value(self):
+        # a URL or a body written with api_key=YOUR_API_KEY_HERE holds a place for a credential, not one
+        for value in ("https://api.example.invalid/v1?api_key=YOUR_API_KEY_HERE&page=1",
+                      "https://api.example.invalid/v1?api_key=<api-key>",
+                      "Authorization: Bearer PASTE_TOKEN_HERE_1",
+                      "postgres://svc:YOUR_PASSWORD_HERE@db.example.invalid/app"):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(url=value)), [])
+        for value in ("https://api.example.invalid/v1?api_key=%s&page=1" % self.KEY14,
+                      "postgres://svc:%s@db.example.invalid/app" % self.KEY14,
+                      "https://api.example.invalid/v1?api_key=YOUR_API_KEY_HERE&token=%s" % self.KEY14):
+            with self.subTest(value=value.replace(self.KEY14, "<key>")):
+                self.assertEqual(self.sites(http_node(url=value)), ["/nodes/0/parameters/url"])
+
+    def test_a_known_token_format_always_counts(self):
+        token = "ghp" + "_" + "a1B2" * 9
+        for value in ("https://hooks.example.invalid/in?ref=" + token, "see your notes: " + token):
+            with self.subTest(value=value.replace(token, "<token>")):
+                self.assertEqual(self.sites(http_node(url=value)), ["/nodes/0/parameters/url"])
+
+    def test_a_dollar_inside_a_value_is_part_of_it(self):
+        # only a value that is one variable reference is fill-in text; a password may hold a '$'
+        for value in ("Tr0ub4dor" + "$" + "Kx7Lm", "$" + "tr0ngKx7Lm9", "a8Kd03" + "$" + "{Lm}Zq71Px"):
+            with self.subTest(value=value):
+                self.assertEqual(self.sites(http_node(apiKey=value)), ["/nodes/0/parameters/apiKey"])
 
     def test_an_expression_is_not_a_literal(self):
         for value in ("={{ $env.API_TOKEN }}", "={{ 'Bearer ' + $json.token }}", "Bearer {{ $credentials.key }}",
@@ -372,11 +421,13 @@ class AssertingHelpers(unittest.TestCase):
                 "def test_empty():\n    def helper():\n        return 1\n    helper()\n")
         self.assertEqual(self.lines({"tests/test_nest.py": test}, "tests/test_nest.py"), [7])
 
-    def test_test_skip_needs_a_title(self):
+    def test_a_conditional_skip_is_a_skip_and_not_a_test(self):
+        # test.skip(condition, reason) is not a test block of its own (JH502); it is still a skipped test (JH501):
+        # when the condition holds the test stops there, and a control that disappeared would skip, not fail
         spec = ("test('a', async ({ page, isMobile }) => {\n  test.skip(browserName === 'webkit', 'not there');\n"
                 "  test.skip(isMobile, 'desktop only');\n  await expect(page).toHaveTitle('x');\n});\n")
         self.assertEqual(self.lines({"tests/a.spec.ts": spec}, "tests/a.spec.ts"), [])
-        self.assertEqual([n for _, n, _ in found({"tests/a.spec.ts": spec}, "JH501")], [])
+        self.assertEqual([n for _, n, _ in found({"tests/a.spec.ts": spec}, "JH501")], [2, 3])
         titled = "test.skip('later', async () => {\n  await run();\n});\n"
         self.assertEqual([n for _, n, _ in found({"tests/b.spec.ts": titled}, "JH501")], [1])
         self.assertEqual([n for _, n, _ in found({"tests/b.spec.ts": "describe.skip(flag, () => {});\n"}, "JH501")], [1])

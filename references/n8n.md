@@ -138,13 +138,18 @@ A secret-shaped literal in a node's parameters (a token in a header, say) is
 reported as a JH101 lead that points at the parameter (a JSON pointer) but
 never contains the value or a fingerprint of it. A value counts when it
 holds a credential in its own right (a known token format, a connection
-string's password), or when it sits beside a secret-looking name and is
-shaped like one: at least eight characters with no spaces, a letter and a
-digit, none of the placeholder words the line patterns refuse, after a
-leading `Bearer ` or `Basic `. Fill-in text (`HERE`, `your`, `undefined`,
-`XXXX`, `***`, `$NAME`) is not a secret, and an expression
-(`={{ ... }}`) is not a literal; a quoted value written inside an
-expression is, when it is shaped like a credential. The same reading
+string's password, a `name=value` inside a URL or a body), or when it sits
+beside a secret-looking name. Fill-in text is not a secret, and a value is
+fill-in text on what it says: a marker (`HERE`, `your`, `undefined`,
+`XXXX`, `***`, `<name>`), a placeholder word the line patterns refuse
+(`test`, `demo`, `example`, `changeme`...), or one variable reference and
+nothing else (`$API_KEY`, `${N8N_TOKEN}`; a `$` inside a longer value is
+part of it). A URL or a header whose every credential is fill-in text is
+not reported; a known token format always is. A value of letters only, of
+digits only or with spaces in it is still a literal and is reported. An
+expression (`={{ ... }}`) is not a literal; a quoted value written inside
+an expression is, when it is shaped like a credential (at least eight
+characters with no spaces, a letter and a digit). The same reading
 decides the map's `literal parameter` references. Normal scan suppressions
 apply; `passport --base` compares the unsuppressed requests. Shareable
 outputs strip graph attributes and access labels.
