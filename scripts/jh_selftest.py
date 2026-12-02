@@ -1539,6 +1539,8 @@ MUTANTS = [
     ('M1274-compose-comment-read', 'a commented-out Compose image line is read', 'jh_checks.py', '    for i, line in enumerate(sf.nocomment):\n        m = _COMPOSE_IMAGE_RE.match(line)\n', '    for i, line in enumerate(sf.raw):\n        m = _COMPOSE_IMAGE_RE.match(line.lstrip("#"))\n', 'test_pinning_ladder.py'),
     ('M1275-compose-quotes-kept', 'a quoted Compose image is read with its quotes, so its tag is taken for a version', 'jh_checks.py', '        image = _yaml_scalar(m.group(1))\n        if not image', '        image = m.group(1).strip()\n        if not image', 'test_pinning_ladder.py'),
     ('M1276-compose-any-file', 'an image field in any YAML file is read as a Compose image', 'jh_rules.py', 'confidence="high", check="compose_image", kinds=COMPOSE),', 'confidence="high", check="compose_image", langs=("yaml",)),', 'test_pinning_ladder.py'),
+    ('M1277-unpinned-advice-gates', 'an MCP server fetched without a fixed version turns a passing P-AGT-001 into review', 'jh_policy.py', '            add(rule, "pass", "0 %s leads%s" % (what, advice), advice_refs)\n', '            add(rule, "review" if advice else "pass", "0 %s leads%s" % (what, advice), advice_refs)\n', 'test_passport_unpinned_advice.py'),
+    ('M1278-unpinned-advice-hidden-by-repository', 'under the citizen profile the repository config hides the advice about MCP servers without a fixed version', 'jh_passport.py', '            unpinned = sorted({_lead_key(d): d for d in raw_unpinned + unpinned}.values(), key=_lead_key)\n', '            pass\n', 'test_passport_unpinned_advice.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")
