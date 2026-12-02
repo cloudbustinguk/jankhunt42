@@ -15,9 +15,13 @@ semantic versioning.
   running containers at scale call for `latest` on purpose. Minor, shown by a default scan: a reference through
   which a third party's code runs with the project's credentials, or on the developer's machine. Ratings that
   change: `JH417` "Third-party action ..." findings from major to minor, and "Official action ..." findings from
-  minor to info (the rule's rating in `rules`, the highest it gives, is now minor); `JH705` (an MCP server from an
-  unpinned package), `JH421` (a GitLab remote include) and `JH142` (a floating NuGet package version) from major to
-  minor. Unchanged: `JH404`, `JH412` and `JH422` (container images) at info, `JH423` (no lockfile) at info, and
+  minor to info (the rule's rating in `rules`, the highest it gives, is now minor). An action or reusable workflow
+  from the repository's own organisation is info too, with its own message: the owner comes from
+  `GITHUB_REPOSITORY_OWNER` or `GITHUB_REPOSITORY`, else from the `origin` remote in `.git/config`, read as text, and
+  a site ruleset's new `own_organisations` adds organisations that count as its own. When the owner cannot be
+  known, a reference that is not official stays minor and its message says it is from another repository instead
+  of calling it third-party. `JH705` (an MCP server from an unpinned package), `JH421` (a GitLab remote include)
+  and `JH142` (a floating NuGet package version) move from major to minor. Unchanged: `JH404`, `JH412` and `JH422` (container images) at info, `JH423` (no lockfile) at info, and
   `JH424` at minor for a dependency on `*` or `latest` and at info for an open peer range. This changes results:
   these findings count less in the Jank Score and its advisory policy; an official action on a tag is no longer
   shown by a default scan; and none of these findings now meets `--fail-on major`, the threshold the stop hook
@@ -47,9 +51,10 @@ semantic versioning.
   with no default written in the file (`app:${TAG}`) is not guessed, and not reported. This changes results: new
   findings at info, shown with `--min-severity info`.
 
-Not covered: in a Compose file, a variable written `${NAME-default}` or `${NAME:?message}` is not read, so such an
-image is not reported. In a Kubernetes manifest or a GitLab CI file, an image is reported (at info) only on `latest`
-(`JH412`, `JH422`), not with no tag.
+Not covered: without the variable or a readable `origin` remote, `JH417` cannot tell whose organisation a reference
+belongs to, and reports it at minor as from another repository. In a Compose file, a variable written
+`${NAME-default}` or `${NAME:?message}` is not read, so such an image is not reported. In a Kubernetes manifest or a
+GitLab CI file, an image is reported (at info) only on `latest` (`JH412`, `JH422`), not with no tag.
 
 ## [4.23.3] — 2026-12-01
 
