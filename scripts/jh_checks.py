@@ -1050,10 +1050,120 @@ def gh_pull_request_target(sf: SourceFile, rule: Rule) -> List[Finding]:
     return out
 
 
+# Owners an operator's site ruleset counts as the organisation's own (`own_organisations`), lower case. The scan engine
+# sets it at the start of each scan from ScanOptions.own_organisations.
+OWN_ORGANISATIONS: frozenset = frozenset()
+# GitHub's owner syntax: letters, digits and single hyphens inside, at most 39 characters
+GITHUB_OWNER_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\Z")
+_REUSABLE_WORKFLOW_RE = re.compile(r"/\.github/workflows/[^/]{1,255}\.ya?ml\Z")
+GIT_CONFIG_MAX = 65536
+# the folder that holds .git -> the owner of its origin remote, or None; and a folder -> that folder (or None); both
+# cleared at the start of each scan
+OWNER_CACHE: Dict[str, Optional[str]] = {}
+_OWNER_DIR_CACHE: Dict[str, Optional[str]] = {}
+_REMOTE_SECTION_RE = re.compile(r'^[ \t]{0,64}\[[ \t]{0,8}remote[ \t]{1,8}"origin"[ \t]{0,8}\][ \t]{0,64}(?:[#;].{0,512})?$',
+                                re.IGNORECASE)
+_SECTION_RE = re.compile(r"^[ \t]{0,64}\[")
+_URL_KEY_RE = re.compile(r"^[ \t]{0,64}url[ \t]{0,8}=[ \t]{0,8}(\S{1,2048})[ \t]{0,64}$", re.IGNORECASE)
+# https://host/owner/repo(.git), ssh://user@host:port/owner/repo(.git), git://host/owner/repo
+_URL_OWNER_RE = re.compile(r"^(?:https?|ssh|git)://(?:[^@/\s]{1,256}@)?[^/\s]{1,256}/([^/\s]{1,100})/[^/\s]{1,256}\Z")
+# git@host:owner/repo(.git), the form ssh takes without a scheme
+_SCP_OWNER_RE = re.compile(r"^(?:[^@/\s:]{1,256}@)?[^/\s:]{1,256}:/?([^/\s]{1,100})/[^/\s]{1,256}\Z")
+
+
+def begin_owner_reading(own: Optional[Set[str]]) -> None:
+    """At the start of a scan: the owners a site ruleset counts as the organisation's own, and empty caches."""
+    global OWN_ORGANISATIONS
+    OWN_ORGANISATIONS = frozenset(o.lower() for o in (own or ()))
+    OWNER_CACHE.clear()
+    _OWNER_DIR_CACHE.clear()
+
+
+def _remote_owner(url: str) -> Optional[str]:
+    """The owner segment of a remote URL, lower case, or None. Only the owner is compared, never the host: github.com
+    and a GitHub Enterprise host cannot be told apart offline, so any host is accepted."""
+    m = _URL_OWNER_RE.match(url.rstrip("/")) or _SCP_OWNER_RE.match(url.rstrip("/"))
+    owner = m.group(1) if m else ""
+    return owner.lower() if GITHUB_OWNER_RE.match(owner) else None
+
+
+def _origin_owner(folder: str) -> Optional[str]:
+    """The owner of the origin remote in folder/.git/config, read as text (no git process): .git must be a folder and
+    the config a regular file of at most 64 KB, neither reached through a link. Anything else is unknown."""
+    if folder in OWNER_CACHE:
+        return OWNER_CACHE[folder]
+    owner = None
+    try:
+        import stat as _stat
+        gitdir = os.path.join(folder, ".git")
+        if _stat.S_ISDIR(os.lstat(gitdir).st_mode):
+            fd = os.open(os.path.join(gitdir, "config"), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                         | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+            try:
+                if _stat.S_ISREG(os.fstat(fd).st_mode):
+                    raw = os.read(fd, GIT_CONFIG_MAX + 1)
+                    if len(raw) <= GIT_CONFIG_MAX:
+                        inside = False
+                        for line in raw.decode("utf-8", "replace").splitlines():
+                            if _SECTION_RE.match(line):
+                                inside = bool(_REMOTE_SECTION_RE.match(line))
+                                continue
+                            m = _URL_KEY_RE.match(line) if inside else None
+                            if m:
+                                owner = _remote_owner(m.group(1))
+                                break
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        owner = None
+    OWNER_CACHE[folder] = owner
+    return owner
+
+
+def repository_owner(sf: SourceFile) -> Optional[str]:
+    """The owner of the repository a file belongs to, lower case, or None when it cannot be known offline: the
+    GITHUB_REPOSITORY_OWNER variable (GitHub sets it on its runners), else the owner part of GITHUB_REPOSITORY, else
+    the origin remote of the nearest folder holding .git, walking up from the file no further than the scan root.
+    Nothing is guessed from CODEOWNERS or file contents."""
+    env = os.environ.get("GITHUB_REPOSITORY_OWNER", "").strip()
+    if not env:
+        repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        env = repo.split("/", 1)[0] if "/" in repo else ""
+    if env:
+        return env.lower() if GITHUB_OWNER_RE.match(env) else None
+    path = os.path.abspath(sf.abspath)
+    rel = sf.rel.replace("/", os.sep)
+    root = path[:-len(rel)].rstrip(os.sep) if rel and path.endswith(os.sep + rel) else os.path.dirname(path)
+    cur = os.path.dirname(path)
+    walked: List[str] = []
+    found: Optional[str] = None
+    for _ in range(64):
+        if cur in _OWNER_DIR_CACHE:
+            found = _OWNER_DIR_CACHE[cur]
+            break
+        walked.append(cur)
+        if os.path.lexists(os.path.join(cur, ".git")):
+            found = cur                     # the first .git met is the repository's, whatever it is
+            break
+        parent = os.path.dirname(cur)
+        if cur == root or parent == cur or len(cur) < len(root):
+            break
+        cur = parent
+    for d in walked:
+        _OWNER_DIR_CACHE[d] = found
+    return _origin_owner(found) if found else None
+
+
 @check("gh_action_pinning")
 def gh_action_pinning(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """A CI action or reusable workflow on a ref that can be moved. Official (actions/, github/): info. From this
+    repository's own organisation, or one a site ruleset lists as its own: info, since it changes only when that
+    organisation changes it. From anyone else: minor. When the repository's owner cannot be known, a reference that
+    is not official is minor and its message claims nothing about whose it is."""
     out: List[Finding] = []
     seen: set = set()
+    owner: Optional[str] = None
+    owner_read = False
     for i, line in enumerate(sf.nocomment):
         m = re.match(r"^\s*(?:-\s*)?uses\s*:\s*['\"]?([^'\"\s#]+)['\"]?", line)
         if not m:
@@ -1068,18 +1178,35 @@ def gh_action_pinning(sf: SourceFile, rule: Rule) -> List[Finding]:
         if key in seen:
             continue
         seen.add(key)
+        if not owner_read:
+            owner, owner_read = repository_owner(sf), True
         official = action.startswith(("actions/", "github/"))
+        reusable = bool(_REUSABLE_WORKFLOW_RE.search(action))
+        ref_owner = action.split("/", 1)[0].lower()
+        by_repository = not official and owner is not None and ref_owner == owner
+        own = by_repository or (not official and ref_owner in OWN_ORGANISATIONS)
+        what = "Reusable workflow" if reusable else "Action"
         if official:
             message = ("Official action '%s' uses the mutable ref '%s'; pin it to a full commit SHA for a reproducible pipeline."
                        % (action, version))
+        elif own:
+            message = ("%s '%s' from %s uses the mutable ref '%s': it changes when that repository changes."
+                       % (what, action, "this repository's own organisation" if by_repository else
+                          "an organisation the site ruleset lists as its own", version))
+        elif owner is None:
+            message = ("%s '%s' from another repository uses the mutable ref '%s'; pin it to a full commit SHA."
+                       % (what, action, version))
+        elif reusable:
+            message = ("Reusable workflow '%s' from another organisation uses the mutable ref '%s'; pin it to a full "
+                       "commit SHA." % (action, version))
         else:
             message = ("Third-party action '%s' uses the mutable ref '%s'; pin it to a full commit SHA."
                        % (action, version))
         out.append(make_finding(
             rule, sf, i + 1,
-            severity="info" if official else "minor",
+            severity="info" if official or own else "minor",
             message=message,
-            extra={"action": action, "ref": version, "official": official},
+            extra={"action": action, "ref": version, "official": official, "own": own, "reusable_workflow": reusable},
         ))
     return out
 

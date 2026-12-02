@@ -4,19 +4,23 @@ A ruleset adds site rules, which run on the same engine as the shipped ones, and
 change their severity. Its schema is `jankhunt.ruleset.v1`:
 
     {"schema_version": "jankhunt.ruleset.v1", "name": "acme-site-policy",
-     "ignore": ["JH417"], "severity": {"JH213": "minor"},
+     "ignore": ["JH417"], "severity": {"JH213": "minor"}, "own_organisations": ["acme-platform"],
      "rules": [{"id": "ACME001", "title": "Internal hostname in code", "severity": "major",
                 "category": "security", "message": "...", "fix": "...",
                 "patterns": ["\\\\b[a-z0-9-]+\\\\.corp\\\\.acme\\\\.internal\\\\b"], "files": ["*.cs", "*.json"],
                 "examples": {"match": ["host = \\"db1.corp.acme.internal\\""], "no_match": ["acme.com"]}}]}
+
+`own_organisations` names GitHub owners whose actions and reusable workflows count as the organisation's own, as
+the scanned repository's own owner does (JH417 rates them info, not minor): at most 50 names in GitHub's owner
+syntax. Enterprises often keep shared workflows in a second organisation.
 
 Every site rule carries examples, and a ruleset whose rule misses its own match example, or matches a no_match one,
 is refused: a site policy stays honest as people edit it. Ids starting with JH stay reserved for shipped rules.
 
 Trust follows the file, as it does for every other operator input: a ruleset outside the scanned repository is the
 operator's policy and applies everywhere. One inside the repository is the repository's own say, like
-`.jankhunt42.toml`: its rules still run, but its ignores and severity changes do not reach the citizen profile's
-governance scans.
+`.jankhunt42.toml`: its rules still run, but its ignores, severity changes and own organisations do not reach the
+citizen profile's governance scans.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence, Set
 
 import jh_ceiling
+import jh_checks
 from jh_core import SEVERITIES, Rule, holds_credential, redact_secrets
 
 SCHEMA = "jankhunt.ruleset.v1"
@@ -52,7 +57,8 @@ def _secret_in(value: str) -> bool:
     user:password: such a ruleset is refused. A value that only a name beside it marks (PGPASSWORD=..., DB_PASS: ...)
     refuses nothing; it is masked in the text a report prints (_shown)."""
     return holds_credential(value) or bool(_URL_CREDENTIALS.search(value))
-_KEYS = {"schema_version", "name", "description", "ignore", "severity", "rules"}
+_KEYS = {"schema_version", "name", "description", "ignore", "severity", "rules", "own_organisations"}
+MAX_OWN_ORGANISATIONS = 50
 _RULE_KEYS = {"id", "title", "severity", "category", "message", "fix", "confidence", "patterns", "target", "files",
               "langs", "exclude", "examples"}
 
@@ -70,11 +76,13 @@ class Ruleset:
     rules: List[Rule] = field(default_factory=list)
     ignore: Set[str] = field(default_factory=set)
     severity: Dict[str, str] = field(default_factory=dict)
+    own_organisations: Set[str] = field(default_factory=set)
 
     def summary(self) -> Dict[str, Any]:
-        return {"name": self.name, "sha256": self.sha256, "trusted": self.trusted,
-                "rules": sorted(r.id for r in self.rules), "ignored": sorted(self.ignore),
-                "severity": dict(sorted(self.severity.items()))}
+        return dict({"name": self.name, "sha256": self.sha256, "trusted": self.trusted,
+                     "rules": sorted(r.id for r in self.rules), "ignored": sorted(self.ignore),
+                     "severity": dict(sorted(self.severity.items()))},
+                    **({"own_organisations": sorted(self.own_organisations)} if self.own_organisations else {}))
 
 
 def _text(value: Any, where: str, limit: int, required: bool = True) -> str:
@@ -192,6 +200,11 @@ def load(path: str, root: str, known: Set[str]) -> Ruleset:
         if sev not in SEVERITIES:
             raise RulesetError("severity.%s: expected one of %s" % (rid, ", ".join(SEVERITIES)))
         rs.severity[rid.upper()] = sev
+    for name in _strings(doc.get("own_organisations", _ABSENT), "own_organisations", 39, MAX_OWN_ORGANISATIONS):
+        if not jh_checks.GITHUB_OWNER_RE.match(name):
+            raise RulesetError("own_organisations: %r is not a GitHub owner name (letters, digits and single hyphens "
+                               "inside, at most 39 characters)" % name)
+        rs.own_organisations.add(name.lower())
     return rs
 
 

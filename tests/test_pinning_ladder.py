@@ -7,10 +7,18 @@ containers at scale call for `latest` on purpose. Minor (shown by a default scan
 to a commit (JH417), an MCP server from an unpinned package (JH705), a GitLab remote include (JH421), a floating NuGet
 version (JH142) and an npm dependency on `*` or `latest` (JH424). There a third party's code runs with the project's
 credentials, or on the developer's machine, through a reference that can be moved."""
+import argparse
+import importlib.machinery
+import importlib.util
 import json
+import os
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 import _util  # noqa: F401  (puts scripts/ on the path)
+from _util import run_cli
 from jh_core import source_from_text
 from jh_rules import RULES, ScanOptions, scan_sources
 
@@ -43,17 +51,36 @@ class TheTable(unittest.TestCase):
                          ("Compose image on latest", "info", "supply-chain", ("compose",)))
 
 
+NO_GITHUB_ENV = {"GITHUB_REPOSITORY_OWNER": "", "GITHUB_REPOSITORY": ""}
+WORKFLOW_HEAD = "on: push\njobs:\n  b:\n    runs-on: x\n    steps:\n"
+
+
+def workflow_findings(refs, root=None, own=None):
+    """JH417 on one workflow whose steps use refs (steps start on line 6). With root, the file is under that real
+    folder, so the repository's .git is read from it; otherwise it is under a folder that does not exist."""
+    text = WORKFLOW_HEAD + "".join("      - uses: %s\n" % r for r in refs)
+    rel = ".github/workflows/ci.yml"
+    sf = source_from_text(rel, os.path.join(root or "/fixture", rel), text)
+    return sorted((f for f in scan_sources([sf], ScanOptions(rule_ids={"JH417"}, own_organisations=own)).findings
+                   if f.rule == "JH417"), key=lambda f: f.line)
+
+
 class CiActions(unittest.TestCase):
-    """JH417 tells an official action (under actions/ or github/) from a third-party one by its owner."""
+    """JH417 tells an official action (under actions/ or github/) from one of the repository's own organisation and
+    from anyone else's. The owner here comes from GITHUB_REPOSITORY_OWNER, set to an invented organisation, so this
+    machine's environment (or the project's own CI, which sets it) changes nothing."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER": "example-org", "GITHUB_REPOSITORY": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def workflow(self, *refs):
-        steps = "".join("      - uses: %s\n" % r for r in refs)
-        return findings({".github/workflows/ci.yml": "on: push\njobs:\n  b:\n    runs-on: x\n    steps:\n" + steps},
-                        "JH417")
+        return [(f.line, f.severity, f.message) for f in workflow_findings(refs)]
 
     def test_a_third_party_action_on_a_tag_is_minor(self):
         for ref in ("azure/login@v2", "some-owner/deploy-action@main", "docker/build-push-action@v6.1.0",
-                    "actionsx/tool@v1"):
+                    "actionsx/tool@v1", "example-orgx/tool@v1"):
             with self.subTest(ref=ref):
                 found = self.workflow(ref)
                 self.assertEqual([s for _, s, _ in found], ["minor"])
@@ -66,13 +93,203 @@ class CiActions(unittest.TestCase):
                 self.assertEqual([s for _, s, _ in found], ["info"])
                 self.assertIn("Official action", found[0][2])
 
+    def test_the_own_organisation_is_info(self):
+        found = workflow_findings(["example-org/platform/.github/workflows/build.yml@main",
+                                   "Example-Org/setup-tool@v2"])
+        self.assertEqual([(f.line, f.severity) for f in sorted(found, key=lambda f: f.line)], [(6, "info"), (7, "info")])
+        by_line = {f.line: f for f in found}
+        self.assertEqual(by_line[6].message, "Reusable workflow 'example-org/platform/.github/workflows/build.yml' from "
+                         "this repository's own organisation uses the mutable ref 'main': it changes when that "
+                         "repository changes.")
+        self.assertEqual(by_line[7].message, "Action 'Example-Org/setup-tool' from this repository's own organisation "
+                         "uses the mutable ref 'v2': it changes when that repository changes.")
+        self.assertEqual({k: by_line[6].extra[k] for k in ("official", "own", "reusable_workflow")},
+                         {"official": False, "own": True, "reusable_workflow": True})
+        self.assertEqual({k: by_line[7].extra[k] for k in ("official", "own", "reusable_workflow")},
+                         {"official": False, "own": True, "reusable_workflow": False})
+
+    def test_a_reusable_workflow_from_another_organisation_is_minor(self):
+        for ref in ("other-org/platform/.github/workflows/build.yml@main",
+                    "other-org/platform/.github/workflows/deploy.yaml@v1"):
+            with self.subTest(ref=ref):
+                found = workflow_findings([ref])
+                self.assertEqual([f.severity for f in found], ["minor"])
+                self.assertIn("Reusable workflow 'other-org/platform/.github/workflows/", found[0].message)
+                self.assertIn("from another organisation uses the mutable ref", found[0].message)
+                self.assertEqual((found[0].extra["own"], found[0].extra["reusable_workflow"]), (False, True))
+
+    def test_the_owner_from_github_repository(self):
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER": "", "GITHUB_REPOSITORY": "Team-Two/app"}):
+            self.assertEqual([f.severity for f in workflow_findings(["team-two/tool@v1", "example-org/tool@v1"])],
+                             ["info", "minor"])
+
     def test_a_commit_a_local_action_and_a_docker_image_are_not_reported(self):
         self.assertEqual(self.workflow("azure/login@" + SHA, "actions/checkout@" + SHA, "./local-action",
-                                       "docker://alpine:3.20"), [])
+                                       "./.github/workflows/x.yml", "docker://alpine:3.20",
+                                       "example-org/platform/.github/workflows/build.yml@" + SHA,
+                                       "example-org/setup-tool@" + SHA), [])
 
     def test_both_in_one_workflow(self):
         found = self.workflow("actions/checkout@v4", "azure/login@v2")
         self.assertEqual(sorted((n, s) for n, s, _ in found), [(6, "info"), (7, "minor")])
+
+
+class OwnerFromTheGitRemote(unittest.TestCase):
+    """With neither variable set, the owner is the origin remote's in the repository's own .git/config, read as text.
+    Anything that cannot be read that way leaves the owner unknown: the reference is minor, worded neutrally."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, NO_GITHUB_ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = tempfile.mkdtemp(prefix="jh-owner-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def config(self, text, root=None):
+        git = os.path.join(root or self.root, ".git")
+        os.makedirs(git, exist_ok=True)
+        with open(os.path.join(git, "config"), "w") as fh:
+            fh.write(text)
+
+    @staticmethod
+    def origin(url, name="origin"):
+        return ('[core]\n\trepositoryformatversion = 0\n[remote "upstream"]\n\turl = https://github.com/someone/fork\n'
+                '[remote "%s"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' % (name, url))
+
+    def ratings(self, refs=("acme/tool@v1", "other/tool@v1"), root=None):
+        return [(f.severity, f.extra["own"]) for f in workflow_findings(refs, root or self.root)]
+
+    def test_each_remote_form(self):
+        for url in ("https://github.com/acme/app.git", "https://github.com/acme/app", "http://github.com/ACME/app/",
+                    "git@github.com:acme/app.git", "git@github.com:Acme/app", "ssh://git@github.com/acme/app.git",
+                    "ssh://git@github.example.invalid:2222/acme/app", "https://ci-user@ghe.example.invalid/acme/app.git"):
+            with self.subTest(url=url):
+                self.config(self.origin(url))
+                self.assertEqual(self.ratings(), [("info", True), ("minor", False)])
+
+    def test_the_variable_comes_before_the_remote(self):
+        self.config(self.origin("https://github.com/acme/app.git"))
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER": "other"}):
+            self.assertEqual(self.ratings(), [("minor", False), ("info", True)])
+
+    def assert_unknown(self, root=None):
+        found = workflow_findings(["acme/tool@v1", "acme/platform/.github/workflows/b.yml@main"], root or self.root)
+        self.assertEqual([(f.severity, f.extra["own"]) for f in found], [("minor", False), ("minor", False)])
+        self.assertEqual(found[0].message, "Action 'acme/tool' from another repository uses the mutable ref 'v1'; pin "
+                         "it to a full commit SHA.")
+        self.assertIn("Reusable workflow 'acme/platform/.github/workflows/b.yml' from another repository", found[1].message)
+
+    def test_no_repository_is_unknown(self):
+        self.assert_unknown()
+
+    def test_no_origin_is_unknown(self):
+        self.config(self.origin("https://github.com/acme/app.git", name="mirror"))
+        self.assert_unknown()
+
+    def test_dot_git_as_a_file_is_unknown(self):
+        with open(os.path.join(self.root, ".git"), "w") as fh:
+            fh.write("gitdir: /elsewhere/.git/worktrees/app\n")
+        self.assert_unknown()
+
+    def test_a_linked_config_or_dot_git_is_unknown(self):
+        real = tempfile.mkdtemp(prefix="jh-owner-real-")
+        self.addCleanup(shutil.rmtree, real, True)
+        self.config(self.origin("https://github.com/acme/app.git"), root=real)
+        os.makedirs(os.path.join(self.root, ".git"))
+        os.symlink(os.path.join(real, ".git", "config"), os.path.join(self.root, ".git", "config"))
+        self.assert_unknown()
+        other = tempfile.mkdtemp(prefix="jh-owner-link-")
+        self.addCleanup(shutil.rmtree, other, True)
+        os.symlink(os.path.join(real, ".git"), os.path.join(other, ".git"))
+        self.assert_unknown(other)
+
+    def test_an_oversized_config_is_unknown(self):
+        self.config(self.origin("https://github.com/acme/app.git") + "# padding\n" * 7000)
+        self.assert_unknown()
+
+    def test_an_unreadable_or_odd_config_is_unknown(self):
+        for text in ("\x00\xff garbage", '[remote "origin"]\n\turl = not a url\n', '[remote "origin"]\n\turl = https://github.com/-bad-/app\n',
+                     '[remote "origin"]\n\turl =\n', "[remote \"origin\"]\n\turl = " + "a" * 5000 + "\n"):
+            with self.subTest(text=text[:40]):
+                self.config(text)
+                self.assert_unknown()
+        shutil.rmtree(os.path.join(self.root, ".git"))
+        os.makedirs(os.path.join(self.root, ".git", "config"))       # a folder where the file should be
+        self.assert_unknown()
+
+    def test_a_repository_above_the_scan_root_is_not_read(self):
+        self.config(self.origin("https://github.com/acme/app.git"))
+        inner = os.path.join(self.root, "service")
+        os.makedirs(inner)
+        self.assert_unknown(inner)
+
+    def test_a_file_in_a_subfolder_finds_the_repository_at_the_scan_root(self):
+        self.config(self.origin("git@github.com:acme/app.git"))
+        rel = ".github/actions/setup/action.yml"
+        sf = source_from_text(rel, os.path.join(self.root, rel),
+                              "name: setup\nruns:\n  using: composite\n  steps:\n    - uses: acme/tool@v1\n")
+        found = [f for f in scan_sources([sf], ScanOptions(rule_ids={"JH417"})).findings if f.rule == "JH417"]
+        self.assertEqual([f.severity for f in found], ["info"])
+
+
+class OwnOrganisations(unittest.TestCase):
+    """A site ruleset's own_organisations: owners that count as the organisation's own, as the repository's owner does."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, NO_GITHUB_ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = tempfile.mkdtemp(prefix="jh-own-repo-")
+        self.outside = tempfile.mkdtemp(prefix="jh-own-ops-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.addCleanup(shutil.rmtree, self.outside, True)
+
+    def ruleset(self, where, own, name="site.json"):
+        path = os.path.join(where, name)
+        with open(path, "w") as fh:
+            json.dump({"schema_version": "jankhunt.ruleset.v1", "name": "site", "own_organisations": own}, fh)
+        return path
+
+    def test_an_owner_listed_by_the_ruleset_is_own(self):
+        found = workflow_findings(["platform-org/ci/.github/workflows/build.yml@main", "other/tool@v1"],
+                                  own={"platform-org"})
+        self.assertEqual([(f.severity, f.extra["own"]) for f in found], [("info", True), ("minor", False)])
+        self.assertIn("from an organisation the site ruleset lists as its own", found[0].message)
+        self.assertIn("from another repository", found[1].message)       # the repository's own owner is still unknown
+
+    def test_through_the_command_line(self):
+        os.makedirs(os.path.join(self.root, ".github", "workflows"))
+        with open(os.path.join(self.root, ".github", "workflows", "ci.yml"), "w") as fh:
+            fh.write(WORKFLOW_HEAD + "      - uses: Platform-Org/ci/.github/workflows/build.yml@main\n")
+        def scan(*extra):
+            r = run_cli("scan", self.root, "--json", "--min-severity", "info", "--rule", "JH417", *extra, env=NO_GITHUB_ENV)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout)
+        self.assertEqual([f["severity"] for f in scan()["findings"]], ["minor"])
+        d = scan("--ruleset", self.ruleset(self.outside, ["platform-org"]))
+        self.assertEqual([f["severity"] for f in d["findings"]], ["info"])
+        self.assertEqual(d["rulesets"][0]["own_organisations"], ["platform-org"])
+
+    def cli(self):
+        loader = importlib.machinery.SourceFileLoader("jh_cli_own", _util.CLI)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("jh_cli_own", loader))
+        loader.exec_module(module)
+        return module
+
+    def test_a_ruleset_inside_the_repository_does_not_reach_the_governance_scans(self):
+        cli = self.cli()
+        args = argparse.Namespace(paths=[self.root], ruleset=[self.ruleset(self.outside, ["ops-org"]),
+                                                              self.ruleset(self.root, ["repo-org"], "inside.json")])
+        self.assertIsNone(cli.prepare_rules(args))
+        self.assertEqual(args.own_organisations, {"ops-org", "repo-org"})
+        self.assertEqual(args.governance_own_organisations, {"ops-org"})
+
+    def test_a_bad_list_is_refused(self):
+        for own in ("platform-org", ["-bad"], ["bad-"], ["a--b"], ["x" * 40], [""], [1], ["org"] * 51):
+            with self.subTest(own=str(own)[:30]):
+                r = run_cli("scan", self.root, "--ruleset", self.ruleset(self.outside, own))
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("own_organisations", r.stderr)
 
 
 class OtherMinorRungRules(unittest.TestCase):

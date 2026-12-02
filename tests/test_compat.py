@@ -147,7 +147,11 @@ class CrossVersion(unittest.TestCase):
         root = os.path.join(self.tmp, "pinning")
         args = (root, "--json", "--rule", "JH417", "--min-severity", "info")
         old = {f["line"]: (f["severity"], f["message"]) for f in json.loads(self.run_old("scan", *args).stdout)["findings"]}
-        new = {f["line"]: (f["severity"], f["message"]) for f in json.loads(run_cli("scan", *args).stdout)["findings"]}
+        # an invented owner: neither this machine's environment nor the project's own CI, which sets the variable,
+        # may make the workflow's actions the repository's own (they would be info, not minor)
+        owner = {"GITHUB_REPOSITORY_OWNER": "example-org", "GITHUB_REPOSITORY": ""}
+        new = {f["line"]: (f["severity"], f["message"])
+               for f in json.loads(run_cli("scan", *args, env=owner).stdout)["findings"]}
         self.assertEqual(sorted(old), sorted(new))                        # the same lines, the same messages
         self.assertEqual({n: m for n, (_, m) in old.items()}, {n: m for n, (_, m) in new.items()})
         renamed = {"minor": "info", "major": "minor"}                      # official, then third-party

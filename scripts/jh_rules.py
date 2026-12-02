@@ -911,6 +911,9 @@ class ScanOptions:
     # check's safety bound (up to DEBUG_BOUND of them): the bound keeps a huge file affordable, it must not hide the
     # one line the change added from the gate.
     keep_past_bound: Optional[Any] = None
+    # owners a site ruleset counts as the organisation's own (JH417); only an operator's ruleset reaches a citizen
+    # governance scan
+    own_organisations: Optional[Set[str]] = None
 
 
 SITE_BUDGET = 10.0        # seconds one site rule may spend in a run; a rule that runs over is switched off
@@ -1433,6 +1436,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     opts = options or ScanOptions()
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
+    jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     result = ScanResult(files=len(sources), loc=sum(s.loc for s in sources))
     acceptor = _FindingAcceptor(opts, _collect_suppressions(sources))
     import jh_agent
