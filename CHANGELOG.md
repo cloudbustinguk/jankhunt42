@@ -51,6 +51,17 @@ semantic versioning.
   with no default written in the file (`app:${TAG}`) is not guessed, and not reported. This changes results: new
   findings at info, shown with `--min-severity info`.
 
+Measured on the same 1,840 repositories against 4.23.3, in locked-down containers, with every finding read down to
+info. 3,956 findings move from major to minor: 2,784 CI actions and reusable workflows that are not GitHub's own,
+1,003 MCP servers and 169 NuGet versions. 5,201 official CI actions move from minor to info. 1,399 Compose images
+are reported by the new rule at info. 29 findings are new in `Containerfile` and lower-case `dockerfile` files, and
+26 base-image findings are gone, each a build argument that defaults to a digest or names an earlier stage. Those
+repositories are copies without a git remote, so none of their references could be recognised as the repository's
+own organisation; by the corpus's own list of owners, 169 of the 2,784 are (73 reusable workflows and 96 actions).
+The passport gives "pass" where it gave "review" in 75 repositories and changes no other decision: the agent rule
+no longer gives review in 85 repositories and the score rule in 34. The reach map differs in no node, host, edge
+or snippet.
+
 Not covered: without the variable or a readable `origin` remote, `JH417` cannot tell whose organisation a reference
 belongs to, and reports it at minor as from another repository. In a Compose file, a variable written
 `${NAME-default}` or `${NAME:?message}` is not read, so such an image is not reported. In a Kubernetes manifest or a

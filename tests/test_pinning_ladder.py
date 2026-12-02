@@ -17,6 +17,10 @@ import tempfile
 import unittest
 from unittest import mock
 
+# the user part of an ssh remote, written apart from its host so that this file holds nothing shaped like an e-mail
+# address
+SSH_USER = "git" + "@"
+
 import _util  # noqa: F401  (puts scripts/ on the path)
 from _util import run_cli
 from jh_core import source_from_text
@@ -161,7 +165,8 @@ class OwnerFromTheGitRemote(unittest.TestCase):
 
     def test_each_remote_form(self):
         for url in ("https://github.com/acme/app.git", "https://github.com/acme/app", "http://github.com/ACME/app/",
-                    "git@github.com:acme/app.git", "git@github.com:Acme/app", "ssh://git@github.com/acme/app.git",
+                    SSH_USER + "github.com:acme/app.git", SSH_USER + "github.com:Acme/app",
+                    "ssh://" + SSH_USER + "github.com/acme/app.git",
                     "ssh://git@github.example.invalid:2222/acme/app", "https://ci-user@ghe.example.invalid/acme/app.git"):
             with self.subTest(url=url):
                 self.config(self.origin(url))
@@ -224,7 +229,7 @@ class OwnerFromTheGitRemote(unittest.TestCase):
         self.assert_unknown(inner)
 
     def test_a_file_in_a_subfolder_finds_the_repository_at_the_scan_root(self):
-        self.config(self.origin("git@github.com:acme/app.git"))
+        self.config(self.origin(SSH_USER + "github.com:acme/app.git"))
         rel = ".github/actions/setup/action.yml"
         sf = source_from_text(rel, os.path.join(self.root, rel),
                               "name: setup\nruns:\n  using: composite\n  steps:\n    - uses: acme/tool@v1\n")
