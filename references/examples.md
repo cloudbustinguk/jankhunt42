@@ -97,7 +97,7 @@ unknowns  (unknown is not safe, and not dangerous)
 
 ╭─ can we responsibly ship it? ──────────────────────────────────────────────────────────────────╮
 │ RELEASE ASSESSMENT    REVIEW  advisory                                                         │
-│ technical jank score  69/100  grade E  policy fail                                             │
+│ technical jank score  32/100  grade C  policy warn                                             │
 │ exposure              High  separate from the Jank Score                                       │
 │ evidence coverage     4/10 areas observed, declared, or inferred                               │
 │ lifecycle             assessed  ·  acceptance [not-supplied]                                   │
@@ -110,8 +110,6 @@ why  (rule outcomes, not a weighted score)
       AI service; confirm what data reaches the provider and how it is handled (retention,
       training use, region) before release: openai api.openai.com with postgresql
       ledger-db.prod.internal, s3 bucket demo-reports-prod
-  REVIEW P-JNK-001 Jank Score policy fail; 0 blocker-severity lead(s) (leads, not confirmed
-      defects)
 
 evidence
   ownership [observed]   provenance [not-observed]   data inventory [observed]   ci [observed]
@@ -124,18 +122,17 @@ evidence
 ai use  (static inventory, not proof of use)
   services: openai api.openai.com [inferred]
   agents: 0 tool server(s) · 0 instruction file(s) · no agent tooling observed
-  frameworks: NIST AI RMF GOVERN 6.1, MAP 4.1, MAP 5.1, MEASURE 2.5, MEASURE 2.7, MEASURE 2.10,
-              MANAGE 1.3, MANAGE 3.1  (orientation, not conformity)
+  frameworks: NIST AI RMF GOVERN 6.1, MAP 4.1, MAP 5.1, MEASURE 2.7, MEASURE 2.10, MANAGE 1.3,
+              MANAGE 3.1  (orientation, not conformity)
 
 next steps
   1. Verify effective grants for the flagged connections and scope them to least privilege;
      record the result in an operator inventory to turn leads into verified evidence.
   2. Check what data reaches the AI provider and its terms (retention, training use, region),
      record the decision, or keep restricted data away from AI calls.
-  3. Work down the weakest Jank Score dimension first (`jankhunt42 scan --score`), then the
-     highest-severity leads (`jankhunt42 scan --min-severity critical`).
-  4. Add or declare observability evidence (currently not observed).
-  5. Add or declare runbook evidence (currently not observed).
+  3. Add or declare observability evidence (currently not observed).
+  4. Add or declare runbook evidence (currently not observed).
+  5. Generate an SBOM and build provenance for released artifacts.
 
   export: jankhunt42 passport . --json | --html > passport.html   ·   shareable: --redact
 ```
