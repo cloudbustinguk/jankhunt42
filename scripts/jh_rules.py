@@ -763,8 +763,9 @@ RULES: List[Rule] = [
                 # `.skip(` is a skipped test only on a runner (describe/test/context/...); on another receiver
                 # it is a library call such as Rust's Iterator::skip(n). `it` and `t` are also common iterator
                 # names, so for them the first argument must be a title string: it.skip('...', fn)
-                r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
-                r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
+                # test.skip(condition, reason) skips the test it is written in (Playwright): only a title makes one
+                r"\b(?:describe|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
+                r"(?<![\w$.])(?:it|t|test)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
                 r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",
@@ -1437,6 +1438,10 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
+    # JH502: the project's assertion helpers, collected once, and only when the rule runs
+    jh_checks.begin_test_helpers(sources if (not opts.rule_ids or "JH502" in opts.rule_ids)
+                                 and not (opts.ignore_rule_ids and "JH502" in opts.ignore_rule_ids)
+                                 and (not opts.categories or "tests" in opts.categories) else ())
     result = ScanResult(files=len(sources), loc=sum(s.loc for s in sources))
     acceptor = _FindingAcceptor(opts, _collect_suppressions(sources))
     import jh_agent

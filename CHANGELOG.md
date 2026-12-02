@@ -110,6 +110,21 @@ there.
   assigned more than 60 lines above, or before a nested function or a block the reader takes for a function's
   start, is reported though it may be fixed; a fixed name later changed through something the reader does not see
   as an assignment (a method that mutates it, an alias) is taken as fixed.
+- **`JH502` sees assertions made through a helper in another file.** A test that called a helper which asserts was
+  reported unless the helper was in the test's own file. Each scan now collects, once, the functions defined in
+  test files and test-support folders (`test`, `tests`, `testing`, `helpers`, `harness`, `conftest.py`, `cypress`,
+  page objects) whose body holds `assert`, `expect(`, `should`, a raise or throw, or an assert macro (not
+  `unwrap`), in Python, JavaScript, TypeScript and Rust; a test that calls one of them by name asserts. Names too
+  common to stand for one helper (`run`, `get`, `click`...) do not count, and a function of that name in the
+  test's own file that does not assert takes its place. Also: `pytest` imported under an underscore name
+  (`_pytest.raises`) is read as pytest; a `def` nested inside a test is part of it, not a test of its own; and
+  `test.skip(condition, reason)`, which skips the test it is written in, is neither a skipped test (`JH501`) nor a
+  test without assertions, while `test.skip("title", ...)` is still a skipped test. Collection reads at most 5,000
+  files of up to 5,000 lines and 512 KB each, and 2,000,000 lines in all. Not covered: a helper is matched by name
+  alone, across files, so a test whose only call is to a function that shares its name with an asserting helper
+  elsewhere, one this test does not import, is no longer reported; a helper in an application folder named
+  `helpers` counts as a test helper; a helper that asserts only through another helper elsewhere, or one in
+  another language, is not seen, and its tests are still reported.
 
 ## [4.23.3] — 2026-12-01
 

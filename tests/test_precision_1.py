@@ -281,5 +281,112 @@ class DynamicSql(unittest.TestCase):
             self.assertLess(time.monotonic() - start, 2.0)
 
 
+class AssertingHelpers(unittest.TestCase):
+    """JH502: a test that calls a helper which asserts, defined in a test file or a test-support folder of the same
+    project, asserts through it."""
+
+    def lines(self, files, path):
+        return [n for p, n, _ in found(files, "JH502") if p == path]
+
+    PY_TEST = "def test_login():\n    user = make_user()\n    check_logged_in(user)\n"
+
+    def test_a_python_helper_in_another_test_file_asserts(self):
+        for helper in ("def check_logged_in(user):\n    assert user.session\n",
+                       "def check_logged_in(user):\n    if not user.session:\n        raise AssertionError('no session')\n",
+                       "def check_logged_in(\n    user,\n    strict=True,\n):\n    assert user.session\n",
+                       "class Base:\n    def check_logged_in(self, user):\n        self.assertTrue(user.session)\n"):
+            for where in ("tests/helpers.py", "tests/conftest.py", "testing/support.py", "helpers/auth.py",
+                          "harness/auth.py"):
+                with self.subTest(helper=helper[:30], where=where):
+                    self.assertEqual(self.lines({"tests/test_login.py": self.PY_TEST, where: helper},
+                                                "tests/test_login.py"), [])
+
+    def test_a_helper_named_test_and_one_in_the_same_file(self):
+        helper = "def test_session_of(user):\n    assert user.session\n"
+        self.assertEqual(self.lines({"tests/test_login.py": "def test_login():\n    test_session_of(make_user())\n",
+                                     "tests/test_common.py": helper}, "tests/test_login.py"), [])
+
+    def test_a_helper_that_does_not_assert_or_is_not_in_a_test_path_still_leaves_the_test_reported(self):
+        cases = {
+            "the helper does not assert": {"tests/helpers.py": "def check_logged_in(user):\n    return user.session\n"},
+            "the helper is app code": {"app/auth.py": "def check_logged_in(user):\n    assert user.session\n"},
+            "no helper at all": {},
+            "a helper of another name": {"tests/helpers.py": "def check_other(user):\n    assert user\n"},
+            "an assertion only in a string": {"tests/helpers.py": "def check_logged_in(user):\n    return 'assert user'\n"},
+        }
+        for what, extra in cases.items():
+            with self.subTest(what=what):
+                files = dict({"tests/test_login.py": self.PY_TEST}, **extra)
+                self.assertEqual(self.lines(files, "tests/test_login.py"), [1])
+
+    def test_a_same_named_function_in_the_test_file_that_does_not_assert_shadows_the_helper(self):
+        test = self.PY_TEST + "\n\ndef check_logged_in(user):\n    print(user)\n"
+        self.assertEqual(self.lines({"tests/test_login.py": test,
+                                     "tests/helpers.py": "def check_logged_in(user):\n    assert user.session\n"},
+                                    "tests/test_login.py"), [1])
+
+    def test_a_generic_name_does_not_count(self):
+        test = "def test_login():\n    run(make_user())\n"
+        self.assertEqual(self.lines({"tests/test_login.py": test, "tests/helpers.py": "def run(user):\n    assert user\n"},
+                                    "tests/test_login.py"), [1])
+
+    def test_js_and_cypress_page_objects(self):
+        spec = "test('logs in', async () => {\n  await loginPage.loginAs('ann');\n});\n"
+        for where, helper in (("cypress/pages/login.js", "class LoginPage {\n  loginAs(name) {\n    cy.get('#u').type(name);\n"
+                                                          "    cy.get('#ok').should('be.visible');\n  }\n}\n"),
+                              ("tests/support/login.ts", "export async function loginAs(name: string) {\n"
+                                                         "  if (!name) throw new Error('no name');\n}\n"),
+                              ("test/helpers.js", "const loginAs = async (name) => {\n  expect(name).toBeTruthy();\n};\n")):
+            with self.subTest(where=where):
+                self.assertEqual(self.lines({"tests/login.spec.js": spec, where: helper}, "tests/login.spec.js"), [])
+        self.assertEqual(self.lines({"tests/login.spec.js": spec,
+                                     "src/pages/login.js": "export function loginAs(n) {\n  expect(n);\n}\n"},
+                                    "tests/login.spec.js"), [1])
+
+    def test_rust_helpers_assert_with_a_macro_not_unwrap(self):
+        test = "#[test]\nfn parses() {\n    let v = load();\n    ensure_valid(&v);\n}\n"
+        self.assertEqual(self.lines({"tests/parse.rs": test,
+                                     "tests/common/mod.rs": "pub fn ensure_valid(v: &V) {\n    assert!(v.ok);\n}\n"},
+                                    "tests/parse.rs"), [])
+        self.assertEqual(self.lines({"tests/parse.rs": test,
+                                     "tests/common/mod.rs": "pub fn ensure_valid(v: &V) {\n    v.check().unwrap();\n}\n"},
+                                    "tests/parse.rs"), [2])
+
+    def test_an_underscore_alias_of_pytest(self):
+        test = "import pytest as _pytest\n\n\ndef test_bad():\n    with _pytest.raises(ValueError):\n        parse('x')\n"
+        self.assertEqual(self.lines({"tests/test_parse.py": test}, "tests/test_parse.py"), [])
+        self.assertEqual(self.lines({"tests/test_parse.py": test.replace("_pytest.raises", "_pytest.fixture")},
+                                    "tests/test_parse.py"), [4])
+
+    def test_a_test_of_the_same_name_elsewhere_is_not_a_call(self):
+        # an asserting test_create in one file does not make another file's test_create assert through it
+        self.assertEqual(self.lines({"tests/test_a.py": "def test_create():\n    assert make() == 1\n",
+                                     "tests/test_b.py": "def test_create():\n    make()\n"}, "tests/test_b.py"), [1])
+        raising = "def test_create():\n    if make() != 1:\n        raise ValueError('bad')\n"
+        self.assertEqual(self.lines({"tests/test_b.py": raising}, "tests/test_b.py"), [1])
+        alias = "import pytest as _pytest\n\n\ndef test_bad():\n    with _pytest.warns(UserWarning):\n        parse('x')\n"
+        self.assertEqual(self.lines({"tests/test_parse.py": alias}, "tests/test_parse.py"), [])
+
+    def test_a_def_nested_in_a_test_is_part_of_it(self):
+        test = ("def test_outer():\n    def test_inner(x):\n        return x * 2\n    assert test_inner(2) == 4\n\n\n"
+                "def test_empty():\n    def helper():\n        return 1\n    helper()\n")
+        self.assertEqual(self.lines({"tests/test_nest.py": test}, "tests/test_nest.py"), [7])
+
+    def test_test_skip_needs_a_title(self):
+        spec = ("test('a', async ({ page, isMobile }) => {\n  test.skip(browserName === 'webkit', 'not there');\n"
+                "  test.skip(isMobile, 'desktop only');\n  await expect(page).toHaveTitle('x');\n});\n")
+        self.assertEqual(self.lines({"tests/a.spec.ts": spec}, "tests/a.spec.ts"), [])
+        self.assertEqual([n for _, n, _ in found({"tests/a.spec.ts": spec}, "JH501")], [])
+        titled = "test.skip('later', async () => {\n  await run();\n});\n"
+        self.assertEqual([n for _, n, _ in found({"tests/b.spec.ts": titled}, "JH501")], [1])
+        self.assertEqual([n for _, n, _ in found({"tests/b.spec.ts": "describe.skip(flag, () => {});\n"}, "JH501")], [1])
+
+    def test_collection_is_bounded(self):
+        import jh_checks
+        big = "def check_big(x):\n    assert x\n" + "x = 1\n" * (jh_checks.HELPER_FILE_LINES + 1)
+        self.assertEqual(self.lines({"tests/test_login.py": "def test_a():\n    check_big(1)\n", "tests/helpers.py": big},
+                                    "tests/test_login.py"), [1])
+
+
 if __name__ == "__main__":
     unittest.main()
