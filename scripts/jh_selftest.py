@@ -1557,6 +1557,12 @@ MUTANTS = [
     ('M1292-bun-text-lockfile-unknown', "Bun's text lockfile bun.lock is not taken for a lockfile", 'jh_checks.py', '"pnpm-lock.yaml", "bun.lockb", "bun.lock")\n', '"pnpm-lock.yaml", "bun.lockb")\n', 'test_precision_1.py'),
     ('M1293-package-without-dependencies-reported', 'a package.json that declares no dependency is reported for its missing lockfile', 'jh_checks.py', '    if _declares_no_dependency(sf.text):\n        return []\n', '', 'test_precision_1.py'),
     ('M1294-one-empty-section-is-enough', 'one empty dependency section is taken for a package with nothing to lock', 'jh_checks.py', '    return all(doc.get(s) in (None, {}) for s in _JS_DEP_SECTIONS)\n', '    return any(doc.get(s) in (None, {}) for s in _JS_DEP_SECTIONS)\n', 'test_precision_1.py'),
+    ('M1295-cli-argv-unread', 'a JS file that reads process.argv is not taken for a command-line program', 'jh_checks.py', '(?:argv\\b|exit\\s{0,8}\\()', '(?:exit\\s{0,8}\\()', 'test_precision_1.py'),
+    ('M1296-cli-exit-unread', 'a JS file that calls process.exit is not taken for a command-line program', 'jh_checks.py', '(?:argv\\b|exit\\s{0,8}\\()', '(?:argv\\b)', 'test_precision_1.py'),
+    ('M1297-cli-chalk-unread', 'a JS file that imports chalk is not taken for a command-line program', 'jh_checks.py', '    return bool(_JS_CLI_CODE_RE.search("\\n".join(sf.code)) or _JS_CHALK_RE.search("\\n".join(sf.nocomment)))\n', '    return bool(_JS_CLI_CODE_RE.search("\\n".join(sf.code)))\n', 'test_precision_1.py'),
+    ('M1298-cli-signal-read-in-comments', 'process.argv in a comment or a string makes a file a command-line program', 'jh_checks.py', '_JS_CLI_CODE_RE.search("\\n".join(sf.code))', '_JS_CLI_CODE_RE.search("\\n".join(sf.raw))', 'test_precision_1.py'),
+    ('M1299-cli-chalk-read-in-comments', 'an import of chalk in a comment makes a file a command-line program', 'jh_checks.py', '_JS_CHALK_RE.search("\\n".join(sf.nocomment))', '_JS_CHALK_RE.search("\\n".join(sf.raw))', 'test_precision_1.py'),
+    ('M1300-cli-hides-debugger', 'a debugger statement in a command-line program is not reported', 'jh_checks.py', '            if "console" in p and cli:\n', '            if cli:\n', 'test_precision_1.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

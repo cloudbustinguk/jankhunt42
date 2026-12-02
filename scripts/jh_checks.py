@@ -3617,20 +3617,38 @@ _DEBUG_HOOKS = {
 }
 
 
+# a JavaScript or TypeScript command-line program: it reads its arguments, sets its exit code, or colours its terminal
+# output with chalk. Read in code (process.argv, process.exit) or in the import's string (chalk), never in a comment
+_JS_CLI_CODE_RE = re.compile(r"\bprocess\s{0,8}\.\s{0,8}(?:argv\b|exit\s{0,8}\()")
+_JS_CHALK_RE = re.compile(r"""\brequire\s{0,8}\(\s{0,8}['"]chalk['"]\s{0,8}\)|\bfrom\s{0,8}['"]chalk['"]|"""
+                          r"""\bimport\s{0,8}(?:\(\s{0,8})?['"]chalk['"]""")
+
+
+def _js_command_line_program(sf: SourceFile) -> bool:
+    """JH204: a JS/TS file that reads process.argv, calls process.exit or imports chalk is a command-line program,
+    whose console output is what it is for."""
+    return bool(_JS_CLI_CODE_RE.search("\n".join(sf.code)) or _JS_CHALK_RE.search("\n".join(sf.nocomment)))
+
+
 @check("debug_leftover")
 def debug_leftover(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH204. Each language's own debug hooks; console.log only in app code,
-    not in CLI scripts, examples, or migrations whose output is the point."""
+    not in CLI scripts, examples, or migrations whose output is the point, nor in a JS/TS command-line program
+    (one that reads process.argv, calls process.exit or imports chalk)."""
     lang = "js" if sf.lang in ("js", "ts", "vue", "svelte") else sf.lang
     pats = _DEBUG_HOOKS.get(lang)
     if not pats:
         return []
     cli = bool(_SCRIPT_PATH_RE.search(sf.rel)) or (sf.raw[:1] and sf.raw[0].startswith("#!")) \
         or "test" in sf.kinds or is_test_path(sf.rel)
+    js_cli: Optional[bool] = None                # read once, and only for a file that has console output
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
         starts: Set[int] = set()                 # every debug call on the line, once each (two hooks can match one)
         for p in pats:
+            if "console" in p and not cli and js_cli is None and "console" in line:
+                js_cli = _js_command_line_program(sf)
+                cli = js_cli
             if "console" in p and cli:
                 continue
             for m in re.finditer(p, line):

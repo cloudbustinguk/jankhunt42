@@ -72,5 +72,40 @@ class LockfileMissing(unittest.TestCase):
                 self.assertEqual(len(found({"package.json": text}, "JH423", self.root)), 1)
 
 
+class DebugLeftover(unittest.TestCase):
+    """JH204: console output in a JS/TS command-line program (it reads process.argv, calls process.exit or imports
+    chalk) is what the program is for."""
+
+    APP = "const total = order.items.length;\n%sconsole.log(total);\n"
+
+    def lines(self, text, name="src/report.js"):
+        return [n for _, n, _ in found({name: text}, "JH204")]
+
+    def test_a_command_line_program_is_not_reported(self):
+        for signal in ("const [, , input] = process.argv;\n", "if (!ok) process.exit(1);\n",
+                       "if (!ok) { process.exit (2); }\n", "const chalk = require('chalk');\n",
+                       'import chalk from "chalk";\n', "const { default: chalk } = await import('chalk');\n",
+                       "const args = process.argv.slice(2);\n"):
+            for name in ("src/report.js", "src/report.ts", "lib/report.mjs"):
+                with self.subTest(signal=signal, name=name):
+                    self.assertEqual(self.lines(self.APP % signal, name), [])
+
+    def test_app_code_is_still_reported(self):
+        self.assertEqual(self.lines(self.APP % ""), [2])
+        for near in ("const env = process.env.NODE_ENV;\n", "// run with: node report.js --all (reads process.argv)\n",
+                     "const usage = 'call process.exit(1) when done';\n", "const chalkboard = require('chalkboard');\n",
+                     "import chalk from './chalk';\n", "process.on('exit', done);\n",
+                     "// import chalk from 'chalk' once the colours are agreed\n"):
+            with self.subTest(near=near):
+                self.assertEqual(self.lines(self.APP % near), [3])
+
+    def test_a_debugger_statement_is_still_reported_in_a_command_line_program(self):
+        self.assertEqual(self.lines("const args = process.argv;\ndebugger;\nconsole.log(args);\n"), [2])
+        self.assertEqual(self.lines("const args = process.argv;\nconsole.log(args);\ndebugger;\n"), [3])
+
+    def test_python_is_unchanged(self):
+        self.assertEqual(self.lines("import sys\nargs = sys.argv\nbreakpoint()\n", "app/run.py"), [3])
+
+
 if __name__ == "__main__":
     unittest.main()

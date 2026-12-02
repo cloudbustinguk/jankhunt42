@@ -78,6 +78,13 @@ there.
   reported. A `package.json` that does not parse, or whose section is not an object, is still reported. Not
   covered: a package whose only dependencies come from a workspace or a `bundledDependencies` list is read by
   those four sections alone.
+- **`JH204` leaves out console output in a JavaScript or TypeScript command-line program.** A file that reads
+  `process.argv`, calls `process.exit` or imports `chalk` is a command-line program, and its `console.log` is the
+  output it exists to print, not a leftover. Those three signals are read in code, not in comments or strings. A
+  `debugger` statement in such a file is still reported, and so is `console.log` of a value in any other file. Not
+  covered: a server that calls `process.exit` (in a shutdown handler, say) is taken for a command-line program, so
+  a debugging `console.log` left in it is no longer reported; a command-line program with none of the three
+  signals and outside a script folder, without a shebang, is still reported.
 
 ## [4.23.3] — 2026-12-01
 
