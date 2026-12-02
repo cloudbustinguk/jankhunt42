@@ -98,6 +98,18 @@ there.
   no longer reported in an n8n export, as it is not by the line patterns; sticky notes are still read as
   parameters, because the line patterns do not read a key written inside a note's text, so a note's example key
   shaped like a real one is still reported.
+- **`JH104` no longer reports SQL built only from fixed text.** Each name a SQL line puts into its text (an
+  interpolation, an operand of `+`, `%` or `.format`) is now looked up in the 60 lines above, back to the start of
+  its function. The line is not reported when every assignment of every such name is fixed text: a string literal
+  or literals joined, a choice between literals (`"DESC" if desc else "ASC"`, `desc ? "DESC" : "ASC"`), the loop
+  variable of a literal list, a join of parameter placeholders (`", ".join(["?"] * n)`,
+  `ids.map(() => "?").join(",")`), or an identifier escape (`sql.Identifier`, `quote_ident`, `QuoteIdent`,
+  `escape.tableName`, `escapeId`, or `'"' + x.replace('"', '""') + '"'`). A function parameter, a name with no
+  assignment in sight, a name bound any other way (unpacked, by `as`, in another loop) and any other assignment
+  are reported as before, as is a query whose template or chain runs over several lines. Not covered: a name
+  assigned more than 60 lines above, or before a nested function or a block the reader takes for a function's
+  start, is reported though it may be fixed; a fixed name later changed through something the reader does not see
+  as an assignment (a method that mutates it, an alias) is taken as fixed.
 
 ## [4.23.3] — 2026-12-01
 

@@ -186,5 +186,100 @@ class SecretsBaseline(unittest.TestCase):
         self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "hashed_secret": "%s",\n' % token)}, "JH101")), 1)
 
 
+class DynamicSql(unittest.TestCase):
+    """JH104: a name put into SQL whose every assignment above, in the same function, is fixed text is not dynamic
+    SQL. Anything else is reported as before."""
+
+    def lines(self, text, name="db.py"):
+        return [n for _, n, _ in found({name: text}, "JH104")]
+
+    def test_fixed_names_are_not_reported(self):
+        cases = {
+            "a literal": 'def f(cur, uid):\n    table = "users"\n    cur.execute(f"SELECT * FROM {table} WHERE id = %s", (uid,))\n',
+            "a choice of literals": 'def f(cur, desc):\n    order = "DESC" if desc else "ASC"\n'
+                                    '    cur.execute("SELECT * FROM t ORDER BY id " + order)\n',
+            "literals joined": 'def f(cur):\n    cols = "a, " + "b"\n    cur.execute("SELECT " + cols + " FROM t")\n',
+            "two literal branches": 'def f(cur, desc):\n    if desc:\n        order = "DESC"\n    else:\n        order = "ASC"\n'
+                                    '    cur.execute("SELECT * FROM t ORDER BY id %s" % order)\n',
+            "a literal list's loop variable": 'def f(cur):\n    for col in ["a", "b"]:\n        cur.execute("SELECT %s FROM t" % col)\n',
+            "placeholders": 'def f(cur, ids):\n    marks = ",".join("%s" for _ in ids)\n'
+                            '    cur.execute("SELECT * FROM t WHERE id IN (" + marks + ")", ids)\n',
+            "appended placeholders": 'def f(cur):\n    where = "a = ?"\n    where += " AND b = ?"\n'
+                                     '    cur.execute("SELECT * FROM t WHERE " + where, (1, 2))\n',
+            "an identifier escape": 'def f(cur, t):\n    name = sql.Identifier(t)\n    cur.execute("SELECT * FROM {}".format(name))\n',
+            "quote_ident": 'def f(cur, t):\n    name = quote_ident(t, cur)\n    cur.execute("SELECT * FROM " + name)\n',
+            "a quoting helper": 'def f(cur, t):\n    name = \'"\' + t.replace(\'"\', \'""\') + \'"\'\n'
+                                '    cur.execute("SELECT * FROM " + name)\n',
+        }
+        for what, text in cases.items():
+            with self.subTest(what=what):
+                self.assertEqual(self.lines(text), [])
+        js = {
+            "a literal": 'async function list(db, id) {\n  const table = "users";\n'
+                         '  return db.query(`SELECT * FROM ${table} WHERE id = $1`, [id]);\n}\n',
+            "a ternary": 'async function list(db, desc) {\n  const dir = desc ? "DESC" : "ASC";\n'
+                         '  return db.query("SELECT * FROM t ORDER BY id " + dir);\n}\n',
+            "placeholders": 'async function list(db, ids) {\n  const marks = ids.map(() => "?").join(",");\n'
+                            '  return db.query("SELECT * FROM t WHERE id IN (" + marks + ")", ids);\n}\n',
+            "escape.tableName": 'async function list(db, t) {\n  const name = escape.tableName(t);\n'
+                                '  return db.query(`SELECT * FROM ${name}`);\n}\n',
+        }
+        for what, text in js.items():
+            with self.subTest(js=what):
+                self.assertEqual(self.lines(text, "db.js"), [])
+        self.assertEqual(self.lines('func list(db *sql.DB) {\n\ttable := "users"\n\tdb.Query("SELECT * FROM " + table)\n}\n',
+                                    "db.go"), [])
+
+    def test_anything_else_is_still_reported(self):
+        cases = {
+            "a parameter": ('def f(cur, table):\n    cur.execute(f"SELECT * FROM {table}")\n', [2]),
+            "a second assignment that is not fixed": ('def f(cur, req):\n    order = "ASC"\n    if req.desc: order = req.args["o"]\n'
+                                                      '    cur.execute("SELECT * FROM t ORDER BY id " + order)\n', [4]),
+            "another list's loop variable": ('def f(cur, cols):\n    for col in cols:\n        cur.execute("SELECT %s FROM t" % col)\n', [3]),
+            "no visible assignment": ('def f(cur):\n    cur.execute("SELECT * FROM " + table)\n', [2]),
+            "a call beside the name": ('def f(cur, t):\n    table = "x"\n    cur.execute("SELECT * FROM " + table + str(t))\n', [3]),
+            "a keyword argument of the same name": ('def f(cur):\n    g(order="x")\n    cur.execute("SELECT * FROM t ORDER BY " + order)\n', [3]),
+            "unpacked": ('def f(cur, r):\n    order = "a"\n    order, x = r\n    cur.execute("SELECT * FROM t ORDER BY " + order)\n', [4]),
+            "appended input": ('def f(cur, u):\n    where = "a = ?"\n    where += u\n    cur.execute("SELECT * FROM t WHERE " + where, (1,))\n', [4]),
+            "an f-string": ('def f(cur, u):\n    col = f"{u}_id"\n    cur.execute("SELECT " + col + " FROM t")\n', [3]),
+            "a ternary with a value": ('def f(cur, u, d):\n    order = "a" if d else u\n    cur.execute("SELECT * FROM t ORDER BY " + order)\n', [3]),
+            "a join of names": ('def f(cur, cols):\n    names = ", ".join(cols)\n    cur.execute("SELECT " + names + " FROM t")\n', [3]),
+            "an escape and more": ('def f(cur, t, u):\n    name = sql.Identifier(t) + str(u)\n    cur.execute("SELECT * FROM " + name)\n', [3]),
+            "bound by as": ('def f(cur):\n    with open("t") as table:\n        cur.execute("SELECT * FROM " + table)\n', [3]),
+            "assigned only in another function": ('def g():\n    table = "x"\n\n\ndef f(cur):\n    cur.execute("SELECT * FROM " + table)\n', [6]),
+        }
+        for what, (text, want) in cases.items():
+            with self.subTest(what=what):
+                self.assertEqual(self.lines(text), want)
+        js = {
+            "a parameter": ('async function list(db, table) {\n  return db.query(`SELECT * FROM ${table}`);\n}\n', [2]),
+            "a method's parameter, with the name assigned in the method above":
+                ('class R {\n  other() {\n    const table = "x";\n  }\n  async list(table) {\n'
+                 '    return this.db.query(`SELECT * FROM ${table}`);\n  }\n}\n', [6]),
+            "another line of the template": ('async function list(db, id) {\n  const table = "users";\n'
+                                             '  return db.query(`SELECT * FROM ${table}\n    WHERE id = ${id}`);\n}\n', [3]),
+            "a chain continued on the next line": ('async function list(db, id) {\n  const table = "users";\n'
+                                                   '  return db.query("SELECT * FROM " + table\n    + " WHERE id = " + id);\n}\n', [3]),
+        }
+        for what, (text, want) in js.items():
+            with self.subTest(js=what):
+                self.assertEqual(self.lines(text, "db.js"), want)
+
+    def test_a_name_assigned_too_far_above_is_not_seen(self):
+        text = 'def f(cur):\n    table = "users"\n' + "    x = 1\n" * 61 + '    cur.execute("SELECT * FROM " + table)\n'
+        self.assertEqual(self.lines(text), [64])
+        near = 'def f(cur):\n    table = "users"\n' + "    x = 1\n" * 50 + '    cur.execute("SELECT * FROM " + table)\n'
+        self.assertEqual(self.lines(near), [])
+
+    def test_a_long_line_is_read_in_bounded_time(self):
+        import time
+        for line in ('    cur.execute("SELECT * FROM " + ' + " + ".join(["a"] * 4000) + ")\n",
+                     '    cur.execute(f"SELECT * FROM {' + "x" * 50000 + '}")\n',
+                     '    t = "' + "'" * 30000 + '"\n    cur.execute("SELECT * FROM " + t)\n'):
+            start = time.monotonic()
+            self.lines("def f(cur):\n" + line)
+            self.assertLess(time.monotonic() - start, 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()
