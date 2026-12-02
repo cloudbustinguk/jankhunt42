@@ -435,7 +435,7 @@ RULES: List[Rule] = [
       "Personal request fields are passed to an AI client without visible redaction at the call.",
       "Remove personal fields before sending, establish consent/purpose, and review the provider's data policy.",
       confidence="medium", langs=("csharp",), check="dotnet_ai", tags=("dotnet",)),
-    R("JH142", "Floating NuGet package version", "major", "supply-chain",
+    R("JH142", "Floating NuGet package version", "minor", "supply-chain",
       "A wildcard PackageReference/PackageVersion can resolve to different dependency code on a later restore.",
       "Pin the version and commit a hash-pinned lock file; restore in locked mode.",
       confidence="high", files=("*.csproj", "*.props", "*.targets"), check="dotnet_packages", tags=("dotnet",)),
@@ -661,7 +661,7 @@ RULES: List[Rule] = [
       "Remove it or narrow it to an explicitly non-blocking job with an owner.",
       confidence="high", target="nocomment", kinds=CI,
       patterns=(r"(?i)^\s*(?:continue-on-error|allow_failure)\s*:\s*true\b",)),
-    R("JH417", "CI action not pinned to SHA", "major", "supply-chain",
+    R("JH417", "CI action not pinned to SHA", "minor", "supply-chain",
       "A tag or branch can be moved; a compromised action then runs with your CI credentials.",
       "Pin third-party actions to a full commit SHA and update deliberately.",
       confidence="high", check="gh_action_pinning", kinds=GH),
@@ -678,7 +678,7 @@ RULES: List[Rule] = [
       "Grant per-job read/write permissions only for the scopes actually needed.",
       confidence="high", target="nocomment", kinds=GH,
       patterns=(r"(?i)^\s*permissions\s*:\s*write-all\b",)),
-    R("JH421", "GitLab remote include", "major", "supply-chain",
+    R("JH421", "GitLab remote include", "minor", "supply-chain",
       "A remote include executes CI configuration from a URL outside the repository.",
       "Pin the include to a specific project/ref/commit or vendor the file.",
       confidence="high", target="nocomment", kinds=GL,
@@ -748,6 +748,11 @@ RULES: List[Rule] = [
       "strip X-GPUStack-Real-IP at the proxy. If the server was reachable, rotate its API keys and the credentials "
       "it holds.",
       confidence="high", langs=("docker", "yaml", "shell"), check="gpustack_image"),
+    R("JH435", "Compose image on latest", "info", "supply-chain",
+      "The latest tag, or no tag, can be moved, so the image a service runs can change without a change to the "
+      "Compose file.",
+      "Pin a version tag or a digest (image: name@sha256:...) and update deliberately.",
+      confidence="high", check="compose_image", kinds=COMPOSE),
 
     # --------------------------------------------------------------------- tests
     R("JH501", "Skipped test", "info", "tests",
@@ -822,7 +827,7 @@ RULES: List[Rule] = [
       "Opening the repository in an editor or agent runs commands, or sends the agent's API traffic and keys to another host.",
       "Remove auto-run tasks, hooks, and base-URL overrides from committed config, or document and review each one.",
       confidence="medium", check="agent_config_autorun", kinds=("agent_config",)),
-    R("JH705", "MCP server from an unpinned package", "major", "agent",
+    R("JH705", "MCP server from an unpinned package", "minor", "agent",
       "Every agent start downloads and runs the newest release of the server, so a compromised or rug-pulled update executes with the agent's access.",
       "Pin an exact version (name@1.2.3, name==1.2.3) or an image digest, and review updates deliberately.",
       confidence="high", check="mcp_unpinned", kinds=("mcp_config",)),
@@ -906,6 +911,9 @@ class ScanOptions:
     # check's safety bound (up to DEBUG_BOUND of them): the bound keeps a huge file affordable, it must not hide the
     # one line the change added from the gate.
     keep_past_bound: Optional[Any] = None
+    # owners a site ruleset counts as the organisation's own (JH417); only an operator's ruleset reaches a citizen
+    # governance scan
+    own_organisations: Optional[Set[str]] = None
 
 
 SITE_BUDGET = 10.0        # seconds one site rule may spend in a run; a rule that runs over is switched off
@@ -1428,6 +1436,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     opts = options or ScanOptions()
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
+    jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     result = ScanResult(files=len(sources), loc=sum(s.loc for s in sources))
     acceptor = _FindingAcceptor(opts, _collect_suppressions(sources))
     import jh_agent

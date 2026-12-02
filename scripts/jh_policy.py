@@ -50,7 +50,7 @@ RULES = {
     "P-DAT-002": "mutating, destructive, or unknown authority over a production, critical, or restricted asset",
     "P-DAT-003": "reachable data stores without a declared classification",
     "P-SEC-001": "credentials or data exposed to the public",
-    "P-AGT-001": "AI agent guardrails bypassed, or agent tooling unpinned",
+    "P-AGT-001": "AI agent guardrails bypassed or weakened",
     "P-AGT-002": "an AI agent holds untrusted input, sensitive data and a way to act (the Agents Rule of Two)",
     "P-AI-001": "sensitive data and an external AI service are reachable together",
     "P-OPS-001": "automated tests or CI not observed",
@@ -310,6 +310,17 @@ def _critical(node: Dict[str, Any]) -> bool:
             or node.get("sensitivity") == "restricted")
 
 
+def _unpinned_advice(rows: Sequence[Dict[str, Any]]) -> Tuple[str, List[str]]:
+    """The advice P-AGT-001 carries beside its outcome: MCP servers that load a package without a fixed version."""
+    if not rows:
+        return "", []
+    shown = "; ".join("%s:%s" % (r["path"], r["line"]) for r in rows[:5])
+    more = " and %d more" % (len(rows) - 5) if len(rows) > 5 else ""
+    return (". Advice, which does not change this outcome: %d MCP server(s) load a package without a fixed version, so "
+            "what runs can change without anyone changing this repository: %s%s" % (len(rows), shown, more),
+            ["finding:%s:%s:%s" % (r["rule"], r["path"], r["line"]) for r in rows])
+
+
 def evaluate(policy: Dict[str, Any], facts: Dict[str, Any], graph: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Evaluate every rule. Returns {"result", "rules": [...], "reasons": [...]}."""
     results: List[Dict[str, Any]] = []
@@ -481,12 +492,16 @@ def evaluate(policy: Dict[str, Any], facts: Dict[str, Any], graph: Optional[Dict
     for rule, key, what in (("P-SEC-001", "exposure_findings", "public exposure"),
                             ("P-AGT-001", "agent_findings", "agent guardrail")):
         found = list(facts.get(key) or [])
+        # P-AGT-001 also carries advice that never changes its outcome: MCP servers fetched without a fixed version
+        advice, advice_refs = _unpinned_advice(facts.get("unpinned_mcp_servers") or []) if rule == "P-AGT-001" \
+            else ("", [])
         if found:
-            add(rule, _outcome_for(acts[rule]), "%d %s lead(s): %s" % (
-                len(found), what, "; ".join("%s %s:%s" % (f["rule"], f["path"], f["line"]) for f in found[:5])),
-                ["finding:%s:%s:%s" % (f["rule"], f["path"], f["line"]) for f in found])
+            refs = ["finding:%s:%s:%s" % (f["rule"], f["path"], f["line"]) for f in found]
+            add(rule, _outcome_for(acts[rule]), "%d %s lead(s): %s%s" % (
+                len(found), what, "; ".join("%s %s:%s" % (f["rule"], f["path"], f["line"]) for f in found[:5]), advice),
+                refs + advice_refs[:max(0, 20 - len(set(refs)))])      # the advice never takes a lead's place
         else:
-            add(rule, "pass", "0 %s leads" % what)
+            add(rule, "pass", "0 %s leads%s" % (what, advice), advice_refs)
     # P-AGT-002: K3 (nothing approves the step that acts) takes the rule's action; K4 (every acting step asks a
     # person) at most review, since the approvals are all that stands between an injection and the data
     r2 = list(facts.get("rule_of_two") or [])

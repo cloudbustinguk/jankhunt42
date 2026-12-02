@@ -43,9 +43,10 @@ class IgnoreRule(unittest.TestCase):
         self.assertEqual(sarif["properties"]["setAside"]["ignored_rules"]["rules"], ["JH417"])   # 4.22.1: and it says so
 
     def test_the_gate_no_longer_counts_it(self):
-        self.assertEqual(run_cli("scan", self.root, "--fail-on", "major", "--ignore-rule", "JH101").returncode, 1)
-        self.assertEqual(run_cli("scan", self.root, "--fail-on", "major", "--ignore-rule", "JH101,JH417").returncode, 0)
-        self.assertEqual(run_cli("scan", self.root, "--fail-on", "major", "--ignore-rule", "JH101",
+        # a third-party action on a tag is minor (the pinning ladder), so the gate here is --fail-on minor
+        self.assertEqual(run_cli("scan", self.root, "--fail-on", "minor", "--ignore-rule", "JH101").returncode, 1)
+        self.assertEqual(run_cli("scan", self.root, "--fail-on", "minor", "--ignore-rule", "JH101,JH417").returncode, 0)
+        self.assertEqual(run_cli("scan", self.root, "--fail-on", "minor", "--ignore-rule", "JH101",
                                  "--ignore-rule", "JH417").returncode, 0)
 
     def test_an_unknown_rule_is_refused(self):
@@ -64,7 +65,9 @@ class IgnoreRule(unittest.TestCase):
         self.assertEqual(after["scope"]["ignored_rules"], ["JH101"])
         self.assertNotIn("P-SEC-001", [r["rule"] for r in after["assessment"]["decision"]["reasons"]])
         self.assertNotIn("JH101", [p["rule"] for p in after["governance"]["top_problems"]])
-        self.assertIn("JH417", [p["rule"] for p in after["governance"]["top_problems"]])     # not ignored: still there
+        # not ignored: still counted. A third-party action on a tag is minor, under the brief's top problems
+        self.assertIn("JH417", [r["rule"] for r in after["assessment"]["jank"]["dimensions"]["security"]["top_rules"]])
+        self.assertNotIn("JH417", [p["rule"] for p in after["governance"]["top_problems"]])
 
 
 if __name__ == "__main__":

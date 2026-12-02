@@ -334,8 +334,8 @@ assert not any(f["rule"] == "JH502" and "test_expected_warning" in f.get("messag
 assert not any(f["rule"] == "JH502" and "test_expected_no_warning" in f.get("message", "") for f in d["findings"]), "JH502 missed warnings.simplefilter('error')"
 assert not any(f["rule"] == "JH502" and "test_speed" in f.get("message", "") for f in d["findings"]), "JH502 flagged a benchmark"
 gh417 = [f for f in d["findings"] if f["rule"] == "JH417"]
-assert any(f["severity"] == "minor" and "actions/checkout" in f["message"] for f in gh417), gh417
-assert any(f["severity"] == "major" and "some/action" in f["message"] for f in gh417), gh417
+assert any(f["severity"] == "info" and "actions/checkout" in f["message"] for f in gh417), gh417
+assert any(f["severity"] == "minor" and "some/action" in f["message"] for f in gh417), gh417
 j = d["summary"]["jank"]
 assert j["version"] == "3.0", j
 assert j["grade"] in "ABCDE", j
@@ -725,7 +725,7 @@ PY
 "$PY" - "$TMP/rules.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert len(d) == 118, len(d)
+assert len(d) == 119, len(d)
 ids = {r["id"] for r in d}
 assert "JH901" not in ids and "JH101" in ids, ids
 assert {"JH%d" % n for n in range(135, 148)} <= ids, ids

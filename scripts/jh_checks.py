@@ -758,8 +758,9 @@ def dockerfile_user(sf: SourceFile, rule: Rule) -> List[Finding]:
 
 @check("dockerfile_base")
 def dockerfile_base(sf: SourceFile, rule: Rule) -> List[Finding]:
-    """A base image that is not pinned by digest. One with no tag or the latest tag is minor: every build pulls
-    whatever is newest that day. One with a version tag is info: the tag can be moved, but it says what was meant."""
+    """A base image that is not pinned by digest, at info whatever its tag: some ways of running containers at
+    scale deliberately pull latest. The message says which it is: no tag, the latest tag, a build argument, or a
+    version tag that can be moved."""
     # a multi-stage build names earlier stages (`FROM python:3.12 AS compiler`, then `FROM compiler`);
     # Docker resolves a FROM name against stages defined ABOVE it, case-insensitively, so only those
     # count: a stage named later (`AS node`) cannot hide an earlier `FROM node` registry pull
@@ -794,32 +795,85 @@ def dockerfile_base(sf: SourceFile, rule: Rule) -> List[Finding]:
         if "@sha256:" in image:
             continue
         image = image.strip("\"'")
-        resolved = _DOCKER_VAR_RE.sub(lambda v: defaults.get(v.group(1) or v.group(2), v.group(0)) if v.group(3) is None
-                                      else defaults.get(v.group(2)) or v.group(3), image)
+        resolved = _image_resolved(image, defaults)
         if "@sha256:" in resolved or resolved.lower() == "scratch" or resolved.lower() in earlier:
             continue                        # the argument's default is pinned, or names scratch or an earlier stage
-        name = resolved.rsplit("/", 1)[-1]
+        tag = _image_tag(resolved)
         by_default = " by the default of its build argument" if resolved != image else ""
-        if "$" in resolved:
-            out.append(make_finding(rule, sf, i + 1,
-                                    message="Base image '%s' is not digest-pinned (its tag is a build argument)." % image))
-        elif ":" not in name:
-            out.append(make_finding(rule, sf, i + 1, severity="minor",
-                                    message="Base image '%s' has no tag%s, so every build pulls whatever is newest."
-                                            % (image, by_default)))
-        elif name.rsplit(":", 1)[1].lower() == "latest":
-            out.append(make_finding(rule, sf, i + 1, severity="minor",
-                                    message="Base image '%s' uses the latest tag%s, so every build pulls whatever is newest."
-                                            % (image, by_default)))
+        if tag == "variable":
+            base_message = "Base image '%s' is not digest-pinned (its tag is a build argument)." % image
+        elif tag == "none":
+            base_message = "Base image '%s' has no tag%s, so every build pulls whatever is newest." % (image, by_default)
+        elif tag == "latest":
+            base_message = ("Base image '%s' uses the latest tag%s, so every build pulls whatever is newest."
+                            % (image, by_default))
         else:
-            out.append(make_finding(rule, sf, i + 1,
-                                    message="Base image '%s' is not digest-pinned (mutable tag)." % image))
+            base_message = "Base image '%s' is not digest-pinned (mutable tag)." % image
+        out.append(make_finding(rule, sf, i + 1, message=base_message))
     return out
 
 
 _DOCKER_ARG_RE = re.compile(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]{0,127})(?:=(\S{0,512}))?\s*$", re.IGNORECASE)
-# $NAME, ${NAME} and ${NAME:-default} in a FROM line
+# $NAME, ${NAME} and ${NAME:-default} in a FROM line or a Compose image
 _DOCKER_VAR_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]{0,127})|\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-([^}]{0,512}))?\})")
+
+
+def _image_resolved(image: str, defaults: Dict[str, str]) -> str:
+    """An image reference with $NAME, ${NAME} and ${NAME:-default} replaced by what each stands for when nothing
+    else gives a value: the value in defaults, else the default written in the reference. A name with neither is
+    left as written, so the reference still holds a '$'."""
+    return _DOCKER_VAR_RE.sub(lambda v: defaults.get(v.group(1) or v.group(2), v.group(0)) if v.group(3) is None
+                              else defaults.get(v.group(2)) or v.group(3), image)
+
+
+def _image_tag(resolved: str) -> str:
+    """What a resolved image reference says about the image it pulls: 'digest', 'variable' (a variable with no
+    value is left in it), 'none' (no tag), 'latest', or 'version'. Only the last part of the path can hold a tag,
+    so the port of a registry (host:5000/app) is not read as one."""
+    if "@sha256:" in resolved:
+        return "digest"
+    if "$" in resolved:
+        return "variable"
+    name = resolved.rsplit("/", 1)[-1]
+    if ":" not in name:
+        return "none"
+    if name.rsplit(":", 1)[1].lower() == "latest":
+        return "latest"
+    return "version"
+
+
+# a service's image in a Compose file: an indented `image:` key and its value, at most 1,024 characters
+_COMPOSE_IMAGE_RE = re.compile(r"^[ \t]{1,64}image[ \t]{0,16}:[ \t]{0,64}([^\s#][^\n]{0,1023})$")
+
+
+@check("compose_image")
+def compose_image(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH435: a service's image in a Compose file on the latest tag or with no tag, at info as for a Dockerfile base
+    image. A version tag or a digest is not reported. ${NAME:-default} is read as its default; a variable with no
+    default written in the file is not guessed, and not reported."""
+    if sf.lang != "yaml":
+        return []
+    out: List[Finding] = []
+    for i, line in enumerate(sf.nocomment):
+        m = _COMPOSE_IMAGE_RE.match(line)
+        if not m:
+            continue
+        image = _yaml_scalar(m.group(1))
+        if not image or image[0] in "|>*&!{[" or any(c.isspace() for c in image):
+            continue                        # a block scalar, an alias, an anchor or a tag: not an image reference
+        resolved = _image_resolved(image, {})
+        if not resolved:
+            continue
+        tag = _image_tag(resolved)
+        shown = _shown(image, 200)                  # repository text: secrets removed, shortened
+        by_default = " by the default of its variable" if resolved != image else ""
+        if tag == "none":
+            out.append(make_finding(rule, sf, i + 1, message="Compose image '%s' has no tag%s, so every pull takes "
+                                                             "whatever is newest." % (shown, by_default)))
+        elif tag == "latest":
+            out.append(make_finding(rule, sf, i + 1, message="Compose image '%s' uses the latest tag%s, so every pull "
+                                                             "takes whatever is newest." % (shown, by_default)))
+    return out
 
 
 _K8S_NOT_SECRET = {"type", "provider", "host", "hostname", "port", "database", "dbname", "db", "username", "user",
@@ -996,10 +1050,120 @@ def gh_pull_request_target(sf: SourceFile, rule: Rule) -> List[Finding]:
     return out
 
 
+# Owners an operator's site ruleset counts as the organisation's own (`own_organisations`), lower case. The scan engine
+# sets it at the start of each scan from ScanOptions.own_organisations.
+OWN_ORGANISATIONS: frozenset = frozenset()
+# GitHub's owner syntax: letters, digits and single hyphens inside, at most 39 characters
+GITHUB_OWNER_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\Z")
+_REUSABLE_WORKFLOW_RE = re.compile(r"/\.github/workflows/[^/]{1,255}\.ya?ml\Z")
+GIT_CONFIG_MAX = 65536
+# the folder that holds .git -> the owner of its origin remote, or None; and a folder -> that folder (or None); both
+# cleared at the start of each scan
+OWNER_CACHE: Dict[str, Optional[str]] = {}
+_OWNER_DIR_CACHE: Dict[str, Optional[str]] = {}
+_REMOTE_SECTION_RE = re.compile(r'^[ \t]{0,64}\[[ \t]{0,8}remote[ \t]{1,8}"origin"[ \t]{0,8}\][ \t]{0,64}(?:[#;].{0,512})?$',
+                                re.IGNORECASE)
+_SECTION_RE = re.compile(r"^[ \t]{0,64}\[")
+_URL_KEY_RE = re.compile(r"^[ \t]{0,64}url[ \t]{0,8}=[ \t]{0,8}(\S{1,2048})[ \t]{0,64}$", re.IGNORECASE)
+# https://host/owner/repo(.git), ssh://user@host:port/owner/repo(.git), git://host/owner/repo
+_URL_OWNER_RE = re.compile(r"^(?:https?|ssh|git)://(?:[^@/\s]{1,256}@)?[^/\s]{1,256}/([^/\s]{1,100})/[^/\s]{1,256}\Z")
+# git@host:owner/repo(.git), the form ssh takes without a scheme
+_SCP_OWNER_RE = re.compile(r"^(?:[^@/\s:]{1,256}@)?[^/\s:]{1,256}:/?([^/\s]{1,100})/[^/\s]{1,256}\Z")
+
+
+def begin_owner_reading(own: Optional[Set[str]]) -> None:
+    """At the start of a scan: the owners a site ruleset counts as the organisation's own, and empty caches."""
+    global OWN_ORGANISATIONS
+    OWN_ORGANISATIONS = frozenset(o.lower() for o in (own or ()))
+    OWNER_CACHE.clear()
+    _OWNER_DIR_CACHE.clear()
+
+
+def _remote_owner(url: str) -> Optional[str]:
+    """The owner segment of a remote URL, lower case, or None. Only the owner is compared, never the host: github.com
+    and a GitHub Enterprise host cannot be told apart offline, so any host is accepted."""
+    m = _URL_OWNER_RE.match(url.rstrip("/")) or _SCP_OWNER_RE.match(url.rstrip("/"))
+    owner = m.group(1) if m else ""
+    return owner.lower() if GITHUB_OWNER_RE.match(owner) else None
+
+
+def _origin_owner(folder: str) -> Optional[str]:
+    """The owner of the origin remote in folder/.git/config, read as text (no git process): .git must be a folder and
+    the config a regular file of at most 64 KB, neither reached through a link. Anything else is unknown."""
+    if folder in OWNER_CACHE:
+        return OWNER_CACHE[folder]
+    owner = None
+    try:
+        import stat as _stat
+        gitdir = os.path.join(folder, ".git")
+        if _stat.S_ISDIR(os.lstat(gitdir).st_mode):
+            fd = os.open(os.path.join(gitdir, "config"), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                         | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+            try:
+                if _stat.S_ISREG(os.fstat(fd).st_mode):
+                    raw = os.read(fd, GIT_CONFIG_MAX + 1)
+                    if len(raw) <= GIT_CONFIG_MAX:
+                        inside = False
+                        for line in raw.decode("utf-8", "replace").splitlines():
+                            if _SECTION_RE.match(line):
+                                inside = bool(_REMOTE_SECTION_RE.match(line))
+                                continue
+                            m = _URL_KEY_RE.match(line) if inside else None
+                            if m:
+                                owner = _remote_owner(m.group(1))
+                                break
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        owner = None
+    OWNER_CACHE[folder] = owner
+    return owner
+
+
+def repository_owner(sf: SourceFile) -> Optional[str]:
+    """The owner of the repository a file belongs to, lower case, or None when it cannot be known offline: the
+    GITHUB_REPOSITORY_OWNER variable (GitHub sets it on its runners), else the owner part of GITHUB_REPOSITORY, else
+    the origin remote of the nearest folder holding .git, walking up from the file no further than the scan root.
+    Nothing is guessed from CODEOWNERS or file contents."""
+    env = os.environ.get("GITHUB_REPOSITORY_OWNER", "").strip()
+    if not env:
+        repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        env = repo.split("/", 1)[0] if "/" in repo else ""
+    if env:
+        return env.lower() if GITHUB_OWNER_RE.match(env) else None
+    path = os.path.abspath(sf.abspath)
+    rel = sf.rel.replace("/", os.sep)
+    root = path[:-len(rel)].rstrip(os.sep) if rel and path.endswith(os.sep + rel) else os.path.dirname(path)
+    cur = os.path.dirname(path)
+    walked: List[str] = []
+    found: Optional[str] = None
+    for _ in range(64):
+        if cur in _OWNER_DIR_CACHE:
+            found = _OWNER_DIR_CACHE[cur]
+            break
+        walked.append(cur)
+        if os.path.lexists(os.path.join(cur, ".git")):
+            found = cur                     # the first .git met is the repository's, whatever it is
+            break
+        parent = os.path.dirname(cur)
+        if cur == root or parent == cur or len(cur) < len(root):
+            break
+        cur = parent
+    for d in walked:
+        _OWNER_DIR_CACHE[d] = found
+    return _origin_owner(found) if found else None
+
+
 @check("gh_action_pinning")
 def gh_action_pinning(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """A CI action or reusable workflow on a ref that can be moved. Official (actions/, github/): info. From this
+    repository's own organisation, or one a site ruleset lists as its own: info, since it changes only when that
+    organisation changes it. From anyone else: minor. When the repository's owner cannot be known, a reference that
+    is not official is minor and its message claims nothing about whose it is."""
     out: List[Finding] = []
     seen: set = set()
+    owner: Optional[str] = None
+    owner_read = False
     for i, line in enumerate(sf.nocomment):
         m = re.match(r"^\s*(?:-\s*)?uses\s*:\s*['\"]?([^'\"\s#]+)['\"]?", line)
         if not m:
@@ -1014,18 +1178,35 @@ def gh_action_pinning(sf: SourceFile, rule: Rule) -> List[Finding]:
         if key in seen:
             continue
         seen.add(key)
+        if not owner_read:
+            owner, owner_read = repository_owner(sf), True
         official = action.startswith(("actions/", "github/"))
+        reusable = bool(_REUSABLE_WORKFLOW_RE.search(action))
+        ref_owner = action.split("/", 1)[0].lower()
+        by_repository = not official and owner is not None and ref_owner == owner
+        own = by_repository or (not official and ref_owner in OWN_ORGANISATIONS)
+        what = "Reusable workflow" if reusable else "Action"
         if official:
             message = ("Official action '%s' uses the mutable ref '%s'; pin it to a full commit SHA for a reproducible pipeline."
                        % (action, version))
+        elif own:
+            message = ("%s '%s' from %s uses the mutable ref '%s': it changes when that repository changes."
+                       % (what, action, "this repository's own organisation" if by_repository else
+                          "an organisation the site ruleset lists as its own", version))
+        elif owner is None:
+            message = ("%s '%s' from another repository uses the mutable ref '%s'; pin it to a full commit SHA."
+                       % (what, action, version))
+        elif reusable:
+            message = ("Reusable workflow '%s' from another organisation uses the mutable ref '%s'; pin it to a full "
+                       "commit SHA." % (action, version))
         else:
             message = ("Third-party action '%s' uses the mutable ref '%s'; pin it to a full commit SHA."
                        % (action, version))
         out.append(make_finding(
             rule, sf, i + 1,
-            severity="minor" if official else "major",
+            severity="info" if official or own else "minor",
             message=message,
-            extra={"action": action, "ref": version, "official": official},
+            extra={"action": action, "ref": version, "official": official, "own": own, "reusable_workflow": reusable},
         ))
     return out
 
@@ -3571,7 +3752,7 @@ def _yaml_scalar(raw: str) -> str:
             return raw[1:-1]
     if len(raw) >= 2 and raw[0] == raw[-1] == "'":
         return raw[1:-1].replace("''", "'")
-    return re.split(r"\s+#", raw, 1)[0].strip()
+    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
 
 
 def _yaml_entries(sf: SourceFile) -> Iterator[Tuple[int, str, str, Optional[str], Optional[str]]]:

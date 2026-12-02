@@ -76,6 +76,25 @@ def governance_leads(findings: Sequence[Any]) -> Tuple[List[Dict[str, Any]], Lis
     return [exposure[k] for k in sorted(exposure)], [agent[k] for k in sorted(agent)]
 
 
+UNPINNED_RULE = "JH705"          # an MCP server from a package with no fixed version: advice beside P-AGT-001
+UNPINNED_WHY = ("what runs can change without anyone changing this repository. Fixing the version means it changes only "
+                "when you change it, and also that it gets no fixes until you do.")
+UNPINNED_NOTE = ("advice, which does not change the decision: each server is fetched without a fixed version, so "
+                 + UNPINNED_WHY)
+
+
+def unpinned_mcp_servers(findings: Sequence[Any]) -> List[Dict[str, Any]]:
+    """The MCP servers that load a package without a fixed version (JH705), whatever their severity, sorted. They are
+    not agent-guardrail leads; the passport reports them beside P-AGT-001 as advice."""
+    rows = {}
+    for f in findings:
+        if f.rule == UNPINNED_RULE:
+            d = _lead(f)
+            d["server"] = safe_text(str((f.extra or {}).get("server", "")))[:80]
+            rows[_lead_key(d)] = d
+    return [rows[k] for k in sorted(rows)]
+
+
 def rule_of_two_leads(findings: Sequence[Any]) -> List[Dict[str, Any]]:
     """Agents that hold untrusted input, sensitive data and a way to act (JH714), sorted: K3 (nothing approves
     the step that acts) and K4 (every acting step asks a person). A K4 that rests partly on a 'possible' (a GitHub
@@ -337,7 +356,8 @@ _PLAIN = {
                  "that this access is limited.",
     "P-DAT-003": "Nobody has said how sensitive the data it touches is.",
     "P-SEC-001": "Secret keys or data are exposed to the public.",
-    "P-AGT-001": "The AI agent set-up can act without asking, or pulls tools that can change without notice.",
+    "P-AGT-001": "The AI agent set-up can act without asking, runs commands on its own, or leaves its keys, traffic "
+                 "or sandbox open.",
     "P-AGT-002": "An AI agent here reads text anyone can write, reaches private data, and can act on it; a message "
                  "planted in what it reads could make it send or change that data.",
     "P-AI-001": "It may send sensitive data to an outside AI service; nobody has checked how that service handles it.",
@@ -448,6 +468,11 @@ def plain_brief(p: Dict[str, Any]) -> List[str]:
                           " with %s" % ", ".join(sv["credentials"]) if sv.get("credentials") else "",
                           ", reaching %s" % ", ".join(sv["reaches"]) if sv.get("reaches") else "")
             for sv in servers[:5])))
+    unpinned = gov.get("unpinned_mcp_servers") or {}
+    if unpinned.get("count"):
+        lines.append("Worth knowing, blocks nothing: %d AI tool server(s) are fetched without a fixed version, so what "
+                     "runs can change without anyone changing this project; fixing the version means it changes only "
+                     "when you change it, and gets no fixes until you do." % unpinned["count"])
     lines.append("Custodian: %s." % (", ".join(gov["custodians"]) if gov["custodians"] else "not named"))
     return lines
 
@@ -645,8 +670,8 @@ def remediation(decision: Dict[str, Any], ops: Dict[str, Dict[str, Any]], owner_
             steps.append("Rotate exposed keys, move secrets to server-side code, and close public data access "
                          "(`jankhunt42 scan . --rule JH132 --rule JH133 --rule JH134`).")
         elif rule == "P-AGT-001":
-            steps.append("Remove agent approval bypasses, auto-run hooks, and credential literals from the repository, "
-                         "and pin every MCP server (`jankhunt42 scan . --category agent`).")
+            steps.append("Remove agent approval bypasses, auto-run hooks, and credential literals from the repository "
+                         "(`jankhunt42 scan . --category agent`).")
         elif rule == "P-AGT-002":
             steps.append("Take one of the three away from each agent listed (untrusted input, private data, or the "
                          "way to act), or make every tool that acts ask a person first "
@@ -720,9 +745,16 @@ def build(*, name: str, source_revision: Optional[str], dirty: Optional[bool], i
     declared_custodians = _declared_custodians(passport_cfg, warns)
     exposure_leads, agent_leads = governance_leads(governance_tuned if governance_tuned is not None else findings)
     rule_of_two = rule_of_two_leads(governance_tuned if governance_tuned is not None else findings)
-    suppressed = 0
+    unpinned = unpinned_mcp_servers(governance_tuned if governance_tuned is not None else findings)
+    suppressed = unpinned_hidden = 0
     if governance_findings is not None:
         raw_exposure, raw_agent = governance_leads(governance_findings)
+        # the advice is treated as the leads are: the standard profile honours repository tuning and counts what it
+        # hides; under the citizen profile the repository can add to it, never remove from it
+        raw_unpinned = unpinned_mcp_servers(governance_findings)
+        unpinned_hidden = len({_lead_key(d) for d in raw_unpinned} - {_lead_key(d) for d in unpinned})
+        if eff["profile"] == "citizen":
+            unpinned = sorted({_lead_key(d): d for d in raw_unpinned + unpinned}.values(), key=_lead_key)
         seen = {_lead_key(d) for d in exposure_leads + agent_leads}
         suppressed = len({_lead_key(d) for d in raw_exposure + raw_agent} - seen)
         if eff["profile"] == "citizen":
@@ -783,6 +815,7 @@ def build(*, name: str, source_revision: Optional[str], dirty: Optional[bool], i
         "declared_custodians": declared_custodians,
         "exposure_findings": exposure_leads,
         "agent_findings": agent_leads,
+        "unpinned_mcp_servers": unpinned,
         "rule_of_two": rule_of_two,
         "ai_sensitive_pairs": ai["sensitive_data_with_ai"],
         "operations": {k: v["state"] for k, v in ops.items()},
@@ -867,6 +900,8 @@ def build(*, name: str, source_revision: Optional[str], dirty: Optional[bool], i
             "public_exposure_leads": exposure_leads[:50],
             "agent_leads": agent_leads[:50],
             "repository_suppressed_leads": suppressed,
+            "unpinned_mcp_servers": {"count": len(unpinned), "rows": unpinned[:50], "affects_decision": False,
+                                     "repository_suppressed": unpinned_hidden, "note": UNPINNED_NOTE},
             "agent": agent,
             "top_problems": top_problems(findings),
             "brief": [],
@@ -1046,6 +1081,8 @@ def redact(report: Dict[str, Any]) -> Dict[str, Any]:
         gov["agent"]["configs"] = ["config-%d" % i for i, _ in enumerate(gov["agent"]["configs"], 1)]
         for lead in gov["public_exposure_leads"] + gov["agent_leads"] + gov.get("top_problems", []):
             lead["path"] = "file"
+        for i, row in enumerate((gov.get("unpinned_mcp_servers") or {}).get("rows", []), 1):
+            row.update(path="file", server="server-%d" % i)
         policy_context = gov.get("agent_policy_evidence")
         if policy_context:
             aliases = {source["path"]: "instruction-file-%d" % i
@@ -1165,6 +1202,15 @@ def markdown(p: Dict[str, Any]) -> str:
             lines.append("- **%s** `%s`%s: %s" % (r["outcome"], r["rule"], " (hard floor)" if r["hard_floor"] else "", r["message"]))
     else:
         lines.append("- No rule triggered. This is an assessment, not an approval.")
+    unpinned = gov.get("unpinned_mcp_servers") or {}
+    if unpinned.get("count"):
+        lines += ["", "## Advice (does not change the decision)", "",
+                  "- %d MCP server(s) are fetched without a fixed version, so %s" % (unpinned["count"], UNPINNED_WHY)]
+        for row in unpinned.get("rows", [])[:10]:
+            lines.append("  - " + jh_capabilities.markdown_line("%s at %s:%s" % (row["server"] or "server", row["path"],
+                                                                             row["line"])))
+        if unpinned["count"] > 10:
+            lines.append("  - %d more in JSON" % (unpinned["count"] - 10))
     acc = p["lifecycle"]["acceptance"]
     if acc["state"] != "not-supplied":
         lines.insert(7, "- Acceptance record: %s%s (%s)" % (acc["state"], (" by " + acc["accepted_by"]) if acc.get("accepted_by") else "",

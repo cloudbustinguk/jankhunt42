@@ -253,5 +253,28 @@ class OwaspTable(unittest.TestCase):
                                  {r for r, risks in F.OWASP_PASSPORT_RULES.items() if rid in risks})
 
 
+class PinningLadder(unittest.TestCase):
+    """references/rulesets.md states the pinning ladder the rule table has, and the changelog says what is true."""
+
+    def test_the_two_rungs_match_the_table(self):
+        from jh_rules import RULES
+        table = {r.id: r.severity for r in RULES}
+        section = read("references/rulesets.md").split("## How pinning findings are rated", 1)[1].split("\n## ", 1)[0]
+        info = set(re.findall(r"JH\d+", section.split("- **Info**", 1)[1].split("- **Minor**", 1)[0]))
+        minor = set(re.findall(r"JH\d+", section.split("- **Minor**", 1)[1].split("\n\n", 1)[0]))
+        self.assertEqual(info, {"JH404", "JH412", "JH422", "JH435", "JH417", "JH424", "JH423"})
+        self.assertEqual(minor, {"JH417", "JH705", "JH421", "JH142", "JH424"})
+        for rid in info - minor:
+            self.assertEqual(table[rid], "info", rid)
+        for rid in minor:
+            self.assertEqual(table[rid], "minor", rid)      # JH417 and JH424 also give info; the table shows the highest
+
+    def test_the_changelog_names_each_rating(self):
+        text = " ".join(read("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0].split())
+        for rid in ("JH417", "JH705", "JH421", "JH142", "JH404", "JH435"):
+            self.assertIn("`%s`" % rid, text)
+        self.assertNotIn("is shown by a default scan.**", text)
+
+
 if __name__ == "__main__":
     unittest.main()

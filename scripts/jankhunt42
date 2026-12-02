@@ -203,6 +203,9 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     args.governance_ignore_ids = flags.union(*(rs.ignore for rs in rulesets if rs.trusted))
     args.severity_map = {k: v for rs in rulesets for k, v in rs.severity.items()}
     args.governance_severity_map = {k: v for rs in rulesets if rs.trusted for k, v in rs.severity.items()}
+    args.own_organisations = set().union(*(rs.own_organisations for rs in rulesets))
+    # as for ignores and severity changes: a ruleset inside the repository does not reach the governance scans
+    args.governance_own_organisations = set().union(*(rs.own_organisations for rs in rulesets if rs.trusted))
     return None
 
 
@@ -268,6 +271,7 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
         max_per_rule=args.max_per_rule or jh_rules.NO_CAP,
         honor_suppressions=getattr(args, "honor_suppressions", True) and not getattr(args, "no_inline_ignore", False),
         rate=rate,
+        own_organisations=getattr(args, "own_organisations", None),
     )
     result = scan_sources(sources, opts)              # its set_aside carries the files a structured check could not parse
     config_suppressed = int(result.set_aside.get("config", 0)) if cfg.source else 0
@@ -876,7 +880,7 @@ def _cmd_passport(args: argparse.Namespace, snapshot=None) -> int:
         min_severity="minor", category=None, rule=None, max_per_file_rule=None, max_per_rule=None,
         config=args.config, no_config=args.no_config,
         ignore_rule_ids=ignored_rules(args), severity_map=getattr(args, "severity_map", None),
-        rulesets=getattr(args, "rulesets", None))
+        rulesets=getattr(args, "rulesets", None), own_organisations=getattr(args, "own_organisations", None))
     ignored = set(getattr(args, "governance_ignore_ids", None) or ()) or None
     scan_cfg = cfg
     operator_excludes = list(args.exclude or ())
@@ -897,7 +901,9 @@ def _cmd_passport(args: argparse.Namespace, snapshot=None) -> int:
     # every severity: the leads keep major and above, and P-AGT-002 also counts the minor K4 agents (JH714)
     raw = scan_sources(raw_pre[1], ScanOptions(min_severity="info", rule_ids=gov_rules, max_per_file_rule=1000,
                                                max_per_rule=100000, honor_suppressions=False,
-                                               ignore_rule_ids=ignored)).findings
+                                               ignore_rule_ids=ignored,
+                                               own_organisations=getattr(args, "governance_own_organisations",
+                                                                         None))).findings
     if not scan_cfg.ignore_globs:
         main_pre = raw_pre
     elif not snapshot:
@@ -919,7 +925,7 @@ def _cmd_passport(args: argparse.Namespace, snapshot=None) -> int:
                                scan_args, cfg.source)
     tuned = jh_config.apply_to_findings(scan_cfg, scan_sources(main_pre[1], ScanOptions(
         min_severity="info", rule_ids=gov_rules, max_per_file_rule=1000, max_per_rule=100000,
-        ignore_rule_ids=ignored)).findings)
+        ignore_rule_ids=ignored, own_organisations=getattr(args, "governance_own_organisations", None))).findings)
     rerate(raw, getattr(args, "governance_severity_map", None))
     rerate(tuned, getattr(args, "governance_severity_map", None))
     counts: Dict[str, int] = {}

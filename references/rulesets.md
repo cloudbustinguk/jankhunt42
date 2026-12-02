@@ -67,6 +67,51 @@ stops at the root of the git work tree, and without git only the scanned
 folder itself is searched, so a stray config in a parent folder never
 filters another project.
 
+## How pinning findings are rated
+
+A pinning finding is a reference to someone else's code or image that
+can be moved after it was written: a tag, a branch, a version range, a
+package with no version. Each sits on one of two rungs, and none is
+rated above minor.
+
+- **Info**, under the default floor (`--min-severity info` shows it):
+  every container image, whatever its tag (`JH404` a Dockerfile base
+  image, `JH412` Kubernetes, `JH422` GitLab CI, `JH435` Compose); an
+  official CI action (`actions/...`, `github/...`) on a tag, or an
+  action or reusable workflow from the repository's own organisation
+  (`JH417`); an open npm peer range (`JH424`); a missing lockfile (`JH423`). Some
+  ways of running containers at scale call for `latest` on purpose.
+- **Minor**, shown by a default scan: a third-party CI action not pinned
+  to a commit SHA (`JH417`); an MCP server started from a package with
+  no exact version (`JH705`); a GitLab remote include (`JH421`); a
+  floating NuGet version (`JH142`); an npm dependency on `*` or `latest`
+  (`JH424`). Here a third party's code runs with the project's
+  credentials, or on the developer's machine, through a reference that
+  can be moved.
+
+A pinned reference changes only when you change it, and receives no
+fixes until you do; an unpinned one follows its publisher, fixes and
+mistakes alike. These findings say where a reference can move; which of
+the two is wanted is your decision.
+
+Whose organisation a CI reference belongs to is read offline: the
+`GITHUB_REPOSITORY_OWNER` variable (GitHub sets it on its runners), else
+the owner part of `GITHUB_REPOSITORY`, else the `origin` remote in the
+repository's own `.git/config`, read as text. Only the owner is compared,
+never the host, because github.com and a GitHub Enterprise host cannot be
+told apart offline. Without any of these the owner is unknown, and a
+reference that is not official is minor, described as from another
+repository. Shared workflows kept in a second organisation count as the
+organisation's own when a ruleset lists it:
+
+```json
+{"schema_version": "jankhunt.ruleset.v1", "name": "acme", "own_organisations": ["acme-platform"]}
+```
+
+Being at most minor, these findings do not meet `--fail-on major`, the
+stop hook's default threshold. A site that wants them higher can say so
+in a ruleset's `severity` (below) or in the repository's config.
+
 ## `--ruleset FILE.json`
 
 A ruleset is your site policy in one file: rules of your own, and shipped
@@ -132,6 +177,8 @@ A ruleset is refused (exit 2, with the reason) when:
 - a pattern does not compile, or a field has the wrong type or an unknown
   name;
 - `ignore` or `severity` names a rule that does not exist;
+- `own_organisations` is not a list of at most 50 GitHub owner names
+  (letters, digits and single hyphens inside, at most 39 characters);
 - the file is over 1 MB, is not JSON, or repeats a key.
 
 ### Trust
@@ -141,8 +188,8 @@ Trust follows where the file lives, as it does for every operator input:
 - **Outside the scanned repository:** the operator's policy. It applies
   everywhere, including the citizen profile's governance scans.
 - **Inside it:** the repository's own say, like `.jankhunt42.toml`. Its
-  rules still run, but its `ignore` and `severity` do not reach the
-  governance scans, so a repository cannot quietly switch off what the
+  rules still run, but its `ignore`, `severity` and `own_organisations`
+  do not reach the governance scans, so a repository cannot quietly switch off what the
   citizen profile must see.
 
 Every report records each ruleset's name, sha256, and whether it was

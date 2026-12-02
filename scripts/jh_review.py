@@ -646,6 +646,7 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         # on an unchanged line must never take the slot of one on a changed line
         max_per_file_rule=10 ** 9,
         max_per_rule=10 ** 9,
+        own_organisations=getattr(args, "own_organisations", None),
     )
     import jh_checks
     if scope is not None:
