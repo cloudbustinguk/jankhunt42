@@ -330,7 +330,7 @@ def detect_kinds(rel: str, text: str, lang: str) -> Tuple[str, ...]:
         kinds.add("package_json")
     if base in ("package-lock.json", "npm-shrinkwrap.json"):
         kinds.add("package_lock")
-    if base in ("yarn.lock", "pnpm-lock.yaml", "bun.lockb"):
+    if base in ("yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock"):    # bun.lock: Bun 1.2's text lockfile
         kinds.add("package_lock")
     if base.startswith("requirements") and base.endswith(".txt"):
         kinds.add("requirements")
@@ -737,7 +737,7 @@ def sanitize(text: str, lang: str) -> Tuple[List[str], List[str], List[str]]:
 
 SKIP_FILENAMES = {
     "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
-    "bun.lockb", "cargo.lock", "poetry.lock", "uv.lock", "pipfile.lock",
+    "bun.lockb", "bun.lock", "cargo.lock", "poetry.lock", "uv.lock", "pipfile.lock",
     "go.sum", "composer.lock", "gemfile.lock", "pubspec.lock", "mix.lock",
 }
 

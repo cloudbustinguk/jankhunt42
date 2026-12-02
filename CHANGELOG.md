@@ -66,6 +66,19 @@ belongs to, and reports it at minor as from another repository. In a Compose fil
 `${NAME-default}` or `${NAME:?message}` is not read, so such an image is not reported. In a Kubernetes manifest or a
 GitLab CI file, an image is reported (at info) only on `latest` (`JH412`, `JH422`), not with no tag.
 
+### Fixed
+
+These come from a review of sampled findings: each entry is a shape the rule reported where what it claims is not
+there.
+
+- **`JH423` knows Bun's text lockfile, and leaves out a package that declares no dependency.** Bun 1.2 and later
+  write `bun.lock`, a text file, instead of `bun.lockb`, and only `bun.lockb` was looked for, so a Bun project with
+  its lockfile committed was reported as having none. A `package.json` whose `dependencies`, `devDependencies`,
+  `peerDependencies` and `optionalDependencies` are all absent or empty has nothing to lock and is no longer
+  reported. A `package.json` that does not parse, or whose section is not an object, is still reported. Not
+  covered: a package whose only dependencies come from a workspace or a `bundledDependencies` list is read by
+  those four sections alone.
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,

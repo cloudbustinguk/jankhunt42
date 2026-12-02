@@ -1554,6 +1554,9 @@ MUTANTS = [
     ('M1289-owner-compared-by-case', 'an owner written in another case is taken for another organisation', 'jh_checks.py', '        ref_owner = action.split("/", 1)[0].lower()\n', '        ref_owner = action.split("/", 1)[0]\n', 'test_pinning_ladder.py'),
     ('M1290-repository-ruleset-own-reaches-governance', 'own_organisations from a ruleset inside the repository reaches the governance scans', 'jankhunt42', 'set().union(*(rs.own_organisations for rs in rulesets if rs.trusted))\n', 'set().union(*(rs.own_organisations for rs in rulesets))\n', 'test_pinning_ladder.py'),
     ('M1291-own-organisations-unchecked', 'own_organisations accepts a name that is not a GitHub owner', 'jh_ruleset.py', '        if not jh_checks.GITHUB_OWNER_RE.match(name):\n', '        if False:\n', 'test_pinning_ladder.py'),
+    ('M1292-bun-text-lockfile-unknown', "Bun's text lockfile bun.lock is not taken for a lockfile", 'jh_checks.py', '"pnpm-lock.yaml", "bun.lockb", "bun.lock")\n', '"pnpm-lock.yaml", "bun.lockb")\n', 'test_precision_1.py'),
+    ('M1293-package-without-dependencies-reported', 'a package.json that declares no dependency is reported for its missing lockfile', 'jh_checks.py', '    if _declares_no_dependency(sf.text):\n        return []\n', '', 'test_precision_1.py'),
+    ('M1294-one-empty-section-is-enough', 'one empty dependency section is taken for a package with nothing to lock', 'jh_checks.py', '    return all(doc.get(s) in (None, {}) for s in _JS_DEP_SECTIONS)\n', '    return any(doc.get(s) in (None, {}) for s in _JS_DEP_SECTIONS)\n', 'test_precision_1.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

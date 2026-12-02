@@ -3257,10 +3257,29 @@ def _package_json_dep_by_line(sf: SourceFile, rule: Rule) -> List[Finding]:
 TREE_HAS_FILE = None
 
 
+# the lockfiles of npm, Yarn, pnpm and Bun (bun.lockb before Bun 1.2, the text bun.lock since)
+_JS_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock")
+_JS_DEP_SECTIONS = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+
+
+def _declares_no_dependency(text: str) -> bool:
+    """True when a package.json parses and every dependency section is absent or empty: nothing to lock. A file that
+    does not parse, or a section that is not an object, is taken to declare something."""
+    try:
+        doc = json.loads(text.lstrip("\ufeff"))
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(doc, dict):
+        return False
+    return all(doc.get(s) in (None, {}) for s in _JS_DEP_SECTIONS)
+
+
 @check("lockfile_missing")
 def lockfile_missing(sf: SourceFile, rule: Rule) -> List[Finding]:
+    if _declares_no_dependency(sf.text):
+        return []
     d = os.path.dirname(sf.abspath)
-    names = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb")
+    names = _JS_LOCKFILES
     exists = TREE_HAS_FILE or os.path.exists
     cur = d
     for _ in range(20):
