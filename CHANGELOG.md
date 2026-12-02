@@ -17,30 +17,29 @@ semantic versioning.
   change: `JH417` "Third-party action ..." findings from major to minor, and "Official action ..." findings from
   minor to info (the rule's rating in `rules`, the highest it gives, is now minor). An action or reusable workflow
   from the repository's own organisation is info too, with its own message: the owner comes from
-  `GITHUB_REPOSITORY_OWNER` or `GITHUB_REPOSITORY`, else from the `origin` remote in `.git/config`, read as text, and
-  a site ruleset's new `own_organisations` adds organisations that count as its own. When the owner cannot be
-  known, a reference that is not official stays minor and its message says it is from another repository instead
-  of calling it third-party. `JH705` (an MCP server from an unpinned package), `JH421` (a GitLab remote include)
-  and `JH142` (a floating NuGet package version) move from major to minor. Unchanged: `JH404`, `JH412` and `JH422` (container images) at info, `JH423` (no lockfile) at info, and
-  `JH424` at minor for a dependency on `*` or `latest` and at info for an open peer range. This changes results:
-  these findings count less in the Jank Score and its advisory policy; an official action on a tag is no longer
-  shown by a default scan; and none of these findings now meets `--fail-on major`, the threshold the stop hook
-  uses unless told otherwise, the passport's agent-guardrail rule `P-AGT-001`, or the passport brief's list of the
-  most serious problems. The passport reports an MCP server fetched without a fixed version as advice that changes
-  no outcome: in `P-AGT-001`'s message and evidence whether the rule passes or not, in the new field
-  `governance.unpinned_mcp_servers`, in a Markdown section and in a line of the citizen brief. As with leads, the
-  citizen profile does not let the repository's config or inline pragmas remove it.
-- **`JH404` says which kind of base image it reports, and reads build arguments.** Every `JH404` finding is still
-  info. Its message now says whether the base image uses the latest tag, has no tag, takes its tag from a build
-  argument, or has a version tag that can be moved. `ARG NAME=default` above the first `FROM` is read as what
-  `${NAME}` stands for in a `FROM` line, and `${NAME:-default}` as its default; an argument with no default is not
-  guessed. This changes results: a base image whose build argument defaults to a digest, to `scratch` or to an
-  earlier build stage is no longer reported.
-- **A `Containerfile` and a file named `dockerfile` in lower case are read as Dockerfiles.** Podman's name for the
-  file, `Containerfile` (also `Containerfile.prod`, `app.Containerfile`), and the bare lower-case name were not
-  read as Dockerfiles, so no Dockerfile rule saw them. A lower-case name with something after the dot
-  (`dockerfile.js`, `dockerfile.md`) is still a source file. This changes results: findings appear in files that
-  were not read this way before.
+  `GITHUB_REPOSITORY_OWNER` or `GITHUB_REPOSITORY`, else from the `origin` remote in `.git/config`, read as text,
+  and a site ruleset's new `own_organisations` adds organisations that count as its own. When the owner cannot be
+  known, a reference that is not official stays minor and its message says it is from another repository instead of
+  calling it third-party. `JH705` (an MCP server from an unpinned package), `JH421` (a GitLab remote include) and
+  `JH142` (a floating NuGet package version) move from major to minor. Unchanged: `JH404`, `JH412` and `JH422`
+  (container images) at info, `JH423` (no lockfile) at info, and `JH424` at minor for a dependency on `*` or
+  `latest` and at info for an open peer range. This changes results: these findings count less in the Jank Score and
+  its advisory policy; an official action on a tag is no longer shown by a default scan; and none of these findings
+  now meets `--fail-on major`, the threshold the stop hook uses unless told otherwise, the passport's
+  agent-guardrail rule `P-AGT-001`, or the passport brief's list of the most serious problems. The passport reports
+  an MCP server fetched without a fixed version as advice that changes no outcome: in `P-AGT-001`'s message and
+  evidence whether the rule passes or not, in the new field `governance.unpinned_mcp_servers`, in a Markdown section
+  and in a line of the citizen brief. As with leads, the citizen profile does not let the repository's config or
+  inline pragmas remove it. - **`JH404` says which kind of base image it reports, and reads build arguments.** Every
+  `JH404` finding is still info. Its message now says whether the base image uses the latest tag, has no tag, takes
+  its tag from a build argument, or has a version tag that can be moved. `ARG NAME=default` above the first `FROM`
+  is read as what `${NAME}` stands for in a `FROM` line, and `${NAME:-default}` as its default; an argument with no
+  default is not guessed. This changes results: a base image whose build argument defaults to a digest, to `scratch`
+  or to an earlier build stage is no longer reported. - **A `Containerfile` and a file named `dockerfile` in lower
+  case are read as Dockerfiles.** Podman's name for the file, `Containerfile` (also `Containerfile.prod`,
+  `app.Containerfile`), and the bare lower-case name were not read as Dockerfiles, so no Dockerfile rule saw them. A
+  lower-case name with something after the dot (`dockerfile.js`, `dockerfile.md`) is still a source file. This
+  changes results: findings appear in files that were not read this way before.
 
 ### Added
 
