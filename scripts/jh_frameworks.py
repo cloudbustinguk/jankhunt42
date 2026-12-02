@@ -203,7 +203,7 @@ OWASP_RULES: Dict[str, Tuple[str, ...]] = {
     "JH419": _INJECTION, "JH420": ("CD-SEC-03",), "JH421": _COMPONENTS, "JH422": _COMPONENTS, "JH423": _COMPONENTS,
     "JH424": _COMPONENTS, "JH425": _CONFIG, "JH426": _COMPONENTS, "JH427": _DATA, "JH428": ("CD-SEC-03",),
     "JH429": _COMPONENTS, "JH430": _COMPONENTS, "JH431": _COMPONENTS, "JH432": ("CD-SEC-03", "ASI03"),
-    "JH433": _INJECTION, "JH434": _COMPONENTS,
+    "JH433": _INJECTION, "JH434": _COMPONENTS, "JH435": _COMPONENTS,
     # tests that prove nothing: trusting what was generated without checking it
     "JH501": ("CD-SEC-01",), "JH502": ("CD-SEC-01",), "JH504": ("CD-SEC-01",), "JH505": ("CD-SEC-01",),
     # AI agents

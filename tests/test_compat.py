@@ -20,7 +20,7 @@ PREVIOUS = os.environ.get("JH_PREVIOUS_TAG", "v1.1.0")
 # must stay identical; only these ids may be new.
 ADDED_RULES = {"JH131", "JH132", "JH133", "JH134", "JH427", "JH428", "JH429", "JH430", "JH431",
                "JH701", "JH702", "JH703", "JH704", "JH705", "JH706", "JH707", "JH708",
-               "JH432", "JH709", "JH710", "JH711", "JH712", "JH713", "JH714", "JH433", "JH434", "JH715"} | \
+               "JH432", "JH709", "JH710", "JH711", "JH712", "JH713", "JH714", "JH433", "JH434", "JH715", "JH435"} | \
     {"JH%d" % n for n in range(135, 164)}
 # Top-level JSON keys added since 1.1.0 (additive; 2.7.1 lists minified bundles).
 ADDED_KEYS = {"minified", "config_suppressed", "set_aside"}   # 4.22.0: what the run held back, by cause
@@ -29,6 +29,9 @@ REMOVED_RULES = {"JH202", "JH203", "JH205", "JH206", "JH207", "JH301", "JH302", 
                  "JH308", "JH315", "JH413", "JH503", "JH601", "JH901"}
 REMOVED_KEYS = {"calibration", "cve", "cve_packages", "dynamic"}   # dynamic: JH901 was the only one
 RESCORED_KEYS = {"jank", "jank_score"}      # Jank Score 3.0 has no maintainability dimension
+# Pinning findings sit on one ladder (CHANGELOG, Unreleased): these older rules now give at most minor. The workflow
+# that exercises JH417 is compared separately in test_documented_pinning_change, so everything else stays strict.
+RERATED_RULES = {"JH417": "minor", "JH421": "minor"}
 # 4.11.0 adds, per finding and rule, the OWASP risks it is an instance of and a fix prompt; SARIF tags gain the IDs
 ADDED_FIELDS = {"owasp", "prompt"}
 OWASP_ID = re.compile(r"^(?:CD-SEC-\d\d|ASI\d\d)$")
@@ -113,6 +116,9 @@ class CrossVersion(unittest.TestCase):
         # %s placeholders): the file that exercises it is compared separately
         # in test_documented_jh104_change, so everything else stays strict.
         shutil.move(os.path.join(cls.root, "app", "ledger.py"), os.path.join(cls.tmp, "ledger.py"))
+        # Documented rating change (pinning ladder): JH417 gives info for an official action and minor for a
+        # third-party one; compared in test_documented_pinning_change
+        shutil.move(os.path.join(cls.root, ".github", "workflows", "deploy.yml"), os.path.join(cls.tmp, "deploy.yml"))
 
     @classmethod
     def tearDownClass(cls):
@@ -133,6 +139,20 @@ class CrossVersion(unittest.TestCase):
         self.assertNotIn(("ledger.py", 11), new_hits)   # fixed
         self.assertIn(("bad.py", 2), new_hits)          # real % formatting still flagged
         self.assertEqual(set(new_hits) - set(old_hits), set())  # the change only removes findings
+
+    def test_documented_pinning_change(self):
+        probe = os.path.join(self.tmp, "pinning", ".github", "workflows")
+        os.makedirs(probe, exist_ok=True)
+        shutil.copy(os.path.join(self.tmp, "deploy.yml"), os.path.join(probe, "deploy.yml"))
+        root = os.path.join(self.tmp, "pinning")
+        args = (root, "--json", "--rule", "JH417", "--min-severity", "info")
+        old = {f["line"]: (f["severity"], f["message"]) for f in json.loads(self.run_old("scan", *args).stdout)["findings"]}
+        new = {f["line"]: (f["severity"], f["message"]) for f in json.loads(run_cli("scan", *args).stdout)["findings"]}
+        self.assertEqual(sorted(old), sorted(new))                        # the same lines, the same messages
+        self.assertEqual({n: m for n, (_, m) in old.items()}, {n: m for n, (_, m) in new.items()})
+        renamed = {"minor": "info", "major": "minor"}                      # official, then third-party
+        self.assertEqual({n: renamed[s] for n, (s, _) in old.items()}, {n: s for n, (s, _) in new.items()})
+        self.assertEqual(sorted(s for s, _ in new.values()), ["info", "minor"])
 
     def run_old(self, *args):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -155,6 +175,7 @@ class CrossVersion(unittest.TestCase):
                 for r in old:
                     if r["id"] == "JH306":
                         r["category"] = "reliability"     # 4.6.0: the maintainability category is gone
+                    r["severity"] = RERATED_RULES.get(r["id"], r["severity"])
             if isinstance(new, dict):
                 new = {k: v for k, v in new.items() if k not in ADDED_KEYS - set(old)}
             if args[-1] == "--sarif":          # 4.22.1: a run says what it held back (notes and setAside properties)

@@ -396,16 +396,18 @@ class CitizenPassport(unittest.TestCase):
         finally:
             os.remove(cfg)
             shutil.rmtree(os.path.dirname(vs))
-        self.assertEqual(sorted({l["rule"] for l in cit["governance"]["agent_leads"]}), ["JH703", "JH705"])
+        # an unpinned MCP server (JH705) is minor, under the major floor of an agent-guardrail lead
+        self.assertEqual(sorted({l["rule"] for l in cit["governance"]["agent_leads"]}), ["JH703"])
         self.assertEqual({r["rule"]: r["outcome"] for r in cit["assessment"]["decision"]["reasons"]}["P-AGT-001"], "block")
         self.assertEqual(std["governance"]["agent_leads"], [])        # the standard profile honours repository tuning
-        self.assertEqual(std["governance"]["repository_suppressed_leads"], 2)
+        self.assertEqual(std["governance"]["repository_suppressed_leads"], 1)
         self.assertTrue(any("does not honour" in w for w in cit["warnings"]))
 
     def test_suppressed_count_is_exact_beyond_display_caps(self):
-        servers = {"s%d" % i: {"command": "npx", "args": ["-y", "pkg-%d" % i]} for i in range(7)}
+        # remote servers over plaintext http (JH707, major): an unpinned package (JH705) is minor, so not a lead
+        servers = {"s%d" % i: {"type": "http", "url": "http://mcp-%d.example.invalid/mcp" % i} for i in range(7)}
         text = json.dumps({"mcpServers": servers}, indent=2)
-        text = text.replace('    "s3": {', '    // jankhunt42: ignore JH705 (reviewed)\n    "s3": {')
+        text = text.replace('    "s3": {', '    // jankhunt42: ignore JH707 (reviewed)\n    "s3": {')
         path = os.path.join(self.app, ".mcp.json")
         with open(path, "w") as fh:
             fh.write(text)
