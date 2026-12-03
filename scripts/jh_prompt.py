@@ -34,8 +34,12 @@ def finding_prompt(f: Finding) -> str:
     if "secret" in f.tags:
         lines.append(SECRET)
     lines.append("Change only what this needs and keep the app working. %s %s" % (HONEST, DATA))
-    lines.append("Then run `jankhunt42 scan . --rule %s` from the project folder and check that %s is no longer "
-                 "reported." % (f.rule, _where(f)))
+    if "/" in f.rule:                        # another tool's finding: that tool decides whether it is fixed
+        lines.append("Then run %s again, and `jankhunt42 scan . --import <its SARIF file> --rule %s`, and check that "
+                     "%s is no longer reported." % (_clean(f.rule.split("/", 1)[0]).replace("`", "'"), f.rule, _where(f)))
+    else:
+        lines.append("Then run `jankhunt42 scan . --rule %s` from the project folder and check that %s is no longer "
+                     "reported." % (f.rule, _where(f)))
     return _clean_lines(lines)
 
 

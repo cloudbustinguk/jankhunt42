@@ -43,6 +43,7 @@ from jh_core import (  # noqa: F401
 )
 from jh_rules import RULES, ScanOptions, ScanResult, rule_by_id, scan_sources
 import jh_score
+import jh_import
 
 _REVIEW_RECEIPT_VERSION = "1.0"
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -647,6 +648,9 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         max_per_file_rule=10 ** 9,
         max_per_rule=10 ** 9,
         own_organisations=getattr(args, "own_organisations", None),
+        # other tools' findings, classed against the diff and the baseline like the shipped ones
+        imported=jh_import.findings(args.imports, root or ".", sources, int(getattr(args, "max_file_bytes", 1500000)))
+        if getattr(args, "imports", None) else None,
     )
     import jh_checks
     if scope is not None:
@@ -737,7 +741,9 @@ def rulepack_hash() -> str:
 
 def _repro(f: Finding, policy: str = "") -> str:
     path = shlex.quote(f.path)
-    return "jankhunt42 scan %s --rule %s --min-severity info --json%s" % (path, f.rule, policy)
+    imported = ((f.extra or {}).get("import") or {}) if isinstance(f.extra, dict) else {}
+    source = " --import %s" % shlex.quote(str(imported.get("file", ""))) if imported else ""
+    return "jankhunt42 scan %s --rule %s --min-severity info --json%s%s" % (path, shlex.quote(f.rule), source, policy)
 
 
 def _repro_policy(args: Any, root: str) -> str:
@@ -783,6 +789,10 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") 
         "scan_id": scan_id,
         "receipt_version": _REVIEW_RECEIPT_VERSION,
     }
+    imported = (f.extra or {}).get("import") if isinstance(f.extra, dict) else None
+    if imported:                                 # where it came from: the import file's digest, the tool, its version
+        receipt["import"] = {"tool": imported.get("tool", ""), "version": imported.get("version", ""),
+                             "file": imported.get("file", ""), "sha256": imported.get("sha256", "")}
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
     return receipt
@@ -927,6 +937,9 @@ def run_review(args: Any) -> Dict[str, Any]:
         mode = "pr"
     diff_scope = collect_diff(root, mode, base=base, commit=commit, pr=pr)
     sources, scope_meta = build_review_scope(root, diff_scope, args)
+    if getattr(args, "imports", None):           # an import file is input, not the project's code
+        given = {os.path.realpath(i.path) for i in args.imports}
+        sources = [s for s in sources if os.path.realpath(s.abspath) not in given]
     untracked_set = set(scope_meta.get("untracked_files", []))
     # each new file by its path and length as well as its text, so moving a line from one new file to another
     # changes the hash (joining the texts alone gave both states the same input)
@@ -984,6 +997,7 @@ def run_review(args: Any) -> Dict[str, Any]:
             "rulesets": [r.get("sha256") for r in getattr(args, "rulesets", None) or []],
             "ignored": sorted(getattr(args, "ignore_rule_ids", None) or ()),
             "severity": dict(sorted((getattr(args, "severity_map", None) or {}).items())),
+            **({"imports": [i.sha256 for i in args.imports]} if getattr(args, "imports", None) else {}),
         }).encode("utf-8")
     ).hexdigest()
     policy = _repro_policy(args, root)
@@ -1095,6 +1109,8 @@ def run_review(args: Any) -> Dict[str, Any]:
     }
     if getattr(args, "rulesets", None):              # name and digest of each policy, as a scan records them
         data["rulesets"] = args.rulesets
+    if getattr(args, "imports", None):               # each import file: tool, version, digest and what was taken
+        data["imports"] = review["imports"] = [i.summary() for i in args.imports]
     return data
 
 
@@ -1181,6 +1197,10 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     aside = jh_render.set_aside_lines({"set_aside": review.get("set_aside") or {}})
     if aside:
         out += ["", "### Set aside in this review", ""] + ["- %s" % text for _, text in aside]
+    imported_from = jh_render.import_lines(review)
+    if imported_from:
+        out += ["", "### Imported from other tools", ""] + ["- %s" % t.replace("`", "'") for t in imported_from] + \
+            ["", "_Imported findings are not part of the new-code Jank Score._"]
     out.append("")
     out.append("| Metric | Value |")
     out.append("|---|---|")
@@ -1288,6 +1308,10 @@ def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int =
     if held:
         lines.append("set aside:")
         lines.extend("  " + jh_render._short(text.replace("`", ""), 160) for _, text in held)
+    imported_from = jh_render.import_lines(review)
+    if imported_from:
+        lines.append("imported (not in the Jank Score):")
+        lines.extend("  " + jh_render._short(t, 200) for t in imported_from[:20])
     lines.append("full review: %s" % (jh_render._tail(out_path, 120) + " (JSON; read only the parts you need)" if out_path
                                       else "rerun with --out FILE, then read only the parts you need"))
     return "\n".join(lines)
@@ -1433,6 +1457,8 @@ def sarif(review: Dict[str, Any]) -> str:
     stable = [hashlib.sha256(fp.encode("utf-8", "surrogateescape")).hexdigest()
               for fp in _fingerprints(review.get("findings", []))]
     for n, r in enumerate(review.get("findings", [])):
+        if "/" in r["rule"]:
+            continue                              # an imported tool is a run of its own, below
         if r["rule"] not in rules:
             rule = rule_by_id(r["rule"])
             rules[r["rule"]] = {
@@ -1487,8 +1513,18 @@ def sarif(review: Dict[str, Any]) -> str:
                                [{"level": "note", "message": {"text": h}} for h in held]}]
     if aside or skipped:
         run["properties"] = {k: v for k, v in (("setAside", aside), ("skippedFiles", skipped)) if v}
+    runs = [run]
+    imports = rv.get("imports") or []
+    if imports:
+        run.setdefault("properties", {})["imports"] = imports
+        receipts = [r for r in review.get("findings", []) if "/" in r["rule"]]
+        as_findings = [Finding(rule=r["rule"], title=r["title"], severity=r["severity"], category=r["category"],
+                               path=r["path"], line=r["line"], column=r.get("column") or 1, end_line=r.get("end_line"),
+                               evidence=r.get("evidence", ""), message=r.get("message", ""),
+                               extra={"import": r.get("import") or {}}) for r in receipts]
+        runs += jh_import.sarif_runs(as_findings, imports, levels)
     return json.dumps({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [run],
+        "runs": runs,
     }, indent=2, ensure_ascii=False)

@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Sequence, Set
 
 import jh_ceiling
 import jh_checks
+import jh_import
 from jh_core import SEVERITIES, Rule, holds_credential, redact_secrets
 
 SCHEMA = "jankhunt.ruleset.v1"
@@ -187,7 +188,12 @@ def load(path: str, root: str, known: Set[str]) -> Ruleset:
             raise RulesetError("rules[%d]: id %s is already defined" % (i, rule.id))
         ids.add(rule.id)
         rs.rules.append(rule)
-    for rid in _strings(doc.get("ignore", _ABSENT), "ignore", 32, MAX_RULES):
+    for rid in _strings(doc.get("ignore", _ABSENT), "ignore", 161, MAX_RULES):
+        if "/" in rid:                      # a rule of an imported tool (tool/ruleId), matched as written
+            if not jh_import.IMPORTED_ID.match(rid):
+                raise RulesetError("ignore: %r is not an imported rule id (tool/ruleId)" % rid)
+            rs.ignore.add(rid)
+            continue
         if rid.upper() not in ids:
             raise RulesetError("ignore: no such rule: %s" % rid)
         rs.ignore.add(rid.upper())
@@ -195,11 +201,14 @@ def load(path: str, root: str, known: Set[str]) -> Ruleset:
     if not isinstance(severity, dict):
         raise RulesetError("severity: expected an object of rule id to severity")
     for rid, sev in severity.items():
-        if rid.upper() not in ids:
+        imported = "/" in rid
+        if imported and not jh_import.IMPORTED_ID.match(rid):
+            raise RulesetError("severity: %r is not an imported rule id (tool/ruleId)" % rid)
+        if not imported and rid.upper() not in ids:
             raise RulesetError("severity: no such rule: %s" % rid)
         if sev not in SEVERITIES:
             raise RulesetError("severity.%s: expected one of %s" % (rid, ", ".join(SEVERITIES)))
-        rs.severity[rid.upper()] = sev
+        rs.severity[rid if imported else rid.upper()] = sev
     for name in _strings(doc.get("own_organisations", _ABSENT), "own_organisations", 39, MAX_OWN_ORGANISATIONS):
         if not jh_checks.GITHUB_OWNER_RE.match(name):
             raise RulesetError("own_organisations: %r is not a GitHub owner name (letters, digits and single hyphens "

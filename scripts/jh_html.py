@@ -97,6 +97,7 @@ def _render_hero(root: str, result, meta: Dict[str, object], report: "jh_score.S
     if len(unread) > 50:
         warnings.append("Not read: %d more (every one is in the JSON report)" % (len(unread) - 50))
     warnings += ["Set aside: %s" % text.replace("`", "") for _, text in jh_render.set_aside_lines(meta)]
+    warnings += ["Imported (not in the Jank Score): %s" % text for text in jh_render.import_lines(meta)]
     elapsed = meta.get("elapsed")
     elapsed_text = "%.2fs" % float(elapsed) if elapsed is not None else "—"
     warnings_html = ""

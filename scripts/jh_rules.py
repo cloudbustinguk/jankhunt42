@@ -987,6 +987,9 @@ class ScanOptions:
     # owners a site ruleset counts as the organisation's own (JH417); only an operator's ruleset reaches a citizen
     # governance scan
     own_organisations: Optional[Set[str]] = None
+    # findings read from other tools' SARIF (jh_import): accepted after the shipped rules, through the same selection,
+    # rating, floor, names set aside and caps
+    imported: Optional[Sequence[Finding]] = None
 
 
 SITE_BUDGET = 10.0        # seconds one site rule may spend in a run; a rule that runs over is switched off
@@ -1945,6 +1948,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         result.findings.append(f)
                     break
 
+    for f in opts.imported or ():
+        if acceptor.accept(f):
+            result.findings.append(f)
     result.findings = acceptor.apply_caps(result.findings)
     by_rel = {s.rel: s for s in sources}
     for (rid, path), positions in jh_checks.BOUND_DROPPED_AT.items():   # past a check's own bound, where known:
