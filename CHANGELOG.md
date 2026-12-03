@@ -253,6 +253,19 @@ reported, or reported lower. A pattern written for one language's syntax now run
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
   `"SHA-1"`, whose names are strings, for the first time (also in Kotlin); the same digest reading applies.
 
+Measured on the same 1,840 repositories against the code before the language changes, in locked-down containers,
+with every finding read down to info. 253,987 findings become 265,557: 11,619 are new, 49 are gone and 321 change
+level. New, by the language of the file: JavaScript and TypeScript 9,145, of which 8,112 are `JH201` on an empty
+promise handler (7,367 at minor), 559 `JH107` (433 at minor) and 410 `JH103`; Rust 1,417, of which 770 are `JH501`
+on `#[ignore]` (info), 265 `JH104` and 152 `JH116` (info); Python 696, of which 683 are `JH118` through an import
+alias (minor); C# 335, of which 246 are `JH502` and 57 `JH504`; Java and Kotlin 21, all `JH107`. Of the 321 that
+change level, 312 are Python `JH107` findings that move from major to minor and 9 move from minor to major, where a
+security word stands beside the digest. Checked against sampled findings of the rules touched that frontier AI
+models had labelled: none labelled right or minor is lost, and of the sampled `JH107` findings labelled wrong, all
+of them reported at major, all but one are now reported at minor. Not checked: whether the new findings are right;
+the Rust `JH104` findings, the C# `JH502` findings and the `JH201` findings at major have not been judged. The
+passport changes no decision and no reason. The reach map differs in no node, host, edge or snippet.
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,
