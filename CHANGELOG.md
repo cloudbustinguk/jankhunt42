@@ -162,7 +162,7 @@ host, edge or snippet.
 
 A test of each rule against an obvious example in each language it names found rules that name a language and never
 fire for it. Each entry says what a rule now reports in that language, with the harmless shape beside it that is not
-reported, or reported lower.
+reported, or reported lower. A pattern written for one language's syntax now runs only on that language's files.
 
 - **Rust.** `JH103` reports a shell started with a command string (`Command::new("sh").arg("-c").arg(format!(...))`,
   `std::process::Command` and `tokio::process::Command`, `cmd /C`, `powershell -Command`); a program run with

@@ -3817,6 +3817,9 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH105. `verify=False` is a TLS setting only for HTTP clients; on any
     other call it is that function's own flag (verify a checksum, say)."""
     pats = _TLS_PATTERNS.setdefault(rule.id, [re.compile(p) for p in rule.patterns])
+    # a pattern written for one language's syntax carries (?#L:lang,...) and runs only on that language's files
+    pats = [p for p in pats if "(?#L:" not in p.pattern
+            or sf.lang in re.search(r"\(\?#L:([\w,]{1,80})\)", p.pattern).group(1).split(",")]
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
         for pat in pats:

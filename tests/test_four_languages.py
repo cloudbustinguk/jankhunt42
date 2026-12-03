@@ -439,6 +439,18 @@ class TestRules(unittest.TestCase):
                 self.assertEqual(found("JH504", "tests/calc.rs", "#[test]\nfn t() {\n    %s\n}\n" % line), [])
 
 
+class PatternsByLanguage(unittest.TestCase):
+    """A pattern written for one language's syntax runs only on that language's files (it carries (?#L:...))."""
+
+    def test_a_rust_or_csharp_idiom_in_another_language_is_not_read(self):
+        self.assertEqual(found("JH107", "app/h.py", "def f(pw):\n    return md5::compute(pw)\n"), [])
+        self.assertEqual(found("JH109", "app/web.py", "def f(p):\n    return p.AllowAnyOrigin()\n"), [])
+        self.assertEqual(found("JH115", "app/a.go", "func f() {\n\tv.insecure_disable_signature_validation()\n}\n"), [])
+        self.assertEqual(found("JH105", "app/n.py", "def f(b):\n    return b.danger_accept_invalid_certs(true)\n"), [])
+        self.assertEqual([s for _, s in found("JH107", "src/h.rs", "fn f(pw: &[u8]) {\n    let d = md5::compute(pw);\n}\n")],
+                         ["major"])
+
+
 class Java(unittest.TestCase):
     """The view change behind JH107 (strings kept, calls in code only) also lets Java's MessageDigest name be read."""
 

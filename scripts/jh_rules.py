@@ -207,8 +207,8 @@ RULES: List[Rule] = [
           r"\bIO\.popen\s*\(",
           r"\bProcessBuilder\s*\(",
           r"\bcommands\.getoutput\s*\(",
-          r"\b(?:(?:std|tokio)::process::)?Command::new\s*\(",             # Rust: reported only when it starts a shell
-          r"\bProcess\.Start\s{0,4}\(|\bnew\s{1,4}ProcessStartInfo\b",         # C#: reported only when it starts a shell
+          r"\b(?:(?:std|tokio)::process::)?Command::new\s*\((?#L:rust)",             # Rust: reported only when it starts a shell
+          r"\bProcess\.Start\s{0,4}\(|\bnew\s{1,4}ProcessStartInfo\b(?#L:csharp)",         # C#: reported only when it starts a shell
       )),
     R("JH104", "Dynamic SQL", "major", "security",
       "SQL built by concatenation or interpolation lets attacker-controlled values change the query structure.",
@@ -235,7 +235,7 @@ RULES: List[Rule] = [
           r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
           # Rust: format! whose SQL text holds a {} placeholder or an inline {name}
           r"(?i)\bformat!\s{0,4}\(\s{0,4}\"(?:[^\"\\\n]|\\.){0,400}?\b(?:select\b(?:[^\"\\\n]|\\.){0,200}\bfrom|"
-          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:[^\"\\\n]|\\.){0,400}?(?<!\{)\{(?!\{)",
+          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:[^\"\\\n]|\\.){0,400}?(?<!\{)\{(?!\{)(?#L:rust)",
           _SQL_CALL_PATTERN,
       )),
     R("JH105", "TLS verification disabled", "major", "security",
@@ -257,9 +257,9 @@ RULES: List[Rule] = [
           r"\bServerCertificate(?:Custom)?ValidationCallback\s*\+?=\s*[^;\n]*=>\s*true\b",
           r"\bDangerousAcceptAnyServerCertificateValidator\b",
           # Rust: reqwest and native-tls builders, openssl, and a rustls verifier of the program's own (minor)
-          r"\bdanger_accept_invalid_(?:certs|hostnames)\s{0,4}\(\s{0,4}true\s{0,4}\)",
-          r"\bset_verify\s{0,4}\(\s{0,4}(?:openssl::ssl::)?SslVerifyMode::NONE\s{0,4}\)",
-          r"\.dangerous\s{0,4}\(\s{0,4}\)\s{0,4}\.\s{0,4}(?:set_certificate_verifier|with_custom_certificate_verifier)\s{0,4}\(",
+          r"\bdanger_accept_invalid_(?:certs|hostnames)\s{0,4}\(\s{0,4}true\s{0,4}\)(?#L:rust)",
+          r"\bset_verify\s{0,4}\(\s{0,4}(?:openssl::ssl::)?SslVerifyMode::NONE\s{0,4}\)(?#L:rust)",
+          r"\.dangerous\s{0,4}\(\s{0,4}\)\s{0,4}\.\s{0,4}(?:set_certificate_verifier|with_custom_certificate_verifier)\s{0,4}\((?#L:rust)",
       )),
     R("JH106", "Unsafe deserialization", "critical", "security",
       "Native deserializers can execute code or construct arbitrary objects when fed hostile data.",
@@ -277,21 +277,21 @@ RULES: List[Rule] = [
           r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
           r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
           r"crypto\.createCipher\s*\(",
-          r"\bcreateCipheriv\s{0,4}\(\s{0,4}['\"](?:des(?:-[\w-]{1,20})?|rc4[\w-]{0,10}|[\w-]{1,30}-ecb)['\"]",
+          r"\bcreateCipheriv\s{0,4}\(\s{0,4}['\"](?:des(?:-[\w-]{1,20})?|rc4[\w-]{0,10}|[\w-]{1,30}-ecb)['\"](?#L:js,ts,vue,svelte)",
           # Rust: the md5, md-5, sha1 and sha-1 crates, openssl and ring's legacy SHA-1; DES, RC4 and ECB ciphers
-          r"\bmd5::compute\s{0,4}\(",
-          r"\b(?:Md5|Sha1)::(?:new|digest|new_with_prefix)\s{0,4}\(",
-          r"\b(?:sha1_smol::)?Sha1::from\s{0,4}\(",
-          r"\bMessageDigest::(?:md5|sha1)\s{0,4}\(\s{0,4}\)",
-          r"\bSHA1_FOR_LEGACY_USE_ONLY\b",
-          r"\bCipher::(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)",
-          r"\b(?:ecb::)?(?:Encryptor|Decryptor)\s{0,4}<\s{0,4}(?:des::)?(?:Des|TdesEde3|Aes\d{3})\b|\bEcb\s{0,4}<",
-          r"\b(?:des::Des|rc4::Rc4)\b",
+          r"\bmd5::compute\s{0,4}\((?#L:rust)",
+          r"\b(?:Md5|Sha1)::(?:new|digest|new_with_prefix)\s{0,4}\((?#L:rust)",
+          r"\b(?:sha1_smol::)?Sha1::from\s{0,4}\((?#L:rust)",
+          r"\bMessageDigest::(?:md5|sha1)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\bSHA1_FOR_LEGACY_USE_ONLY\b(?#L:rust)",
+          r"\bCipher::(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\b(?:ecb::)?(?:Encryptor|Decryptor)\s{0,4}<\s{0,4}(?:des::)?(?:Des|TdesEde3|Aes\d{3})\b|\bEcb\s{0,4}<(?#L:rust)",
+          r"\b(?:des::Des|rc4::Rc4)\b(?#L:rust)",
           # C#: MD5 and SHA-1, a hash name for signatures and key derivation, DES and ECB
-          r"\b(?:MD5|SHA1)\.(?:Create|HashData|HashDataAsync)\s{0,4}\(",
-          r"\bnew\s{1,4}(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)\s{0,4}\(",
-          r"\bHashAlgorithmName\.(?:MD5|SHA1)\b",
-          r"\bDES\.Create\s{0,4}\(|\bnew\s{1,4}DESCryptoServiceProvider\b|\bCipherMode\.ECB\b",
+          r"\b(?:MD5|SHA1)\.(?:Create|HashData|HashDataAsync)\s{0,4}\((?#L:csharp)",
+          r"\bnew\s{1,4}(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)\s{0,4}\((?#L:csharp)",
+          r"\bHashAlgorithmName\.(?:MD5|SHA1)\b(?#L:csharp)",
+          r"\bDES\.Create\s{0,4}\(|\bnew\s{1,4}DESCryptoServiceProvider\b|\bCipherMode\.ECB\b(?#L:csharp)",
       )),
     R("JH108", "Debug mode enabled", "major", "security",
       "Debug mode often exposes stack traces, interactive consoles, and code execution.",
@@ -310,17 +310,17 @@ RULES: List[Rule] = [
           r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]",
           r"(?i)CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
           # Python: Flask-CORS, by origins="*", a resources map with "origins": "*", or CORS(app) alone (every origin)
-          r"\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4},[^)\n]{0,300}\borigins\s{0,4}=\s{0,4}['\"]\*['\"]",
-          r"\bCORS\s{0,4}\([^)\n]{0,300}['\"]origins['\"]\s{0,4}:\s{0,4}['\"]\*['\"]",
-          r"(?#flask_cors)\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4}\)",
+          r"\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4},[^)\n]{0,300}\borigins\s{0,4}=\s{0,4}['\"]\*['\"](?#L:python)",
+          r"\bCORS\s{0,4}\([^)\n]{0,300}['\"]origins['\"]\s{0,4}:\s{0,4}['\"]\*['\"](?#L:python)",
+          r"(?#flask_cors)\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4}\)(?#L:python)",
           # Rust: tower-http (axum) and actix-cors
-          r"\bCorsLayer::(?:very_)?permissive\s{0,4}\(\s{0,4}\)",
-          r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)",
-          r"\bCors::permissive\s{0,4}\(\s{0,4}\)",
-          r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)",
+          r"\bCorsLayer::(?:very_)?permissive\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)(?#L:rust)",
+          r"\bCors::permissive\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)(?#L:rust)",
           # C#: ASP.NET Core's policy builder
-          r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)",
-          r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)",
+          r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)(?#L:csharp)",
+          r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)(?#L:csharp)",
       )),
     R("JH110", "World-writable permissions", "major", "security",
       "chmod 777 makes files or executables writable by every local user.",
@@ -328,9 +328,9 @@ RULES: List[Rule] = [
       confidence="high", langs=SCRIPT + CLIKE + ("yaml",),
       patterns=(r"\bchmod\s+(?:0?777|a\+rwx)\b", r"\bos\.chmod\s*\([^,]+,\s*0o?777\b",
                 # Rust: a mode set on a file's permissions (no umask applies) with the write bit for others
-                r"\b(?:from_mode|set_mode)\s{0,4}\(\s{0,4}0o[0-7]{0,3}[2367]\s{0,4}\)",
+                r"\b(?:from_mode|set_mode)\s{0,4}\(\s{0,4}0o[0-7]{0,3}[2367]\s{0,4}\)(?#L:rust)",
                 # C#: a Unix file mode that lets others write
-                r"\b(?:SetUnixFileMode|UnixCreateMode)\b[^;\n]{0,300}\bUnixFileMode\.OtherWrite\b")),
+                r"\b(?:SetUnixFileMode|UnixCreateMode)\b[^;\n]{0,300}\bUnixFileMode\.OtherWrite\b(?#L:csharp)")),
     R("JH111", "Remote script piped to shell", "critical", "security",
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
@@ -356,15 +356,15 @@ RULES: List[Rule] = [
           r"jwt\.decode\([^)\n]{0,200}verify\s*=\s*False",
           r"algorithms\s*=\s*\[\s*['\"]none['\"]",
           # JavaScript/TypeScript: jsonwebtoken's options; decode reads a token without checking it (minor, JS only)
-          r"\balgorithms\s{0,4}:\s{0,4}\[[^\]\n]{0,100}['\"`]none['\"`]",
-          r"\bjwt\.decode\s{0,4}\(|\bdecodeJwt\s{0,4}\(",
+          r"\balgorithms\s{0,4}:\s{0,4}\[[^\]\n]{0,100}['\"`]none['\"`](?#L:js,ts,vue,svelte)",
+          r"\bjwt\.decode\s{0,4}\(|\bdecodeJwt\s{0,4}\((?#L:js,ts,vue,svelte)",
           # Rust: jsonwebtoken
-          r"\binsecure_disable_signature_validation\s{0,4}\(\s{0,4}\)",
-          r"\bdangerous_insecure_decode(?:_with_validation)?\b",
+          r"\binsecure_disable_signature_validation\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\bdangerous_insecure_decode(?:_with_validation)?\b(?#L:rust)",
           # C#: TokenValidationParameters that accept unsigned tokens, or a validator that checks nothing
-          r"\bRequireSignedTokens\s{0,4}=\s{0,4}false\b",
+          r"\bRequireSignedTokens\s{0,4}=\s{0,4}false\b(?#L:csharp)",
           r"\bSignatureValidator\s{0,4}=\s{0,4}(?:delegate\s{0,4}\([^)\n]{0,160}\)|\(?[\w\s,]{0,60}\)?\s{0,4}=>)\s{0,4}(?:\{\s{0,4}return\s{1,4})?"
-          r"new\s{1,4}(?:JwtSecurityToken|JsonWebToken)\s{0,4}\(",
+          r"new\s{1,4}(?:JwtSecurityToken|JsonWebToken)\s{0,4}\((?#L:csharp)",
       )),
     R("JH116", "Binds all network interfaces", "info", "security",
       "Listening on 0.0.0.0 exposes the service to every reachable network, not just localhost.",
@@ -376,9 +376,9 @@ RULES: List[Rule] = [
           r"(?i)\b(?:listen|bind)\s*\(\s*[^,\n]{0,40},\s*['\"]0\.0\.0\.0",
           r"(?i)['\"]0\.0\.0\.0['\"]\s*,\s*(?:port|host)\b",
           # Rust: a (host, port) tuple, SocketAddr from [0, 0, 0, 0], and the unspecified address constants
-          r"\b(?:bind|listen|serve|run)\s{0,4}\(\s{0,4}&?\(\s{0,4}\"0\.0\.0\.0\"",
-          r"(?:\bSocketAddr::(?:from|new)|\.bind|\.run|\.serve)\s{0,4}\(\s{0,4}\(\s{0,4}\[\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\]",
-          r"\bIpv[46]Addr::UNSPECIFIED\b|\bIpv4Addr::new\s{0,4}\(\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\)",
+          r"\b(?:bind|listen|serve|run)\s{0,4}\(\s{0,4}&?\(\s{0,4}\"0\.0\.0\.0\"(?#L:rust)",
+          r"(?:\bSocketAddr::(?:from|new)|\.bind|\.run|\.serve)\s{0,4}\(\s{0,4}\(\s{0,4}\[\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\](?#L:rust)",
+          r"\bIpv[46]Addr::UNSPECIFIED\b|\bIpv4Addr::new\s{0,4}\(\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\)(?#L:rust)",
       )),
     R("JH118", "Review XML parser for XXE", "minor", "security",
       "XML parsers can resolve external entities or expand hostile payloads unless hardened.",
@@ -386,9 +386,9 @@ RULES: List[Rule] = [
       confidence="low", langs=PY + JVM + ("php", "csharp", "ruby"),
       patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",
                 # C#: DTD processing switched on, or a resolver that fetches external entities
-                r"\bDtdProcessing\s{0,4}=\s{0,4}DtdProcessing\.Parse\b",
-                r"\bXmlResolver\s{0,4}=\s{0,4}new\s{1,4}XmlUrlResolver\s{0,4}\(",
-                r"\bProhibitDtd\s{0,4}=\s{0,4}false\b")),
+                r"\bDtdProcessing\s{0,4}=\s{0,4}DtdProcessing\.Parse\b(?#L:csharp)",
+                r"\bXmlResolver\s{0,4}=\s{0,4}new\s{1,4}XmlUrlResolver\s{0,4}\((?#L:csharp)",
+                r"\bProhibitDtd\s{0,4}=\s{0,4}false\b(?#L:csharp)")),
     R("JH119", "Unsafe tar extraction", "major", "security",
       "extractall on an untrusted tar can write outside the target directory (zip-slip/path traversal).",
       "Validate every member path, reject absolute/.. entries, and extract into a fresh sandbox directory.",
@@ -832,9 +832,9 @@ RULES: List[Rule] = [
                 r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
                 r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b",
                 # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]; Rust's #[ignore]
-                r"\[\s{0,4}(?:Fact|Theory)\s{0,4}\([^)\n]{0,300}\bSkip\s{0,4}=",
-                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)",
-                r"^\s{0,40}#\[\s{0,4}ignore\b")),
+                r"\[\s{0,4}(?:Fact|Theory)\s{0,4}\([^)\n]{0,300}\bSkip\s{0,4}=(?#L:csharp)",
+                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)(?#L:csharp)",
+                r"^\s{0,40}#\[\s{0,4}ignore\b(?#L:rust)")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",
       "Assert the observable behavior, or remove the test if it only checks 'no exception'.",
@@ -852,8 +852,8 @@ RULES: List[Rule] = [
                 r"\bassertEqual\s*\(\s*True\s*,\s*True",
                 # C#: xUnit, NUnit and MSTest asserting a constant; Rust's assert macros on a constant
                 r"\bAssert\.(?:True|IsTrue)\s{0,4}\(\s{0,4}true\s{0,4}[,)]|\bAssert\.(?:False|IsFalse)\s{0,4}\(\s{0,4}false\s{0,4}[,)]|"
-                r"\bAssert\.That\s{0,4}\(\s{0,4}true\s{0,4}[,)]",
-                r"\bassert!\s{0,4}\(\s{0,4}(?:true|!\s{0,4}false)\s{0,4}[,)]|\bassert_eq!\s{0,4}\(\s{0,4}true\s{0,4},\s{0,4}true\s{0,4}[,)]")),
+                r"\bAssert\.That\s{0,4}\(\s{0,4}true\s{0,4}[,)](?#L:csharp)",
+                r"\bassert!\s{0,4}\(\s{0,4}(?:true|!\s{0,4}false)\s{0,4}[,)]|\bassert_eq!\s{0,4}\(\s{0,4}true\s{0,4},\s{0,4}true\s{0,4}[,)](?#L:rust)")),
     R("JH505", "Focused test", "major", "tests",
       "A focused test (.only/fit/fdescribe) silently skips the rest of the suite in many runners.",
       "Remove the focus marker before merging.",
@@ -1601,7 +1601,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if acceptor.accept(f):
                         result.findings.append(f)
                 continue
-            pats = _COMPILED.get(rule.id) or []
+            pats = _patterns_for(rule.id, sf.lang)
             if not pats:
                 continue
             if rule.id == "JH126":
@@ -1748,9 +1748,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                        "signatures, passwords or tokens.")
                     if rule.id == "JH108" and m.group(0).startswith("debug") and not _web_debug(sf, idx, m.start()):
                         continue            # a library's verbosity flag, not a web debug server
-                    if rule.id == "JH115" and "decodeJwt" in pat.pattern:
-                        if sf.lang not in JS:
-                            continue            # PyJWT's decode checks the signature unless told not to
+                    if rule.id == "JH115" and "decodeJwt" in pat.pattern:     # JS/TS only: PyJWT's decode verifies
                         severity, confidence = "minor", "medium"
                         message = ("jwt.decode reads a token without checking its signature: enough to show what it "
                                    "says, not to trust it. Use jwt.verify where the token decides access.")
@@ -2920,6 +2918,21 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     return _command_string_kind(sf, idx, arguments)
 
 
+# a pattern written for one language's syntax carries (?#L:lang,...) and runs only on files of those languages
+_LANG_TAG_RE = re.compile(r"\(\?#L:([\w,]{1,80})\)")
+_PATTERNS_BY_LANG: Dict[Tuple[str, str], List["re.Pattern[str]"]] = {}
+
+
+def _patterns_for(rule_id: str, lang: str) -> List["re.Pattern[str]"]:
+    """The rule's compiled patterns that apply to a file of this language (untagged ones apply to all)."""
+    key = (rule_id, lang)
+    if key not in _PATTERNS_BY_LANG:
+        pats = _COMPILED.get(rule_id) or []
+        _PATTERNS_BY_LANG[key] = [p for p in pats if not _LANG_TAG_RE.search(p.pattern)
+                                  or lang in _LANG_TAG_RE.search(p.pattern).group(1).split(",")]
+    return _PATTERNS_BY_LANG[key]
+
+
 # rules whose patterns read strings (the nocomment view) but must start in code: a call, never text inside a string
 _CODE_START_RULES = {"JH107", "JH130"}
 
@@ -3300,6 +3313,7 @@ jh_core.RULE_FILE_GLOBS.update(g for r in RULES for g in r.files)   # the shippe
 def register(rules: Sequence[Rule]) -> None:
     """Add site rules (jh_ruleset) to this run's engine, compiled like the shipped ones."""
     _compile_rules()
+    _PATTERNS_BY_LANG.clear()
     for rule in rules:
         RULES.append(rule)
         jh_core.RULE_FILE_GLOBS.update(rule.files)   # discovery reads a link under a name a rule selects
