@@ -1028,8 +1028,9 @@ class Scanner(unittest.TestCase):
 
     def test_verify_b25_variable_bound_sql_and_imported_helpers(self):
         # real interpolation into quoted SQL fires once assigned (the 3.6.2 recall fix); a placeholders-only query
-        # bound later is still reported, as before 3.6.2 (its exemption was not provable without scope analysis)
-        self.assertEqual(self.lines("JH104", "py/repo_var.py"), [3, 10, 15])
+        # bound later is no longer reported once its name resolves, in the same function, to a join of placeholders;
+        # the same query in a function that never assigns the name still is
+        self.assertEqual(self.lines("JH104", "py/repo_var.py"), [10, 15])
         # helpers imported by name are not treated as assertions (as before 3.6.2)
         self.assertEqual(self.lines("JH502", "tests/test_imported_helpers.py"), [5, 10, 14, 18])
         # a column list made from constants is not injection; one made from a variable still is

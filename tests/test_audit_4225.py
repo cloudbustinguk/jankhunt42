@@ -583,7 +583,7 @@ class Review(Base):
     @unittest.skipUnless(GIT, "git unavailable")
     def test_a_staged_review_looks_for_the_lockfile_in_the_index(self):           # B99
         r = self.repo("lock")
-        Path(r, "package.json").write_text('{"name":"palette","version":"1.0.0"}\n')
+        Path(r, "package.json").write_text('{"name":"palette","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}\n')
         git(r, "add", "package.json")
 
         def verdict(*mode):
@@ -599,7 +599,7 @@ class Review(Base):
         os.remove(os.path.join(r, "package-lock.json"))
         self.assertEqual(verdict("--staged"), present)        # gone from disk, still in the index
         git(r, "commit", "-qm", "both")
-        Path(r, "package.json").write_text('{"name":"palette","version":"1.0.1"}\n')
+        Path(r, "package.json").write_text('{"name":"palette","version":"1.0.1","dependencies":{"left-pad":"1.3.0"}}\n')
         self.assertEqual(verdict(), missing)                  # the working tree is what a working review reads
         git(r, "add", "package.json")
         git(r, "commit", "-qm", "manifest only")

@@ -763,6 +763,7 @@ RULES: List[Rule] = [
                 # `.skip(` is a skipped test only on a runner (describe/test/context/...); on another receiver
                 # it is a library call such as Rust's Iterator::skip(n). `it` and `t` are also common iterator
                 # names, so for them the first argument must be a title string: it.skip('...', fn)
+                # test.skip(condition, reason) inside a test (Playwright) is a skip too: the test stops there
                 r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
                 r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
                 r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b")),
@@ -1437,6 +1438,10 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
+    # JH502: the project's assertion helpers, collected once, and only when the rule runs
+    jh_checks.begin_test_helpers(sources if (not opts.rule_ids or "JH502" in opts.rule_ids)
+                                 and not (opts.ignore_rule_ids and "JH502" in opts.ignore_rule_ids)
+                                 and (not opts.categories or "tests" in opts.categories) else ())
     result = ScanResult(files=len(sources), loc=sum(s.loc for s in sources))
     acceptor = _FindingAcceptor(opts, _collect_suppressions(sources))
     import jh_agent
@@ -1464,16 +1469,22 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 continue
             if rule.id == 'JH101' and sf.rel.lower().endswith('.json'):     # only a .json file can be an n8n export
                 import jh_n8n
+                kinds: List[str] = []
                 try:
                     flows = jh_n8n.parse(sf.rel, '\n'.join(sf.raw)) or []
                     pointers = [jh_n8n.pointer(n['pointer'] + ['parameters']) + p
                                 for flow in flows for n in flow['nodes']
-                                for p in jh_n8n.secret_sites(n['raw']['parameters'])]
+                                for p in jh_n8n.secret_sites(n['raw']['parameters'], kinds=kinds)]
                 except (ValueError, RecursionError):
                     pointers = []
                 if pointers:
                     f = make_finding(rule, sf, 1, evidence='n8n export contains literal secret-shaped parameters (values withheld)',
                                      extra={'json_pointers': [jh_n8n.safe_pointer(p) for p in pointers[:50]], 'sites': len(pointers)})
+                    if 'literal' not in kinds:
+                        # every value holds a word that marks an example (test, demo, sample): still reported, one
+                        # level lower, and it says why. A value built on 'passw' or 'secret' is never lowered
+                        f.severity, f.confidence, f.message = 'major', 'medium', N8N_EXAMPLE_MESSAGE
+                        f.extra['example_words_only'] = True
                     _example_context(f)
                     if acceptor.accept(f):
                         result.findings.append(f)
@@ -1623,6 +1634,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         continue            # a flag in a list of strings, not in a container command
                     if rule.id == "JH104" and not _dynamic_sql(sf, idx, line, m, pat.pattern):
                         continue
+                    if rule.id == "JH101" and sf.basename.lower() == ".secrets.baseline" and \
+                            re.match(r'hashed_secret"?\s{0,8}:', m.group(0)):
+                        continue            # a hash a secret scanner wrote into its baseline, not a secret
                     if rule.id == "JH109" and "CORS_ORIGIN_ALLOW_ALL" not in pat.pattern and \
                             not _CORS_CREDENTIALS_RE.search(sf.text):
                         severity, confidence = "minor", "medium"
@@ -2147,6 +2161,9 @@ _VULN_EXAMPLE_RE = re.compile(r"(?i)(?:^|/)(?:examples?|samples?|demos?|fixtures
 
 # a committed credential is real wherever it sits, examples included
 _SECRET_RULE_IDS = {"JH101", "JH401", "JH415", "JH706"}
+# JH101 for an n8n export whose every secret-looking value holds an example word: what is true, and no more
+N8N_EXAMPLE_MESSAGE = ("A credential-like literal is embedded in this n8n export. Each one holds a word that usually marks "
+                       "an example value (such as test, demo or sample); a real credential can hold such a word too.")
 
 
 def _example_context(f: Finding) -> None:
@@ -2465,7 +2482,138 @@ def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", patter
     if names and all(_constant_derived(n) for n in names) and \
             not re.search(r"[\"'`]\s*(?:\+|%|\.format\b)|\+\s*[\"'`]", raw):
         return False
+    # every value put into the SQL is a name whose every assignment above, in this function, is fixed text: a
+    # literal, a choice of literals, the loop variable of a literal list, placeholders, or an identifier escape
+    operands = _sql_operands(sf, idx, raw)
+    if operands and all(_fixed_operand(sf, idx, op) for op in operands):
+        return False
     return True
+
+
+SQL_RESOLVE_LINES = 60          # how far back a name's assignments are looked for
+SQL_RESOLVE_NAMES = 8           # at most this many values put into one SQL line are resolved; more are reported
+_SQL_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+# an identifier escape: the value is quoted as a table or column name, never as SQL text
+_IDENT_ESCAPE_RE = re.compile(
+    r"(?:[A-Za-z_][\w.]{0,80}\.)?(?:escape\.(?:tableName|columnName)|quote_ident|QuoteIdent(?:ifier)?|"
+    r"(?:pgsql|sql)\.Identifier|escapeId)\s{0,4}\([^;\n()]{0,200}\)\Z")
+# '"' + x.replace('"', '""') + '"' (also replaceAll, or /"/g): a hand-written identifier quote
+_QUOTE_HELPER_RE = re.compile(r"""(['"`])"\1\s{0,4}\+\s{0,4}[A-Za-z_][\w.]{0,80}\.replace(?:All)?\(\s{0,4}(?:(['"`])"\2|/"/g)\s{0,4},"""
+                              r"""\s{0,4}(['"`])""\3\s{0,4}\)\s{0,4}\+\s{0,4}(['"`])"\4\Z""")
+# a join of parameter placeholders: ", ".join(["?"] * n), ",".join("%s" for _ in x), ids.map(() => "$1").join(","),
+# Array(n).fill("?").join(",")
+_PLACEHOLDER = r"""(?:"(?:\?|%s|\$\d{1,3}|:[A-Za-z_]\w{0,40})"|'(?:\?|%s|\$\d{1,3}|:[A-Za-z_]\w{0,40})'|`(?:\?|\$\d{1,3})`)"""
+_PLACEHOLDER_JOIN_RE = re.compile(
+    r"""%s\s{0,4}\.\s{0,4}join\s{0,4}\(\s{0,4}(?:\[\s{0,4}%s\s{0,4}\]|%s)"""
+    r"""(?:\s{0,4}\*\s{0,4}[\w.]{1,80}(?:\([\w.]{0,80}\))?|\s{1,4}for\s{1,4}\w{1,40}\s{1,4}in\s{1,4}[\w.]{1,80}(?:\([\w.]{0,80}\))?)?\s{0,4}\)"""
+    r"""|[A-Za-z_][\w.]{0,80}(?:\([\w.]{0,80}\))?\s{0,4}\.\s{0,4}(?:map\s{0,4}\(\s{0,4}\(?[\w\s,]{0,40}\)?\s{0,4}=>\s{0,4}|fill\s{0,4}\(\s{0,4})"""
+    r"""%s\s{0,4}\)\s{0,4}\.\s{0,4}join\s{0,4}\(\s{0,4}(?:%s)?\s{0,4}\)""" % (_PLAIN_LIT, _PLACEHOLDER, _PLACEHOLDER, _PLACEHOLDER,
+                                                                         _PLAIN_LIT))
+_LITERAL_LIST_RE = re.compile(r"[\[(]\s{0,4}%s(?:\s{0,4},\s{0,4}%s){0,63}\s{0,4},?\s{0,4}[\])]" % (_PLAIN_LIT, _PLAIN_LIT))
+_NOT_A_FUNCTION = r"(?!(?:if|for|while|switch|catch|with|return|else|elif|do|try|synchronized|using|foreach|lock|new)\b)"
+# the start of a function, where a name's assignments stop being this function's: def, function, func, fun, an arrow
+# opening a block, a method with modifiers, or a name(...) { that is not a statement keyword
+_FUNCTION_HEAD_RE = re.compile(
+    r"^\s{0,80}(?:async\s{1,4})?def\s|\bfunction\b|\bfunc?\s|=>\s{0,4}\{?\s{0,4}$|"
+    r"^\s{0,80}(?:(?:public|private|protected|static|final|async|override|internal|virtual|abstract)\s{1,8}){1,6}"
+    r"[\w<>\[\],.?\s]{0,80}\(|"
+    r"^\s{0,80}(?:[\w<>\[\],.?@]{1,80}\s{1,8}){0,6}" + _NOT_A_FUNCTION +
+    r"[A-Za-z_$][\w$]{0,80}\s{0,4}\([^()\n]{0,300}\)\s{0,4}(?::\s{0,4}[^{=;\n]{1,80})?"
+    r"(?:throws\s{1,4}[\w., ]{1,120})?\s{0,4}\{\s{0,4}$")
+_ASSIGN_OP_RE = re.compile(r"(?<![=!<>])(\+|-|\*|/|:|\|\||\?\?|&&)?=(?![=>~])")
+_DECLARED = re.compile(r"^\s{0,80}(?:(?:let|const|var|val|final|auto|string|String|str|my|local)\s{1,8}){0,2}\$?"
+                       r"([A-Za-z_][A-Za-z0-9_]{0,63})\s{0,4}(?::\s{0,4}[\w\[\]|<>]{1,40}\s{0,4})?$")
+
+
+def _sql_operands(sf: SourceFile, idx: int, raw: str) -> Optional[List[str]]:
+    """The values a SQL line puts into its text: each ${...}, #{...} or f-string {...}, each operand joined to a
+    string by +, the operand of %, and the arguments of .format(...). None when the statement runs over more lines
+    (a template or chain whose other parts are on other lines) or holds more than SQL_RESOLVE_NAMES of them."""
+    prev = sf.nocomment[idx - 2].rstrip() if idx >= 2 else ""
+    nxt = sf.nocomment[idx].lstrip() if idx < len(sf.nocomment) else ""
+    if raw.count("`") % 2 or '"""' in raw or "'''" in raw or raw.rstrip().endswith(("+", "%", "(", "\\", "||")) or \
+            prev.endswith(("+", "%", "||", ".")) or nxt.startswith(("+", "%", ".", "||")):
+        return None
+    above = "\n".join(sf.nocomment[max(0, idx - 31):idx - 1])
+    if above.count("`") % 2:
+        return None                 # inside a template literal opened above: its other lines put values in too
+    out: List[str] = []
+    for a, b in re.findall(r"\$\{([^}]{0,200})\}|#\{([^}]{0,200})\}", raw):
+        out.append(a or b)
+    if re.search(r"(?i)\bf[\"']", raw):
+        out += [re.split(r"[!:]", e, maxsplit=1)[0] for e in re.findall(r"(?<!\{)\{([^{}]{0,200})\}(?!\})", raw)]
+    code = re.sub(_PLAIN_LIT, "''", raw.replace("`", "'") if "${" not in raw else raw)
+    operand = r"(?:''|[A-Za-z_][\w.]{0,80}(?:\([^()\n]{0,200}\))?)"
+    for chain in re.finditer(r"%s(?:\s{0,4}\+\s{0,4}%s){1,32}" % (operand, operand), code):
+        parts = [p.strip() for p in chain.group(0).split("+")]
+        if "''" in parts:
+            out += [p for p in parts if p != "''"]
+    for pct in re.finditer(r"''\s{0,4}%\s{0,4}(\([^()\n]{0,300}\)|[A-Za-z_][\w.]{0,80})", code):
+        out += [x.strip() for x in pct.group(1).strip("()").split(",") if x.strip()]
+    for fmt in re.finditer(r"''\s{0,4}\.\s{0,4}format\s{0,4}\(([^()\n]{0,300})\)", code):
+        out += [x.split("=", 1)[-1].strip() for x in fmt.group(1).split(",") if x.strip()]
+    if re.search(r"''\s{0,4}%|''\s{0,4}\.\s{0,4}format|\+", code) and not out:
+        return None                 # a value is put in, in a shape not read here
+    return out if 0 < len(out) <= SQL_RESOLVE_NAMES else None
+
+
+def _fixed_value(rhs: str) -> bool:
+    """An assigned value that is fixed SQL text: a literal (no interpolation), a choice between literals, a join of
+    parameter placeholders, or an identifier escape."""
+    rhs = rhs.strip().rstrip(";").strip()
+    lit = r"(?:%s|`[^`$\n]{0,400}`)" % _PLAIN_LIT
+    if re.fullmatch(lit, rhs) and not re.match(r"(?i)f[\"']", rhs):
+        return True
+    if re.fullmatch(r"%s(?:\s{0,4}\+\s{0,4}%s){1,16}" % (lit, lit), rhs) or \
+            re.fullmatch(r"%s\s{1,4}if\s(?:(?!\belse\b)[^\n]){1,200}\selse\s{1,4}%s" % (lit, lit), rhs) or \
+            re.fullmatch(r"[^?\n]{1,200}\?\s{0,4}%s\s{0,4}:\s{0,4}%s" % (lit, lit), rhs) or \
+            re.fullmatch(r"%s(?:\s{1,4}(?:or|\|\|)\s{1,4}%s){1,8}" % (lit, lit), rhs):
+        return True
+    return bool(_PLACEHOLDER_JOIN_RE.fullmatch(rhs) or _IDENT_ESCAPE_RE.fullmatch(rhs) or _QUOTE_HELPER_RE.fullmatch(rhs))
+
+
+def _fixed_operand(sf: SourceFile, idx: int, operand: str) -> bool:
+    """True when the operand is an identifier escape, or a plain name whose every assignment in the SQL_RESOLVE_LINES
+    lines above, up to the start of the function, is fixed text (_fixed_value) or the loop variable of a literal
+    list. A parameter of the function, a name with no assignment seen, a name bound any other way (unpacked, as a
+    keyword argument, by `as`, in another loop) or any other assignment: False."""
+    operand = operand.strip()
+    if _IDENT_ESCAPE_RE.fullmatch(operand):
+        return True
+    if not _SQL_NAME_RE.match(operand):
+        return False
+    word = re.compile(r"(?<![\w.$])\$?%s(?![\w$])" % re.escape(operand))
+    loop = re.compile(r"^\s{0,80}for\s{0,4}\(?\s{0,4}(?:(?:const|let|var|final)\s{1,8})?%s\s{1,4}(?:in|of)\s{1,4}"
+                      r"(.{1,600}?)\s{0,4}\)?\s{0,4}:?\s{0,4}\{?\s{0,4}$" % re.escape(operand))
+    seen = False
+    for j in range(idx - 2, max(-1, idx - 2 - SQL_RESOLVE_LINES), -1):
+        line = sf.nocomment[j]
+        if not word.search(line):
+            if _FUNCTION_HEAD_RE.search(line):
+                break
+            continue
+        if _FUNCTION_HEAD_RE.search(line):
+            return False                        # a parameter of the function: whatever the caller passes
+        m = loop.match(line)
+        if m:
+            if not _LITERAL_LIST_RE.fullmatch(m.group(1).strip()):
+                return False
+            seen = True
+            continue
+        if re.search(r"\b(?:for|as|foreach)\b", line) and re.search(
+                r"\b(?:for|foreach)\b[^\n]{0,300}%s|\bas\s{1,4}\$?%s\b" % (word.pattern, re.escape(operand)), line):
+            return False                        # bound by another loop, or by `as`
+        for segment in line.split(";"):
+            op = _ASSIGN_OP_RE.search(segment)
+            if not op or not word.search(segment[:op.start()]):
+                continue                        # read here, not assigned
+            target = _DECLARED.match(segment[:op.start()])
+            if not target or target.group(1) != operand or op.group(1) not in (None, ":", "+", "||", "??"):
+                return False                    # unpacked, a keyword argument, an index, or arithmetic
+            if not _fixed_value(segment[op.end():]):
+                return False
+            seen = True
+    return seen
 
 
 def _web_debug(sf: SourceFile, idx: int, col: int) -> bool:

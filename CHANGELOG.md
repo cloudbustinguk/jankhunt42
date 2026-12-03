@@ -66,6 +66,98 @@ belongs to, and reports it at minor as from another repository. In a Compose fil
 `${NAME-default}` or `${NAME:?message}` is not read, so such an image is not reported. In a Kubernetes manifest or a
 GitLab CI file, an image is reported (at info) only on `latest` (`JH412`, `JH422`), not with no tag.
 
+### Fixed
+
+These come from a review of sampled findings: each entry is a shape the rule reported where what it claims is not
+there.
+
+- **`JH423` knows Bun's text lockfile, and leaves out a package that declares no dependency.** Bun 1.2 and later
+  write `bun.lock`, a text file, instead of `bun.lockb`, and only `bun.lockb` was looked for, so a Bun project with
+  its lockfile committed was reported as having none. A `package.json` whose `dependencies`, `devDependencies`,
+  `peerDependencies` and `optionalDependencies` are all absent or empty has nothing to lock and is no longer
+  reported. A `package.json` that does not parse, or whose section is not an object, is still reported. Not
+  covered: a package whose only dependencies come from a workspace or a `bundledDependencies` list is read by
+  those four sections alone.
+- **`JH204` leaves out console output in a JavaScript or TypeScript command-line program.** A file that reads
+  `process.argv`, calls `process.exit` or imports `chalk` is a command-line program, and its `console.log` is the
+  output it exists to print, not a leftover. Those three signals are read in code, not in comments or strings. A
+  file that starts a server or declares routes (`.listen(`, `createServer(`, `app.get(`, or an import of Express,
+  Fastify, Koa, Hono, NestJS, `next/server` or Socket.IO) is a service whatever else it does, since a shutdown
+  handler calls `process.exit` too, and console output in it is reported as before. A `debugger` statement in a
+  command-line program is still reported, and so is `console.log` of a value in any other file. Not covered: a
+  service that shows none of those signs and calls `process.exit` is taken for a command-line program, so a
+  debugging `console.log` left in it is no longer reported; a command-line program with none of the three signals
+  and outside a script folder, without a shebang, is still reported; a deliberate start-up or status line in a
+  service is still reported.
+- **`JH101` in n8n exports no longer reports fill-in text and expressions.** A value beside a secret-looking name
+  was reported when it had eight characters or more, so `PASTE_TOKEN_HERE`, `Bearer <token>` and `=password={{
+  $json.password }}` were reported as hardcoded secrets, and so was a URL written with `api_key=YOUR_API_KEY_HERE`.
+  A value is now fill-in text, and not reported, on what it says: it holds one of the markers `HERE`, `your`,
+  `undefined`, `XXXX`, `***` or `<name>`, or it is one variable reference standing alone (`$API_KEY`,
+  `${N8N_TOKEN}`: a `$` inside a longer value is part of it). The same reading is applied to each credential found
+  inside a longer value, so a URL, a header or a connection string whose every credential is fill-in text is not
+  reported, and one that holds a real key beside a fill-in one still is. An expression is no longer taken for a
+  literal, but a quoted value written inside one is still reported when it is shaped like a credential. A known
+  token format always counts. A value that only lacks something (letters only, digits only, a phrase with spaces) is
+  reported as before: in an export it is a literal. A value that holds a word usually marking an example (`test`,
+  `demo`, `sample`, `example`, `fake`, `dummy`, `mock`, `changeme`...) is still reported, since a real credential
+  can hold one too; an export in which every reported value holds such a word is reported at major instead of
+  critical, with a message that says so and `example_words_only` in the finding. A value built on `passw` or
+  `secret` is never lowered: a weak real password is often built on one. The map's `literal parameter` references
+  follow the same reading. Separately, a `hashed_secret` line of a `.secrets.baseline` file holds a hash a secret
+  scanner wrote and is no longer reported; another token on such a line still is. Not covered: a real secret that
+  holds one of the fill-in markers (a password with `your` or `HERE` in it) is no longer reported in an n8n export;
+  an export whose only credentials are real ones that hold an example word is reported at major, which the
+  passport's rule on exposed credentials does not count; an example value with none of these words is still reported
+  at critical; sticky notes are still read as parameters, because the line patterns do not read a key written inside
+  a note's text, so a note's example key shaped like a real one is still reported.
+- **`JH104` no longer reports SQL built only from fixed text.** Each name a SQL line puts into its text (an
+  interpolation, an operand of `+`, `%` or `.format`) is now looked up in the 60 lines above, back to the start of
+  its function. The line is not reported when every assignment of every such name is fixed text: a string literal
+  or literals joined, a choice between literals (`"DESC" if desc else "ASC"`, `desc ? "DESC" : "ASC"`), the loop
+  variable of a literal list, a join of parameter placeholders (`", ".join(["?"] * n)`,
+  `ids.map(() => "?").join(",")`), or an identifier escape (`sql.Identifier`, `quote_ident`, `QuoteIdent`,
+  `escape.tableName`, `escapeId`, or `'"' + x.replace('"', '""') + '"'`). A function parameter, a name with no
+  assignment in sight, a name bound any other way (unpacked, by `as`, in another loop) and any other assignment
+  are reported as before, as is a query whose template or chain runs over several lines. Not covered: a name
+  assigned more than 60 lines above, or before a nested function or a block the reader takes for a function's
+  start, is reported though it may be fixed; a fixed name later changed through something the reader does not see
+  as an assignment (a method that mutates it, an alias) is taken as fixed.
+- **`JH502` sees assertions made through a helper in another file.** A test that called a helper which asserts was
+  reported unless the helper was in the test's own file. Each scan now collects, once, the functions that assert and
+  are defined in test files, in test-support folders (`test`, `tests`, `testing`, `helpers`, `harness`,
+  `conftest.py`, `cypress`, page objects) or in a file named for testing wherever it lies (`testing_utils.py`,
+  `export_testing.py`, `TestHelpers.ts`), in Python, JavaScript, TypeScript and Rust; a test that calls one of them
+  by name asserts. A function asserts when its body holds `assert`, `expect(`, `should` or an assert macro (not
+  `unwrap`); when it raises or throws something named for an assertion (`AssertionError`, `ExpectationFailed`,
+  `self.failureException`, a `Mismatch`); or when it raises or throws anything and is itself named for checking
+  (`check_ok`, `verifyTotals`). A helper that raises anything else, such as a loader that raises on a missing file,
+  does not count. Names too common to stand for one helper (`run`, `get`, `click`...) do not count, and a function
+  of that name in the test's own file that does not assert takes its place. Also: `pytest` imported under an
+  underscore name (`_pytest.raises`) is read as pytest; a `def` nested inside a test is part of it, not a test of
+  its own; and `test.skip(condition, reason)`, which skips the test it is written in, is not read as a test block of
+  its own (it is still a skipped test, `JH501`). Collection reads at most 5,000 files of up to 5,000 lines and 512
+  KB each, and 2,000,000 lines in all. Not covered: a helper is matched by name alone, across files, so a test whose
+  only call is to a function that shares its name with an asserting helper elsewhere, one this test does not import,
+  is no longer reported; a helper in an application folder named `helpers` counts as a test helper; a helper that
+  asserts only through another helper elsewhere, one in a file not named for testing, one that throws a plain
+  `Error` under a name that says nothing of checking, or one in another language, is not seen, and its tests are
+  still reported.
+
+Measured on the same 1,840 repositories against the code before these fixes, in locked-down containers, with every
+finding read down to info. 270,604 findings become 253,987, 16,617 fewer, and none is new. `JH101` gives 8,338 fewer
+and reports 48 n8n exports at major where it gave critical, each one an export whose every reported value holds an
+example word; `JH502` gives 5,593 fewer, `JH204` 1,655, `JH104` 641 and `JH423` 390; no other rule changes. Of the
+13,046 `JH101` sites and lines that went (a file's sites are counted up to 50), 8,297 hold a fill-in marker, 2,419
+are expressions, 2,039 are `hashed_secret` lines and 291 are one variable reference; none went for lacking a digit
+or a letter, or for a word such as `test` or `passw`. Checked against sampled findings of these five rules that
+frontier AI models had labelled: more than half of those labelled wrong are no longer reported, and none labelled
+right is, apart from one `JH104` finding whose interpolated value is a string literal assigned above it. The
+passport gives "pass" where it gave "review" in 5 repositories and changes no other decision: the rule on exposed
+credentials no longer gives review in 10 repositories and the score rule in 10. In none of the 14 repositories with
+an export now reported at major was that export the only thing that rule counted. The reach map differs in no node,
+host, edge or snippet.
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,

@@ -10,7 +10,8 @@ import json
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from jh_core import cut, holds_credential, redact_secrets
+from jh_core import (_conn_password_spans, _secret_assignment_spans, _TOKEN_RES, cut, holds_credential,
+                     redact_secrets)
 from jh_graph import sanitize_text
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -94,39 +95,112 @@ def _bounded(value):
             todo.extend((x, depth + 1) for x in v)
 
 
-def _secret_value(value, name):
+# text a person is meant to replace: PASTE_KEY_HERE, your-api-key, undefined, XXXXXXXX, ********, <token>
+_FILL_IN = re.compile(r'HERE|(?i:your|undefined|x{4})|\*{3}|<[A-Za-z][A-Za-z0-9 _-]{0,40}>')
+# a value that is one variable reference and nothing else, $API_KEY or ${N8N_TOKEN}. A '$' inside a longer value is
+# part of that value (a password may hold one), and so is a '$' before lower-case letters
+_VARIABLE = re.compile(r'\$\{[A-Za-z_][\w.]{0,80}\}|\$[A-Z_][A-Z0-9_]{0,80}')
+_AUTH_SCHEME = re.compile(r'(?i)(?:Bearer|Basic)[ \t]{1,8}')
+_QUOTED = re.compile(r'(["\'])((?:(?i:Bearer|Basic) {1,8})?[^"\'\s]{8,512})\1')
+
+
+def _without_scheme(value):
+    v = value.strip()
+    return _AUTH_SCHEME.sub('', v, count=1) if _AUTH_SCHEME.match(v) else v
+
+
+def _fill_in_text(value):
+    """Whether a value is text a person is meant to replace, on what it says and not on what it lacks: a fill-in
+    marker anywhere in it (HERE, your, undefined, XXXX, ***, <token>), or one variable reference standing alone
+    ($API_KEY, ${N8N_TOKEN}). A value of letters only, of digits only or with spaces in it is none of these: in an
+    export it is a literal, and beside a secret-looking name it is still reported."""
+    v = _without_scheme(value)
+    return bool(_FILL_IN.search(v) or _VARIABLE.fullmatch(v))
+
+
+# the words the line patterns refuse (_CRED_DENY) that say "this is an example": a value holding one is still
+# reported, since a real credential can hold one too (a test system's key), and an export whose every reported value
+# holds one is reported lower. 'secret' and 'passw' are not here: they say what a value is, not that it is an
+# example, and a weak real password is very often built on one (Passw0rd2024)
+_EXAMPLE_WORD = re.compile(r'(?i)test|(?<![0-9a-f])e2e(?![0-9a-f])|mock|stub|fake|dummy|demo|never|example|sample|'
+                           r'changeme|redact')
+
+
+def _example_word(value):
+    return bool(_EXAMPLE_WORD.search(value))
+
+
+def _credential_shaped(value):
+    """A quoted value written inside an expression, read as the line patterns read a quoted credential (_CRED_SHAPE):
+    at least eight characters, no spaces or quotes, a letter and a digit, after a leading Bearer or Basic, and not
+    fill-in text. Inside an expression a quoted word is more often a field name or a piece of text than a secret."""
+    from jh_rules import _CRED_SHAPE              # late: jh_rules imports this module
+    v = _without_scheme(value)
+    return bool(re.fullmatch(_CRED_SHAPE + r'[^\s"\']{8,}', v)) and not _fill_in_text(v)
+
+
+def _held_credentials(value):
+    """What each credential a value holds in its own right is: 'literal', or 'example' when it holds an example
+    word. Fill-in text is left out: a URL or a body written with api_key=YOUR_API_KEY_HERE holds a place for a
+    credential, not one. A known token format is always a literal."""
+    if any(pat.search(value) for pat in _TOKEN_RES):
+        return ['literal']
+    spans = _conn_password_spans(value) + _secret_assignment_spans(value)
+    return ['example' if _example_word(value[s:e]) else 'literal'
+            for s, e in spans if not _fill_in_text(value[s:e])]
+
+
+def _site_kind(value, name):
+    """None when a parameter's value is not reported as a secret; 'example' when it is and every credential in it
+    holds an example word (_EXAMPLE_WORD); 'literal' otherwise."""
     # Local import avoids the checks -> core -> rule-registration dependency.
     from jh_checks import _looks_secret_value
     if not isinstance(value, str):
-        return False
-    if holds_credential(value):
-        return True
+        return None
     if dynamic(value):
-        return False
+        # an expression is not a literal (password={{ $json.password }} holds no secret); a quoted literal written
+        # inside it ({{ {"apiKey": "..."} }}) still is, when it is shaped like a credential
+        quoted = holds_credential(value) and any(_credential_shaped(q.group(2)) for q in _QUOTED.finditer(value))
+        return 'literal' if quoted else None
+    held = _held_credentials(value)
+    if held:
+        return 'literal' if 'literal' in held else 'example'
     if 'header' in name.lower() and value.lstrip().startswith(('{', '[')):
         try:
             headers = json.loads(value, object_pairs_hook=_pairs)
             _bounded(headers)
-            return bool(secret_sites(headers))
+            kinds = []
+            secret_sites(headers, kinds=kinds)
+            return None if not kinds else 'literal' if 'literal' in kinds else 'example'
         except (ValueError, RecursionError):
-            return False
-    return _secret_name(name) and _looks_secret_value(value, 'AUTH_TOKEN')
+            return None
+    if _secret_name(name) and _looks_secret_value(value, 'AUTH_TOKEN') and not _fill_in_text(value):
+        return 'example' if _example_word(value) else 'literal'
+    return None
 
 
-def secret_sites(value, parts=()):
-    """Return generated pointers only. Never retain literal values or their hashes."""
+def _secret_value(value, name):
+    return _site_kind(value, name) is not None
+
+
+def secret_sites(value, parts=(), kinds=None):
+    """Return generated pointers only. Never retain literal values or their hashes. kinds, when given, is a list
+    that receives 'literal' or 'example' for each pointer returned, in the same order (_site_kind)."""
     out = []
     if isinstance(value, dict):
         pair_name = str(value.get('name', ''))
         for k, v in value.items():
             name = pair_name if k == 'value' and _secret_name(pair_name) else k
-            if _secret_value(v, name):
+            kind = _site_kind(v, name)
+            if kind is not None:
                 out.append(pointer(parts + (k,)))
+                if kinds is not None:
+                    kinds.append(kind)
             else:
-                out.extend(secret_sites(v, parts + (k,)))
+                out.extend(secret_sites(v, parts + (k,), kinds))
     elif isinstance(value, list):
         for i, v in enumerate(value):
-            out.extend(secret_sites(v, parts + (i,)))
+            out.extend(secret_sites(v, parts + (i,), kinds))
     return out
 
 
