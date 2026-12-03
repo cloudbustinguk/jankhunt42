@@ -13,5 +13,5 @@ and checks with `expect.py` that the finding arrives with the expected path, lin
 
 The tools are pinned: Ruff in `python/requirements.txt` with the SHA-256 of every file of its release (installed
 with `--require-hashes`), ESLint and its formatter in `js/package-lock.json` (installed with `npm ci`, no scripts;
-the lockfile's `funding` entries are removed, since they hold nothing an install needs), clippy-sarif by an exact
+the lockfile's `funding` and `deprecated` notes are removed, since they hold nothing an install needs), clippy-sarif by an exact
 version with `--locked`. The .NET SDK and cargo are the hosted runner's own.
