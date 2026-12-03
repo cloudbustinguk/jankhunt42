@@ -144,6 +144,20 @@ there.
   `Error` under a name that says nothing of checking, or one in another language, is not seen, and its tests are
   still reported.
 
+Measured on the same 1,840 repositories against the code before these fixes, in locked-down containers, with every
+finding read down to info. 270,604 findings become 253,987, 16,617 fewer, and none is new. `JH101` gives 8,338 fewer
+and reports 48 n8n exports at major where it gave critical, each one an export whose every reported value holds an
+example word; `JH502` gives 5,593 fewer, `JH204` 1,655, `JH104` 641 and `JH423` 390; no other rule changes. Of the
+13,046 `JH101` sites and lines that went (a file's sites are counted up to 50), 8,297 hold a fill-in marker, 2,419
+are expressions, 2,039 are `hashed_secret` lines and 291 are one variable reference; none went for lacking a digit
+or a letter, or for a word such as `test` or `passw`. Checked against sampled findings of these five rules that
+frontier AI models had labelled: more than half of those labelled wrong are no longer reported, and none labelled
+right is, apart from one `JH104` finding whose interpolated value is a string literal assigned above it. The
+passport gives "pass" where it gave "review" in 5 repositories and changes no other decision: the rule on exposed
+credentials no longer gives review in 10 repositories and the score rule in 10. In none of the 14 repositories with
+an export now reported at major was that export the only thing that rule counted. The reach map differs in no node,
+host, edge or snippet.
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,
