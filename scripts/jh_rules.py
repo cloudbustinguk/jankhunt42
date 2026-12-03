@@ -1727,25 +1727,15 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             m = pat.search(line, m.end())
                         if not m:
                             continue
-                        own = " ".join(sf.nocomment[max(0, idx - 2):idx]).lower()   # this statement and the one before
-                        security = re.search(r"passw|token|sign|hmac|secret|auth|salt|session|nonce|otp|api_?key", own)
+                        security = _digest_security_use(sf, idx)
                         if not security and (_HASHING_TRICK_RE.search(line) and "digest" in line
                                              or _GIT_BLOB_HASH_RE.search(sf.nocomment[idx - 1])):
                             continue        # int(digest, 16) % n buckets; b"blob %d\0" is git's content address
-                        target = _DIGEST_TARGET_RE.match(sf.nocomment[idx - 1])
-                        above = " ".join(l for l in sf.raw[max(0, idx - 5):idx - 1]
-                                         if re.match(r"\s*(?:#|//|/?\*|\"{3}|'{3})", l)).lower()
-                        below = sf.nocomment[idx].lower() if idx < len(sf.nocomment) else ""
-                        purpose = (target and re.search(r"(?i)(?:^|_)(?:ids?|keys?|cache\w*|etags?|checksum|"
-                                                        r"fingerprint|slug|bucket|shard|folds?|colou?r|avatar|filename)$",
-                                                        target.group(1))) or \
-                            re.search(r"cache|etag|dedup|fingerprint|checksum|identifier|缓存", above) or \
-                            re.search(r"cache|etag|dedup", below) or \
-                            re.search(r"hexdigest\(\)\s*\[|digest\(\)\s*\[", sf.nocomment[idx - 1])
-                        if not security and purpose:
+                        if not security:
+                            # a weak digest is major only where the code names a security use; otherwise it is as
+                            # likely an identifier, a cache key or a checksum, which it is fit for
                             severity, confidence = "minor", "medium"
-                            message = ("MD5/SHA-1 as an identifier, cache key or checksum is fine; it matters only for "
-                                       "signatures, passwords or tokens.")
+                            message = _DIGEST_MINOR_MESSAGE
                     if rule.id == "JH108" and m.group(0).startswith("debug") and not _web_debug(sf, idx, m.start()):
                         continue            # a library's verbosity flag, not a web debug server
                     if rule.id == "JH115" and "decodeJwt" in pat.pattern:     # JS/TS only: PyJWT's decode verifies
@@ -2336,18 +2326,69 @@ _SQL_CONTEXT_RE = re.compile(r"(?i)\b(?:select|insert|update|delete|where|from|j
                              r"session|tx|trx|stmt|statement|jdbc\w*|engine|dbh|pg|mysql|sqlite3?|sql\w*|\w*query|"
                              r"\w*clause)\b")
 _SQL_TAG_RE = re.compile(r"(?:\b(?:sql|SQL|Prisma\.sql|db\.sql|tx\.sql)|\$(?:queryRaw|executeRaw))\s*$")
-# JH107 digests that guard nothing: the hashing trick int(<digest>, 16) % n reduces a digest to a bucket
-# number, and git's object hash sha1(b"blob %d\0" ...) is content addressing. Matched exactly, so a plain
-# sha1(user_data) still fires; skipped only when the statement names no security use (an MD5 OTP stays).
 # JH107 matches that are a digest (MD5 or SHA-1), not a cipher: what is hashed and what the result is called decide
 # whether it guards anything (Python's hashlib, JavaScript's createHash, Java's MessageDigest, the Rust crates, .NET)
 _DIGEST_MATCH_RE = re.compile(r"(?:hashlib|createHash|MessageDigest|md5::compute|Md5::|Sha1::|sha1_smol::|"
                               r"SHA1_FOR_LEGACY|(?:new\s{1,4})?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)?\b)")
-# the name a digest is assigned to: x = ..., self.x = ..., let [mut] x = ..., var x = ..., const x = ..., using var
-# x = ..., Type x = ..., this.x = ...
-_DIGEST_TARGET_RE = re.compile(r"\s{0,80}(?:(?:let|mut|var|const|using|final|val|auto|static|readonly)\s{1,8}){0,3}"
-                               r"(?:[A-Za-z_][\w<>\[\],.?]{0,60}\s{1,8}(?=\w+\s{0,4}[:=]))?(?:self\.|this\.)?(\w+)"
-                               r"\s{0,4}(?::\s{0,4}[^=\n]{1,60})?=(?!=)")
+
+_DIGEST_MINOR_MESSAGE = ("MD5/SHA-1 is not fit for passwords or signatures, and nothing here says this digest is used "
+                         "for one; as an identifier, cache key or checksum it is fine.")
+# JH107: the words of identifiers that name a security use. Identifiers are split into words (snake_case, camelCase,
+# PascalCase), so `sign` is a word or a prefix of one (sign, signature, signed, signer, signing), not `design`, and
+# the rest match a whole word or its prefix as listed
+_SECURITY_WORD_RE = re.compile(r"(?:passw\w*|pwd|secrets?|tokens?|sign(?:ature|atures|ed|er|ers|ing|s)?|hmac|auth\w*|"
+                               r"credentials?|salt\w*|sessions?|nonces?|otp|jwt|verif\w*|login|logon|apikeys?)")
+_SECURITY_PAIRS = (("api", "key"), ("api", "keys"), ("license", "key"), ("licence", "key"), ("log", "in"),
+                   ("sign", "in"))
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,80}")
+_WORD_SPLIT_RE = re.compile(r"[A-Z]{2,}(?=[A-Z][a-z]|\b|\d|_|$)|[A-Z]?[a-z]+|[A-Z]+|\d+")
+# the start of the function a line is in: def, fn, function, const name = (...) =>, a method with modifiers or a
+# return type
+_ENCLOSING_FUNCTION_RE = re.compile(
+    r"^\s{0,80}(?:(?:async\s{1,4})?def\s{1,4}([A-Za-z_]\w{0,80})|(?:pub(?:\([^)\n]{0,40}\))?\s{1,4})?(?:async\s{1,4})?fn\s{1,4}"
+    r"([A-Za-z_]\w{0,80})|(?:export\s{1,4})?(?:async\s{1,4})?function\s{0,4}\*?\s{0,4}([A-Za-z_$][\w$]{0,80})|"
+    r"(?:export\s{1,4})?(?:const|let|var)\s{1,4}([A-Za-z_$][\w$]{0,80})\s{0,4}=\s{0,4}(?:async\s{1,4})?(?:function\b|\(|"
+    r"[A-Za-z_$][\w$]{0,40}\s{0,4}=>)|(?:(?:public|private|protected|internal|static|async|override|virtual|final|"
+    r"suspend|open|fun)\s{1,8}){1,6}[\w<>\[\],.?\s]{0,80}?([A-Za-z_]\w{0,80})\s{0,4}\()")
+
+
+def _identifier_words(text: str) -> List[str]:
+    words: List[str] = []
+    for ident in _IDENTIFIER_RE.findall(text):
+        words += [w.lower() for w in _WORD_SPLIT_RE.findall(ident)]
+    return words
+
+
+def _names_security_use(text: str) -> bool:
+    """Whether the identifiers in text (code: strings and comments already blank) name a security use."""
+    words = _identifier_words(text)
+    return any(_SECURITY_WORD_RE.fullmatch(w) for w in words) or \
+        any(pair in _SECURITY_PAIRS for pair in zip(words, words[1:]))
+
+
+def _digest_security_use(sf: SourceFile, idx: int) -> bool:
+    """JH107: a weak digest on line idx names a security use in its statement, in the three lines above or the line
+    below, or in the name of the function it is in. Read in the code view, so a comment or text in a string does not
+    count."""
+    near = sf.code[max(0, idx - 4):min(len(sf.code), idx + 1)]
+    if _names_security_use("\n".join(near)):
+        return True
+    indent = len(sf.code[idx - 1]) - len(sf.code[idx - 1].lstrip())
+    for k in range(idx - 2, max(-1, idx - 2 - 200), -1):
+        line = sf.code[k]
+        if not line.strip() or len(line) - len(line.lstrip()) >= indent:
+            continue
+        head = _ENCLOSING_FUNCTION_RE.match(line)
+        if head:
+            return _names_security_use(next(g for g in head.groups() if g))
+        if len(line) - len(line.lstrip()) == 0:
+            break                       # back at the top level with no function seen
+    return False
+
+
+# JH107 digests that guard nothing: the hashing trick int(<digest>, 16) % n reduces a digest to a bucket
+# number, and git's object hash sha1(b"blob %d\0" ...) is content addressing. Matched exactly, so a plain
+# sha1(user_data) still fires; skipped only when the statement names no security use (an MD5 OTP stays).
 _HASHING_TRICK_RE = re.compile(r"int\s*\(.*?,\s*16\s*\)\s*%\s*\S")
 _GIT_BLOB_HASH_RE = re.compile(r"hashlib\.(?:md5|sha1)\s*\(\s*b[\"']blob %d(?:\\0|\\x00)[\"']")
 

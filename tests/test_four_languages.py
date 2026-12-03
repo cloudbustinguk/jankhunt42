@@ -84,24 +84,34 @@ class Rust(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH105", body), [])
 
-    # JH107: MD5 and SHA-1, DES, RC4, ECB
-    def test_jh107_weak_crypto(self):
-        for body in ('let d = md5::compute(pw.as_bytes());', 'let mut h = sha1::Sha1::new();',
-                     'let mut h = Md5::new();', 'let d = Sha1::digest(token.as_bytes());',
-                     'let d = hash(MessageDigest::md5(), secret)?;', 'let c = Cipher::des_ecb();',
-                     'let d = digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, sig);'):
+    # JH107: a weak digest is major only where the code names a security use; ciphers keep their level
+    def test_jh107_weak_digest_named_for_security(self):
+        for text in ('fn store(password: &str) {\n    let h = md5::compute(password.as_bytes());\n}\n',
+                     'fn sign_body(body: &[u8]) {\n    let mut h = Sha1::new();\n}\n',
+                     'fn f(b: &[u8]) {\n    let session_id = md5::compute(b);\n}\n',
+                     'fn f(b: &[u8]) {\n    let api_key = b;\n    let d = Md5::digest(b);\n}\n'):
+            with self.subTest(text=text):
+                self.assertEqual([s for _, s in found("JH107", "src/lib.rs", text)], ["major"])
+
+    def test_jh107_weak_digest_with_no_stated_use_is_minor(self):
+        for text in ('fn etag_of(body: &[u8]) -> String {\n    format!("{:x}", md5::compute(body))\n}\n',
+                     'fn f(url: &str) {\n    let cache_key = Sha1::digest(url.as_bytes());\n}\n',
+                     'fn f(data: &[u8]) {\n    let id = &format!("{:x}", md5::compute(data))[..8];\n}\n',
+                     'fn f(file: &[u8]) {\n    let checksum = md5::compute(file);\n}\n',
+                     'fn f(b: &[u8]) {\n    // the password store hashes elsewhere\n    let d = md5::compute(b);\n}\n',
+                     'fn f(b: &[u8]) {\n    let label = "token";\n    let d = md5::compute(b);\n}\n'):
+            with self.subTest(text=text):
+                found_ = found("JH107", "src/lib.rs", text)
+                self.assertEqual([s for _, s in found_], ["minor"])
+        self.assertIn("not fit for passwords or signatures",
+                      messages("JH107", "src/lib.rs", 'fn f(b: &[u8]) {\n    let d = md5::compute(b);\n}\n')[0])
+
+    def test_jh107_ciphers_keep_their_level(self):
+        for body in ('let c = Cipher::des_ecb();', 'let c = Cipher::aes_128_ecb();', 'let k = des::Des::new(&key);'):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH107", body), [(2, "major")])
-
-    def test_jh107_digest_as_an_identifier_is_lower(self):
-        for body in ('let etag = format!("{:x}", md5::compute(&body));', 'let cache_key = Sha1::digest(url.as_bytes());',
-                     '// ETag for the response\nlet tag = md5::compute(&bytes);'):
-            with self.subTest(body=body):
-                self.assertEqual([s for _, s in self.rs("JH107", body)], ["minor"])
         self.assertEqual(self.rs("JH107", 'let d = sha2::Sha256::digest(data);'), [])
-        self.assertEqual([s for _, s in self.rs("JH107", 'let session_key = md5::compute(&token);')], ["major"])
 
-    # JH109: CORS open to every origin
     def test_jh109_cors(self):
         for body in ('let app = Router::new().layer(tower_http::cors::CorsLayer::permissive());',
                      'let cors = CorsLayer::new().allow_origin(Any);',
@@ -212,24 +222,32 @@ class CSharp(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.cs("JH139", body), [])
 
-    # JH107: MD5, SHA-1, DES, ECB
-    def test_jh107_weak_crypto(self):
-        for body in ('using var md5 = MD5.Create();', 'var h = SHA1.Create().ComputeHash(token);',
-                     'var p = new MD5CryptoServiceProvider();', 'var des = DES.Create();',
-                     'aes.Mode = CipherMode.ECB;',
+    # JH107: a weak digest is major only where the code names a security use; ciphers keep their level
+    def test_jh107_weak_digest_named_for_security(self):
+        for text in ('class A {\n    public byte[] HashPassword(string p) {\n        using var md5 = MD5.Create();\n'
+                     '        return md5.ComputeHash(Encoding.UTF8.GetBytes(p));\n    }\n}\n',
+                     'class A {\n    public byte[] F(byte[] token) {\n        return SHA1.HashData(token);\n    }\n}\n',
+                     'class A {\n    public void F(byte[] b) {\n        var signature = new MD5CryptoServiceProvider().ComputeHash(b);\n    }\n}\n'):
+            with self.subTest(text=text):
+                self.assertEqual([s for _, s in found("JH107", "A.cs", text)], ["major"])
+
+    def test_jh107_weak_digest_with_no_stated_use_is_minor(self):
+        for body in ('var etag = Convert.ToHexString(MD5.HashData(bytes));', 'string cacheKey = Convert.ToHexString(SHA1.HashData(url));',
+                     'using var md5 = MD5.Create();', 'var id = Convert.ToHexString(MD5.HashData(bytes))[..8];',
+                     'var checksum = SHA1.HashData(File.ReadAllBytes(path));',
+                     'var note = "token";\nvar d = MD5.HashData(bytes);'):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.cs("JH107", body)], ["minor"])
+
+    def test_jh107_ciphers_and_signature_hash_names_keep_their_level(self):
+        for body in ('var des = DES.Create();', 'aes.Mode = CipherMode.ECB;',
                      'var kdf = new Rfc2898DeriveBytes(password, salt, 1000, HashAlgorithmName.SHA1);'):
             with self.subTest(body=body):
                 self.assertEqual(self.cs("JH107", body), [(3, "major")])
-
-    def test_jh107_digest_as_an_identifier_is_lower(self):
-        for body in ('var etag = Convert.ToHexString(MD5.HashData(bytes));', 'string cacheKey = Convert.ToHexString(SHA1.HashData(url));'):
-            with self.subTest(body=body):
-                self.assertEqual([s for _, s in self.cs("JH107", body)], ["minor"])
         for body in ('var h = SHA256.HashData(bytes);', 'aes.Mode = CipherMode.CBC;'):
             with self.subTest(body=body):
                 self.assertEqual(self.cs("JH107", body), [])
 
-    # JH115: tokens accepted without their signature
     def test_jh115_jwt(self):
         for body in ('var p = new TokenValidationParameters { RequireSignedTokens = false };',
                      'p.SignatureValidator = (token, parameters) => new JwtSecurityToken(token);',
@@ -298,24 +316,34 @@ class JavaScript(unittest.TestCase):
                          [])
         self.assertEqual(self.js("JH103", 'exec(`ping ${host}`);', top="import { exec } from './runner';\n"), [])
 
-    # JH107: MD5 and SHA-1 by name, DES, RC4 and ECB ciphers
-    def test_jh107_weak_crypto(self):
-        for body in ('return crypto.createHash("md5").update(pw).digest("hex");', "const h = createHash('sha1').update(token);",
-                     'const c = crypto.createCipheriv("des-ecb", key, null);', "const c = createCipheriv('aes-128-ecb', key, null);",
+    # JH107: a weak digest is major only where the code names a security use; ciphers keep their level
+    def test_jh107_weak_digest_named_for_security(self):
+        for text in ('export function hashPassword(pw) {\n  return crypto.createHash("md5").update(pw).digest("hex");\n}\n',
+                     "export function f(body) {\n  const signature = createHash('sha1').update(body).digest('hex');\n}\n",
+                     'export function f(req) {\n  const sessionToken = req.cookies.sid;\n  return createHash("md5").update(sessionToken);\n}\n'):
+            with self.subTest(text=text):
+                self.assertEqual([s for _, s in found("JH107", "src/h.ts", text)], ["major"])
+
+    def test_jh107_weak_digest_with_no_stated_use_is_minor(self):
+        for text in ('export function etagOf(file) {\n  return createHash("md5").update(file).digest("hex");\n}\n',
+                     'export function f(url) {\n  const cacheKey = createHash("sha1").update(url).digest("hex");\n}\n',
+                     'export function f(data) {\n  const id = createHash("md5").update(data).digest("hex").slice(0, 8);\n}\n',
+                     'export function f(buf) {\n  const checksum = crypto.createHash("md5").update(buf).digest("hex");\n}\n',
+                     'export function f(buf) {\n  // not for the password\n  return createHash("md5").update(buf).digest("hex");\n}\n',
+                     'export function f(buf) {\n  log("hashing the token");\n  return createHash("md5").update(buf).digest("hex");\n}\n'):
+            with self.subTest(text=text):
+                self.assertEqual([s for _, s in found("JH107", "src/h.ts", text)], ["minor"])
+
+    def test_jh107_ciphers_keep_their_level(self):
+        for body in ('const c = crypto.createCipheriv("des-ecb", key, null);', "const c = createCipheriv('aes-128-ecb', key, null);",
                      "const c = createCipheriv('rc4', key, '');"):
             with self.subTest(body=body):
                 self.assertEqual([s for _, s in self.js("JH107", body)], ["major"])
-
-    def test_jh107_harmless_shapes(self):
-        etag = jsfn('const etag = createHash("md5").update(file).digest("hex");', head="export function etagOf(file) {")
-        self.assertEqual([s for _, s in found("JH107", "src/etag.ts", etag)], ["minor"])
-        for body in ('const h = createHash("sha256").update(pw).digest("hex");',
-                     "const c = createCipheriv('aes-256-gcm', key, iv);",
+        for body in ('const h = createHash("sha256").update(pw).digest("hex");', "const c = createCipheriv('aes-256-gcm', key, iv);",
                      'const help = "use createHash(\'md5\') only for etags";'):
             with self.subTest(body=body):
                 self.assertEqual(self.js("JH107", body), [])
 
-    # JH115: tokens accepted unsigned, or read without being checked
     def test_jh115_jwt(self):
         for body in ('return jwt.verify(token, "", { algorithms: ["none"] });',
                      "return jwt.verify(token, key, { algorithms: ['HS256', 'none'] });"):
@@ -448,16 +476,54 @@ class PatternsByLanguage(unittest.TestCase):
         self.assertEqual(found("JH115", "app/a.go", "func f() {\n\tv.insecure_disable_signature_validation()\n}\n"), [])
         self.assertEqual(found("JH105", "app/n.py", "def f(b):\n    return b.danger_accept_invalid_certs(true)\n"), [])
         self.assertEqual([s for _, s in found("JH107", "src/h.rs", "fn f(pw: &[u8]) {\n    let d = md5::compute(pw);\n}\n")],
-                         ["major"])
+                         ["minor"])
 
 
 class Java(unittest.TestCase):
     """The view change behind JH107 (strings kept, calls in code only) also lets Java's MessageDigest name be read."""
 
     def test_jh107_message_digest(self):
-        text = 'class A {\n  byte[] f(byte[] pw) throws Exception {\n    return MessageDigest.getInstance("MD5").digest(pw);\n  }\n}\n'
-        self.assertEqual([s for _, s in found("JH107", "A.java", text)], ["major"])
-        self.assertEqual(found("JH107", "A.java", text.replace('"MD5"', '"SHA-256"')), [])
+        named = 'class A {\n  byte[] hashPassword(byte[] pw) throws Exception {\n    return MessageDigest.getInstance("MD5").digest(pw);\n  }\n}\n'
+        self.assertEqual([s for _, s in found("JH107", "A.java", named)], ["major"])
+        plain = named.replace("hashPassword", "etagOf")
+        self.assertEqual([s for _, s in found("JH107", "A.java", plain)], ["minor"])
+        self.assertEqual(found("JH107", "A.java", named.replace('"MD5"', '"SHA-256"')), [])
+        kotlin = 'fun cacheKey(b: ByteArray): ByteArray {\n    return MessageDigest.getInstance("SHA-1").digest(b)\n}\n'
+        self.assertEqual([s for _, s in found("JH107", "K.kt", kotlin)], ["minor"])
+        self.assertEqual([s for _, s in found("JH107", "K.kt", kotlin.replace("cacheKey", "signPayload"))], ["major"])
+
+
+class WeakDigestsInPython(unittest.TestCase):
+    """JH107 in Python reads the same words: major where a security use is named, minor otherwise."""
+
+    def test_both_ways(self):
+        major = ('import hashlib\n\n\ndef store(password):\n    return hashlib.md5(password.encode()).hexdigest()\n',
+                 'import hashlib\n\n\ndef check_login(user, given):\n    return hashlib.sha1(given).digest()\n',
+                 'import hashlib\n\n\ndef f(b):\n    hmac_key = load()\n    return hashlib.md5(b).hexdigest()\n')
+        for text in major:
+            with self.subTest(text=text):
+                self.assertEqual([s for _, s in found("JH107", "app/h.py", text)], ["major"])
+        minor = ('import hashlib\n\n\ndef etag(body):\n    return hashlib.md5(body).hexdigest()\n',
+                 'import hashlib\n\n\ndef f(url):\n    cache_key = hashlib.sha1(url.encode()).hexdigest()\n',
+                 'import hashlib\n\n\ndef f(data):\n    short_id = hashlib.md5(data).hexdigest()[:8]\n',
+                 'import hashlib\n\n\ndef f(path):\n    checksum = hashlib.md5(open(path, "rb").read()).hexdigest()\n',
+                 'import hashlib\n\n\ndef f(b):\n    # never the password\n    return hashlib.md5(b).hexdigest()\n',
+                 'import hashlib\n\n\ndef f(b):\n    print("token")\n    return hashlib.md5(b).hexdigest()\n')
+        for text in minor:
+            with self.subTest(text=text):
+                self.assertEqual([s for _, s in found("JH107", "app/h.py", text)], ["minor"])
+        far = 'import hashlib\n\n\ndef f(b):\n    token = 1\n    a = 1\n    c = 1\n    d = 1\n    return hashlib.md5(b).hexdigest()\n'
+        self.assertEqual([s for _, s in found("JH107", "app/h.py", far)], ["minor"])     # more than three lines above
+        below = 'import hashlib\n\n\ndef f(b):\n    d = hashlib.md5(b).hexdigest()\n    return sign(d)\n'
+        self.assertEqual([s for _, s in found("JH107", "app/h.py", below)], ["major"])     # the line below
+        named = ('import hashlib\n\n\ndef hash_password(p):\n    a = 1\n    c = 2\n    e = 3\n    g = 4\n'
+                 '    return hashlib.md5(p).hexdigest()\n')
+        self.assertEqual([s for _, s in found("JH107", "app/h.py", named)], ["major"])     # the function's name
+        self.assertEqual([s for _, s in found("JH107", "app/h.py", named.replace("hash_password", "make_etag"))],
+                         ["minor"])
+        method = ('class A {\n    public byte[] SignPayload(byte[] p) {\n        var a = 1;\n        var c = 2;\n'
+                  '        var e = 3;\n        return SHA1.HashData(p);\n    }\n}\n')
+        self.assertEqual([s for _, s in found("JH107", "A.cs", method)], ["major"])
 
 
 if __name__ == "__main__":

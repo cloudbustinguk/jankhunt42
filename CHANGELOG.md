@@ -40,6 +40,17 @@ semantic versioning.
   `app.Containerfile`), and the bare lower-case name were not read as Dockerfiles, so no Dockerfile rule saw them. A
   lower-case name with something after the dot (`dockerfile.js`, `dockerfile.md`) is still a source file. This
   changes results: findings appear in files that were not read this way before.
+- **`JH107`: a weak digest is major only where the code names a security use.** An MD5 or SHA-1 call (`hashlib`,
+  `createHash`, `MessageDigest`, the C# classes and the Rust crates) was major unless the line said it was an
+  identifier, a cache key or a checksum. A review of sampled findings found no digest reported at major that was a
+  real security use, and every one judged right was one the rule had already lowered. Now a digest is major only
+  when a security word appears in an identifier of its statement, of the three lines above or the line below, or in
+  the name of the function it is in: password, pwd, secret, token, sign (signature, signed, signing), hmac, auth,
+  credential, salt, session, nonce, otp, api key, jwt, verify, login, license key. Comments and text in strings do
+  not count. Otherwise it is minor, with one message in every language: the digest is not fit for passwords or
+  signatures, nothing in the code says it is used for one, and as an identifier, cache key or checksum it is fine.
+  A DES, RC4 or ECB cipher is not a digest and stays major, and `usedforsecurity=False` keeps its info level. This
+  changes results: digest findings with no security word move from major to minor, in Python too.
 
 ### Added
 
@@ -172,8 +183,8 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `danger_accept_invalid_certs(true)` and `danger_accept_invalid_hostnames(true)` (`reqwest`, `native-tls`) and
   `SslVerifyMode::NONE` (`openssl`); a `rustls` certificate verifier of the program's own is minor, because it may
   pin a certificate. `JH107` reports the `md5`, `md-5`, `sha1` and `sha-1` crates, `openssl`'s MD5 and SHA-1 and
-  DES, RC4 and ECB ciphers, and `ring`'s legacy SHA-1, with the same reading as Python: a digest named or described
-  as an ETag, cache key or checksum is minor. `JH109` reports `CorsLayer::permissive()` and `allow_origin(Any)`
+  DES, RC4 and ECB ciphers, and `ring`'s legacy SHA-1; a digest is major only where the code names a security use
+  (see `JH107` under Changed), and the ciphers are major. `JH109` reports `CorsLayer::permissive()` and `allow_origin(Any)`
   (`tower-http`) and `allow_any_origin()` and `send_wildcard()` (`actix-cors`), minor without credentials and major
   with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110` reports
   `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is not
@@ -189,8 +200,8 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program
   started with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is
   minor. `JH107` reports `MD5` and `SHA1` (`Create`, `HashData`, the `CryptoServiceProvider` and `Managed`
-  classes), `HashAlgorithmName.MD5` and `SHA1`, `DES` and `CipherMode.ECB`; a digest assigned to a name such as
-  `etag` or `cacheKey` is minor. `JH109` reports `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor
+  classes), `HashAlgorithmName.MD5` and `SHA1` (a hash named for a signature or key derivation), `DES` and
+  `CipherMode.ECB`; a digest is major only where the code names a security use (see `JH107` under Changed). `JH109` reports `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor
   without `AllowCredentials()`; `WithOrigins(...)` is not reported. `JH110` reports `SetUnixFileMode` or
   `UnixCreateMode` with `UnixFileMode.OtherWrite`. `JH115` reports `RequireSignedTokens = false` and a
   `SignatureValidator` that returns a new token without checking it; `ValidateIssuerSigningKey = false` alone is
@@ -201,8 +212,8 @@ reported, or reported lower. A pattern written for one language's syntax now run
   SQL is still reported), `TripleDES`, and XML parsers left at a framework's older defaults.
 - **JavaScript and TypeScript.** `JH107` read lines with string contents blanked, so `createHash("md5")`, whose
   algorithm is a string, could never match; it now reads strings and reports only where the call itself is code,
-  not text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest assigned to a
-  name such as `etag` is minor, and SHA-256 or GCM is not reported. `JH115` reports `algorithms: ["none"]`, and
+  not text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest is major only
+  where the code names a security use (see `JH107` under Changed), and SHA-256 or GCM is not reported. `JH115` reports `algorithms: ["none"]`, and
   `jwt.decode` (and `decodeJwt`) at minor, since it reads a token without checking it; `jwt.verify` with a named
   algorithm is not reported. `JH103` reports `exec` imported from `child_process` by destructuring, by named import
   (also renamed or promisified) or through a namespace, given a command built from a value; a fixed command is
@@ -232,7 +243,7 @@ reported, or reported lower. A pattern written for one language's syntax now run
   only through a helper method (helpers are collected for Python, JavaScript, TypeScript and Rust), and Rust unit
   tests in a `src/` file, which is not a test path.
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
-  `"SHA-1"`, whose names are strings, for the first time; the same digest reading applies.
+  `"SHA-1"`, whose names are strings, for the first time (also in Kotlin); the same digest reading applies.
 
 ## [4.23.3] — 2026-12-01
 
