@@ -346,6 +346,54 @@ class JavaScript(unittest.TestCase):
         self.assertEqual(next(r for r in RULES if r.id == "JH108").langs, ("python",))
 
 
+class Python(unittest.TestCase):
+    # JH130: Django's ALLOWED_HOSTS
+    def test_jh130_wildcard_hosts(self):
+        for text in ('ALLOWED_HOSTS = ["*"]\n', "ALLOWED_HOSTS = ['app.example.com', '*']\n", "ALLOWED_HOSTS = ('*',)\n",
+                     "ALLOWED_HOSTS: list[str] = ['*']\n"):
+            with self.subTest(text=text):
+                self.assertEqual(found("JH130", "app/settings.py", text), [(1, "major")])
+        for text in ('ALLOWED_HOSTS = ["app.example.com", ".example.com"]\n',
+                     'HELP = "set ALLOWED_HOSTS = [\'*\'] only in development"\n', "ALLOWED_HOSTS = []\n"):
+            with self.subTest(text=text):
+                self.assertEqual(found("JH130", "app/settings.py", text), [])
+
+    # JH118: XML parsers called through the name they are imported under
+    def test_jh118_aliases(self):
+        for head, call in (("import xml.etree.ElementTree as ET", "ET.fromstring(body)"),
+                           ("from xml.etree import ElementTree as ET", "ET.parse(path)"),
+                           ("from lxml import etree", "etree.fromstring(body, etree.XMLParser(resolve_entities=True))"),
+                           ("from xml.dom import minidom", "minidom.parseString(body)"),
+                           ("from xml.etree.ElementTree import fromstring", "fromstring(body)"),
+                           ("import xml.sax as sax", "sax.parseString(body, handler)")):
+            with self.subTest(head=head):
+                text = "%s\n\n\ndef read(body, path, handler):\n    return %s\n" % (head, call)
+                self.assertEqual(found("JH118", "app/feed.py", text), [(5, "minor")])
+        for head, call in (("from defusedxml import ElementTree as ET", "ET.fromstring(body)"),
+                           ("import defusedxml.minidom as minidom", "minidom.parseString(body)"),
+                           ("import json as ET", "ET.loads(body)")):
+            with self.subTest(head=head):
+                text = "%s\n\n\ndef read(body):\n    return %s\n" % (head, call)
+                self.assertEqual(found("JH118", "app/feed.py", text), [])
+
+    # JH109: Flask-CORS open to every origin
+    def test_jh109_flask_cors(self):
+        head = "from flask_cors import CORS\n"
+        self.assertEqual(found("JH109", "app/web.py", head + 'CORS(app, origins="*", supports_credentials=True)\n'),
+                         [(2, "major")])
+        for line in ('CORS(app, origins="*")\n', "CORS(app)\n", 'CORS(app, resources={r"/api/*": {"origins": "*"}})\n'):
+            with self.subTest(line=line):
+                self.assertEqual(found("JH109", "app/web.py", head + line), [(2, "minor")])
+        self.assertEqual(found("JH109", "app/web.py", head + 'CORS(app, origins=["https://app.example"])\n'), [])
+        self.assertEqual(found("JH109", "app/web.py", "from mylib import CORS\nCORS(app)\n"), [])
+
+    # JH122: the argument-list form of a privileged container run
+    def test_jh122_argument_list(self):
+        text = 'import subprocess\n\n\ndef run(image):\n    subprocess.run(["docker", "run", "--privileged", image], check=True, timeout=60)\n'
+        self.assertEqual(found("JH122", "ops/run.py", text), [(5, "major")])
+        self.assertEqual(found("JH122", "ops/run.py", text.replace('"--privileged"', '"--rm"')), [])
+
+
 class Java(unittest.TestCase):
     """The view change behind JH107 (strings kept, calls in code only) also lets Java's MessageDigest name be read."""
 

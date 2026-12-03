@@ -212,6 +212,17 @@ reported, or reported lower.
   calls a handler is not reported. `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode
   switch, and its patterns are Python's. Not covered: `exec` passed around under another name, a `spawn` with
   `shell: true` and a command built from a value, and promises left without any `.catch`.
+- **Python.** `JH130` read lines with string contents blanked, so its `'*'` could never match and
+  `ALLOWED_HOSTS = ["*"]` was never reported; it now reads strings, in a list or a tuple, and only where
+  `ALLOWED_HOSTS` itself is code. `JH118` reports an XML parser called through the name it is imported under
+  (`import xml.etree.ElementTree as ET`, `from lxml import etree`, `from xml.dom import minidom`,
+  `from xml.etree.ElementTree import fromstring`); `defusedxml` under the same names is not reported. `JH109`
+  reports Flask-CORS open to every origin (`CORS(app, origins="*")`, a resources map with `"origins": "*"`, and
+  `CORS(app)` alone, whose default is every origin), major with `supports_credentials=True`; `CORS(app)` from
+  another library, and a list of origins, are not reported. `JH122` reports the argument-list form,
+  `subprocess.run(["docker", "run", "--privileged", image])`. Not covered: `ALLOWED_HOSTS` read from the
+  environment with `*` as its default, Flask-CORS's `@cross_origin()` decorator, and an XML parser reached through
+  an attribute chain or a variable.
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
   `"SHA-1"`, whose names are strings, for the first time; the same digest reading applies.
 

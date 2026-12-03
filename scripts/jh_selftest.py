@@ -1647,6 +1647,13 @@ MUTANTS = [
     ('M1382-promise-catch-severity-unread', 'what failed before a dropped promise error is not read for its severity', 'jh_checks.py', '                    body="\\n".join(chain))\n', '                    body="")\n', 'test_four_languages.py'),
     ('M1383-promise-catch-with-body', 'a promise catch that does something is reported as empty', 'jh_checks.py', 'r"\\s{0,4}(?:\\{\\s{0,4}\\}|null|undefined|void\\s{1,4}0)|function', 'r"\\s{0,4}(?:\\{[^}]{0,80}\\}|null|undefined|void\\s{1,4}0)|function', 'test_four_languages.py'),
     ('M1384-debug-mode-in-javascript', 'JH108 names JavaScript again', 'jh_rules.py', '      confidence="high", langs=PY,\n      patterns=(r"\\bDEBUG', '      confidence="high", langs=PY + JS,\n      patterns=(r"\\bDEBUG', 'test_four_languages.py'),
+    ('M1385-allowed-hosts-strings-blanked', 'JH130 reads lines with string contents blanked again, so it never fires', 'jh_rules.py', '      confidence="high", target="nocomment", langs=PY,\n      patterns=(r"\\bALLOWED_HOSTS', '      confidence="high", langs=PY,\n      patterns=(r"\\bALLOWED_HOSTS', 'test_four_languages.py'),
+    ('M1386-allowed-hosts-in-a-string', 'ALLOWED_HOSTS written inside a string is reported', 'jh_rules.py', '_CODE_START_RULES = {"JH107", "JH130"}', '_CODE_START_RULES = {"JH107"}', 'test_four_languages.py'),
+    ('M1387-xml-aliases-unread', 'an XML parser imported under a short name is not read', 'jh_rules.py', '                pats = pats + _python_xml_patterns(sf)              # parsers imported under a short name\n', '                pass\n', 'test_four_languages.py'),
+    ('M1388-xml-function-import-unread', 'a parser function imported by name is not read', 'jh_rules.py', '                out.append(r"(?<![\\w.])%s\\s{0,4}\\(" % re.escape(alias))      # a function', '                pass      # a function', 'test_four_languages.py'),
+    ('M1389-flask-cors-any-library', 'CORS(app) is read as Flask-CORS whatever it was imported from', 'jh_rules.py', 'pat.pattern.startswith("(?#flask_cors)") and "flask_cors" not in sf.text:', 'pat.pattern.startswith("(?#flask_cors)") and False:', 'test_four_languages.py'),
+    ('M1390-flask-cors-bare-unread', 'CORS(app), which opens every origin, is not reported', 'jh_rules.py', '          r"(?#flask_cors)\\bCORS\\s{0,4}\\(\\s{0,4}\\w{1,40}\\s{0,4}\\)",\n', '', 'test_four_languages.py'),
+    ('M1391-docker-list-any-flag', 'a docker run argument list without --privileged is reported', 'jh_rules.py', '[\'\\"](?:run|create)[\'\\"][^\\n]{0,300}?[\'\\"]--privileged[\'\\"]")),', '[\'\\"](?:run|create)[\'\\"]")),', 'test_four_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

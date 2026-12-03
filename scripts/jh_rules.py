@@ -309,6 +309,10 @@ RULES: List[Rule] = [
           r"(?i)origin\s*:\s*['\"]\*['\"]",
           r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]",
           r"(?i)CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
+          # Python: Flask-CORS, by origins="*", a resources map with "origins": "*", or CORS(app) alone (every origin)
+          r"\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4},[^)\n]{0,300}\borigins\s{0,4}=\s{0,4}['\"]\*['\"]",
+          r"\bCORS\s{0,4}\([^)\n]{0,300}['\"]origins['\"]\s{0,4}:\s{0,4}['\"]\*['\"]",
+          r"(?#flask_cors)\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4}\)",
           # Rust: tower-http (axum) and actix-cors
           r"\bCorsLayer::(?:very_)?permissive\s{0,4}\(\s{0,4}\)",
           r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)",
@@ -402,7 +406,9 @@ RULES: List[Rule] = [
       "Privileged containers have host-level capabilities and weaken isolation.",
       "Drop capabilities, use a non-root user, and grant only the specific capability required.",
       confidence="high", target="nocomment", langs=SCRIPT + DOCKER + ("yaml",),
-      patterns=(r"\bdocker\s+run\b[^\n]*--privileged\b", r"--cap-add(?:=|\s+)SYS_ADMIN\b", r"--pid(?:=|\s+)host\b")),
+      patterns=(r"\bdocker\s+run\b[^\n]*--privileged\b", r"--cap-add(?:=|\s+)SYS_ADMIN\b", r"--pid(?:=|\s+)host\b",
+                # the argument-list form: subprocess.run(["docker", "run", "--privileged", image])
+                r"['\"](?:docker|podman|nerdctl)['\"]\s{0,4},\s{0,4}['\"](?:run|create)['\"][^\n]{0,300}?['\"]--privileged['\"]")),
     R("JH124", "document.write sink", "major", "security",
       "document.write with dynamic content is an HTML injection sink.",
       "Build DOM nodes with textContent or sanitize with a maintained HTML sanitizer.",
@@ -431,8 +437,9 @@ RULES: List[Rule] = [
     R("JH130", "Wildcard ALLOWED_HOSTS", "major", "security",
       "ALLOWED_HOSTS=['*'] disables Django host-header validation.",
       "List the exact hostnames the service serves.",
-      confidence="high", langs=PY,
-      patterns=(r"ALLOWED_HOSTS\s*=\s*\[[^\]]*['\"]\*['\"]",)),
+      # read with string contents kept ('*' is a string), and reported only where ALLOWED_HOSTS itself is code
+      confidence="high", target="nocomment", langs=PY,
+      patterns=(r"\bALLOWED_HOSTS\s{0,4}(?::\s{0,4}[\w\[\]]{1,40}\s{0,4})?=\s{0,4}[\[(][^\])\n]{0,400}['\"]\*['\"]",)),
     R("JH131", "Hidden Unicode characters", "major", "security",
       "Invisible or bidirectional characters make text read differently from how it is parsed or what a model receives.",
       "Delete the characters (or escape them explicitly), and require review of any change that adds them.",
@@ -1627,6 +1634,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 continue
             if rule.id == "JH103" and sf.lang in JS:
                 pats = pats + _child_process_exec_patterns(sf)      # exec imported by name or destructuring
+            if rule.id == "JH118" and sf.lang == "python":
+                pats = pats + _python_xml_patterns(sf)              # parsers imported under a short name
             lines = getattr(sf, rule.target)
             ignore = _IGNORES.get(rule.id)
             marked_hashes = nonsecurity_hashes(sf) if rule.id == "JH107" else {}
@@ -1781,6 +1790,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity, confidence = "minor", "low"
                             message = (rule.message + " A shell is started with a command flag, but the command "
                                        "string is not on this statement; check where it comes from.")
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#flask_cors)") and "flask_cors" not in sf.text:
+                        continue                # CORS(app) means every origin only for Flask-CORS
                     if rule.id == "JH109" and _inside_prose_string(sf.nocomment[idx - 1], m.start()):
                         continue                # advice text ("origin: '*' lets any website ..."), not a setting
                     if rule.id in ("JH124", "JH125") and _inside_regex_literal(sf.nocomment[idx - 1], m.start()):
@@ -2910,6 +2921,39 @@ def _starts_in_code(sf: SourceFile, idx: int, col: int) -> bool:
     code = sf.code[idx - 1] if idx - 1 < len(sf.code) else ""
     text = sf.nocomment[idx - 1] if idx - 1 < len(sf.nocomment) else ""
     return col < len(code) and col < len(text) and code[col] == text[col] and not code[col].isspace()
+
+
+# JH118 in Python: the XML modules whose parsers resolve entities or expand them, and what a file imports them as
+_XML_MODULES = {"xml.etree.ElementTree": "et", "xml.etree.cElementTree": "et", "xml.dom.minidom": "minidom",
+                "xml.dom.pulldom": "minidom", "xml.sax": "sax", "lxml.etree": "et"}
+_XML_CALLS = {"et": r"(?:parse|fromstring|XML|iterparse|XMLParser|fromstringlist)",
+              "minidom": r"(?:parse|parseString)", "sax": r"(?:parse|parseString|make_parser)"}
+
+
+def _python_xml_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
+    """JH118 in Python: calls of a parser through the name a file imports it under (import xml.etree.ElementTree as
+    ET, from lxml import etree, from xml.dom import minidom, from xml.etree.ElementTree import fromstring). defusedxml
+    is not one of these modules, so its parsers are not matched."""
+    if "xml" not in sf.text:
+        return []
+    out: List[str] = []
+    head = sf.text[:200000]
+    for m in re.finditer(r"^\s{0,40}import\s{1,4}([\w.]{1,80})\s{1,4}as\s{1,4}(\w{1,40})\s{0,4}$", head, re.M):
+        kind = _XML_MODULES.get(m.group(1))
+        if kind:
+            out.append(r"(?<![\w.])%s\.%s\s{0,4}\(" % (re.escape(m.group(2)), _XML_CALLS[kind]))
+    for m in re.finditer(r"^\s{0,40}from\s{1,4}([\w.]{1,80})\s{1,4}import\s{1,4}\(?([^()\n]{1,300})\)?\s{0,4}$", head, re.M):
+        for item in m.group(2).split(","):
+            part = re.match(r"\s*(\w{1,40})(?:\s{1,4}as\s{1,4}(\w{1,40}))?\s*$", item)
+            if not part:
+                continue
+            name, alias = part.group(1), part.group(2) or part.group(1)
+            kind = _XML_MODULES.get(m.group(1) + "." + name)
+            if kind:                                    # a module: from lxml import etree
+                out.append(r"(?<![\w.])%s\.%s\s{0,4}\(" % (re.escape(alias), _XML_CALLS[kind]))
+            elif _XML_MODULES.get(m.group(1)) and re.fullmatch(_XML_CALLS[_XML_MODULES[m.group(1)]], name):
+                out.append(r"(?<![\w.])%s\s{0,4}\(" % re.escape(alias))      # a function: from ... import fromstring
+    return [re.compile(p) for p in out[:20]]
 
 
 _CHILD_PROCESS_TAG = "(?#child_process)"
