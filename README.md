@@ -276,6 +276,21 @@ jankhunt42 passport . --branch-rules ../rules/app.json    # rulesets exported by
 jankhunt42 selftest --full                                # self-assurance, with a pass/fail gate
 ```
 
+### Other tools' findings
+
+`scan` and `review` also read findings that other tools wrote as SARIF 2.1.0 (Ruff, ESLint, the .NET analysers,
+Clippy, Semgrep, Gitleaks, OSV-Scanner and others), so one report, one baseline and one gate cover them with
+jankhunt42's own:
+
+```sh
+jankhunt42 scan . --import ../ruff.sarif --import ../eslint.sarif --fail-on major
+```
+
+Each result becomes a finding named `tool/ruleId`, rated from its `security-severity` or `level`, at its path in the
+folder. Its evidence is read from the scanned file and masked; nothing is copied from the SARIF file's snippets.
+Every report counts, per file, what was read, imported and not imported, and why. Imported findings do not enter the
+Jank Score or the passport. [How results are read](references/import.md)
+
 Policy precedence is defaults, then an operator `--policy` from outside the repository, then hard floors. Repository config can only tighten. Jank Score 3.0 is a transparent prioritization device: three dimensions (security, reliability, tests), A-E grades, and a headline anchored to the worst dimension.
 
 ## The evidence model
@@ -452,6 +467,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/change-review.md`](references/change-review.md) | `passport --base`: the new access a change asks for, and approving one change so CI passes it next time |
 | [`references/sandbox.md`](references/sandbox.md) | `sandbox`: running the install hooks, the dependencies as they load, and what runs on open in a sandbox, the audit log, canaries and limits |
 | [`references/dotnet.md`](references/dotnet.md) | ASP.NET Core leads, their limits, and offline NuGet restore/build |
+| [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
 | [`references/development.md`](references/development.md) | Architecture, development workflow, self-assurance, compatibility and migration notes |
 | [`CHANGELOG.md`](CHANGELOG.md) | Every release |

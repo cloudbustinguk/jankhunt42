@@ -54,6 +54,23 @@ semantic versioning.
 
 ### Added
 
+- **`--import FILE` on `scan` and `review`: other tools' findings from SARIF 2.1.0.** Each result a tool such as
+  Ruff, ESLint, the .NET analysers, Clippy, Semgrep, Gitleaks or OSV-Scanner wrote becomes a finding named
+  `tool/ruleId`, in the category `imported`, at its path in the scanned folder. Its severity comes from
+  `security-severity` (9 and over critical, 7 major, 4 minor, below that info) or else from `level` (error major,
+  warning minor, note info), the result's own level before its rule's, never blocker. Its evidence is read by
+  jankhunt42 from the scanned file and masked; nothing is copied from the SARIF file's snippets, which for a secret
+  scanner hold the secret. The tool's message is kept with secrets redacted, cut to 300 characters. Imported findings
+  take the same floor, ignore lists, site rulesets, caps, `--fail-on` and, in `review`, the same new, contextual,
+  persisting and resolved classes and receipts (with the import file's digest, the tool and its version). The file is
+  read as untrusted input that can only add findings: everything in it is bounded, no URI is fetched, a file that is
+  not SARIF 2.1.0 stops the run with exit code 2, and a result outside the folder, without a location, set aside by
+  the tool, over a bound or malformed is counted and named in every report, which also lists each file's tool,
+  version, results read and imported (`imports` in JSON, with the file's SHA-256). In SARIF output each imported tool
+  is a run of its own. A report made without `--import` is unchanged. Not covered: imported findings do not enter the
+  Jank Score or the passport's decision; coverage and duplication reports are not read; only a result's first
+  location is read; the revision a tool ran on is not checked. [How results are read](references/import.md)
+
 - **`JH435`: a Compose image on `latest`, or with no tag.** A service's `image:` in a Compose file
   (`compose.yaml`, `docker-compose.yml` and their variants) is reported at info when its tag is `latest` or it has
   no tag, as `JH404` does for a Dockerfile base image. A version tag or a digest is not reported. A registry with a
