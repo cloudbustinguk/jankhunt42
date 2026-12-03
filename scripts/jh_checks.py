@@ -276,6 +276,17 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         for i, line in enumerate(sf.code):
             if not re.search(r"\bcatch\b", line):
                 continue
+            promise = _JS_EMPTY_CATCH_RE.search(line) if sf.lang in ("js", "ts", "vue", "svelte") else None
+            if promise:
+                # promise.catch(() => {}): what failed is the chain before .catch, on this line and the ones above
+                chain = [line[:promise.start()]]
+                for k in range(i - 1, max(-1, i - 6), -1):
+                    if sf.code[k].rstrip().endswith((";", "{", "}")) or not sf.code[k].strip():
+                        break
+                    chain.insert(0, sf.code[k])
+                add(i, i, "The promise's error is caught and dropped.", explained=_explains(sf.raw[i], "//"),
+                    body="\n".join(chain))
+                continue
             # Comments can explain cleanup; a failed consequential operation still needs review.
             if re.search(r"\bcatch\b[^{]*\{\s*\}\s*;?\s*$", line):
                 add(i, i, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//"))
@@ -290,6 +301,10 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
     return out
 
 
+# JavaScript/TypeScript: .catch(() => {}), .catch(_ => undefined), .catch(function () {}), .catch(() => null)
+_JS_EMPTY_CATCH_RE = re.compile(r"\.catch\s{0,4}\(\s{0,4}(?:(?:async\s{1,4})?(?:\(\s{0,4}[\w$]{0,40}\s{0,4}\)|[\w$]{1,40})\s{0,4}=>"
+                                r"\s{0,4}(?:\{\s{0,4}\}|null|undefined|void\s{1,4}0)|function\s{0,4}[\w$]{0,40}\s{0,4}\(\s{0,4}[\w$]{0,40}"
+                                r"\s{0,4}\)\s{0,4}\{\s{0,4}\})\s{0,4}\)")
 # Rust: an Err arm that does nothing (Err(_) => {}, Err(e) => (), on one line or with the braces on the next), and
 # `if let Err(..) = expr {}`
 _RUST_ERR_ARM_RE = re.compile(r"^\s{0,80}(?:[\w:]{0,80}::)?Err\s{0,4}\(\s{0,4}[\w.]{0,40}\s{0,4}\)\s{0,4}=>\s{0,4}"

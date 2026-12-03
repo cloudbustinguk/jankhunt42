@@ -268,13 +268,16 @@ RULES: List[Rule] = [
     R("JH107", "Weak cryptography", "major", "security",
       "MD5/SHA-1/DES/RC4/ECB are broken or unsuitable for security-sensitive use.",
       "Use SHA-256+ for digests, bcrypt/argon2/scrypt for passwords, AES-GCM for encryption.",
-      confidence="high", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
+      # read with string contents kept (createHash("md5") names the algorithm in a string), and reported only where
+      # the call itself is code, not text inside a string
+      confidence="high", target="nocomment", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
       patterns=(
           r"hashlib\.(?:md5|sha1)\s*\(",
           r"MessageDigest\.getInstance\s*\(\s*['\"](?:MD5|SHA-?1)",
           r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
           r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
           r"crypto\.createCipher\s*\(",
+          r"\bcreateCipheriv\s{0,4}\(\s{0,4}['\"](?:des(?:-[\w-]{1,20})?|rc4[\w-]{0,10}|[\w-]{1,30}-ecb)['\"]",
           # Rust: the md5, md-5, sha1 and sha-1 crates, openssl and ring's legacy SHA-1; DES, RC4 and ECB ciphers
           r"\bmd5::compute\s{0,4}\(",
           r"\b(?:Md5|Sha1)::(?:new|digest|new_with_prefix)\s{0,4}\(",
@@ -293,7 +296,8 @@ RULES: List[Rule] = [
     R("JH108", "Debug mode enabled", "major", "security",
       "Debug mode often exposes stack traces, interactive consoles, and code execution.",
       "Force debug off outside local development and gate it behind an explicit environment check.",
-      confidence="high", langs=PY + JS,
+      # Python only: JavaScript and TypeScript have no one debug-mode switch, and these are Python's spellings
+      confidence="high", langs=PY,
       patterns=(r"\bDEBUG\s*=\s*True\b", r"\bdebug\s*=\s*True\b", r"\bapp\.run\([^)]*debug\s*=\s*True")),
     R("JH109", "Permissive CORS", "major", "security",
       "A wildcard origin (especially with credentials) lets arbitrary sites call this API as the user.",
@@ -347,6 +351,9 @@ RULES: List[Rule] = [
           r"verify_signatures?['\"]?\s*(?::\s*bool\s*)?[:=]\s*False\b",
           r"jwt\.decode\([^)\n]{0,200}verify\s*=\s*False",
           r"algorithms\s*=\s*\[\s*['\"]none['\"]",
+          # JavaScript/TypeScript: jsonwebtoken's options; decode reads a token without checking it (minor, JS only)
+          r"\balgorithms\s{0,4}:\s{0,4}\[[^\]\n]{0,100}['\"`]none['\"`]",
+          r"\bjwt\.decode\s{0,4}\(|\bdecodeJwt\s{0,4}\(",
           # Rust: jsonwebtoken
           r"\binsecure_disable_signature_validation\s{0,4}\(\s{0,4}\)",
           r"\bdangerous_insecure_decode(?:_with_validation)?\b",
@@ -1618,6 +1625,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             if "site" in rule.tags:
                 _site_rule(rule, sf, pats, acceptor, result)
                 continue
+            if rule.id == "JH103" and sf.lang in JS:
+                pats = pats + _child_process_exec_patterns(sf)      # exec imported by name or destructuring
             lines = getattr(sf, rule.target)
             ignore = _IGNORES.get(rule.id)
             marked_hashes = nonsecurity_hashes(sf) if rule.id == "JH107" else {}
@@ -1637,6 +1646,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 agent_regexes = None
                 for pat in pats:
                     m = pat.search(line)
+                    if m and rule.id in _CODE_START_RULES:
+                        while m and not _starts_in_code(sf, idx, m.start()):
+                            m = pat.search(line, m.start() + 1)
                     if m and rule.id == "JH111" and sf.lang == "python":
                         if python_docstrings is None:
                             python_docstrings = _python_docstring_spans(sf)
@@ -1719,9 +1731,16 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                        "signatures, passwords or tokens.")
                     if rule.id == "JH108" and m.group(0).startswith("debug") and not _web_debug(sf, idx, m.start()):
                         continue            # a library's verbosity flag, not a web debug server
+                    if rule.id == "JH115" and "decodeJwt" in pat.pattern:
+                        if sf.lang not in JS:
+                            continue            # PyJWT's decode checks the signature unless told not to
+                        severity, confidence = "minor", "medium"
+                        message = ("jwt.decode reads a token without checking its signature: enough to show what it "
+                                   "says, not to trust it. Use jwt.verify where the token decides access.")
                     if rule.id == "JH103" and (
                             pat.pattern == r"\bshell\s*=\s*True\b" and _shell_true_constant(sf, idx, m.start())
-                            or pat.pattern in _SHELL_STRING_CALLS and _fixed_command(sf.nocomment[idx - 1], m.end())):
+                            or (pat.pattern in _SHELL_STRING_CALLS or pat.pattern.startswith(_CHILD_PROCESS_TAG))
+                            and _fixed_command(sf.nocomment[idx - 1], m.end())):
                         severity, confidence = "minor", "medium"
                         message = (rule.message + " The command is a fixed literal with no interpolated or "
                                    "concatenated value, so nothing attacker-controlled reaches the shell; a "
@@ -2880,6 +2899,55 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     if name not in _COMMAND_SHELLS or not arguments or not _CS_SHELL_ARGS.match(arguments):
         return None
     return _command_string_kind(sf, idx, arguments)
+
+
+# rules whose patterns read strings (the nocomment view) but must start in code: a call, never text inside a string
+_CODE_START_RULES = {"JH107", "JH130"}
+
+
+def _starts_in_code(sf: SourceFile, idx: int, col: int) -> bool:
+    """col on line idx is code: the code view (strings blanked) still holds the character there."""
+    code = sf.code[idx - 1] if idx - 1 < len(sf.code) else ""
+    text = sf.nocomment[idx - 1] if idx - 1 < len(sf.nocomment) else ""
+    return col < len(code) and col < len(text) and code[col] == text[col] and not code[col].isspace()
+
+
+_CHILD_PROCESS_TAG = "(?#child_process)"
+_CHILD_PROCESS_IMPORT_RE = re.compile(
+    r"""(?:\b(?:const|let|var)\s{0,4}\{([^{}]{0,300})\}\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\)|"""
+    r"""\bimport\s{0,4}\{([^{}]{0,300})\}\s{0,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
+    r"""\bimport\s{0,4}\*\s{0,4}as\s{1,4}([\w$]{1,40})\s{1,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
+    r"""\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\))""")
+
+
+def _child_process_exec_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
+    """JH103 in JS/TS: the names this file gives child_process's exec and execSync (const { exec } = require(...),
+    import { exec as run } from ..., a promisified copy) and its namespace (import * as cp: cp.exec(...)), as call
+    patterns; empty when the file does not import child_process."""
+    if "child_process" not in sf.text:
+        return []
+    names: Set[str] = set()
+    spaces: Set[str] = set()
+    for m in _CHILD_PROCESS_IMPORT_RE.finditer(sf.text[:200000]):
+        listed = m.group(1) or m.group(2)
+        if listed:
+            for item in listed.split(","):
+                part = re.match(r"\s*(exec|execSync)\s*(?:(?:as|:)\s*([\w$]{1,40}))?\s*$", item)
+                if part:
+                    names.add(part.group(2) or part.group(1))
+        elif m.group(3) or m.group(4):
+            spaces.add(m.group(3) or m.group(4))
+    for name in list(names):
+        for p in re.finditer(r"\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}(?:util\.)?promisify\s{0,4}\(\s{0,4}%s\s{0,4}\)"
+                             % re.escape(name), sf.text[:200000]):
+            names.add(p.group(1))
+    out = []
+    if names:
+        out.append(re.compile(_CHILD_PROCESS_TAG + r"(?<![\w$.])(?:%s)\s{0,4}\(" % "|".join(map(re.escape, sorted(names)))))
+    if spaces:
+        out.append(re.compile(_CHILD_PROCESS_TAG + r"(?<![\w$.])(?:%s)\.(?:exec|execSync)\s{0,4}\("
+                              % "|".join(map(re.escape, sorted(spaces)))))
+    return out
 
 
 def _processbuilder_shell(tail: str) -> Optional[str]:

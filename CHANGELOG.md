@@ -199,6 +199,21 @@ reported, or reported lower.
   SQL whose values are literals or locals assigned only fixed text above in the method. Not covered: a process
   started from a `ProcessStartInfo` built over several statements, a `const` declared at class level (its use in
   SQL is still reported), `TripleDES`, and XML parsers left at a framework's older defaults.
+- **JavaScript and TypeScript.** `JH107` read lines with string contents blanked, so `createHash("md5")`, whose
+  algorithm is a string, could never match; it now reads strings and reports only where the call itself is code,
+  not text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest assigned to a
+  name such as `etag` is minor, and SHA-256 or GCM is not reported. `JH115` reports `algorithms: ["none"]`, and
+  `jwt.decode` (and `decodeJwt`) at minor, since it reads a token without checking it; `jwt.verify` with a named
+  algorithm is not reported. `JH103` reports `exec` imported from `child_process` by destructuring, by named import
+  (also renamed or promisified) or through a namespace, given a command built from a value; a fixed command is
+  minor, and an `exec` that is not child_process's (a regular expression's, a database's) is not reported.
+  `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
+  `.catch(function () {})`), major when what failed is a write or a payment; a catch that logs, rethrows or
+  calls a handler is not reported. `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode
+  switch, and its patterns are Python's. Not covered: `exec` passed around under another name, a `spawn` with
+  `shell: true` and a command built from a value, and promises left without any `.catch`.
+- **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
+  `"SHA-1"`, whose names are strings, for the first time; the same digest reading applies.
 
 ## [4.23.3] — 2026-12-01
 

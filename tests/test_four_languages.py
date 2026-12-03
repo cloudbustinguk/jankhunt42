@@ -269,5 +269,91 @@ class CSharp(unittest.TestCase):
         self.assertEqual(self.cs("JH110", 'File.SetUnixFileMode(p, UnixFileMode.UserRead | UnixFileMode.OtherRead);'), [])
 
 
+def jsfn(body, head="export async function handler(req, res, host, name, row, token, pw, file) {"):
+    """A JS/TS function around body; body's first line is line 2."""
+    return "%s\n%s}\n" % (head, "".join("  %s\n" % line for line in body.split("\n")))
+
+
+class JavaScript(unittest.TestCase):
+    def js(self, rule, body, name="src/handler.ts", top=""):
+        return found(rule, name, top + jsfn(body))
+
+    # JH103: exec imported by name, given a command built from a value
+    def test_jh103_exec_by_name(self):
+        for top in ('const { exec } = require("child_process");\n', "import { exec } from 'node:child_process';\n",
+                    "import { exec as run } from 'child_process';\n", "import * as cp from 'child_process';\n",
+                    'const { exec } = require("child_process");\nconst execAsync = util.promisify(exec);\n'):
+            call = {"import { exec as run } from 'child_process';\n": "run", "import * as cp from 'child_process';\n": "cp.exec"}
+            name = call.get(top, "execAsync" if "promisify" in top else "exec")
+            with self.subTest(top=top):
+                found_ = self.js("JH103", "%s(`ping -c 1 ${host}`);" % name, top=top)
+                self.assertEqual([s for _, s in found_], ["major"])
+
+    def test_jh103_not_child_process_or_fixed(self):
+        top = 'const { exec, execFile } = require("child_process");\n'
+        self.assertEqual(self.js("JH103", 'execFile("git", ["status"]);', top=top), [])
+        self.assertEqual([s for _, s in self.js("JH103", 'exec("git status");', top=top)], ["minor"])
+        self.assertEqual(self.js("JH103", 'const m = /x/.exec(name);\ndb.exec(`SELECT 1`);'), [])
+        self.assertEqual(self.js("JH103", 'const m = /x/.exec(name);\ndb.exec(`DELETE FROM t WHERE id = ${name}`);', top=top),
+                         [])
+        self.assertEqual(self.js("JH103", 'exec(`ping ${host}`);', top="import { exec } from './runner';\n"), [])
+
+    # JH107: MD5 and SHA-1 by name, DES, RC4 and ECB ciphers
+    def test_jh107_weak_crypto(self):
+        for body in ('return crypto.createHash("md5").update(pw).digest("hex");', "const h = createHash('sha1').update(token);",
+                     'const c = crypto.createCipheriv("des-ecb", key, null);', "const c = createCipheriv('aes-128-ecb', key, null);",
+                     "const c = createCipheriv('rc4', key, '');"):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.js("JH107", body)], ["major"])
+
+    def test_jh107_harmless_shapes(self):
+        etag = jsfn('const etag = createHash("md5").update(file).digest("hex");', head="export function etagOf(file) {")
+        self.assertEqual([s for _, s in found("JH107", "src/etag.ts", etag)], ["minor"])
+        for body in ('const h = createHash("sha256").update(pw).digest("hex");',
+                     "const c = createCipheriv('aes-256-gcm', key, iv);",
+                     'const help = "use createHash(\'md5\') only for etags";'):
+            with self.subTest(body=body):
+                self.assertEqual(self.js("JH107", body), [])
+
+    # JH115: tokens accepted unsigned, or read without being checked
+    def test_jh115_jwt(self):
+        for body in ('return jwt.verify(token, "", { algorithms: ["none"] });',
+                     "return jwt.verify(token, key, { algorithms: ['HS256', 'none'] });"):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.js("JH115", body)], ["critical"])
+        self.assertEqual([s for _, s in self.js("JH115", 'const claims = jwt.decode(req.headers.authorization.split(" ")[1]);')],
+                         ["minor"])
+        self.assertEqual(self.js("JH115", 'return jwt.verify(token, key, { algorithms: ["HS256"] });'), [])
+        self.assertEqual(found("JH115", "auth.py", 'def f(token, key):\n    return jwt.decode(token, key, algorithms=["HS256"])\n'),
+                         [])
+
+    # JH201: a promise whose error is dropped
+    def test_jh201_promise_catch(self):
+        for body in ("db.insert(row).catch(() => {});", "await saveOrder(row).catch(function () {});",
+                     "db.insert(row)\n  .then(done)\n  .catch(_ => undefined);"):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.js("JH201", body)], ["major"])
+        self.assertEqual([s for _, s in self.js("JH201", "fs.promises.unlink(file).catch(() => {});")], ["minor"])
+        for body in ("db.insert(row).catch((e) => logger.warn(e));", "db.insert(row).catch(handleError);",
+                     "db.insert(row).catch((e) => { throw new AppError(e); });"):
+            with self.subTest(body=body):
+                self.assertEqual(self.js("JH201", body), [])
+
+    # JH108: JavaScript has no single debug-mode switch, so the rule no longer names it
+    def test_jh108_not_for_javascript(self):
+        self.assertEqual(self.js("JH108", "const debug = true;\napp.listen(3000);", name="src/server.js"), [])
+        from jh_rules import RULES
+        self.assertEqual(next(r for r in RULES if r.id == "JH108").langs, ("python",))
+
+
+class Java(unittest.TestCase):
+    """The view change behind JH107 (strings kept, calls in code only) also lets Java's MessageDigest name be read."""
+
+    def test_jh107_message_digest(self):
+        text = 'class A {\n  byte[] f(byte[] pw) throws Exception {\n    return MessageDigest.getInstance("MD5").digest(pw);\n  }\n}\n'
+        self.assertEqual([s for _, s in found("JH107", "A.java", text)], ["major"])
+        self.assertEqual(found("JH107", "A.java", text.replace('"MD5"', '"SHA-256"')), [])
+
+
 if __name__ == "__main__":
     unittest.main()
