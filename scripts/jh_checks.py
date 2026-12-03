@@ -228,12 +228,14 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
 
     cleanup = _cleanup_handlers(sf)
-    def add(line: int, end: int, message: Optional[str] = None, explained: bool = False) -> None:
+    def add(line: int, end: int, message: Optional[str] = None, explained: bool = False,
+            body: Optional[str] = None) -> None:
         if line in cleanup:
             out.append(make_finding(rule, sf, line + 1, severity="info",
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
             return
-        body = _try_body(sf, line, sf.lang == "python")
+        if body is None:
+            body = _try_body(sf, line, sf.lang == "python")
         severity, why = _handler_severity(sf, body, end + 1)
         # Attribute a state change only to the immediate, unconditional continuation.
         following = next((ln for ln in sf.code[end + 1:end + 5] if ln.strip()), "")
@@ -247,6 +249,11 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                                 confidence="medium" if severity == "minor" else None,
                                 message=(message + " " + why).strip() if message and why else (why or message)))
 
+    if sf.lang == "rust":
+        for i, line, end, scrutinee in _rust_empty_err_arms(sf):
+            add(i, end, "The error arm does nothing with the error.", explained=_explains(sf.raw[i], "//"),
+                body=scrutinee)
+        return out
     if sf.lang == "python":
         for i, line in enumerate(sf.code):
             m = re.match(r"^(\s*)except\b([^:]*?):\s*(pass|\.\.\.)?\s*$", line)
@@ -269,6 +276,17 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         for i, line in enumerate(sf.code):
             if not re.search(r"\bcatch\b", line):
                 continue
+            promise = _JS_EMPTY_CATCH_RE.search(line) if sf.lang in ("js", "ts", "vue", "svelte") else None
+            if promise:
+                # promise.catch(() => {}): what failed is the chain before .catch, on this line and the ones above
+                chain = [line[:promise.start()]]
+                for k in range(i - 1, max(-1, i - 6), -1):
+                    if sf.code[k].rstrip().endswith((";", "{", "}")) or not sf.code[k].strip():
+                        break
+                    chain.insert(0, sf.code[k])
+                add(i, i, "The promise's error is caught and dropped.", explained=_explains(sf.raw[i], "//"),
+                    body="\n".join(chain))
+                continue
             # Comments can explain cleanup; a failed consequential operation still needs review.
             if re.search(r"\bcatch\b[^{]*\{\s*\}\s*;?\s*$", line):
                 add(i, i, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//"))
@@ -281,6 +299,54 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     add(i, j, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//") or
                         any(_explains(sf.raw[k], "//") for k in range(i + 1, j)))
     return out
+
+
+# JavaScript/TypeScript: .catch(() => {}), .catch(_ => undefined), .catch(function () {}), .catch(() => null)
+_JS_EMPTY_CATCH_RE = re.compile(r"\.catch\s{0,4}\(\s{0,4}(?:(?:async\s{1,4})?(?:\(\s{0,4}[\w$]{0,40}\s{0,4}\)|[\w$]{1,40})\s{0,4}=>"
+                                r"\s{0,4}(?:\{\s{0,4}\}|null|undefined|void\s{1,4}0)|function\s{0,4}[\w$]{0,40}\s{0,4}\(\s{0,4}[\w$]{0,40}"
+                                r"\s{0,4}\)\s{0,4}\{\s{0,4}\})\s{0,4}\)")
+# Rust: an Err arm that does nothing (Err(_) => {}, Err(e) => (), on one line or with the braces on the next), and
+# `if let Err(..) = expr {}`
+_RUST_ERR_ARM_RE = re.compile(r"^\s{0,80}(?:[\w:]{0,80}::)?Err\s{0,4}\(\s{0,4}[\w.]{0,40}\s{0,4}\)\s{0,4}=>\s{0,4}"
+                              r"(?:\{\s{0,4}\}|\(\s{0,4}\)|(\{))\s{0,4},?\s{0,4}$")
+_RUST_IF_LET_ERR_RE = re.compile(r"\bif\s{1,4}let\s{1,4}(?:[\w:]{0,80}::)?Err\s{0,4}\(\s{0,4}[\w.]{0,40}\s{0,4}\)\s{0,4}="
+                                 r"\s{0,4}([^{}\n]{1,300}?)\s{0,4}\{\s{0,4}(\}|$)")
+
+
+def _rust_empty_err_arms(sf: SourceFile) -> Iterator[Tuple[int, str, int, str]]:
+    """(line, text, last line, what was matched on) for each Rust error arm that does nothing. What was matched on is
+    the nearest `match ... {` above (up to 30 lines), so the handler's severity reads what failed."""
+    for i, line in enumerate(sf.code):
+        if "Err" not in line:
+            continue
+        end = i
+        m = _RUST_ERR_ARM_RE.match(line)
+        scrutinee = ""
+        if m:
+            if m.group(1):                  # the arm's block opens here: empty only if the next line closes it
+                j = i + 1
+                while j < len(sf.code) and not sf.code[j].strip():
+                    j += 1
+                if j >= len(sf.code) or not re.match(r"^\s*\}\s*,?\s*$", sf.code[j]):
+                    continue
+                end = j
+            for k in range(i - 1, max(-1, i - 30), -1):
+                head = re.search(r"\bmatch\s{1,4}([^{\n]{1,300})\{\s*$", sf.code[k])
+                if head:
+                    scrutinee = head.group(1)
+                    break
+            yield i, line, end, scrutinee
+            continue
+        m = _RUST_IF_LET_ERR_RE.search(line)
+        if m:
+            if not m.group(2):
+                j = i + 1
+                while j < len(sf.code) and not sf.code[j].strip():
+                    j += 1
+                if j >= len(sf.code) or not re.match(r"^\s*\}\s*$", sf.code[j]):
+                    continue
+                end = j
+            yield i, line, end, m.group(1)
 
 
 _SECRET_GENERATOR_RE = re.compile(
@@ -3066,6 +3132,10 @@ _HELPER_ASSERT = {
                          r"\bexpect\s{0,4}\(|\bshould\b"),
     "js": re.compile(r"\bassert\b|\bexpect\s{0,4}\(|\bshould\b"),
     "rust": re.compile(r"\b(?:assert\w*|debug_assert\w*|prop_assert\w*|panic|unreachable)!"),
+    # C#: an Assert class or method (Assert.Equal, ClassicAssert.AreEqual, AssertValid(...)), Should, a mock's
+    # Verify, Expect, Throws
+    "csharp": re.compile(r"\b\w{0,20}Assert\w{0,20}\s{0,4}\.\s{0,4}\w|\.Should\w{0,30}\s{0,4}\(|\bVerify\w{0,30}\s{0,4}\(|"
+                         r"\bExpect\w{0,30}\s{0,4}\(|\bThrows\w{0,20}\b|\bAssert\w{0,30}\s{0,4}\("),
 }
 # a raise or a throw is an assertion when what is raised is named for one (AssertionError, ExpectationFailed,
 # self.failureException, a Mismatch), or when the helper itself is named for checking (check_ok, verifyTotals). A
@@ -3073,8 +3143,17 @@ _HELPER_ASSERT = {
 _HELPER_RAISES = {
     "python": re.compile(r"\braise\s{1,4}[\w.]{0,80}(?i:assert|expect|mismatch|fail)"),
     "js": re.compile(r"\bthrow\s{1,4}(?:new\s{1,4})?[\w.$]{0,80}(?i:assert|expect|mismatch|fail)"),
+    "csharp": re.compile(r"\bthrow\s{1,4}(?:new\s{1,4})?[\w.]{0,80}(?i:assert|expect|mismatch|fail)"),
 }
-_HELPER_RAISES_ANY = {"python": re.compile(r"\braise\b"), "js": re.compile(r"\bthrow\b")}
+_HELPER_RAISES_ANY = {"python": re.compile(r"\braise\b"), "js": re.compile(r"\bthrow\b"), "csharp": re.compile(r"\bthrow\b")}
+# C#: a method a test file or test project declares: modifiers, a return type, the name, then ( (also an extension
+# method or a generic one); a local function without modifiers is not read
+_CS_DEFINE_RE = re.compile(r"^\s{0,80}(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|abstract|"
+                           r"new|unsafe|partial|extern)\s{1,8}){1,6}(?:[\w<>\[\],.?]{1,80}\s{1,8})?([A-Za-z_]\w{0,80})"
+                           r"\s{0,4}(?:<[^<>\n]{0,80}>)?\s{0,4}\(")
+# a C# test project: a folder or file whose name has the word Test or Tests (MyApp.Tests/, UnitTests/, TestBase.cs)
+_CS_PATH_WORD_RE = re.compile(r"[A-Z]{2,}(?=[A-Z][a-z]|\b|\d|_|$)|[A-Z]?[a-z]+|[A-Z]+|\d+")
+HELPER_CLOSURE_ROUNDS = 5
 _CHECKING_NAME_RE = re.compile(r"(?i)assert|check|verif|expect|must|should")
 
 
@@ -3111,8 +3190,17 @@ _GENERIC_NAMES = frozenset((
     "debug", "toString", "default", "new", "resolve", "reject", "next", "done", "execute", "invoke", "handle"))
 
 
+def _csharp_test_path(rel: str) -> bool:
+    """A C# file in a test project: a folder or the file has the word Test or Tests in its name."""
+    for segment in rel.replace("\\", "/").split("/")[-12:]:
+        if any(w.lower() in ("test", "tests") for w in _CS_PATH_WORD_RE.findall(segment.rsplit(".cs", 1)[0][:120])):
+            return True
+    return False
+
+
 def _support_file(sf: SourceFile) -> bool:
-    return "test" in sf.kinds or is_test_path(sf.rel) or bool(_TEST_SUPPORT_RE.search(sf.rel)) or _support_name(sf.rel)
+    return "test" in sf.kinds or is_test_path(sf.rel) or bool(_TEST_SUPPORT_RE.search(sf.rel)) or \
+        _support_name(sf.rel) or (sf.lang == "csharp" and _csharp_test_path(sf.rel))
 
 
 def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
@@ -3121,6 +3209,19 @@ def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
     if sf.lang == "python":
         for start, end, name, _async in python_functions(sf):
             yield name, "\n".join(sf.code[start:min(end, start + HELPER_BODY_LINES) + 1])
+        return
+    if sf.lang == "csharp":
+        for k, line in enumerate(sf.code):
+            m = _CS_DEFINE_RE.match(line) if "(" in line else None
+            if not m:
+                continue
+            ahead = " ".join(sf.code[k:k + 3])
+            if "{" in ahead and ("=>" not in ahead or ahead.index("{") < ahead.index("=>")):
+                end, _opened = _brace_blocks(sf, k, max_lines=HELPER_BODY_LINES)
+                yield m.group(1), "\n".join(sf.code[k:end + 1])
+            else:                                       # an expression body: => ... ;
+                end = next((j for j in range(k, min(k + 6, len(sf.code))) if ";" in sf.code[j]), k)
+                yield m.group(1), "\n".join(sf.code[k:end + 1])
         return
     regex = _RUST_FN_RE if sf.lang == "rust" else _JS_FUNCTION_RE
     for k, line in enumerate(sf.code):
@@ -3135,7 +3236,7 @@ def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
 
 
 def _helper_lang(sf: SourceFile) -> Optional[str]:
-    return {"python": "python", "rust": "rust", "js": "js", "ts": "js"}.get(sf.lang)
+    return {"python": "python", "rust": "rust", "js": "js", "ts": "js", "csharp": "csharp"}.get(sf.lang)
 
 
 def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
@@ -3143,6 +3244,7 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
     whose body asserts (see TEST_HELPERS for the bounds)."""
     global TEST_HELPERS
     names: Set[str] = set()
+    pending: List[Tuple[str, str]] = []
     files = total = 0
     for sf in sources:
         lang = _helper_lang(sf)
@@ -3155,8 +3257,20 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
         files += 1
         total += len(sf.code)
         for name, body in _defined_functions(sf):
-            if name and name not in _GENERIC_NAMES and _helper_asserts(lang, name, body):
+            if not name or name in _GENERIC_NAMES:
+                continue
+            if _helper_asserts(lang, name, body):
                 names.add(name)
+            elif lang == "csharp":
+                pending.append((name, body))
+    # C#: a helper that asserts through another helper (a base-class method calling AssertOk) asserts too, followed
+    # through at most HELPER_CLOSURE_ROUNDS steps
+    for _ in range(HELPER_CLOSURE_ROUNDS):
+        more = {name for name, body in pending if name not in names
+                and any(c.group(1) in names and c.group(1) != name for c in _CALL_NAME_RE.finditer(body))}
+        if not more:
+            break
+        names |= more
     TEST_HELPERS = frozenset(names)
 
 
@@ -3228,6 +3342,8 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
 
     if sf.lang == "rust":
         return _rust_assertion_free(sf, rule)
+    if sf.lang == "csharp":
+        return _csharp_assertion_free(sf, rule)
     if sf.lang in _NOT_CODE:
         return out
     lines = sf.code
@@ -3303,6 +3419,45 @@ _RUST_TEST_ATTR_RE = re.compile(r"^\s*#\[(?:[\w:]+::)?test\b")
 _RUST_ASSERT_RE = re.compile(r"\b(?:assert\w*|debug_assert\w*|prop_assert\w*|panic|unreachable)!|"
                              r"\b(?:assert|check|verify|expect)_\w+\s*\(|\.unwrap(?:_err)?\(\)|\.expect(?:_err)?\(|"
                              r"\?\s*[;)]|\?\s*$|\.await\?")
+
+
+# C#: a test method of xUnit ([Fact], [Theory]), NUnit ([Test], [TestCase]) or MSTest ([TestMethod], [DataTestMethod])
+_CS_TEST_ATTR_RE = re.compile(r"^\s{0,40}\[\s{0,4}(?:[\w.]{0,40}\.)?(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod)"
+                              r"\s{0,4}(\([^\n]{0,300}\))?\s{0,4}[\],]")
+_CS_METHOD_RE = re.compile(r"\b(?:void|Task|ValueTask)\s{1,8}(\w{1,80})\s{0,4}\(")
+# what makes a C# test assert: an Assert or a Should, a mock's Verify, an expected exception
+_CS_ASSERT_RE = re.compile(r"\b\w{0,20}Assert\w{0,20}\s{0,4}\.\s{0,4}\w|\.Should\w{0,30}\s{0,4}\(|\bVerify\w{0,30}\s{0,4}\(|"
+                           r"\bExpect\w{0,30}\s{0,4}\(|\bthrow\b|\bThrows\w{0,20}\b|\bAssert\w{0,30}\s{0,4}\(|"
+                           r"\bExpectedException\b")
+
+
+def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH502 in C#: a test method (xUnit, NUnit, MSTest) whose body holds no Assert, Should, Verify, expected exception
+    or throw. A skipped test ([Fact(Skip = ...)], [Ignore]) is JH501's, not this rule's."""
+    out: List[Finding] = []
+    lines = sf.code
+    # a method of this file that neither asserts nor calls a project helper takes the place of a helper of its name
+    shadowed = {name for name, body in _defined_functions(sf)
+                if not _helper_asserts("csharp", name, body)
+                and not any(c.group(1) in TEST_HELPERS and c.group(1) != name for c in _CALL_NAME_RE.finditer(body))} \
+        if TEST_HELPERS else set()
+    for i, line in enumerate(lines):
+        attr = _CS_TEST_ATTR_RE.match(line)
+        if not attr:
+            continue
+        head = "\n".join(sf.nocomment[i:i + 6])
+        if re.search(r"\bSkip\s{0,4}=|\[\s{0,4}Ignore\b|ExpectedException", head):
+            continue
+        j = next((k for k in range(i, min(i + 8, len(lines))) if _CS_METHOD_RE.search(lines[k])), None)
+        if j is None:
+            continue
+        end, opened = _brace_blocks(sf, j, max_lines=400)
+        body = "\n".join(lines[j:end + 1])
+        name = _CS_METHOD_RE.search(lines[j]).group(1)
+        if opened and not _CS_ASSERT_RE.search(body) and not _calls_project_helper(body, shadowed | {name}):
+            out.append(make_finding(rule, sf, j + 1, end_line=end + 1,
+                                    message="Test '%s' contains no assertion." % name))
+    return out
 
 
 def _rust_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
@@ -3716,6 +3871,9 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH105. `verify=False` is a TLS setting only for HTTP clients; on any
     other call it is that function's own flag (verify a checksum, say)."""
     pats = _TLS_PATTERNS.setdefault(rule.id, [re.compile(p) for p in rule.patterns])
+    # a pattern written for one language's syntax carries (?#L:lang,...) and runs only on that language's files
+    pats = [p for p in pats if "(?#L:" not in p.pattern
+            or sf.lang in re.search(r"\(\?#L:([\w,]{1,80})\)", p.pattern).group(1).split(",")]
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
         for pat in pats:
@@ -3734,6 +3892,13 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
                         break
                 elif not _HTTP_CALLEE_RE.search(callee):
                     break
+            if "custom_certificate_verifier" in pat.pattern:
+                # rustls: a verifier of the program's own replaces the platform's checks; it may pin a certificate
+                # or accept any, which the code of the verifier decides
+                out.append(make_finding(rule, sf, i + 1, column=m.start() + 1, severity="minor", confidence="medium",
+                                        message="A certificate verifier of the program's own replaces the platform's "
+                                                "checks; it may pin a certificate or accept any. Check what it verifies."))
+                break
             out.append(make_finding(rule, sf, i + 1, column=m.start() + 1))
             break
     return out

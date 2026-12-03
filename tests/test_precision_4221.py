@@ -20,7 +20,9 @@ class NonSecurityHash(unittest.TestCase):
                      "b'usedforsecurity=False'"):
             with self.subTest(args=args):
                 f, = scan("JH107", "hashlib.md5(" + args + ")  # usedforsecurity=False", "digest.py")
-                self.assertEqual(f.severity, "major")
+                # major where the code names a security use (password); the keyword only inside a string names none,
+                # so that one is minor like any digest with no stated use, and still not the usedforsecurity info
+                self.assertEqual(f.severity, "major" if "password" in args else "minor")
                 self.assertNotIn("non-security", f.message)
         for call in ("hashlib.new('sha256', payload, usedforsecurity=False)",
                      "hashlib.new(algorithm, payload, usedforsecurity=False)", "hashlib.new('md5', password)"):

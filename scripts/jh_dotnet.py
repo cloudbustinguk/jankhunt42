@@ -466,10 +466,21 @@ def _sql(sf: SourceFile, rule: Rule) -> List[Finding]:
         # The generic SQL rule already handles concatenation. This adds C# interpolation at string sinks only;
         # FromSql/FromSqlInterpolated are deliberately absent because EF parameterizes those arguments.
         if re.search(r'(?:\$@?|@\$)"', first) and re.search(r'\b(?:SELECT|INSERT|UPDATE|DELETE|EXEC)\b', first, re.I) and \
-                re.search(r'(?<!\{)\{(?!\{)[^}]+\}', first) and pos not in seen:
+                re.search(r'(?<!\{)\{(?!\{)[^}]+\}', first) and pos not in seen and not _fixed_interpolation(sf, code, pos, first):
             out.append(_finding(sf, rule, pos))
             seen.add(pos)
     return out
+
+
+def _fixed_interpolation(sf: SourceFile, code: str, pos: int, text: str) -> bool:
+    """Every value interpolated into the SQL is fixed text, read as JH104 reads a name (jh_rules._fixed_operand): a
+    literal, or a name whose every assignment above, in this method, is fixed. A format after the value ({x:N0}) is
+    left out; anything else (a call, a member, a parameter) is not fixed."""
+    import jh_rules                         # late: jh_rules imports this module
+    values = [v.split(':', 1)[0].split(',', 1)[0].strip() for v in re.findall(r'(?<!\{)\{(?!\{)([^{}\n]{1,200})\}', text)]
+    line = code.count('\n', 0, pos) + 1
+    return bool(values) and len(values) <= jh_rules.SQL_RESOLVE_NAMES and \
+        all(jh_rules._fixed_operand(sf, line, v) for v in values)
 
 
 def _types(sf: SourceFile, rule: Rule) -> List[Finding]:

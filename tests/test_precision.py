@@ -982,8 +982,9 @@ class Scanner(unittest.TestCase):
         sev = lambda rel: sorted((f["line"], f["severity"]) for f in self.hits("JH103", rel))
         self.assertEqual(sev("python/b15_fixed_cmd.py"),
                          [(5, "minor"), (9, "minor"), (13, "major"), (17, "major"), (21, "major")])
-        # line 3: a bare exec( could be RegExp.exec, so only child_process.exec and execSync are matched
-        self.assertEqual(sev("web/b15_fixed_cmd.js"), [(2, "minor"), (4, "major"), (5, "minor")])
+        # line 3: exec is the one this file destructures from child_process, so its fixed command is minor too (a bare
+        # exec( in a file that does not import it could be RegExp.exec and is not matched)
+        self.assertEqual(sev("web/b15_fixed_cmd.js"), [(2, "minor"), (3, "minor"), (4, "major"), (5, "minor")])
         self.assertEqual(sev("app/b15_fixed_cmd.rb"), [(1, "minor"), (2, "major")])
 
     def test_soak_b15_translated_label_is_not_a_secret(self):

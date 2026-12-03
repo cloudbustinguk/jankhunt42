@@ -207,6 +207,8 @@ RULES: List[Rule] = [
           r"\bIO\.popen\s*\(",
           r"\bProcessBuilder\s*\(",
           r"\bcommands\.getoutput\s*\(",
+          r"\b(?:(?:std|tokio)::process::)?Command::new\s*\((?#L:rust)",             # Rust: reported only when it starts a shell
+          r"\bProcess\.Start\s{0,4}\(|\bnew\s{1,4}ProcessStartInfo\b(?#L:csharp)",         # C#: reported only when it starts a shell
       )),
     R("JH104", "Dynamic SQL", "major", "security",
       "SQL built by concatenation or interpolation lets attacker-controlled values change the query structure.",
@@ -231,6 +233,9 @@ RULES: List[Rule] = [
           # quoted SQL text, the commonest injection shape)
           r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
           r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
+          # Rust: format! whose SQL text holds a {} placeholder or an inline {name}
+          r"(?i)\bformat!\s{0,4}\(\s{0,4}\"(?:[^\"\\\n]|\\.){0,400}?\b(?:select\b(?:[^\"\\\n]|\\.){0,200}\bfrom|"
+          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:[^\"\\\n]|\\.){0,400}?(?<!\{)\{(?!\{)(?#L:rust)",
           _SQL_CALL_PATTERN,
       )),
     R("JH105", "TLS verification disabled", "major", "security",
@@ -251,6 +256,10 @@ RULES: List[Rule] = [
           r"\bcert_reqs\s*=\s*ssl\.CERT_NONE\b",       # the code view blanks strings: "CERT_NONE" is not seen
           r"\bServerCertificate(?:Custom)?ValidationCallback\s*\+?=\s*[^;\n]*=>\s*true\b",
           r"\bDangerousAcceptAnyServerCertificateValidator\b",
+          # Rust: reqwest and native-tls builders, openssl, and a rustls verifier of the program's own (minor)
+          r"\bdanger_accept_invalid_(?:certs|hostnames)\s{0,4}\(\s{0,4}true\s{0,4}\)(?#L:rust)",
+          r"\bset_verify\s{0,4}\(\s{0,4}(?:openssl::ssl::)?SslVerifyMode::NONE\s{0,4}\)(?#L:rust)",
+          r"\.dangerous\s{0,4}\(\s{0,4}\)\s{0,4}\.\s{0,4}(?:set_certificate_verifier|with_custom_certificate_verifier)\s{0,4}\((?#L:rust)",
       )),
     R("JH106", "Unsafe deserialization", "critical", "security",
       "Native deserializers can execute code or construct arbitrary objects when fed hostile data.",
@@ -259,18 +268,36 @@ RULES: List[Rule] = [
     R("JH107", "Weak cryptography", "major", "security",
       "MD5/SHA-1/DES/RC4/ECB are broken or unsuitable for security-sensitive use.",
       "Use SHA-256+ for digests, bcrypt/argon2/scrypt for passwords, AES-GCM for encryption.",
-      confidence="high", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
+      # read with string contents kept (createHash("md5") names the algorithm in a string), and reported only where
+      # the call itself is code, not text inside a string
+      confidence="high", target="nocomment", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
       patterns=(
           r"hashlib\.(?:md5|sha1)\s*\(",
           r"MessageDigest\.getInstance\s*\(\s*['\"](?:MD5|SHA-?1)",
           r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
           r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
           r"crypto\.createCipher\s*\(",
+          r"\bcreateCipheriv\s{0,4}\(\s{0,4}['\"](?:des(?:-[\w-]{1,20})?|rc4[\w-]{0,10}|[\w-]{1,30}-ecb)['\"](?#L:js,ts,vue,svelte)",
+          # Rust: the md5, md-5, sha1 and sha-1 crates, openssl and ring's legacy SHA-1; DES, RC4 and ECB ciphers
+          r"\bmd5::compute\s{0,4}\((?#L:rust)",
+          r"\b(?:Md5|Sha1)::(?:new|digest|new_with_prefix)\s{0,4}\((?#L:rust)",
+          r"\b(?:sha1_smol::)?Sha1::from\s{0,4}\((?#L:rust)",
+          r"\bMessageDigest::(?:md5|sha1)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\bSHA1_FOR_LEGACY_USE_ONLY\b(?#L:rust)",
+          r"\bCipher::(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\b(?:ecb::)?(?:Encryptor|Decryptor)\s{0,4}<\s{0,4}(?:des::)?(?:Des|TdesEde3|Aes\d{3})\b|\bEcb\s{0,4}<(?#L:rust)",
+          r"\b(?:des::Des|rc4::Rc4)\b(?#L:rust)",
+          # C#: MD5 and SHA-1, a hash name for signatures and key derivation, DES and ECB
+          r"\b(?:MD5|SHA1)\.(?:Create|HashData|HashDataAsync)\s{0,4}\((?#L:csharp)",
+          r"\bnew\s{1,4}(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)\s{0,4}\((?#L:csharp)",
+          r"\bHashAlgorithmName\.(?:MD5|SHA1)\b(?#L:csharp)",
+          r"\bDES\.Create\s{0,4}\(|\bnew\s{1,4}DESCryptoServiceProvider\b|\bCipherMode\.ECB\b(?#L:csharp)",
       )),
     R("JH108", "Debug mode enabled", "major", "security",
       "Debug mode often exposes stack traces, interactive consoles, and code execution.",
       "Force debug off outside local development and gate it behind an explicit environment check.",
-      confidence="high", langs=PY + JS,
+      # Python only: JavaScript and TypeScript have no one debug-mode switch, and these are Python's spellings
+      confidence="high", langs=PY,
       patterns=(r"\bDEBUG\s*=\s*True\b", r"\bdebug\s*=\s*True\b", r"\bapp\.run\([^)]*debug\s*=\s*True")),
     R("JH109", "Permissive CORS", "major", "security",
       "A wildcard origin (especially with credentials) lets arbitrary sites call this API as the user.",
@@ -282,12 +309,28 @@ RULES: List[Rule] = [
           r"(?i)origin\s*:\s*['\"]\*['\"]",
           r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]",
           r"(?i)CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
+          # Python: Flask-CORS, by origins="*", a resources map with "origins": "*", or CORS(app) alone (every origin)
+          r"\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4},[^)\n]{0,300}\borigins\s{0,4}=\s{0,4}['\"]\*['\"](?#L:python)",
+          r"\bCORS\s{0,4}\([^)\n]{0,300}['\"]origins['\"]\s{0,4}:\s{0,4}['\"]\*['\"](?#L:python)",
+          r"(?#flask_cors)\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4}\)(?#L:python)",
+          # Rust: tower-http (axum) and actix-cors
+          r"\bCorsLayer::(?:very_)?permissive\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)(?#L:rust)",
+          r"\bCors::permissive\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          # C#: ASP.NET Core's policy builder
+          r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)(?#L:csharp)",
+          r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)(?#L:csharp)",
       )),
     R("JH110", "World-writable permissions", "major", "security",
       "chmod 777 makes files or executables writable by every local user.",
       "Grant the minimum required mode (for example 750/640) and use a dedicated group.",
       confidence="high", langs=SCRIPT + CLIKE + ("yaml",),
-      patterns=(r"\bchmod\s+(?:0?777|a\+rwx)\b", r"\bos\.chmod\s*\([^,]+,\s*0o?777\b")),
+      patterns=(r"\bchmod\s+(?:0?777|a\+rwx)\b", r"\bos\.chmod\s*\([^,]+,\s*0o?777\b",
+                # Rust: a mode set on a file's permissions (no umask applies) with the write bit for others
+                r"\b(?:from_mode|set_mode)\s{0,4}\(\s{0,4}0o[0-7]{0,3}[2367]\s{0,4}\)(?#L:rust)",
+                # C#: a Unix file mode that lets others write
+                r"\b(?:SetUnixFileMode|UnixCreateMode)\b[^;\n]{0,300}\bUnixFileMode\.OtherWrite\b(?#L:csharp)")),
     R("JH111", "Remote script piped to shell", "critical", "security",
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
@@ -312,6 +355,16 @@ RULES: List[Rule] = [
           r"verify_signatures?['\"]?\s*(?::\s*bool\s*)?[:=]\s*False\b",
           r"jwt\.decode\([^)\n]{0,200}verify\s*=\s*False",
           r"algorithms\s*=\s*\[\s*['\"]none['\"]",
+          # JavaScript/TypeScript: jsonwebtoken's options; decode reads a token without checking it (minor, JS only)
+          r"\balgorithms\s{0,4}:\s{0,4}\[[^\]\n]{0,100}['\"`]none['\"`](?#L:js,ts,vue,svelte)",
+          r"\bjwt\.decode\s{0,4}\(|\bdecodeJwt\s{0,4}\((?#L:js,ts,vue,svelte)",
+          # Rust: jsonwebtoken
+          r"\binsecure_disable_signature_validation\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\bdangerous_insecure_decode(?:_with_validation)?\b(?#L:rust)",
+          # C#: TokenValidationParameters that accept unsigned tokens, or a validator that checks nothing
+          r"\bRequireSignedTokens\s{0,4}=\s{0,4}false\b(?#L:csharp)",
+          r"\bSignatureValidator\s{0,4}=\s{0,4}(?:delegate\s{0,4}\([^)\n]{0,160}\)|\(?[\w\s,]{0,60}\)?\s{0,4}=>)\s{0,4}(?:\{\s{0,4}return\s{1,4})?"
+          r"new\s{1,4}(?:JwtSecurityToken|JsonWebToken)\s{0,4}\((?#L:csharp)",
       )),
     R("JH116", "Binds all network interfaces", "info", "security",
       "Listening on 0.0.0.0 exposes the service to every reachable network, not just localhost.",
@@ -322,12 +375,20 @@ RULES: List[Rule] = [
           r"(?i)\b(?:host|bind|listen|address|addr)\s*\(\s*['\"]0\.0\.0\.0",
           r"(?i)\b(?:listen|bind)\s*\(\s*[^,\n]{0,40},\s*['\"]0\.0\.0\.0",
           r"(?i)['\"]0\.0\.0\.0['\"]\s*,\s*(?:port|host)\b",
+          # Rust: a (host, port) tuple, SocketAddr from [0, 0, 0, 0], and the unspecified address constants
+          r"\b(?:bind|listen|serve|run)\s{0,4}\(\s{0,4}&?\(\s{0,4}\"0\.0\.0\.0\"(?#L:rust)",
+          r"(?:\bSocketAddr::(?:from|new)|\.bind|\.run|\.serve)\s{0,4}\(\s{0,4}\(\s{0,4}\[\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\](?#L:rust)",
+          r"\bIpv[46]Addr::UNSPECIFIED\b|\bIpv4Addr::new\s{0,4}\(\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\)(?#L:rust)",
       )),
     R("JH118", "Review XML parser for XXE", "minor", "security",
       "XML parsers can resolve external entities or expand hostile payloads unless hardened.",
       "Disable DTDs/external entities (defusedxml, resolve_entities=False) and cap input size.",
       confidence="low", langs=PY + JVM + ("php", "csharp", "ruby"),
-      patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",)),
+      patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",
+                # C#: DTD processing switched on, or a resolver that fetches external entities
+                r"\bDtdProcessing\s{0,4}=\s{0,4}DtdProcessing\.Parse\b(?#L:csharp)",
+                r"\bXmlResolver\s{0,4}=\s{0,4}new\s{1,4}XmlUrlResolver\s{0,4}\((?#L:csharp)",
+                r"\bProhibitDtd\s{0,4}=\s{0,4}false\b(?#L:csharp)")),
     R("JH119", "Unsafe tar extraction", "major", "security",
       "extractall on an untrusted tar can write outside the target directory (zip-slip/path traversal).",
       "Validate every member path, reject absolute/.. entries, and extract into a fresh sandbox directory.",
@@ -345,7 +406,9 @@ RULES: List[Rule] = [
       "Privileged containers have host-level capabilities and weaken isolation.",
       "Drop capabilities, use a non-root user, and grant only the specific capability required.",
       confidence="high", target="nocomment", langs=SCRIPT + DOCKER + ("yaml",),
-      patterns=(r"\bdocker\s+run\b[^\n]*--privileged\b", r"--cap-add(?:=|\s+)SYS_ADMIN\b", r"--pid(?:=|\s+)host\b")),
+      patterns=(r"\bdocker\s+run\b[^\n]*--privileged\b", r"--cap-add(?:=|\s+)SYS_ADMIN\b", r"--pid(?:=|\s+)host\b",
+                # the argument-list form: subprocess.run(["docker", "run", "--privileged", image])
+                r"['\"](?:docker|podman|nerdctl)['\"]\s{0,4},\s{0,4}['\"](?:run|create)['\"][^\n]{0,300}?['\"]--privileged['\"]")),
     R("JH124", "document.write sink", "major", "security",
       "document.write with dynamic content is an HTML injection sink.",
       "Build DOM nodes with textContent or sanitize with a maintained HTML sanitizer.",
@@ -374,8 +437,9 @@ RULES: List[Rule] = [
     R("JH130", "Wildcard ALLOWED_HOSTS", "major", "security",
       "ALLOWED_HOSTS=['*'] disables Django host-header validation.",
       "List the exact hostnames the service serves.",
-      confidence="high", langs=PY,
-      patterns=(r"ALLOWED_HOSTS\s*=\s*\[[^\]]*['\"]\*['\"]",)),
+      # read with string contents kept ('*' is a string), and reported only where ALLOWED_HOSTS itself is code
+      confidence="high", target="nocomment", langs=PY,
+      patterns=(r"\bALLOWED_HOSTS\s{0,4}(?::\s{0,4}[\w\[\]]{1,40}\s{0,4})?=\s{0,4}[\[(][^\])\n]{0,400}['\"]\*['\"]",)),
     R("JH131", "Hidden Unicode characters", "major", "security",
       "Invisible or bidirectional characters make text read differently from how it is parsed or what a model receives.",
       "Delete the characters (or escape them explicitly), and require review of any change that adds them.",
@@ -766,7 +830,11 @@ RULES: List[Rule] = [
                 # test.skip(condition, reason) inside a test (Playwright) is a skip too: the test stops there
                 r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
                 r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
-                r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b")),
+                r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b",
+                # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]; Rust's #[ignore]
+                r"\[\s{0,4}(?:Fact|Theory)\s{0,4}\([^)\n]{0,300}\bSkip\s{0,4}=(?#L:csharp)",
+                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)(?#L:csharp)",
+                r"^\s{0,40}#\[\s{0,4}ignore\b(?#L:rust)")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",
       "Assert the observable behavior, or remove the test if it only checks 'no exception'.",
@@ -781,7 +849,11 @@ RULES: List[Rule] = [
                 r"\.not\.toBe\s*\(\s*false\s*\)|\.to\.(?:be\.)?(?:true|ok)\b|\.to\.exist\b|"
                 r"\.to\.(?:be\.)?(?:equal|eql)\s*\(\s*true\s*\)|\.to\.not\.(?:be\.)?(?:false|null|undefined)\b|"
                 r"\.to\.not\.(?:be\.)?(?:equal|eql)\s*\(\s*false\s*\))",
-                r"\bassertEqual\s*\(\s*True\s*,\s*True")),
+                r"\bassertEqual\s*\(\s*True\s*,\s*True",
+                # C#: xUnit, NUnit and MSTest asserting a constant; Rust's assert macros on a constant
+                r"\bAssert\.(?:True|IsTrue)\s{0,4}\(\s{0,4}true\s{0,4}[,)]|\bAssert\.(?:False|IsFalse)\s{0,4}\(\s{0,4}false\s{0,4}[,)]|"
+                r"\bAssert\.That\s{0,4}\(\s{0,4}true\s{0,4}[,)](?#L:csharp)",
+                r"\bassert!\s{0,4}\(\s{0,4}(?:true|!\s{0,4}false)\s{0,4}[,)]|\bassert_eq!\s{0,4}\(\s{0,4}true\s{0,4},\s{0,4}true\s{0,4}[,)](?#L:rust)")),
     R("JH505", "Focused test", "major", "tests",
       "A focused test (.only/fit/fdescribe) silently skips the rest of the suite in many runners.",
       "Remove the focus marker before merging.",
@@ -1529,7 +1601,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if acceptor.accept(f):
                         result.findings.append(f)
                 continue
-            pats = _COMPILED.get(rule.id) or []
+            pats = _patterns_for(rule.id, sf.lang)
             if not pats:
                 continue
             if rule.id == "JH126":
@@ -1568,6 +1640,10 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             if "site" in rule.tags:
                 _site_rule(rule, sf, pats, acceptor, result)
                 continue
+            if rule.id == "JH103" and sf.lang in JS:
+                pats = pats + _child_process_exec_patterns(sf)      # exec imported by name or destructuring
+            if rule.id == "JH118" and sf.lang == "python":
+                pats = pats + _python_xml_patterns(sf)              # parsers imported under a short name
             lines = getattr(sf, rule.target)
             ignore = _IGNORES.get(rule.id)
             marked_hashes = nonsecurity_hashes(sf) if rule.id == "JH107" else {}
@@ -1587,6 +1663,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 agent_regexes = None
                 for pat in pats:
                     m = pat.search(line)
+                    if m and rule.id in _CODE_START_RULES:
+                        while m and not _starts_in_code(sf, idx, m.start()):
+                            m = pat.search(line, m.start() + 1)
                     if m and rule.id == "JH111" and sf.lang == "python":
                         if python_docstrings is None:
                             python_docstrings = _python_docstring_spans(sf)
@@ -1643,35 +1722,30 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         message = ("A wildcard origin lets any site call this endpoint, but browsers send no cookies or "
                                    "credentials to a wildcard origin; it matters when the endpoint trusts network "
                                    "position (an intranet or localhost service) rather than a token.")
-                    if rule.id == "JH107" and m.group(0).startswith(("hashlib", "createHash", "MessageDigest")):
+                    if rule.id == "JH107" and _DIGEST_MATCH_RE.match(m.group(0)):
                         while m and m.start() in marked_hashes.get(idx, ()):
                             m = pat.search(line, m.end())
                         if not m:
                             continue
-                        own = " ".join(sf.nocomment[max(0, idx - 2):idx]).lower()   # this statement and the one before
-                        security = re.search(r"passw|token|sign|hmac|secret|auth|salt|session|nonce|otp|api_?key", own)
+                        security = _digest_security_use(sf, idx)
                         if not security and (_HASHING_TRICK_RE.search(line) and "digest" in line
                                              or _GIT_BLOB_HASH_RE.search(sf.nocomment[idx - 1])):
                             continue        # int(digest, 16) % n buckets; b"blob %d\0" is git's content address
-                        target = re.match(r"\s*(?:self\.)?(\w+)\s*=", sf.nocomment[idx - 1])
-                        above = " ".join(l for l in sf.raw[max(0, idx - 5):idx - 1]
-                                         if re.match(r"\s*(?:#|//|/?\*|\"{3}|'{3})", l)).lower()
-                        below = sf.nocomment[idx].lower() if idx < len(sf.nocomment) else ""
-                        purpose = (target and re.search(r"(?i)(?:^|_)(?:ids?|keys?|cache\w*|etags?|checksum|"
-                                                        r"fingerprint|slug|bucket|shard|folds?|colou?r|avatar|filename)$",
-                                                        target.group(1))) or \
-                            re.search(r"cache|etag|dedup|fingerprint|checksum|identifier|缓存", above) or \
-                            re.search(r"cache|etag|dedup", below) or \
-                            re.search(r"hexdigest\(\)\s*\[|digest\(\)\s*\[", sf.nocomment[idx - 1])
-                        if not security and purpose:
+                        if not security:
+                            # a weak digest is major only where the code names a security use; otherwise it is as
+                            # likely an identifier, a cache key or a checksum, which it is fit for
                             severity, confidence = "minor", "medium"
-                            message = ("MD5/SHA-1 as an identifier, cache key or checksum is fine; it matters only for "
-                                       "signatures, passwords or tokens.")
+                            message = _DIGEST_MINOR_MESSAGE
                     if rule.id == "JH108" and m.group(0).startswith("debug") and not _web_debug(sf, idx, m.start()):
                         continue            # a library's verbosity flag, not a web debug server
+                    if rule.id == "JH115" and "decodeJwt" in pat.pattern:     # JS/TS only: PyJWT's decode verifies
+                        severity, confidence = "minor", "medium"
+                        message = ("jwt.decode reads a token without checking its signature: enough to show what it "
+                                   "says, not to trust it. Use jwt.verify where the token decides access.")
                     if rule.id == "JH103" and (
                             pat.pattern == r"\bshell\s*=\s*True\b" and _shell_true_constant(sf, idx, m.start())
-                            or pat.pattern in _SHELL_STRING_CALLS and _fixed_command(sf.nocomment[idx - 1], m.end())):
+                            or (pat.pattern in _SHELL_STRING_CALLS or pat.pattern.startswith(_CHILD_PROCESS_TAG))
+                            and _fixed_command(sf.nocomment[idx - 1], m.end())):
                         severity, confidence = "minor", "medium"
                         message = (rule.message + " The command is a fixed literal with no interpolated or "
                                    "concatenated value, so nothing attacker-controlled reaches the shell; a "
@@ -1686,6 +1760,34 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         severity, confidence = "minor", "low"
                         message = (rule.message + " ProcessBuilder runs no shell itself; its single argument hides "
                                    "what runs, so check that it never starts a shell with -c.")
+                    if rule.id == "JH103" and "Command::new" in pat.pattern:
+                        rust_shell = _rust_command_shell(sf, idx, m.start())
+                        if rust_shell is None:
+                            continue            # Command runs the program named, with no shell between
+                        if rust_shell == "fixed":
+                            severity, confidence = "minor", "medium"
+                            message = (rule.message + " The command is a fixed literal with no interpolated or "
+                                       "concatenated value, so nothing attacker-controlled reaches the shell; a "
+                                       "minor hygiene note, not a shell-injection.")
+                        elif rust_shell == "unseen":
+                            severity, confidence = "minor", "low"
+                            message = (rule.message + " A shell is started with -c, but the command string is not "
+                                       "on this statement; check where it comes from.")
+                    if rule.id == "JH103" and "ProcessStartInfo" in pat.pattern:
+                        cs_shell = _csharp_process_shell(sf, idx, m.start())
+                        if cs_shell is None:
+                            continue            # Process.Start runs the program named; no shell between
+                        if cs_shell == "fixed":
+                            severity, confidence = "minor", "medium"
+                            message = (rule.message + " The command is a fixed literal with no interpolated or "
+                                       "concatenated value, so nothing attacker-controlled reaches the shell; a "
+                                       "minor hygiene note, not a shell-injection.")
+                        elif cs_shell == "unseen":
+                            severity, confidence = "minor", "low"
+                            message = (rule.message + " A shell is started with a command flag, but the command "
+                                       "string is not on this statement; check where it comes from.")
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#flask_cors)") and "flask_cors" not in sf.text:
+                        continue                # CORS(app) means every origin only for Flask-CORS
                     if rule.id == "JH109" and _inside_prose_string(sf.nocomment[idx - 1], m.start()):
                         continue                # advice text ("origin: '*' lets any website ..."), not a setting
                     if rule.id in ("JH124", "JH125") and _inside_regex_literal(sf.nocomment[idx - 1], m.start()):
@@ -2204,7 +2306,9 @@ _WEB_FRAMEWORK_RE = re.compile(r"^\s*(?:from|import)\s+(?:flask\w*|quart|django|
 _CORS_CREDENTIALS_RE = re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*[:=,]\s*['\"]?true|"
                                   r"\bcredentials\s*:\s*true\b|\b(?:supports|allow)_credentials\s*=\s*True\b|"
                                   r"\bCORS_ALLOW_CREDENTIALS\s*=\s*True\b|\bAllowCredentials\s*\(\s*\)|"
-                                  r"allowCredentials\s*[:=(]\s*['\"]?true\b|\bAllowAnyOrigin\(\)\.AllowCredentials")
+                                  r"allowCredentials\s*[:=(]\s*['\"]?true\b|\bAllowAnyOrigin\(\)\.AllowCredentials|"
+                                  r"\.allow_credentials\s{0,4}\(\s{0,4}true\s{0,4}\)|\.supports_credentials\s{0,4}\(\s{0,4}\)|"
+                                  r"\bCorsLayer::very_permissive\b|\bCors::permissive\b")
 # a key inside a code sample that is itself a string: 'API_KEY = "sk-..."', '{"key":"sk-..."}'
 _CODE_SAMPLE_SECRET_RE = re.compile(r"""(?<![\w\\])(["'])(?:(?!\1)[^\n])*?\b[A-Za-z_][\w.]*(?:(?!\1)["'])?\s*[:=]\s*"""
                                     r"""(?:(?!\1)["'])?(?:Bearer\s+)?[\w\-]+$""")
@@ -2222,6 +2326,66 @@ _SQL_CONTEXT_RE = re.compile(r"(?i)\b(?:select|insert|update|delete|where|from|j
                              r"session|tx|trx|stmt|statement|jdbc\w*|engine|dbh|pg|mysql|sqlite3?|sql\w*|\w*query|"
                              r"\w*clause)\b")
 _SQL_TAG_RE = re.compile(r"(?:\b(?:sql|SQL|Prisma\.sql|db\.sql|tx\.sql)|\$(?:queryRaw|executeRaw))\s*$")
+# JH107 matches that are a digest (MD5 or SHA-1), not a cipher: what is hashed and what the result is called decide
+# whether it guards anything (Python's hashlib, JavaScript's createHash, Java's MessageDigest, the Rust crates, .NET)
+_DIGEST_MATCH_RE = re.compile(r"(?:hashlib|createHash|MessageDigest|md5::compute|Md5::|Sha1::|sha1_smol::|"
+                              r"SHA1_FOR_LEGACY|(?:new\s{1,4})?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)?\b)")
+
+_DIGEST_MINOR_MESSAGE = ("MD5/SHA-1 is not fit for passwords or signatures, and nothing here says this digest is used "
+                         "for one; as an identifier, cache key or checksum it is fine.")
+# JH107: the words of identifiers that name a security use. Identifiers are split into words (snake_case, camelCase,
+# PascalCase), so `sign` is a word or a prefix of one (sign, signature, signed, signer, signing), not `design`, and
+# the rest match a whole word or its prefix as listed
+_SECURITY_WORD_RE = re.compile(r"(?:passw\w*|pwd|secrets?|tokens?|sign(?:ature|atures|ed|er|ers|ing|s)?|hmac|auth\w*|"
+                               r"credentials?|salt\w*|sessions?|nonces?|otp|jwt|verif\w*|login|logon|apikeys?)")
+_SECURITY_PAIRS = (("api", "key"), ("api", "keys"), ("license", "key"), ("licence", "key"), ("log", "in"),
+                   ("sign", "in"))
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,80}")
+_WORD_SPLIT_RE = re.compile(r"[A-Z]{2,}(?=[A-Z][a-z]|\b|\d|_|$)|[A-Z]?[a-z]+|[A-Z]+|\d+")
+# the start of the function a line is in: def, fn, function, const name = (...) =>, a method with modifiers or a
+# return type
+_ENCLOSING_FUNCTION_RE = re.compile(
+    r"^\s{0,80}(?:(?:async\s{1,4})?def\s{1,4}([A-Za-z_]\w{0,80})|(?:pub(?:\([^)\n]{0,40}\))?\s{1,4})?(?:async\s{1,4})?fn\s{1,4}"
+    r"([A-Za-z_]\w{0,80})|(?:export\s{1,4})?(?:async\s{1,4})?function\s{0,4}\*?\s{0,4}([A-Za-z_$][\w$]{0,80})|"
+    r"(?:export\s{1,4})?(?:const|let|var)\s{1,4}([A-Za-z_$][\w$]{0,80})\s{0,4}=\s{0,4}(?:async\s{1,4})?(?:function\b|\(|"
+    r"[A-Za-z_$][\w$]{0,40}\s{0,4}=>)|(?:(?:public|private|protected|internal|static|async|override|virtual|final|"
+    r"suspend|open|fun)\s{1,8}){1,6}[\w<>\[\],.?\s]{0,80}?([A-Za-z_]\w{0,80})\s{0,4}\()")
+
+
+def _identifier_words(text: str) -> List[str]:
+    words: List[str] = []
+    for ident in _IDENTIFIER_RE.findall(text):
+        words += [w.lower() for w in _WORD_SPLIT_RE.findall(ident)]
+    return words
+
+
+def _names_security_use(text: str) -> bool:
+    """Whether the identifiers in text (code: strings and comments already blank) name a security use."""
+    words = _identifier_words(text)
+    return any(_SECURITY_WORD_RE.fullmatch(w) for w in words) or \
+        any(pair in _SECURITY_PAIRS for pair in zip(words, words[1:]))
+
+
+def _digest_security_use(sf: SourceFile, idx: int) -> bool:
+    """JH107: a weak digest on line idx names a security use in its statement, in the three lines above or the line
+    below, or in the name of the function it is in. Read in the code view, so a comment or text in a string does not
+    count."""
+    near = sf.code[max(0, idx - 4):min(len(sf.code), idx + 1)]
+    if _names_security_use("\n".join(near)):
+        return True
+    indent = len(sf.code[idx - 1]) - len(sf.code[idx - 1].lstrip())
+    for k in range(idx - 2, max(-1, idx - 2 - 200), -1):
+        line = sf.code[k]
+        if not line.strip() or len(line) - len(line.lstrip()) >= indent:
+            continue
+        head = _ENCLOSING_FUNCTION_RE.match(line)
+        if head:
+            return _names_security_use(next(g for g in head.groups() if g))
+        if len(line) - len(line.lstrip()) == 0:
+            break                       # back at the top level with no function seen
+    return False
+
+
 # JH107 digests that guard nothing: the hashing trick int(<digest>, 16) % n reduces a digest to a bucket
 # number, and git's object hash sha1(b"blob %d\0" ...) is content addressing. Matched exactly, so a plain
 # sha1(user_data) still fires; skipped only when the statement names no security use (an MD5 OTP stays).
@@ -2521,16 +2685,72 @@ _FUNCTION_HEAD_RE = re.compile(
     r"[A-Za-z_$][\w$]{0,80}\s{0,4}\([^()\n]{0,300}\)\s{0,4}(?::\s{0,4}[^{=;\n]{1,80})?"
     r"(?:throws\s{1,4}[\w., ]{1,120})?\s{0,4}\{\s{0,4}$")
 _ASSIGN_OP_RE = re.compile(r"(?<![=!<>])(\+|-|\*|/|:|\|\||\?\?|&&)?=(?![=>~])")
-_DECLARED = re.compile(r"^\s{0,80}(?:(?:let|const|var|val|final|auto|string|String|str|my|local)\s{1,8}){0,2}\$?"
-                       r"([A-Za-z_][A-Za-z0-9_]{0,63})\s{0,4}(?::\s{0,4}[\w\[\]|<>]{1,40}\s{0,4})?$")
+_DECLARED = re.compile(r"^\s{0,80}(?:(?:let|mut|const|var|val|final|auto|string|String|str|my|local|static)\s{1,8}){0,3}"
+                       r"\$?([A-Za-z_][A-Za-z0-9_]{0,63})\s{0,4}(?::\s{0,4}[\w\[\]|<>&' ]{1,40}\s{0,4})?$")
+
+
+_RUST_INLINE_ARG_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]{0,63})(?::[^{}\n]{0,30})?\}")
+
+
+def _call_args(text: str, start: int) -> Optional[List[str]]:
+    """The comma-separated arguments of the call whose ( is just before start, up to its matching ), on this text
+    alone; None when it does not close here. Strings are skipped whole."""
+    depth, buf, out, k = 0, "", [], start
+    while k < len(text) and k - start < 2000:
+        ch = text[k]
+        if ch == '"':
+            lit = re.match(_PLAIN_LIT, text[k:k + 1200])
+            if not lit:
+                return None
+            buf += lit.group(0)
+            k += len(lit.group(0))
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                out.append(buf)
+                return [a.strip() for a in out if a.strip()]
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(buf)
+            buf = ""
+            k += 1
+            continue
+        buf += ch
+        k += 1
+    return None
+
+
+def _rust_format_operands(raw: str) -> Optional[List[str]]:
+    """The values each format!(...) on a line puts into its text: names written inside the format string ({name})
+    and every argument after it (a named one, name = value, gives its value). None when a format! does not close on
+    the line or its format string is not one plain literal."""
+    out: List[str] = []
+    for m in re.finditer(r"\bformat!\s{0,4}\(", raw):
+        args = _call_args(raw, m.end())
+        if not args or not re.fullmatch(_PLAIN_LIT, args[0]):
+            return None
+        out += _RUST_INLINE_ARG_RE.findall(args[0])
+        out += [a.split("=", 1)[1].strip() if re.match(r"[A-Za-z_]\w{0,63}\s{0,4}=(?!=)", a) else a for a in args[1:]]
+    return out
 
 
 def _sql_operands(sf: SourceFile, idx: int, raw: str) -> Optional[List[str]]:
     """The values a SQL line puts into its text: each ${...}, #{...} or f-string {...}, each operand joined to a
-    string by +, the operand of %, and the arguments of .format(...). None when the statement runs over more lines
-    (a template or chain whose other parts are on other lines) or holds more than SQL_RESOLVE_NAMES of them."""
+    string by +, the operand of %, the arguments of .format(...), and in Rust each value of a format!. None when the
+    statement runs over more lines (a template or chain whose other parts are on other lines) or holds more than
+    SQL_RESOLVE_NAMES of them."""
     prev = sf.nocomment[idx - 2].rstrip() if idx >= 2 else ""
     nxt = sf.nocomment[idx].lstrip() if idx < len(sf.nocomment) else ""
+    rust = _rust_format_operands(raw) if sf.lang == "rust" and "format!" in raw else None
+    if sf.lang == "rust" and "format!" in raw and rust is None:
+        return None
+    if rust is not None:
+        # a format! closed on its own line: a method chained on the next line is the query's, not the SQL text's
+        if raw.rstrip().endswith(("+", "(", ",")) or prev.endswith(("+", "(")) or nxt.startswith("+"):
+            return None
+        return rust if len(rust) <= SQL_RESOLVE_NAMES else None
     if raw.count("`") % 2 or '"""' in raw or "'''" in raw or raw.rstrip().endswith(("+", "%", "(", "\\", "||")) or \
             prev.endswith(("+", "%", "||", ".")) or nxt.startswith(("+", "%", ".", "||")):
         return None
@@ -2580,6 +2800,12 @@ def _fixed_operand(sf: SourceFile, idx: int, operand: str) -> bool:
     operand = operand.strip()
     if _IDENT_ESCAPE_RE.fullmatch(operand):
         return True
+    if re.fullmatch(_PLAIN_LIT + r"|\d{1,20}", operand):
+        return True                     # a literal argument (format!("... {}", "users")) is fixed text
+    if sf.lang == "rust":
+        operand = operand.lstrip("&")
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", operand):
+            return True                 # a Rust const or static: its value is fixed when the program is built
     if not _SQL_NAME_RE.match(operand):
         return False
     word = re.compile(r"(?<![\w.$])\$?%s(?![\w$])" % re.escape(operand))
@@ -2645,6 +2871,189 @@ _SHELL_ARGV_RE = re.compile(
     r'"(?:[^"\\]*/)?(?:sh|bash|dash|zsh|ksh|csh|tcsh|ash|fish|busybox)"\s*,\s*"-c"'
     r'|'
     r"'(?:[^'\\]*/)?(?:sh|bash|dash|zsh|ksh|csh|tcsh|ash|fish|busybox)'\s*,\s*'-c'")
+
+
+# the shells a Rust Command can hand a command string to, and the flag that makes the next argument one
+_COMMAND_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "ash", "fish", "busybox", "cmd", "powershell", "pwsh"}
+_SHELL_FLAG = r'"(?:-c|-lc|-ic|/c|/C|/k|/K|-Command|-command)"'
+
+
+def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
+    """JH103 in Rust. Command::new runs the program it names with separate arguments; no shell parses them. None
+    unless the statement starts a shell with a command flag: a shell named by a literal and given -c (or /c,
+    -Command), or any program given -c. Then "fixed" when the command string is a literal (or a format! with no
+    value), "major" when it holds a value, "unseen" when it is not on this statement."""
+    if sf.lang != "rust":
+        return None
+    text = " ".join([sf.nocomment[idx - 1][col:]] + sf.nocomment[idx:idx + 8])
+    end = re.search(r";", re.sub(_PLAIN_LIT, lambda m: " " * len(m.group(0)), text))
+    text = text[:end.start()] if end else text
+    program = re.match(r"(?:(?:std|tokio)::process::)?Command::new\s{0,4}\(\s{0,4}(%s)" % _PLAIN_LIT, text)
+    name = re.split(r"[\\/]", program.group(1)[1:-1])[-1].lower() if program else ""
+    name = re.sub(r"\.exe$", "", name)
+    flag = re.search(r"\.arg\s{0,4}\(\s{0,4}%s\s{0,4}\)|\.args\s{0,4}\(\s{0,4}&?\[[^\]]{0,200}?%s" % (_SHELL_FLAG, _SHELL_FLAG),
+                     text)
+    if not flag or (program and name not in _COMMAND_SHELLS):
+        return None
+    after = text[flag.end():]
+    if flag.group(0).startswith(".args"):
+        command = re.match(r"\s{0,4},\s{0,4}([^,\]]{1,400})", after)
+        command = command.group(1).strip() if command else None
+    else:
+        nxt = re.match(r"\s{0,40}\.arg\s{0,4}\(", after)
+        args = _call_args(after, nxt.end()) if nxt else None
+        command = args[0] if args else None
+    if command is None:
+        return "unseen"
+    if re.fullmatch(r"r?" + _PLAIN_LIT, command):
+        return "fixed"
+    if command.startswith(("format!", "&format!")):
+        fmt = _rust_format_operands(command.lstrip("&"))
+        return "fixed" if fmt == [] else "major"
+    return "fixed" if _fixed_operand(sf, idx, command.lstrip("&")) else "major"
+
+
+def _command_string_kind(sf: SourceFile, idx: int, command: Optional[str]) -> str:
+    """How fixed a command string is: "fixed" for a literal or a name assigned only fixed text, "major" for one that
+    holds a value (an interpolation, a +, any other name), "unseen" when it is not there."""
+    if command is None:
+        return "unseen"
+    command = command.strip()
+    if re.fullmatch(r"@?" + _PLAIN_LIT, command):
+        return "fixed"
+    if re.match(r"(?:\$@?|@\$)\"", command):
+        return "major" if re.search(r"(?<!\{)\{(?!\{)", command) else "fixed"
+    if "+" in re.sub(_PLAIN_LIT, "''", command):
+        parts = [p.strip() for p in re.sub(_PLAIN_LIT, "''", command).split("+")]
+        return "fixed" if all(p == "''" or _fixed_operand(sf, idx, p) for p in parts) else "major"
+    return "fixed" if _fixed_operand(sf, idx, command) else "major"
+
+
+_CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
+
+
+def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
+    """JH103 in C#. Process.Start and ProcessStartInfo run the program they name; no shell parses the arguments. None
+    unless the program is a shell (cmd, sh, bash, powershell...) named by a literal and its arguments begin with a
+    command flag (/c, -c, -Command). Then the kind of the command string (_command_string_kind)."""
+    if sf.lang != "csharp":
+        return None
+    text = " ".join([sf.nocomment[idx - 1][col:]] + sf.nocomment[idx:idx + 8])
+    end = re.search(r";", re.sub(_PLAIN_LIT, lambda m: " " * len(m.group(0)), text))
+    text = text[:end.start()] if end else text
+    program = arguments = None
+    call = re.match(r"(?:Process\.Start|new\s{1,4}ProcessStartInfo)\s{0,4}\(", text)
+    args = _call_args(text, call.end()) if call else None
+    if args:
+        program, arguments = args[0], (", ".join(args[1:]) if len(args) > 1 else None)
+    named = re.search(r"\bFileName\s{0,4}=\s{0,4}(%s)" % _PLAIN_LIT, text)
+    if named:
+        program = named.group(1)
+        given = re.search(r"\bArguments\s{0,4}=\s{0,4}([^,}\n]{1,400})", text)
+        arguments = given.group(1).strip() if given else None
+    if not program or not re.fullmatch(_PLAIN_LIT, program):
+        return None
+    name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1])[-1].lower())
+    if name not in _COMMAND_SHELLS or not arguments or not _CS_SHELL_ARGS.match(arguments):
+        return None
+    return _command_string_kind(sf, idx, arguments)
+
+
+# a pattern written for one language's syntax carries (?#L:lang,...) and runs only on files of those languages
+_LANG_TAG_RE = re.compile(r"\(\?#L:([\w,]{1,80})\)")
+_PATTERNS_BY_LANG: Dict[Tuple[str, str], List["re.Pattern[str]"]] = {}
+
+
+def _patterns_for(rule_id: str, lang: str) -> List["re.Pattern[str]"]:
+    """The rule's compiled patterns that apply to a file of this language (untagged ones apply to all)."""
+    key = (rule_id, lang)
+    if key not in _PATTERNS_BY_LANG:
+        pats = _COMPILED.get(rule_id) or []
+        _PATTERNS_BY_LANG[key] = [p for p in pats if not _LANG_TAG_RE.search(p.pattern)
+                                  or lang in _LANG_TAG_RE.search(p.pattern).group(1).split(",")]
+    return _PATTERNS_BY_LANG[key]
+
+
+# rules whose patterns read strings (the nocomment view) but must start in code: a call, never text inside a string
+_CODE_START_RULES = {"JH107", "JH130"}
+
+
+def _starts_in_code(sf: SourceFile, idx: int, col: int) -> bool:
+    """col on line idx is code: the code view (strings blanked) still holds the character there."""
+    code = sf.code[idx - 1] if idx - 1 < len(sf.code) else ""
+    text = sf.nocomment[idx - 1] if idx - 1 < len(sf.nocomment) else ""
+    return col < len(code) and col < len(text) and code[col] == text[col] and not code[col].isspace()
+
+
+# JH118 in Python: the XML modules whose parsers resolve entities or expand them, and what a file imports them as
+_XML_MODULES = {"xml.etree.ElementTree": "et", "xml.etree.cElementTree": "et", "xml.dom.minidom": "minidom",
+                "xml.dom.pulldom": "minidom", "xml.sax": "sax", "lxml.etree": "et"}
+_XML_CALLS = {"et": r"(?:parse|fromstring|XML|iterparse|XMLParser|fromstringlist)",
+              "minidom": r"(?:parse|parseString)", "sax": r"(?:parse|parseString|make_parser)"}
+
+
+def _python_xml_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
+    """JH118 in Python: calls of a parser through the name a file imports it under (import xml.etree.ElementTree as
+    ET, from lxml import etree, from xml.dom import minidom, from xml.etree.ElementTree import fromstring). defusedxml
+    is not one of these modules, so its parsers are not matched."""
+    if "xml" not in sf.text:
+        return []
+    out: List[str] = []
+    head = sf.text[:200000]
+    for m in re.finditer(r"^\s{0,40}import\s{1,4}([\w.]{1,80})\s{1,4}as\s{1,4}(\w{1,40})\s{0,4}$", head, re.M):
+        kind = _XML_MODULES.get(m.group(1))
+        if kind:
+            out.append(r"(?<![\w.])%s\.%s\s{0,4}\(" % (re.escape(m.group(2)), _XML_CALLS[kind]))
+    for m in re.finditer(r"^\s{0,40}from\s{1,4}([\w.]{1,80})\s{1,4}import\s{1,4}\(?([^()\n]{1,300})\)?\s{0,4}$", head, re.M):
+        for item in m.group(2).split(","):
+            part = re.match(r"\s*(\w{1,40})(?:\s{1,4}as\s{1,4}(\w{1,40}))?\s*$", item)
+            if not part:
+                continue
+            name, alias = part.group(1), part.group(2) or part.group(1)
+            kind = _XML_MODULES.get(m.group(1) + "." + name)
+            if kind:                                    # a module: from lxml import etree
+                out.append(r"(?<![\w.])%s\.%s\s{0,4}\(" % (re.escape(alias), _XML_CALLS[kind]))
+            elif _XML_MODULES.get(m.group(1)) and re.fullmatch(_XML_CALLS[_XML_MODULES[m.group(1)]], name):
+                out.append(r"(?<![\w.])%s\s{0,4}\(" % re.escape(alias))      # a function: from ... import fromstring
+    return [re.compile(p) for p in out[:20]]
+
+
+_CHILD_PROCESS_TAG = "(?#child_process)"
+_CHILD_PROCESS_IMPORT_RE = re.compile(
+    r"""(?:\b(?:const|let|var)\s{0,4}\{([^{}]{0,300})\}\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\)|"""
+    r"""\bimport\s{0,4}\{([^{}]{0,300})\}\s{0,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
+    r"""\bimport\s{0,4}\*\s{0,4}as\s{1,4}([\w$]{1,40})\s{1,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
+    r"""\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\))""")
+
+
+def _child_process_exec_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
+    """JH103 in JS/TS: the names this file gives child_process's exec and execSync (const { exec } = require(...),
+    import { exec as run } from ..., a promisified copy) and its namespace (import * as cp: cp.exec(...)), as call
+    patterns; empty when the file does not import child_process."""
+    if "child_process" not in sf.text:
+        return []
+    names: Set[str] = set()
+    spaces: Set[str] = set()
+    for m in _CHILD_PROCESS_IMPORT_RE.finditer(sf.text[:200000]):
+        listed = m.group(1) or m.group(2)
+        if listed:
+            for item in listed.split(","):
+                part = re.match(r"\s*(exec|execSync)\s*(?:(?:as|:)\s*([\w$]{1,40}))?\s*$", item)
+                if part:
+                    names.add(part.group(2) or part.group(1))
+        elif m.group(3) or m.group(4):
+            spaces.add(m.group(3) or m.group(4))
+    for name in list(names):
+        for p in re.finditer(r"\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}(?:util\.)?promisify\s{0,4}\(\s{0,4}%s\s{0,4}\)"
+                             % re.escape(name), sf.text[:200000]):
+            names.add(p.group(1))
+    out = []
+    if names:
+        out.append(re.compile(_CHILD_PROCESS_TAG + r"(?<![\w$.])(?:%s)\s{0,4}\(" % "|".join(map(re.escape, sorted(names)))))
+    if spaces:
+        out.append(re.compile(_CHILD_PROCESS_TAG + r"(?<![\w$.])(?:%s)\.(?:exec|execSync)\s{0,4}\("
+                              % "|".join(map(re.escape, sorted(spaces)))))
+    return out
 
 
 def _processbuilder_shell(tail: str) -> Optional[str]:
@@ -2945,6 +3354,7 @@ jh_core.RULE_FILE_GLOBS.update(g for r in RULES for g in r.files)   # the shippe
 def register(rules: Sequence[Rule]) -> None:
     """Add site rules (jh_ruleset) to this run's engine, compiled like the shipped ones."""
     _compile_rules()
+    _PATTERNS_BY_LANG.clear()
     for rule in rules:
         RULES.append(rule)
         jh_core.RULE_FILE_GLOBS.update(rule.files)   # discovery reads a link under a name a rule selects

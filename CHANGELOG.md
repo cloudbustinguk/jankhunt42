@@ -40,6 +40,17 @@ semantic versioning.
   `app.Containerfile`), and the bare lower-case name were not read as Dockerfiles, so no Dockerfile rule saw them. A
   lower-case name with something after the dot (`dockerfile.js`, `dockerfile.md`) is still a source file. This
   changes results: findings appear in files that were not read this way before.
+- **`JH107`: a weak digest is major only where the code names a security use.** An MD5 or SHA-1 call (`hashlib`,
+  `createHash`, `MessageDigest`, the C# classes and the Rust crates) was major unless the line said it was an
+  identifier, a cache key or a checksum. A review of sampled findings found no digest reported at major that was a
+  real security use, and every one judged right was one the rule had already lowered. Now a digest is major only
+  when a security word appears in an identifier of its statement, of the three lines above or the line below, or in
+  the name of the function it is in: password, pwd, secret, token, sign (signature, signed, signing), hmac, auth,
+  credential, salt, session, nonce, otp, api key, jwt, verify, login, license key. Comments and text in strings do
+  not count. Otherwise it is minor, with one message in every language: the digest is not fit for passwords or
+  signatures, nothing in the code says it is used for one, and as an identifier, cache key or checksum it is fine.
+  A DES, RC4 or ECB cipher is not a digest and stays major, and `usedforsecurity=False` keeps its info level. This
+  changes results: digest findings with no security word move from major to minor, in Python too.
 
 ### Added
 
@@ -157,6 +168,104 @@ passport gives "pass" where it gave "review" in 5 repositories and changes no ot
 credentials no longer gives review in 10 repositories and the score rule in 10. In none of the 14 repositories with
 an export now reported at major was that export the only thing that rule counted. The reach map differs in no node,
 host, edge or snippet.
+
+### Languages
+
+A test of each rule against an obvious example in each language it names found rules that name a language and never
+fire for it. Each entry says what a rule now reports in that language, with the harmless shape beside it that is not
+reported, or reported lower. A pattern written for one language's syntax now runs only on that language's files.
+
+- **Rust.** `JH103` reports a shell started with a command string (`Command::new("sh").arg("-c").arg(format!(...))`,
+  `std::process::Command` and `tokio::process::Command`, `cmd /C`, `powershell -Command`); a program run with
+  separate arguments (`Command::new("git").args(["status"])`) is not reported, and a fixed literal command is minor.
+  `JH104` reads SQL built with `format!` (for `sqlx`, `rusqlite`, `diesel::sql_query`, `tokio-postgres`); a
+  `format!` whose values are literals, consts or names assigned only fixed text is not reported. `JH105` reports
+  `danger_accept_invalid_certs(true)` and `danger_accept_invalid_hostnames(true)` (`reqwest`, `native-tls`) and
+  `SslVerifyMode::NONE` (`openssl`); a `rustls` certificate verifier of the program's own is minor, because it may
+  pin a certificate. `JH107` reports the `md5`, `md-5`, `sha1` and `sha-1` crates, `openssl`'s MD5 and SHA-1 and
+  DES, RC4 and ECB ciphers, and `ring`'s legacy SHA-1; a digest is major only where the code names a security use
+  (see `JH107` under Changed), and the ciphers are major. `JH109` reports `CorsLayer::permissive()` and
+  `allow_origin(Any)` (`tower-http`) and `allow_any_origin()` and `send_wildcard()` (`actix-cors`), minor without
+  credentials and major with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110`
+  reports `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is
+  not reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
+  `dangerous_insecure_decode` (`jsonwebtoken`). `JH116` reports a `("0.0.0.0", port)` tuple, `SocketAddr` from `[0,
+  0, 0, 0]` (`axum`, `warp`) and `Ipv4Addr::UNSPECIFIED`; `127.0.0.1` is not reported. `JH201` reports an error arm
+  that does nothing (`Err(_) => {}`, `Err(e) => ()`, `if let Err(_) = x {}`), major when what failed is a write, a
+  payment or a verification; an arm that logs or returns the error is not reported. Not covered: a shell command
+  built in a variable whose assignment is not visible, a SQL string passed to the query in a variable built on
+  another line, a `rustls` verifier's own code, and `let _ = fallible();`, which discards a `Result` on purpose as
+  often as by mistake.
+- **C#.** `JH103` reports `Process.Start` and `ProcessStartInfo` (positional or `FileName`/`Arguments`) that start
+  `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program started
+  with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is minor.
+  `JH107` reports `MD5` and `SHA1` (`Create`, `HashData`, the `CryptoServiceProvider` and `Managed` classes),
+  `HashAlgorithmName.MD5` and `SHA1` (a hash named for a signature or key derivation), `DES` and `CipherMode.ECB`; a
+  digest is major only where the code names a security use (see `JH107` under Changed). `JH109` reports
+  `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor without `AllowCredentials()`; `WithOrigins(...)` is
+  not reported. `JH110` reports `SetUnixFileMode` or `UnixCreateMode` with `UnixFileMode.OtherWrite`. `JH115`
+  reports `RequireSignedTokens = false` and a `SignatureValidator` that returns a new token without checking it;
+  `ValidateIssuerSigningKey = false` alone is not reported, since the signature is still checked. `JH118` reports
+  `DtdProcessing.Parse`, an `XmlUrlResolver` and `ProhibitDtd = false`. `JH104` (concatenation) and `JH139`
+  (interpolation) no longer report SQL whose values are literals or locals assigned only fixed text above in the
+  method. Not covered: a process started from a `ProcessStartInfo` built over several statements, a `const` declared
+  at class level (its use in SQL is still reported), `TripleDES`, and XML parsers left at a framework's older
+  defaults.
+- **JavaScript and TypeScript.** `JH107` read lines with string contents blanked, so `createHash("md5")`, whose
+  algorithm is a string, could never match; it now reads strings and reports only where the call itself is code, not
+  text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest is major only where
+  the code names a security use (see `JH107` under Changed), and SHA-256 or GCM is not reported. `JH115` reports
+  `algorithms: ["none"]`, and `jwt.decode` (and `decodeJwt`) at minor, since it reads a token without checking it;
+  `jwt.verify` with a named algorithm is not reported. `JH103` reports `exec` imported from `child_process` by
+  destructuring, by named import (also renamed or promisified) or through a namespace, given a command built from a
+  value; a fixed command is minor, and an `exec` that is not child_process's (a regular expression's, a database's)
+  is not reported. `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
+  `.catch(function () {})`), major when what failed is a write or a payment; a catch that logs, rethrows or calls a
+  handler is not reported. `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode switch,
+  and its patterns are Python's. Not covered: `exec` passed around under another name, a `spawn` with `shell: true`
+  and a command built from a value, and promises left without any `.catch`.
+- **Python.** `JH130` read lines with string contents blanked, so its `'*'` could never match and
+  `ALLOWED_HOSTS = ["*"]` was never reported; it now reads strings, in a list or a tuple, and only where
+  `ALLOWED_HOSTS` itself is code. `JH118` reports an XML parser called through the name it is imported under
+  (`import xml.etree.ElementTree as ET`, `from lxml import etree`, `from xml.dom import minidom`,
+  `from xml.etree.ElementTree import fromstring`); `defusedxml` under the same names is not reported. `JH109`
+  reports Flask-CORS open to every origin (`CORS(app, origins="*")`, a resources map with `"origins": "*"`, and
+  `CORS(app)` alone, whose default is every origin), major with `supports_credentials=True`; `CORS(app)` from
+  another library, and a list of origins, are not reported. `JH122` reports the argument-list form,
+  `subprocess.run(["docker", "run", "--privileged", image])`. Not covered: `ALLOWED_HOSTS` read from the
+  environment with `*` as its default, Flask-CORS's `@cross_origin()` decorator, and an XML parser reached through
+  an attribute chain or a variable.
+- **Tests in C# and Rust.** `JH501` reports xUnit's `[Fact(Skip = ...)]` and `[Theory(Skip = ...)]`, NUnit's and
+  MSTest's `[Ignore]`, and Rust's `#[ignore]`. `JH502` reads xUnit (`[Fact]`, `[Theory]`), NUnit (`[Test]`,
+  `[TestCase]`) and MSTest (`[TestMethod]`) test methods: one with no `Assert`, `Should`, mock `Verify`, expected
+  exception or `throw`, and no call to an asserting helper, is reported, and a skipped one is left to `JH501`. C#
+  joins the project's helper collection: a method declared in a test file or a test project (a folder or file whose
+  name has the word Test or Tests, such as `MyApp.Tests/`) whose body asserts (an `Assert` class or method,
+  `Should`, `Verify`, `Expect`, `Throws`, a throw of something named for an assertion, or any throw under a checking
+  name) counts, in a base class in another file, a static helper class or an extension method, and so does one that
+  asserts through another such method. A method of the same name in the test's own file that does not assert takes
+  its place, and a helper that only builds a value is not an assertion. `JH504` reports `Assert.True(true)`,
+  `Assert.IsTrue(true)`, `Assert.False(false)` and `Assert.That(true)` in C#, and `assert!(true)`, `assert!(!false)`
+  and `assert_eq!(true, true)` in Rust; an assertion on a value is not reported. Not covered: a C# helper is matched
+  by its name alone, as for the other languages, so a call to a same-named method that is not the helper counts; a
+  C# local function, or a helper declared without an access modifier, is not read; C# test files outside a test path
+  (a test project folder named without Test) are not read by `JH502` at all; and Rust unit tests in a `src/` file,
+  which is not a test path.
+- **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
+  `"SHA-1"`, whose names are strings, for the first time (also in Kotlin); the same digest reading applies.
+
+Measured on the same 1,840 repositories against the code before the language changes, in locked-down containers,
+with every finding read down to info. 253,987 findings become 265,557: 11,619 are new, 49 are gone and 321 change
+level. New, by the language of the file: JavaScript and TypeScript 9,145, of which 8,112 are `JH201` on an empty
+promise handler (7,367 at minor), 559 `JH107` (433 at minor) and 410 `JH103`; Rust 1,417, of which 770 are `JH501`
+on `#[ignore]` (info), 265 `JH104` and 152 `JH116` (info); Python 696, of which 683 are `JH118` through an import
+alias (minor); C# 335, of which 246 are `JH502` and 57 `JH504`; Java and Kotlin 21, all `JH107`. Of the 321 that
+change level, 312 are Python `JH107` findings that move from major to minor and 9 move from minor to major, where a
+security word stands beside the digest. Checked against sampled findings of the rules touched that frontier AI
+models had labelled: none labelled right or minor is lost, and of the sampled `JH107` findings labelled wrong, all
+of them reported at major, all but one are now reported at minor. Not checked: whether the new findings are right;
+the Rust `JH104` findings, the C# `JH502` findings and the `JH201` findings at major have not been judged. The
+passport changes no decision and no reason. The reach map differs in no node, host, edge or snippet.
 
 ## [4.23.3] — 2026-12-01
 
