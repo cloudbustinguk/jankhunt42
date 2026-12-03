@@ -93,19 +93,24 @@ there.
   was reported when it had eight characters or more, so `PASTE_TOKEN_HERE`, `Bearer <token>` and `=password={{
   $json.password }}` were reported as hardcoded secrets, and so was a URL written with `api_key=YOUR_API_KEY_HERE`.
   A value is now fill-in text, and not reported, on what it says: it holds one of the markers `HERE`, `your`,
-  `undefined`, `XXXX`, `***` or `<name>`; it holds one of the placeholder words the line patterns refuse (`test`,
-  `demo`, `example`, `changeme`...); or it is one variable reference standing alone (`$API_KEY`, `${N8N_TOKEN}`: a
-  `$` inside a longer value is part of it). The same reading is applied to each credential found inside a longer
-  value, so a URL, a header or a connection string whose every credential is fill-in text is not reported, and one
-  that holds a real key beside a fill-in one still is. An expression is no longer taken for a literal, but a quoted
-  value written inside one is still reported when it is shaped like a credential. A known token format always
-  counts. A value that only lacks something (letters only, digits only, a phrase with spaces) is reported as before:
-  in an export it is a literal. The map's `literal parameter` references follow the same reading. Separately, a
-  `hashed_secret` line of a `.secrets.baseline` file holds a hash a secret scanner wrote and is no longer reported;
-  another token on such a line still is. Not covered: a real secret that holds one of the markers or placeholder
-  words (a password with `your` or `test` in it) is no longer reported in an n8n export; an example value with none
-  of them is still reported; sticky notes are still read as parameters, because the line patterns do not read a key
-  written inside a note's text, so a note's example key shaped like a real one is still reported.
+  `undefined`, `XXXX`, `***` or `<name>`, or it is one variable reference standing alone (`$API_KEY`,
+  `${N8N_TOKEN}`: a `$` inside a longer value is part of it). The same reading is applied to each credential found
+  inside a longer value, so a URL, a header or a connection string whose every credential is fill-in text is not
+  reported, and one that holds a real key beside a fill-in one still is. An expression is no longer taken for a
+  literal, but a quoted value written inside one is still reported when it is shaped like a credential. A known
+  token format always counts. A value that only lacks something (letters only, digits only, a phrase with spaces) is
+  reported as before: in an export it is a literal. A value that holds a word usually marking an example (`test`,
+  `demo`, `sample`, `example`, `fake`, `dummy`, `mock`, `changeme`...) is still reported, since a real credential
+  can hold one too; an export in which every reported value holds such a word is reported at major instead of
+  critical, with a message that says so and `example_words_only` in the finding. A value built on `passw` or
+  `secret` is never lowered: a weak real password is often built on one. The map's `literal parameter` references
+  follow the same reading. Separately, a `hashed_secret` line of a `.secrets.baseline` file holds a hash a secret
+  scanner wrote and is no longer reported; another token on such a line still is. Not covered: a real secret that
+  holds one of the fill-in markers (a password with `your` or `HERE` in it) is no longer reported in an n8n export;
+  an export whose only credentials are real ones that hold an example word is reported at major, which the
+  passport's rule on exposed credentials does not count; an example value with none of these words is still reported
+  at critical; sticky notes are still read as parameters, because the line patterns do not read a key written inside
+  a note's text, so a note's example key shaped like a real one is still reported.
 - **`JH104` no longer reports SQL built only from fixed text.** Each name a SQL line puts into its text (an
   interpolation, an operand of `+`, `%` or `.format`) is now looked up in the 60 lines above, back to the start of
   its function. The line is not reported when every assignment of every such name is fixed text: a string literal
@@ -138,17 +143,6 @@ there.
   asserts only through another helper elsewhere, one in a file not named for testing, one that throws a plain
   `Error` under a name that says nothing of checking, or one in another language, is not seen, and its tests are
   still reported.
-
-Measured on the same 1,840 repositories against the code before these fixes, in locked-down containers, with every
-finding read down to info. 270,604 findings become 253,321: 17,283 are gone and none is new. `JH101` gives 9,004
-fewer, `JH502` 5,593, `JH204` 1,655, `JH104` 641 and `JH423` 390; no other rule changes. Of the 14,150 `JH101` sites
-and lines that went (a file's sites are counted up to 50), 8,297 hold a fill-in marker, 2,419 are expressions, 2,039
-are `hashed_secret` lines, 1,104 hold a placeholder word and 291 are one variable reference; none went for lacking a
-digit or a letter. Checked against sampled findings of these five rules that frontier AI models had labelled: more
-than half of those labelled wrong are no longer reported, and none labelled right is, apart from one `JH104` finding
-whose interpolated value is a string literal assigned above it. The passport gives "pass" where it gave "review" in
-5 repositories and changes no other decision: the secret rule no longer gives review in 10 repositories and the
-score rule in 10. The reach map differs in no node, host, edge or snippet.
 
 ## [4.23.3] — 2026-12-01
 

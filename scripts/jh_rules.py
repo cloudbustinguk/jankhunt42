@@ -1469,16 +1469,22 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 continue
             if rule.id == 'JH101' and sf.rel.lower().endswith('.json'):     # only a .json file can be an n8n export
                 import jh_n8n
+                kinds: List[str] = []
                 try:
                     flows = jh_n8n.parse(sf.rel, '\n'.join(sf.raw)) or []
                     pointers = [jh_n8n.pointer(n['pointer'] + ['parameters']) + p
                                 for flow in flows for n in flow['nodes']
-                                for p in jh_n8n.secret_sites(n['raw']['parameters'])]
+                                for p in jh_n8n.secret_sites(n['raw']['parameters'], kinds=kinds)]
                 except (ValueError, RecursionError):
                     pointers = []
                 if pointers:
                     f = make_finding(rule, sf, 1, evidence='n8n export contains literal secret-shaped parameters (values withheld)',
                                      extra={'json_pointers': [jh_n8n.safe_pointer(p) for p in pointers[:50]], 'sites': len(pointers)})
+                    if 'literal' not in kinds:
+                        # every value holds a word that marks an example (test, demo, sample): still reported, one
+                        # level lower, and it says why. A value built on 'passw' or 'secret' is never lowered
+                        f.severity, f.confidence, f.message = 'major', 'medium', N8N_EXAMPLE_MESSAGE
+                        f.extra['example_words_only'] = True
                     _example_context(f)
                     if acceptor.accept(f):
                         result.findings.append(f)
@@ -2155,6 +2161,9 @@ _VULN_EXAMPLE_RE = re.compile(r"(?i)(?:^|/)(?:examples?|samples?|demos?|fixtures
 
 # a committed credential is real wherever it sits, examples included
 _SECRET_RULE_IDS = {"JH101", "JH401", "JH415", "JH706"}
+# JH101 for an n8n export whose every secret-looking value holds an example word: what is true, and no more
+N8N_EXAMPLE_MESSAGE = ("A credential-like literal is embedded in this n8n export. Each one holds a word that usually marks "
+                       "an example value (such as test, demo or sample); a real credential can hold such a word too.")
 
 
 def _example_context(f: Finding) -> None:

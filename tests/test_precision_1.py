@@ -154,10 +154,63 @@ class N8nSecrets(unittest.TestCase):
     def test_fill_in_text_is_not_reported(self):
         for value in ("YOUR_API_KEY_HERE", "PASTE_TOKEN_HERE_1", "your-api-key-1", "Bearer your_token_1", "undefined",
                       "XXXXXXXXXXXX", "sk-xxxx1234xxxx", "12345678********", "$API_KEY_1", "${N8N_TOKEN_2}", "${secrets.token1}",
-                      "Bearer <token>", "<api-key>", "Bearer $API_TOKEN_1", "my test token 1",
-                      "sk_test_4eC39HqLyjWDarjtT1", "demo1234demo"):
+                      "Bearer <token>", "<api-key>", "Bearer $API_TOKEN_1"):
             with self.subTest(value=value):
                 self.assertEqual(self.sites(http_node(apiKey=value)), [])
+
+    def lead(self, *nodes):
+        found = [f for f in scan_sources([source_from_text("flows/export.json", "/fixture/flows/export.json", n8n_export(*nodes))],
+                                         ScanOptions(rule_ids={"JH101"})).findings if f.extra.get("json_pointers")]
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else None
+
+    def test_a_value_with_an_example_word_is_still_reported_one_level_lower(self):
+        # test, demo, sample...: usually an example, and a real credential can hold one too (a test system's key)
+        import jh_rules
+        for node in (http_node(apiKey="my test token 1"), http_node(apiKey="sk_test_4eC39HqLyjWDarjtT1"),
+                     http_node(apiKey="demo1234demo"), http_node(password="changeme123"),
+                     http_node(apiKey="Bearer sample1234token"),
+                     http_node(url="https://api.example.invalid/v1?api_key=demo1234demo5678&page=1"),
+                     http_node(url="postgres://svc:demo1234demo@db.example.invalid/app"),
+                     http_node(headers='{"Authorization": "Bearer demo1234demo5678"}'),
+                     http_node(headers='{"X-Api-Key": "demo1234demo"}'),          # read as a header list, by name
+                     http_node(headers='[{"name": "X-Api-Key", "value": "sample-key-for-docs"}]')):
+            with self.subTest(node=str(node["parameters"])[:70]):
+                f = self.lead(node)
+                self.assertIsNotNone(f)
+                self.assertEqual((f.severity, f.confidence, f.message), ("major", "medium", jh_rules.N8N_EXAMPLE_MESSAGE))
+                self.assertIs(f.extra.get("example_words_only"), True)
+                self.assertEqual(len(f.extra["json_pointers"]), 1)
+
+    def test_a_password_built_on_passw_or_secret_is_reported_as_before(self):
+        # these words say what a value is, not that it is an example: a weak real password is often built on one
+        for node in (http_node(password="Passw" + "0rd2024"), http_node(apiKey="MySecret" + "99x"),
+                     http_node(password="s3cret" + "Passw" + "ord1"),
+                     http_node(url="postgres://svc:" + "Passw" + "0rd2024@db.example.invalid/app")):
+            with self.subTest(node=str(node["parameters"])[:50]):
+                f = self.lead(node)
+                self.assertIsNotNone(f)
+                self.assertEqual((f.severity, f.confidence), ("critical", "high"))
+                self.assertNotIn("example_words_only", f.extra)
+                self.assertNotIn("example value", f.message)
+
+    def test_one_other_value_keeps_the_export_critical(self):
+        f = self.lead(http_node(apiKey="demo1234demo"), http_node(apiKey=self.KEY14))
+        self.assertEqual((f.severity, f.confidence), ("critical", "high"))
+        self.assertNotIn("example_words_only", f.extra)
+        self.assertEqual(f.extra["json_pointers"], ["/nodes/0/parameters/apiKey", "/nodes/1/parameters/apiKey"])
+        # a header list with one of each is one site, and not an example
+        mixed = '{"X-Api-Key": "demo1234demo5678", "Authorization": "Bearer %s"}' % self.KEY14
+        self.assertEqual(self.lead(http_node(headers=mixed)).severity, "critical")
+        by_name = '{"X-Api-Key": "demo1234demo", "X-Token": "%s"}' % ("correct" + "horse" + "battery")
+        self.assertEqual(self.lead(http_node(headers=by_name)).severity, "critical")
+
+    def test_the_example_words_are_the_line_patterns_words_without_secret_and_passw(self):
+        import jh_n8n
+        import jh_rules
+        refused = jh_rules._CRED_DENY[jh_rules._CRED_DENY.index("(?i:") + 4:-2].split("|")
+        example = jh_n8n._EXAMPLE_WORD.pattern[len("(?i)"):].split("|")
+        self.assertEqual(sorted(refused), sorted(example + ["secret", "passw"]))
 
     def test_a_value_is_fill_in_text_on_what_it_says_not_on_what_it_lacks(self):
         # letters only, digits only, or a phrase: in an export these are literals, and beside a secret-looking
