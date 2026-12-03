@@ -3132,6 +3132,10 @@ _HELPER_ASSERT = {
                          r"\bexpect\s{0,4}\(|\bshould\b"),
     "js": re.compile(r"\bassert\b|\bexpect\s{0,4}\(|\bshould\b"),
     "rust": re.compile(r"\b(?:assert\w*|debug_assert\w*|prop_assert\w*|panic|unreachable)!"),
+    # C#: an Assert class or method (Assert.Equal, ClassicAssert.AreEqual, AssertValid(...)), Should, a mock's
+    # Verify, Expect, Throws
+    "csharp": re.compile(r"\b\w{0,20}Assert\w{0,20}\s{0,4}\.\s{0,4}\w|\.Should\w{0,30}\s{0,4}\(|\bVerify\w{0,30}\s{0,4}\(|"
+                         r"\bExpect\w{0,30}\s{0,4}\(|\bThrows\w{0,20}\b|\bAssert\w{0,30}\s{0,4}\("),
 }
 # a raise or a throw is an assertion when what is raised is named for one (AssertionError, ExpectationFailed,
 # self.failureException, a Mismatch), or when the helper itself is named for checking (check_ok, verifyTotals). A
@@ -3139,8 +3143,17 @@ _HELPER_ASSERT = {
 _HELPER_RAISES = {
     "python": re.compile(r"\braise\s{1,4}[\w.]{0,80}(?i:assert|expect|mismatch|fail)"),
     "js": re.compile(r"\bthrow\s{1,4}(?:new\s{1,4})?[\w.$]{0,80}(?i:assert|expect|mismatch|fail)"),
+    "csharp": re.compile(r"\bthrow\s{1,4}(?:new\s{1,4})?[\w.]{0,80}(?i:assert|expect|mismatch|fail)"),
 }
-_HELPER_RAISES_ANY = {"python": re.compile(r"\braise\b"), "js": re.compile(r"\bthrow\b")}
+_HELPER_RAISES_ANY = {"python": re.compile(r"\braise\b"), "js": re.compile(r"\bthrow\b"), "csharp": re.compile(r"\bthrow\b")}
+# C#: a method a test file or test project declares: modifiers, a return type, the name, then ( (also an extension
+# method or a generic one); a local function without modifiers is not read
+_CS_DEFINE_RE = re.compile(r"^\s{0,80}(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|abstract|"
+                           r"new|unsafe|partial|extern)\s{1,8}){1,6}(?:[\w<>\[\],.?]{1,80}\s{1,8})?([A-Za-z_]\w{0,80})"
+                           r"\s{0,4}(?:<[^<>\n]{0,80}>)?\s{0,4}\(")
+# a C# test project: a folder or file whose name has the word Test or Tests (MyApp.Tests/, UnitTests/, TestBase.cs)
+_CS_PATH_WORD_RE = re.compile(r"[A-Z]{2,}(?=[A-Z][a-z]|\b|\d|_|$)|[A-Z]?[a-z]+|[A-Z]+|\d+")
+HELPER_CLOSURE_ROUNDS = 5
 _CHECKING_NAME_RE = re.compile(r"(?i)assert|check|verif|expect|must|should")
 
 
@@ -3177,8 +3190,17 @@ _GENERIC_NAMES = frozenset((
     "debug", "toString", "default", "new", "resolve", "reject", "next", "done", "execute", "invoke", "handle"))
 
 
+def _csharp_test_path(rel: str) -> bool:
+    """A C# file in a test project: a folder or the file has the word Test or Tests in its name."""
+    for segment in rel.replace("\\", "/").split("/")[-12:]:
+        if any(w.lower() in ("test", "tests") for w in _CS_PATH_WORD_RE.findall(segment.rsplit(".cs", 1)[0][:120])):
+            return True
+    return False
+
+
 def _support_file(sf: SourceFile) -> bool:
-    return "test" in sf.kinds or is_test_path(sf.rel) or bool(_TEST_SUPPORT_RE.search(sf.rel)) or _support_name(sf.rel)
+    return "test" in sf.kinds or is_test_path(sf.rel) or bool(_TEST_SUPPORT_RE.search(sf.rel)) or \
+        _support_name(sf.rel) or (sf.lang == "csharp" and _csharp_test_path(sf.rel))
 
 
 def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
@@ -3187,6 +3209,19 @@ def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
     if sf.lang == "python":
         for start, end, name, _async in python_functions(sf):
             yield name, "\n".join(sf.code[start:min(end, start + HELPER_BODY_LINES) + 1])
+        return
+    if sf.lang == "csharp":
+        for k, line in enumerate(sf.code):
+            m = _CS_DEFINE_RE.match(line) if "(" in line else None
+            if not m:
+                continue
+            ahead = " ".join(sf.code[k:k + 3])
+            if "{" in ahead and ("=>" not in ahead or ahead.index("{") < ahead.index("=>")):
+                end, _opened = _brace_blocks(sf, k, max_lines=HELPER_BODY_LINES)
+                yield m.group(1), "\n".join(sf.code[k:end + 1])
+            else:                                       # an expression body: => ... ;
+                end = next((j for j in range(k, min(k + 6, len(sf.code))) if ";" in sf.code[j]), k)
+                yield m.group(1), "\n".join(sf.code[k:end + 1])
         return
     regex = _RUST_FN_RE if sf.lang == "rust" else _JS_FUNCTION_RE
     for k, line in enumerate(sf.code):
@@ -3201,7 +3236,7 @@ def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
 
 
 def _helper_lang(sf: SourceFile) -> Optional[str]:
-    return {"python": "python", "rust": "rust", "js": "js", "ts": "js"}.get(sf.lang)
+    return {"python": "python", "rust": "rust", "js": "js", "ts": "js", "csharp": "csharp"}.get(sf.lang)
 
 
 def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
@@ -3209,6 +3244,7 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
     whose body asserts (see TEST_HELPERS for the bounds)."""
     global TEST_HELPERS
     names: Set[str] = set()
+    pending: List[Tuple[str, str]] = []
     files = total = 0
     for sf in sources:
         lang = _helper_lang(sf)
@@ -3221,8 +3257,20 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
         files += 1
         total += len(sf.code)
         for name, body in _defined_functions(sf):
-            if name and name not in _GENERIC_NAMES and _helper_asserts(lang, name, body):
+            if not name or name in _GENERIC_NAMES:
+                continue
+            if _helper_asserts(lang, name, body):
                 names.add(name)
+            elif lang == "csharp":
+                pending.append((name, body))
+    # C#: a helper that asserts through another helper (a base-class method calling AssertOk) asserts too, followed
+    # through at most HELPER_CLOSURE_ROUNDS steps
+    for _ in range(HELPER_CLOSURE_ROUNDS):
+        more = {name for name, body in pending if name not in names
+                and any(c.group(1) in names and c.group(1) != name for c in _CALL_NAME_RE.finditer(body))}
+        if not more:
+            break
+        names |= more
     TEST_HELPERS = frozenset(names)
 
 
@@ -3388,6 +3436,11 @@ def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
     or throw. A skipped test ([Fact(Skip = ...)], [Ignore]) is JH501's, not this rule's."""
     out: List[Finding] = []
     lines = sf.code
+    # a method of this file that neither asserts nor calls a project helper takes the place of a helper of its name
+    shadowed = {name for name, body in _defined_functions(sf)
+                if not _helper_asserts("csharp", name, body)
+                and not any(c.group(1) in TEST_HELPERS and c.group(1) != name for c in _CALL_NAME_RE.finditer(body))} \
+        if TEST_HELPERS else set()
     for i, line in enumerate(lines):
         attr = _CS_TEST_ATTR_RE.match(line)
         if not attr:
@@ -3400,9 +3453,10 @@ def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
             continue
         end, opened = _brace_blocks(sf, j, max_lines=400)
         body = "\n".join(lines[j:end + 1])
-        if opened and not _CS_ASSERT_RE.search(body):
+        name = _CS_METHOD_RE.search(lines[j]).group(1)
+        if opened and not _CS_ASSERT_RE.search(body) and not _calls_project_helper(body, shadowed | {name}):
             out.append(make_finding(rule, sf, j + 1, end_line=end + 1,
-                                    message="Test '%s' contains no assertion." % _CS_METHOD_RE.search(lines[j]).group(1)))
+                                    message="Test '%s' contains no assertion." % name))
     return out
 
 

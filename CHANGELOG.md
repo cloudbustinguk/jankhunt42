@@ -237,11 +237,19 @@ reported, or reported lower. A pattern written for one language's syntax now run
 - **Tests in C# and Rust.** `JH501` reports xUnit's `[Fact(Skip = ...)]` and `[Theory(Skip = ...)]`, NUnit's and
   MSTest's `[Ignore]`, and Rust's `#[ignore]`. `JH502` reads xUnit (`[Fact]`, `[Theory]`), NUnit (`[Test]`,
   `[TestCase]`) and MSTest (`[TestMethod]`) test methods: one with no `Assert`, `Should`, mock `Verify`, expected
-  exception or `throw` is reported, and a skipped one is left to `JH501`. `JH504` reports `Assert.True(true)`,
+  exception or `throw`, and no call to an asserting helper, is reported, and a skipped one is left to `JH501`. C#
+  joins the project's helper collection: a method declared in a test file or a test project (a folder or file whose
+  name has the word Test or Tests, such as `MyApp.Tests/`) whose body asserts (an `Assert` class or method,
+  `Should`, `Verify`, `Expect`, `Throws`, a throw of something named for an assertion, or any throw under a checking
+  name) counts, in a base class in another file, a static helper class or an extension method, and so does one that
+  asserts through another such method. A method of the same name in the test's own file that does not assert takes
+  its place, and a helper that only builds a value is not an assertion. `JH504` reports `Assert.True(true)`,
   `Assert.IsTrue(true)`, `Assert.False(false)` and `Assert.That(true)` in C#, and `assert!(true)`, `assert!(!false)`
-  and `assert_eq!(true, true)` in Rust; an assertion on a value is not reported. Not covered: a C# test that asserts
-  only through a helper method (helpers are collected for Python, JavaScript, TypeScript and Rust), and Rust unit
-  tests in a `src/` file, which is not a test path.
+  and `assert_eq!(true, true)` in Rust; an assertion on a value is not reported. Not covered: a C# helper is matched
+  by its name alone, as for the other languages, so a call to a same-named method that is not the helper counts; a
+  C# local function, or a helper declared without an access modifier, is not read; C# test files outside a test path
+  (a test project folder named without Test) are not read by `JH502` at all; and Rust unit tests in a `src/` file,
+  which is not a test path.
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
   `"SHA-1"`, whose names are strings, for the first time (also in Kotlin); the same digest reading applies.
 

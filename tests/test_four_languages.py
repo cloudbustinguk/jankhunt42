@@ -467,6 +467,80 @@ class TestRules(unittest.TestCase):
                 self.assertEqual(found("JH504", "tests/calc.rs", "#[test]\nfn t() {\n    %s\n}\n" % line), [])
 
 
+def found_in(files, rule, path):
+    """(line, severity) of one rule's findings in one file of several invented ones, scanned together."""
+    sources = [source_from_text(rel, "/fixture/" + rel, text) for rel, text in files.items()]
+    return sorted((f.line, f.severity) for f in scan_sources(sources, ScanOptions(rule_ids={rule})).findings
+                  if f.rule == rule and f.path == path)
+
+
+class CSharpTestHelpers(unittest.TestCase):
+    """JH502 in C#: a test that calls a helper which asserts, in its own file or another of the test project (a base
+    class, a static helper class, an extension method), asserts through it."""
+
+    TEST = "public class OrderTests : TestBase {\n    [Fact]\n    public void Places() {\n        var o = Place();\n        %s\n    }\n}\n"
+    PATH = "tests/OrderTests.cs"
+
+    def lines(self, call, helpers):
+        return found_in(dict({self.PATH: self.TEST % call}, **helpers), "JH502", self.PATH)
+
+    def test_a_helper_that_asserts_counts(self):
+        cases = {
+            "a base class in another file": ("ExpectPlaced(o);", {"tests/Support/TestBase.cs":
+                "public abstract class TestBase {\n    protected void ExpectPlaced(Order o) {\n        Assert.Equal(Status.Placed, o.Status);\n    }\n}\n"}),
+            "a static helper class": ("OrderChecks.IsPlaced(o);", {"MyApp.Tests/Helpers/OrderChecks.cs":
+                "public static class OrderChecks {\n    public static void IsPlaced(Order o) {\n        o.Status.Should().Be(Status.Placed);\n    }\n}\n"}),
+            "an extension method with an expression body": ("o.CheckPlaced();", {"UnitTests/Extensions.cs":
+                "public static class OrderExtensions {\n    public static void CheckPlaced(this Order o) => Assert.True(o.Placed);\n}\n"}),
+            "a helper that asserts through another helper": ("Confirm(o);", {"tests/Support/TestBase.cs":
+                "public abstract class TestBase {\n    protected void Confirm(Order o) {\n        var s = o.Status;\n        CheckStatus(s);\n    }\n"
+                "    protected void CheckStatus(Status s) {\n        Assert.Equal(Status.Placed, s);\n    }\n}\n"}),
+            "a helper that throws under a checking name": ("VerifyTotals(o);", {"tests/Support/Checks.cs":
+                "public static class Checks {\n    public static void VerifyTotals(Order o) {\n        if (o.Total < 0) throw new InvalidOperationException();\n    }\n}\n"}),
+            "a helper that throws an assertion": ("Totals(o);", {"tests/Support/Checks.cs":
+                "public static class Checks {\n    public static void Totals(Order o) {\n        if (o.Total < 0) throw new AssertionException(\"negative\");\n    }\n}\n"}),
+        }
+        for what, (call, helpers) in cases.items():
+            with self.subTest(what=what):
+                self.assertEqual(self.lines(call, helpers), [])
+
+    def test_a_helper_that_does_not_assert_or_is_not_in_a_test_project_does_not(self):
+        cases = {
+            "a builder": ("var x = Build(o);", {"tests/Support/Builders.cs":
+                "public static class Builders {\n    public static Order Build(Order o) {\n        return new Order(o.Id);\n    }\n}\n"}),
+            "a helper in application code": ("ConfirmPlaced(o);", {"src/Orders/Checks.cs":
+                "public static class Checks {\n    public static void ConfirmPlaced(Order o) {\n        Assert.Equal(1, 1);\n    }\n}\n"}),
+            "a helper that throws on a missing file": ("Load(o);", {"tests/Support/Files.cs":
+                "public static class Files {\n    public static void Load(Order o) {\n        if (o == null) throw new FileNotFoundException();\n    }\n}\n"}),
+            "no helper at all": ("Ship(o);", {}),
+        }
+        for what, (call, helpers) in cases.items():
+            with self.subTest(what=what):
+                self.assertEqual(self.lines(call, helpers), [(3, "minor")])
+
+    def test_a_same_named_method_of_the_test_file_takes_the_helpers_place(self):
+        test = self.TEST % "ConfirmPlaced(o);"
+        test = test[:-2] + "    private void ConfirmPlaced(Order o) {\n        Log(o);\n    }\n}\n"
+        files = {self.PATH: test, "tests/Support/TestBase.cs":
+                 "public abstract class TestBase {\n    protected void ConfirmPlaced(Order o) {\n        Assert.Equal(Status.Placed, o.Status);\n    }\n}\n"}
+        self.assertEqual(found_in(files, "JH502", self.PATH), [(3, "minor")])
+
+    def test_a_helper_of_the_same_file_that_asserts(self):
+        test = self.TEST % "ConfirmPlaced(o);"
+        test = test[:-2] + "    private void ConfirmPlaced(Order o) {\n        Assert.Equal(Status.Placed, o.Status);\n    }\n}\n"
+        self.assertEqual(found_in({self.PATH: test}, "JH502", self.PATH), [])
+
+    def test_test_project_paths(self):
+        import jh_checks
+        for rel in ("MyApp.Tests/Helpers/X.cs", "UnitTests/X.cs", "src/IntegrationTests/X.cs", "tests/TestBase.cs",
+                    "Support/TestHelpers.cs"):
+            with self.subTest(rel=rel):
+                self.assertTrue(jh_checks._csharp_test_path(rel))
+        for rel in ("src/Contest/X.cs", "src/Attestation.cs", "src/Orders/Checks.cs", "src/Latest/X.cs"):
+            with self.subTest(rel=rel):
+                self.assertFalse(jh_checks._csharp_test_path(rel))
+
+
 class PatternsByLanguage(unittest.TestCase):
     """A pattern written for one language's syntax runs only on that language's files (it carries (?#L:...))."""
 
