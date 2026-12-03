@@ -185,6 +185,20 @@ reported, or reported lower.
   command built in a variable whose assignment is not visible, a SQL string passed to the query in a variable built
   on another line, a `rustls` verifier's own code, and `let _ = fallible();`, which discards a `Result` on purpose
   as often as by mistake.
+- **C#.** `JH103` reports `Process.Start` and `ProcessStartInfo` (positional or `FileName`/`Arguments`) that start
+  `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program
+  started with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is
+  minor. `JH107` reports `MD5` and `SHA1` (`Create`, `HashData`, the `CryptoServiceProvider` and `Managed`
+  classes), `HashAlgorithmName.MD5` and `SHA1`, `DES` and `CipherMode.ECB`; a digest assigned to a name such as
+  `etag` or `cacheKey` is minor. `JH109` reports `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor
+  without `AllowCredentials()`; `WithOrigins(...)` is not reported. `JH110` reports `SetUnixFileMode` or
+  `UnixCreateMode` with `UnixFileMode.OtherWrite`. `JH115` reports `RequireSignedTokens = false` and a
+  `SignatureValidator` that returns a new token without checking it; `ValidateIssuerSigningKey = false` alone is
+  not reported, since the signature is still checked. `JH118` reports `DtdProcessing.Parse`, an
+  `XmlUrlResolver` and `ProhibitDtd = false`. `JH104` (concatenation) and `JH139` (interpolation) no longer report
+  SQL whose values are literals or locals assigned only fixed text above in the method. Not covered: a process
+  started from a `ProcessStartInfo` built over several statements, a `const` declared at class level (its use in
+  SQL is still reported), `TripleDES`, and XML parsers left at a framework's older defaults.
 
 ## [4.23.3] — 2026-12-01
 

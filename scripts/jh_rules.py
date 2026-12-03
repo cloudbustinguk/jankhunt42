@@ -208,6 +208,7 @@ RULES: List[Rule] = [
           r"\bProcessBuilder\s*\(",
           r"\bcommands\.getoutput\s*\(",
           r"\b(?:(?:std|tokio)::process::)?Command::new\s*\(",             # Rust: reported only when it starts a shell
+          r"\bProcess\.Start\s{0,4}\(|\bnew\s{1,4}ProcessStartInfo\b",         # C#: reported only when it starts a shell
       )),
     R("JH104", "Dynamic SQL", "major", "security",
       "SQL built by concatenation or interpolation lets attacker-controlled values change the query structure.",
@@ -283,6 +284,11 @@ RULES: List[Rule] = [
           r"\bCipher::(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)",
           r"\b(?:ecb::)?(?:Encryptor|Decryptor)\s{0,4}<\s{0,4}(?:des::)?(?:Des|TdesEde3|Aes\d{3})\b|\bEcb\s{0,4}<",
           r"\b(?:des::Des|rc4::Rc4)\b",
+          # C#: MD5 and SHA-1, a hash name for signatures and key derivation, DES and ECB
+          r"\b(?:MD5|SHA1)\.(?:Create|HashData|HashDataAsync)\s{0,4}\(",
+          r"\bnew\s{1,4}(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)\s{0,4}\(",
+          r"\bHashAlgorithmName\.(?:MD5|SHA1)\b",
+          r"\bDES\.Create\s{0,4}\(|\bnew\s{1,4}DESCryptoServiceProvider\b|\bCipherMode\.ECB\b",
       )),
     R("JH108", "Debug mode enabled", "major", "security",
       "Debug mode often exposes stack traces, interactive consoles, and code execution.",
@@ -304,6 +310,9 @@ RULES: List[Rule] = [
           r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)",
           r"\bCors::permissive\s{0,4}\(\s{0,4}\)",
           r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)",
+          # C#: ASP.NET Core's policy builder
+          r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)",
+          r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)",
       )),
     R("JH110", "World-writable permissions", "major", "security",
       "chmod 777 makes files or executables writable by every local user.",
@@ -311,7 +320,9 @@ RULES: List[Rule] = [
       confidence="high", langs=SCRIPT + CLIKE + ("yaml",),
       patterns=(r"\bchmod\s+(?:0?777|a\+rwx)\b", r"\bos\.chmod\s*\([^,]+,\s*0o?777\b",
                 # Rust: a mode set on a file's permissions (no umask applies) with the write bit for others
-                r"\b(?:from_mode|set_mode)\s{0,4}\(\s{0,4}0o[0-7]{0,3}[2367]\s{0,4}\)")),
+                r"\b(?:from_mode|set_mode)\s{0,4}\(\s{0,4}0o[0-7]{0,3}[2367]\s{0,4}\)",
+                # C#: a Unix file mode that lets others write
+                r"\b(?:SetUnixFileMode|UnixCreateMode)\b[^;\n]{0,300}\bUnixFileMode\.OtherWrite\b")),
     R("JH111", "Remote script piped to shell", "critical", "security",
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
@@ -339,6 +350,10 @@ RULES: List[Rule] = [
           # Rust: jsonwebtoken
           r"\binsecure_disable_signature_validation\s{0,4}\(\s{0,4}\)",
           r"\bdangerous_insecure_decode(?:_with_validation)?\b",
+          # C#: TokenValidationParameters that accept unsigned tokens, or a validator that checks nothing
+          r"\bRequireSignedTokens\s{0,4}=\s{0,4}false\b",
+          r"\bSignatureValidator\s{0,4}=\s{0,4}(?:delegate\s{0,4}\([^)\n]{0,160}\)|\(?[\w\s,]{0,60}\)?\s{0,4}=>)\s{0,4}(?:\{\s{0,4}return\s{1,4})?"
+          r"new\s{1,4}(?:JwtSecurityToken|JsonWebToken)\s{0,4}\(",
       )),
     R("JH116", "Binds all network interfaces", "info", "security",
       "Listening on 0.0.0.0 exposes the service to every reachable network, not just localhost.",
@@ -358,7 +373,11 @@ RULES: List[Rule] = [
       "XML parsers can resolve external entities or expand hostile payloads unless hardened.",
       "Disable DTDs/external entities (defusedxml, resolve_entities=False) and cap input size.",
       confidence="low", langs=PY + JVM + ("php", "csharp", "ruby"),
-      patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",)),
+      patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",
+                # C#: DTD processing switched on, or a resolver that fetches external entities
+                r"\bDtdProcessing\s{0,4}=\s{0,4}DtdProcessing\.Parse\b",
+                r"\bXmlResolver\s{0,4}=\s{0,4}new\s{1,4}XmlUrlResolver\s{0,4}\(",
+                r"\bProhibitDtd\s{0,4}=\s{0,4}false\b")),
     R("JH119", "Unsafe tar extraction", "major", "security",
       "extractall on an untrusted tar can write outside the target directory (zip-slip/path traversal).",
       "Validate every member path, reject absolute/.. entries, and extract into a fresh sandbox directory.",
@@ -1730,6 +1749,19 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity, confidence = "minor", "low"
                             message = (rule.message + " A shell is started with -c, but the command string is not "
                                        "on this statement; check where it comes from.")
+                    if rule.id == "JH103" and "ProcessStartInfo" in pat.pattern:
+                        cs_shell = _csharp_process_shell(sf, idx, m.start())
+                        if cs_shell is None:
+                            continue            # Process.Start runs the program named; no shell between
+                        if cs_shell == "fixed":
+                            severity, confidence = "minor", "medium"
+                            message = (rule.message + " The command is a fixed literal with no interpolated or "
+                                       "concatenated value, so nothing attacker-controlled reaches the shell; a "
+                                       "minor hygiene note, not a shell-injection.")
+                        elif cs_shell == "unseen":
+                            severity, confidence = "minor", "low"
+                            message = (rule.message + " A shell is started with a command flag, but the command "
+                                       "string is not on this statement; check where it comes from.")
                     if rule.id == "JH109" and _inside_prose_string(sf.nocomment[idx - 1], m.start()):
                         continue                # advice text ("origin: '*' lets any website ..."), not a setting
                     if rule.id in ("JH124", "JH125") and _inside_regex_literal(sf.nocomment[idx - 1], m.start()):
@@ -2802,6 +2834,52 @@ def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
         fmt = _rust_format_operands(command.lstrip("&"))
         return "fixed" if fmt == [] else "major"
     return "fixed" if _fixed_operand(sf, idx, command.lstrip("&")) else "major"
+
+
+def _command_string_kind(sf: SourceFile, idx: int, command: Optional[str]) -> str:
+    """How fixed a command string is: "fixed" for a literal or a name assigned only fixed text, "major" for one that
+    holds a value (an interpolation, a +, any other name), "unseen" when it is not there."""
+    if command is None:
+        return "unseen"
+    command = command.strip()
+    if re.fullmatch(r"@?" + _PLAIN_LIT, command):
+        return "fixed"
+    if re.match(r"(?:\$@?|@\$)\"", command):
+        return "major" if re.search(r"(?<!\{)\{(?!\{)", command) else "fixed"
+    if "+" in re.sub(_PLAIN_LIT, "''", command):
+        parts = [p.strip() for p in re.sub(_PLAIN_LIT, "''", command).split("+")]
+        return "fixed" if all(p == "''" or _fixed_operand(sf, idx, p) for p in parts) else "major"
+    return "fixed" if _fixed_operand(sf, idx, command) else "major"
+
+
+_CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
+
+
+def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
+    """JH103 in C#. Process.Start and ProcessStartInfo run the program they name; no shell parses the arguments. None
+    unless the program is a shell (cmd, sh, bash, powershell...) named by a literal and its arguments begin with a
+    command flag (/c, -c, -Command). Then the kind of the command string (_command_string_kind)."""
+    if sf.lang != "csharp":
+        return None
+    text = " ".join([sf.nocomment[idx - 1][col:]] + sf.nocomment[idx:idx + 8])
+    end = re.search(r";", re.sub(_PLAIN_LIT, lambda m: " " * len(m.group(0)), text))
+    text = text[:end.start()] if end else text
+    program = arguments = None
+    call = re.match(r"(?:Process\.Start|new\s{1,4}ProcessStartInfo)\s{0,4}\(", text)
+    args = _call_args(text, call.end()) if call else None
+    if args:
+        program, arguments = args[0], (", ".join(args[1:]) if len(args) > 1 else None)
+    named = re.search(r"\bFileName\s{0,4}=\s{0,4}(%s)" % _PLAIN_LIT, text)
+    if named:
+        program = named.group(1)
+        given = re.search(r"\bArguments\s{0,4}=\s{0,4}([^,}\n]{1,400})", text)
+        arguments = given.group(1).strip() if given else None
+    if not program or not re.fullmatch(_PLAIN_LIT, program):
+        return None
+    name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1])[-1].lower())
+    if name not in _COMMAND_SHELLS or not arguments or not _CS_SHELL_ARGS.match(arguments):
+        return None
+    return _command_string_kind(sf, idx, arguments)
 
 
 def _processbuilder_shell(tail: str) -> Optional[str]:

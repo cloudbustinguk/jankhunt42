@@ -11,13 +11,24 @@ controls apply as documented in [rulesets](rulesets.md).
 | JH136 | Any origin combined with credentials | Anonymous public CORS; exact trusted origins; separate policies |
 | JH137 | Developer errors outside a development guard | Calls inside `if (Environment.IsDevelopment())`, including single statements |
 | JH138 | Public cleartext Kestrel listener without visible redirection | `UseUrls`, `app.Run`/`RunAsync` URLs, `Urls.Add`, `ListenAnyIP` and `Listen(IPAddress.Any)` are read. Localhost, `UseHttps`, HTTPS redirection with an HTTPS port configured (an HTTPS URL or endpoint, `HttpsPort`, `https_port`, `ASPNETCORE_HTTPS_PORTS`), development/launch settings |
-| JH139 | Interpolated SQL reaching a string database API | Parameterized EF `FromSql`/`FromSqlInterpolated`, Dapper parameters, unused SQL examples |
+| JH139 | Interpolated SQL reaching a string database API | Parameterized EF `FromSql`/`FromSqlInterpolated`, Dapper parameters, unused SQL examples, values that are literals or locals assigned only fixed text above in the method |
 | JH140 | Type metadata accepted during deserialization | `TypeNameHandling.None`, serialization-only settings, an explicit binder requiring separate review |
 | JH141 | Personal fields passed to an identified AI client without visible redaction, including fields assigned to a payload after it is built | Redacted fields, fields cleared before the call (`null`, `""`, a redactor; not under a condition), same-named locals in other handlers, ordinary non-AI clients, string examples |
 | JH142 | Floating PackageReference/PackageVersion | Fixed versions; XML comments |
 | JH143 | Network download in an MSBuild Exec command | Local commands; XML comments |
 
-Existing secret, certificate-validation and BinaryFormatter rules also apply.
+Existing secret, certificate-validation and BinaryFormatter rules also apply. The general rules read these C#
+forms:
+
+| Rule | C# lead | Not reported, or reported lower |
+|---|---|---|
+| JH103 | `Process.Start` or `ProcessStartInfo` (also `FileName`/`Arguments`) that starts `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value | A program started with its own arguments (`Process.Start("git", "status")`); a fixed literal command is minor |
+| JH104 | SQL text concatenated with `+` | Concatenated locals assigned only fixed text above in the method |
+| JH107 | `MD5`/`SHA1` (`Create`, `HashData`, the `CryptoServiceProvider`/`Managed` classes), `HashAlgorithmName.MD5`/`SHA1`, `DES`, `CipherMode.ECB` | A digest assigned to a name such as `etag`, `cacheKey` or `checksum` is minor; SHA-256 and CBC/GCM are not reported |
+| JH109 | `AllowAnyOrigin()`, `SetIsOriginAllowed(_ => true)` | Minor without `AllowCredentials()`; `WithOrigins(...)` is not reported |
+| JH110 | `SetUnixFileMode` or `UnixCreateMode` with `UnixFileMode.OtherWrite` | Modes without write for others |
+| JH115 | `RequireSignedTokens = false`, a `SignatureValidator` that returns a new token without checking it | `ValidateIssuerSigningKey = false` alone (the signature is still checked) |
+| JH118 | `DtdProcessing.Parse`, `XmlResolver = new XmlUrlResolver()`, `ProhibitDtd = false` | `DtdProcessing.Prohibit`, `XmlResolver = null` |
 
 These checks use masked code, balanced call/block spans and project-local context.
 Simple boolean development checks and their branches are tracked; controls that

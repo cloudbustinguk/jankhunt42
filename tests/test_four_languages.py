@@ -168,5 +168,106 @@ class Rust(unittest.TestCase):
                 self.assertEqual(self.rs("JH201", body), [])
 
 
+def method(body):
+    """A C# method around body; body's first line is line 3."""
+    return ("class Handler {\n    public void Run(string host, string name, int id, SqlConnection conn) {\n%s    }\n}\n"
+            % "".join("        %s\n" % line for line in body.split("\n")))
+
+
+class CSharp(unittest.TestCase):
+    def cs(self, rule, body, name="Handler.cs"):
+        return found(rule, name, method(body))
+
+    # JH103: a shell started with a command string
+    def test_jh103_shell_command(self):
+        for body in ('Process.Start("cmd.exe", "/c ping " + host);',
+                     'var psi = new ProcessStartInfo("/bin/sh", $"-c \\"ping -c 1 {host}\\"");',
+                     'var psi = new ProcessStartInfo { FileName = "powershell", Arguments = "-Command " + name };',
+                     'Process.Start("bash", $"-c \\"tar xf {name}\\"");'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH103", body), [(3, "major")])
+
+    def test_jh103_no_shell_or_a_fixed_command(self):
+        for body in ('Process.Start("git", "status");', 'var psi = new ProcessStartInfo("dotnet", "build " + name);',
+                     'Process.Start(psi);', 'Process.Start("notepad.exe", path);',
+                     'Process.Start("ping", "-c 1 " + host);', 'Process.Start("bash", "deploy.sh " + name);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH103", body), [])
+        self.assertEqual(self.cs("JH103", 'Process.Start("cmd.exe", "/c dir");'), [(3, "minor")])
+
+    # JH104 and JH139: SQL built from values; fixed text is not reported
+    def test_jh104_concatenation(self):
+        self.assertEqual(self.cs("JH104", 'var cmd = new SqlCommand("SELECT * FROM users WHERE name = \'" + name + "\'", conn);'),
+                         [(3, "major")])
+        for body in ('var table = "users";\nvar cmd = new SqlCommand("SELECT * FROM " + table + " WHERE id = @id", conn);',
+                     'const string Table = "users";\nvar cmd = new SqlCommand("DELETE FROM " + Table + " WHERE id = @id", conn);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH104", body), [])
+
+    def test_jh139_interpolation(self):
+        self.assertEqual(self.cs("JH139", 'var cmd = new SqlCommand($"SELECT * FROM users WHERE name = \'{name}\'", conn);'),
+                         [(3, "major")])
+        for body in ('var table = "users";\nvar cmd = new SqlCommand($"SELECT * FROM {table} WHERE id = @id", conn);',
+                     'var order = id > 0 ? "ASC" : "DESC";\ndb.Users.FromSqlRaw($"SELECT * FROM users ORDER BY name {order}");'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH139", body), [])
+
+    # JH107: MD5, SHA-1, DES, ECB
+    def test_jh107_weak_crypto(self):
+        for body in ('using var md5 = MD5.Create();', 'var h = SHA1.Create().ComputeHash(token);',
+                     'var p = new MD5CryptoServiceProvider();', 'var des = DES.Create();',
+                     'aes.Mode = CipherMode.ECB;',
+                     'var kdf = new Rfc2898DeriveBytes(password, salt, 1000, HashAlgorithmName.SHA1);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH107", body), [(3, "major")])
+
+    def test_jh107_digest_as_an_identifier_is_lower(self):
+        for body in ('var etag = Convert.ToHexString(MD5.HashData(bytes));', 'string cacheKey = Convert.ToHexString(SHA1.HashData(url));'):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.cs("JH107", body)], ["minor"])
+        for body in ('var h = SHA256.HashData(bytes);', 'aes.Mode = CipherMode.CBC;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH107", body), [])
+
+    # JH115: tokens accepted without their signature
+    def test_jh115_jwt(self):
+        for body in ('var p = new TokenValidationParameters { RequireSignedTokens = false };',
+                     'p.SignatureValidator = (token, parameters) => new JwtSecurityToken(token);',
+                     'p.SignatureValidator = delegate (string t, TokenValidationParameters v) { return new JwtSecurityToken(t); };'):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.cs("JH115", body)], ["critical"])
+        for body in ('var p = new TokenValidationParameters { RequireSignedTokens = true, ValidateIssuerSigningKey = true };',
+                     'var p = new TokenValidationParameters { ValidateLifetime = false };'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH115", body), [])
+
+    # JH118: XML parsers that resolve external entities
+    def test_jh118_xml(self):
+        for body in ('var s = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse };',
+                     'var d = new XmlDocument { XmlResolver = new XmlUrlResolver() };', 'settings.ProhibitDtd = false;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH118", body), [(3, "minor")])
+        for body in ('var s = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };',
+                     'var d = new XmlDocument { XmlResolver = null };'):
+            with self.subTest(body=body):
+                self.assertEqual(self.cs("JH118", body), [])
+
+    # JH109: CORS open to every origin
+    def test_jh109_cors(self):
+        self.assertEqual(self.cs("JH109", 'o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());'),
+                         [(3, "minor")])
+        self.assertEqual(self.cs("JH109", 'o.AddPolicy("x", p => p.SetIsOriginAllowed(_ => true).AllowCredentials());'),
+                         [(3, "major")])
+        self.assertEqual(self.cs("JH109", 'o.AddDefaultPolicy(p => p.WithOrigins("https://app.example").AllowAnyHeader());'),
+                         [])
+
+    # JH110: a Unix mode that lets others write
+    def test_jh110_permissions(self):
+        self.assertEqual(self.cs("JH110", 'File.SetUnixFileMode(p, UnixFileMode.UserRead | UnixFileMode.OtherWrite);'),
+                         [(3, "major")])
+        self.assertEqual(self.cs("JH110", 'File.SetUnixFileMode(p, UnixFileMode.UserRead | UnixFileMode.UserWrite);'), [])
+        self.assertEqual(self.cs("JH110", 'File.SetUnixFileMode(p, UnixFileMode.UserRead | UnixFileMode.OtherRead);'), [])
+
+
 if __name__ == "__main__":
     unittest.main()
