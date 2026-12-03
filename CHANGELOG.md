@@ -184,45 +184,46 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `SslVerifyMode::NONE` (`openssl`); a `rustls` certificate verifier of the program's own is minor, because it may
   pin a certificate. `JH107` reports the `md5`, `md-5`, `sha1` and `sha-1` crates, `openssl`'s MD5 and SHA-1 and
   DES, RC4 and ECB ciphers, and `ring`'s legacy SHA-1; a digest is major only where the code names a security use
-  (see `JH107` under Changed), and the ciphers are major. `JH109` reports `CorsLayer::permissive()` and `allow_origin(Any)`
-  (`tower-http`) and `allow_any_origin()` and `send_wildcard()` (`actix-cors`), minor without credentials and major
-  with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110` reports
-  `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is not
-  reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
-  `dangerous_insecure_decode` (`jsonwebtoken`). `JH116` reports a `("0.0.0.0", port)` tuple, `SocketAddr` from
-  `[0, 0, 0, 0]` (`axum`, `warp`) and `Ipv4Addr::UNSPECIFIED`; `127.0.0.1` is not reported. `JH201` reports an
-  error arm that does nothing (`Err(_) => {}`, `Err(e) => ()`, `if let Err(_) = x {}`), major when what failed is a
-  write, a payment or a verification; an arm that logs or returns the error is not reported. Not covered: a shell
-  command built in a variable whose assignment is not visible, a SQL string passed to the query in a variable built
-  on another line, a `rustls` verifier's own code, and `let _ = fallible();`, which discards a `Result` on purpose
-  as often as by mistake.
+  (see `JH107` under Changed), and the ciphers are major. `JH109` reports `CorsLayer::permissive()` and
+  `allow_origin(Any)` (`tower-http`) and `allow_any_origin()` and `send_wildcard()` (`actix-cors`), minor without
+  credentials and major with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110`
+  reports `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is
+  not reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
+  `dangerous_insecure_decode` (`jsonwebtoken`). `JH116` reports a `("0.0.0.0", port)` tuple, `SocketAddr` from `[0,
+  0, 0, 0]` (`axum`, `warp`) and `Ipv4Addr::UNSPECIFIED`; `127.0.0.1` is not reported. `JH201` reports an error arm
+  that does nothing (`Err(_) => {}`, `Err(e) => ()`, `if let Err(_) = x {}`), major when what failed is a write, a
+  payment or a verification; an arm that logs or returns the error is not reported. Not covered: a shell command
+  built in a variable whose assignment is not visible, a SQL string passed to the query in a variable built on
+  another line, a `rustls` verifier's own code, and `let _ = fallible();`, which discards a `Result` on purpose as
+  often as by mistake.
 - **C#.** `JH103` reports `Process.Start` and `ProcessStartInfo` (positional or `FileName`/`Arguments`) that start
-  `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program
-  started with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is
-  minor. `JH107` reports `MD5` and `SHA1` (`Create`, `HashData`, the `CryptoServiceProvider` and `Managed`
-  classes), `HashAlgorithmName.MD5` and `SHA1` (a hash named for a signature or key derivation), `DES` and
-  `CipherMode.ECB`; a digest is major only where the code names a security use (see `JH107` under Changed). `JH109` reports `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor
-  without `AllowCredentials()`; `WithOrigins(...)` is not reported. `JH110` reports `SetUnixFileMode` or
-  `UnixCreateMode` with `UnixFileMode.OtherWrite`. `JH115` reports `RequireSignedTokens = false` and a
-  `SignatureValidator` that returns a new token without checking it; `ValidateIssuerSigningKey = false` alone is
-  not reported, since the signature is still checked. `JH118` reports `DtdProcessing.Parse`, an
-  `XmlUrlResolver` and `ProhibitDtd = false`. `JH104` (concatenation) and `JH139` (interpolation) no longer report
-  SQL whose values are literals or locals assigned only fixed text above in the method. Not covered: a process
-  started from a `ProcessStartInfo` built over several statements, a `const` declared at class level (its use in
-  SQL is still reported), `TripleDES`, and XML parsers left at a framework's older defaults.
+  `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program started
+  with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is minor.
+  `JH107` reports `MD5` and `SHA1` (`Create`, `HashData`, the `CryptoServiceProvider` and `Managed` classes),
+  `HashAlgorithmName.MD5` and `SHA1` (a hash named for a signature or key derivation), `DES` and `CipherMode.ECB`; a
+  digest is major only where the code names a security use (see `JH107` under Changed). `JH109` reports
+  `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor without `AllowCredentials()`; `WithOrigins(...)` is
+  not reported. `JH110` reports `SetUnixFileMode` or `UnixCreateMode` with `UnixFileMode.OtherWrite`. `JH115`
+  reports `RequireSignedTokens = false` and a `SignatureValidator` that returns a new token without checking it;
+  `ValidateIssuerSigningKey = false` alone is not reported, since the signature is still checked. `JH118` reports
+  `DtdProcessing.Parse`, an `XmlUrlResolver` and `ProhibitDtd = false`. `JH104` (concatenation) and `JH139`
+  (interpolation) no longer report SQL whose values are literals or locals assigned only fixed text above in the
+  method. Not covered: a process started from a `ProcessStartInfo` built over several statements, a `const` declared
+  at class level (its use in SQL is still reported), `TripleDES`, and XML parsers left at a framework's older
+  defaults.
 - **JavaScript and TypeScript.** `JH107` read lines with string contents blanked, so `createHash("md5")`, whose
-  algorithm is a string, could never match; it now reads strings and reports only where the call itself is code,
-  not text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest is major only
-  where the code names a security use (see `JH107` under Changed), and SHA-256 or GCM is not reported. `JH115` reports `algorithms: ["none"]`, and
-  `jwt.decode` (and `decodeJwt`) at minor, since it reads a token without checking it; `jwt.verify` with a named
-  algorithm is not reported. `JH103` reports `exec` imported from `child_process` by destructuring, by named import
-  (also renamed or promisified) or through a namespace, given a command built from a value; a fixed command is
-  minor, and an `exec` that is not child_process's (a regular expression's, a database's) is not reported.
-  `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
-  `.catch(function () {})`), major when what failed is a write or a payment; a catch that logs, rethrows or
-  calls a handler is not reported. `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode
-  switch, and its patterns are Python's. Not covered: `exec` passed around under another name, a `spawn` with
-  `shell: true` and a command built from a value, and promises left without any `.catch`.
+  algorithm is a string, could never match; it now reads strings and reports only where the call itself is code, not
+  text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest is major only where
+  the code names a security use (see `JH107` under Changed), and SHA-256 or GCM is not reported. `JH115` reports
+  `algorithms: ["none"]`, and `jwt.decode` (and `decodeJwt`) at minor, since it reads a token without checking it;
+  `jwt.verify` with a named algorithm is not reported. `JH103` reports `exec` imported from `child_process` by
+  destructuring, by named import (also renamed or promisified) or through a namespace, given a command built from a
+  value; a fixed command is minor, and an `exec` that is not child_process's (a regular expression's, a database's)
+  is not reported. `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
+  `.catch(function () {})`), major when what failed is a write or a payment; a catch that logs, rethrows or calls a
+  handler is not reported. `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode switch,
+  and its patterns are Python's. Not covered: `exec` passed around under another name, a `spawn` with `shell: true`
+  and a command built from a value, and promises left without any `.catch`.
 - **Python.** `JH130` read lines with string contents blanked, so its `'*'` could never match and
   `ALLOWED_HOSTS = ["*"]` was never reported; it now reads strings, in a list or a tuple, and only where
   `ALLOWED_HOSTS` itself is code. `JH118` reports an XML parser called through the name it is imported under
