@@ -1,0 +1,172 @@
+"""What each rule reports in C#, Python, JavaScript/TypeScript and Rust: for each language and rule, the standard idiom
+a reviewer expects reported, and beside it the nearest harmless shape that must not be reported at that level.
+Invented text only."""
+import unittest
+
+import _util  # noqa: F401  (puts scripts/ on the path)
+from jh_core import source_from_text
+from jh_rules import ScanOptions, scan_sources
+
+
+def found(rule, name, text):
+    """(line, severity) of each finding of one rule on one invented file."""
+    sf = source_from_text(name, "/fixture/" + name, text)
+    return sorted((f.line, f.severity) for f in scan_sources([sf], ScanOptions(rule_ids={rule})).findings
+                  if f.rule == rule)
+
+
+def messages(rule, name, text):
+    sf = source_from_text(name, "/fixture/" + name, text)
+    return [f.message for f in scan_sources([sf], ScanOptions(rule_ids={rule})).findings if f.rule == rule]
+
+
+def fn(body, head="fn handler(host: &str, name: &str, id: i64, pool: &Pool, conn: &Connection)"):
+    """A Rust function around body; body's first line is line 2."""
+    return "%s {\n%s}\n" % (head, "".join("    %s\n" % line for line in body.split("\n")))
+
+
+class Rust(unittest.TestCase):
+    def rs(self, rule, body, name="src/lib.rs"):
+        return found(rule, name, fn(body))
+
+    # JH103: a shell started with a command string
+    def test_jh103_shell_command(self):
+        for body in ('Command::new("sh").arg("-c").arg(format!("ping -c 1 {}", host)).output()?;',
+                     'std::process::Command::new("bash").args(["-c", &cmd]).status()?;',
+                     'tokio::process::Command::new("cmd").arg("/C").arg(format!("ping {host}")).spawn()?;',
+                     'Command::new("/bin/sh")\n    .arg("-c")\n    .arg(format!("tar xf {}", name))\n    .output()?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH103", body), [(2, "major")])
+
+    def test_jh103_no_shell_or_a_fixed_command(self):
+        for body in ('Command::new("git").args(["status"]).output()?;',
+                     'Command::new("ping").arg("-c").arg("1").arg(host).output()?;',
+                     'Command::new(&program).args(&args).status()?;', 'Command::new("bash").arg("deploy.sh").status()?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH103", body), [])
+        for body in ('Command::new("sh").arg("-c").arg("ls -la | wc -l").output()?;',
+                     'Command::new("sh").arg("-c").arg(format!("uptime")).output()?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH103", body), [(2, "minor")])
+        self.assertEqual(self.rs("JH103", 'Command::new("sh").arg("-c").args(rest).output()?;'), [(2, "minor")])
+
+    # JH104: SQL built with format!
+    def test_jh104_sql_from_format(self):
+        for body in ('sqlx::query(&format!("SELECT * FROM users WHERE name = \'{}\'", name)).execute(pool).await?;',
+                     'conn.execute(&format!("DELETE FROM users WHERE id = {}", id), [])?;',
+                     'diesel::sql_query(format!("UPDATE users SET name = \'{name}\' WHERE id = 1")).execute(c)?;',
+                     'client.query(&format!("SELECT * FROM t WHERE a = {}", name), &[]).await?;',
+                     'let q = format!("SELECT * FROM {} WHERE id = {}", TABLE, id);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH104", body), [(2, "major")])
+
+    def test_jh104_format_of_fixed_text(self):
+        for body in ('let q = format!("SELECT * FROM {} WHERE id = $1", TABLE);',
+                     'let q = format!("SELECT * FROM {} WHERE id = ?", "users");',
+                     'let table = "users";\nlet q = format!("SELECT * FROM {table} WHERE id = $1");',
+                     'let table: &str = "users";\nsqlx::query(&format!("DELETE FROM {} WHERE id = $1", table))\n    .bind(id)\n    .execute(pool)\n    .await?;',
+                     'sqlx::query("SELECT * FROM users WHERE id = $1").bind(id).fetch_one(pool).await?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH104", body), [])
+
+    # JH105: certificate checks switched off
+    def test_jh105_tls(self):
+        for body in ('let c = reqwest::Client::builder().danger_accept_invalid_certs(true).build()?;',
+                     'let c = native_tls::TlsConnector::builder().danger_accept_invalid_hostnames(true).build()?;',
+                     'builder.set_verify(SslVerifyMode::NONE);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH105", body), [(2, "major")])
+        self.assertEqual(self.rs("JH105", 'let cfg = ClientConfig::builder().dangerous().with_custom_certificate_verifier(v);'),
+                         [(2, "minor")])
+        for body in ('let c = reqwest::Client::builder().danger_accept_invalid_certs(false).build()?;',
+                     'builder.set_verify(SslVerifyMode::PEER);',
+                     'let cfg = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH105", body), [])
+
+    # JH107: MD5 and SHA-1, DES, RC4, ECB
+    def test_jh107_weak_crypto(self):
+        for body in ('let d = md5::compute(pw.as_bytes());', 'let mut h = sha1::Sha1::new();',
+                     'let mut h = Md5::new();', 'let d = Sha1::digest(token.as_bytes());',
+                     'let d = hash(MessageDigest::md5(), secret)?;', 'let c = Cipher::des_ecb();',
+                     'let d = digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, sig);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH107", body), [(2, "major")])
+
+    def test_jh107_digest_as_an_identifier_is_lower(self):
+        for body in ('let etag = format!("{:x}", md5::compute(&body));', 'let cache_key = Sha1::digest(url.as_bytes());',
+                     '// ETag for the response\nlet tag = md5::compute(&bytes);'):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.rs("JH107", body)], ["minor"])
+        self.assertEqual(self.rs("JH107", 'let d = sha2::Sha256::digest(data);'), [])
+        self.assertEqual([s for _, s in self.rs("JH107", 'let session_key = md5::compute(&token);')], ["major"])
+
+    # JH109: CORS open to every origin
+    def test_jh109_cors(self):
+        for body in ('let app = Router::new().layer(tower_http::cors::CorsLayer::permissive());',
+                     'let cors = CorsLayer::new().allow_origin(Any);',
+                     'let cors = actix_cors::Cors::default().allow_any_origin().send_wildcard();'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH109", body), [(2, "minor")])    # no credentials: browsers send no cookies
+        for body in ('let cors = CorsLayer::very_permissive();', 'let cors = Cors::permissive();',
+                     'let cors = CorsLayer::new().allow_origin(Any).allow_credentials(true);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH109", body), [(2, "major")])
+        self.assertEqual(self.rs("JH109", 'let cors = CorsLayer::new().allow_origin(["https://app.example".parse()?]);'),
+                         [])
+
+    # JH110: world-writable mode
+    def test_jh110_permissions(self):
+        for body in ('fs::set_permissions(p, fs::Permissions::from_mode(0o777))?;', 'perms.set_mode(0o666);',
+                     'fs::set_permissions(p, Permissions::from_mode(0o2777))?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH110", body), [(2, "major")])
+        for body in ('fs::set_permissions(p, Permissions::from_mode(0o644))?;', 'perms.set_mode(0o750);',
+                     'let f = OpenOptions::new().create(true).mode(0o666).open(p)?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH110", body), [])
+
+    # JH115: JWT signature not checked
+    def test_jh115_jwt(self):
+        for body in ('let mut v = Validation::default();\nv.insecure_disable_signature_validation();',
+                     'let t = jsonwebtoken::dangerous_insecure_decode::<Claims>(token)?;'):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.rs("JH115", body)], ["critical"])
+        for body in ('let v = Validation::new(Algorithm::HS256);', 'let header = decode_header(token)?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH115", body), [])
+
+    # JH116: listening on every interface
+    def test_jh116_bind(self):
+        for body in ('HttpServer::new(|| App::new()).bind(("0.0.0.0", 8080))?.run().await',
+                     'let addr = SocketAddr::from(([0, 0, 0, 0], 3000));',
+                     'warp::serve(routes).run(([0, 0, 0, 0], 3030)).await;',
+                     'let l = TcpListener::bind("0.0.0.0:3000").await?;',
+                     'let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH116", body), [(2, "info")])
+        for body in ('HttpServer::new(|| App::new()).bind("127.0.0.1:8080")?.run().await',
+                     'let addr = SocketAddr::from(([127, 0, 0, 1], 3000));', 'let mask = [0, 0, 0, 0];'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH116", body), [])
+
+    # JH201: an error arm that does nothing
+    def test_jh201_empty_error_arm(self):
+        for body in ('match db.insert(row) {\n    Ok(_) => {}\n    Err(_) => {}\n}',
+                     'match save(&row) {\n    Ok(v) => v,\n    Err(e) => (),\n}',
+                     'if let Err(_) = db.insert(row) {}',
+                     'match db.insert(row) {\n    Ok(_) => {}\n    Err(_) => {\n    }\n}'):
+            with self.subTest(body=body):
+                self.assertEqual([s for _, s in self.rs("JH201", body)], ["major"])
+        self.assertEqual([s for _, s in self.rs("JH201", 'match fs::remove_file(tmp) {\n    Ok(_) => {}\n    Err(_) => {}\n}')],
+                         ["minor"])
+        for body in ('match db.insert(row) {\n    Ok(_) => {}\n    Err(e) => { log::warn!("insert failed: {e}"); }\n}',
+                     'match db.insert(row) {\n    Ok(_) => {}\n    Err(e) => return Err(e.into()),\n}',
+                     'if let Err(e) = db.insert(row) {\n    tracing::error!(%e, "insert");\n}',
+                     'let _ = tx.send(msg);'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH201", body), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

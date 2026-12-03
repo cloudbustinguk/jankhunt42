@@ -207,6 +207,7 @@ RULES: List[Rule] = [
           r"\bIO\.popen\s*\(",
           r"\bProcessBuilder\s*\(",
           r"\bcommands\.getoutput\s*\(",
+          r"\b(?:(?:std|tokio)::process::)?Command::new\s*\(",             # Rust: reported only when it starts a shell
       )),
     R("JH104", "Dynamic SQL", "major", "security",
       "SQL built by concatenation or interpolation lets attacker-controlled values change the query structure.",
@@ -231,6 +232,9 @@ RULES: List[Rule] = [
           # quoted SQL text, the commonest injection shape)
           r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
           r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
+          # Rust: format! whose SQL text holds a {} placeholder or an inline {name}
+          r"(?i)\bformat!\s{0,4}\(\s{0,4}\"(?:[^\"\\\n]|\\.){0,400}?\b(?:select\b(?:[^\"\\\n]|\\.){0,200}\bfrom|"
+          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:[^\"\\\n]|\\.){0,400}?(?<!\{)\{(?!\{)",
           _SQL_CALL_PATTERN,
       )),
     R("JH105", "TLS verification disabled", "major", "security",
@@ -251,6 +255,10 @@ RULES: List[Rule] = [
           r"\bcert_reqs\s*=\s*ssl\.CERT_NONE\b",       # the code view blanks strings: "CERT_NONE" is not seen
           r"\bServerCertificate(?:Custom)?ValidationCallback\s*\+?=\s*[^;\n]*=>\s*true\b",
           r"\bDangerousAcceptAnyServerCertificateValidator\b",
+          # Rust: reqwest and native-tls builders, openssl, and a rustls verifier of the program's own (minor)
+          r"\bdanger_accept_invalid_(?:certs|hostnames)\s{0,4}\(\s{0,4}true\s{0,4}\)",
+          r"\bset_verify\s{0,4}\(\s{0,4}(?:openssl::ssl::)?SslVerifyMode::NONE\s{0,4}\)",
+          r"\.dangerous\s{0,4}\(\s{0,4}\)\s{0,4}\.\s{0,4}(?:set_certificate_verifier|with_custom_certificate_verifier)\s{0,4}\(",
       )),
     R("JH106", "Unsafe deserialization", "critical", "security",
       "Native deserializers can execute code or construct arbitrary objects when fed hostile data.",
@@ -266,6 +274,15 @@ RULES: List[Rule] = [
           r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
           r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
           r"crypto\.createCipher\s*\(",
+          # Rust: the md5, md-5, sha1 and sha-1 crates, openssl and ring's legacy SHA-1; DES, RC4 and ECB ciphers
+          r"\bmd5::compute\s{0,4}\(",
+          r"\b(?:Md5|Sha1)::(?:new|digest|new_with_prefix)\s{0,4}\(",
+          r"\b(?:sha1_smol::)?Sha1::from\s{0,4}\(",
+          r"\bMessageDigest::(?:md5|sha1)\s{0,4}\(\s{0,4}\)",
+          r"\bSHA1_FOR_LEGACY_USE_ONLY\b",
+          r"\bCipher::(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)",
+          r"\b(?:ecb::)?(?:Encryptor|Decryptor)\s{0,4}<\s{0,4}(?:des::)?(?:Des|TdesEde3|Aes\d{3})\b|\bEcb\s{0,4}<",
+          r"\b(?:des::Des|rc4::Rc4)\b",
       )),
     R("JH108", "Debug mode enabled", "major", "security",
       "Debug mode often exposes stack traces, interactive consoles, and code execution.",
@@ -282,12 +299,19 @@ RULES: List[Rule] = [
           r"(?i)origin\s*:\s*['\"]\*['\"]",
           r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]",
           r"(?i)CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
+          # Rust: tower-http (axum) and actix-cors
+          r"\bCorsLayer::(?:very_)?permissive\s{0,4}\(\s{0,4}\)",
+          r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)",
+          r"\bCors::permissive\s{0,4}\(\s{0,4}\)",
+          r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)",
       )),
     R("JH110", "World-writable permissions", "major", "security",
       "chmod 777 makes files or executables writable by every local user.",
       "Grant the minimum required mode (for example 750/640) and use a dedicated group.",
       confidence="high", langs=SCRIPT + CLIKE + ("yaml",),
-      patterns=(r"\bchmod\s+(?:0?777|a\+rwx)\b", r"\bos\.chmod\s*\([^,]+,\s*0o?777\b")),
+      patterns=(r"\bchmod\s+(?:0?777|a\+rwx)\b", r"\bos\.chmod\s*\([^,]+,\s*0o?777\b",
+                # Rust: a mode set on a file's permissions (no umask applies) with the write bit for others
+                r"\b(?:from_mode|set_mode)\s{0,4}\(\s{0,4}0o[0-7]{0,3}[2367]\s{0,4}\)")),
     R("JH111", "Remote script piped to shell", "critical", "security",
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
@@ -312,6 +336,9 @@ RULES: List[Rule] = [
           r"verify_signatures?['\"]?\s*(?::\s*bool\s*)?[:=]\s*False\b",
           r"jwt\.decode\([^)\n]{0,200}verify\s*=\s*False",
           r"algorithms\s*=\s*\[\s*['\"]none['\"]",
+          # Rust: jsonwebtoken
+          r"\binsecure_disable_signature_validation\s{0,4}\(\s{0,4}\)",
+          r"\bdangerous_insecure_decode(?:_with_validation)?\b",
       )),
     R("JH116", "Binds all network interfaces", "info", "security",
       "Listening on 0.0.0.0 exposes the service to every reachable network, not just localhost.",
@@ -322,6 +349,10 @@ RULES: List[Rule] = [
           r"(?i)\b(?:host|bind|listen|address|addr)\s*\(\s*['\"]0\.0\.0\.0",
           r"(?i)\b(?:listen|bind)\s*\(\s*[^,\n]{0,40},\s*['\"]0\.0\.0\.0",
           r"(?i)['\"]0\.0\.0\.0['\"]\s*,\s*(?:port|host)\b",
+          # Rust: a (host, port) tuple, SocketAddr from [0, 0, 0, 0], and the unspecified address constants
+          r"\b(?:bind|listen|serve|run)\s{0,4}\(\s{0,4}&?\(\s{0,4}\"0\.0\.0\.0\"",
+          r"(?:\bSocketAddr::(?:from|new)|\.bind|\.run|\.serve)\s{0,4}\(\s{0,4}\(\s{0,4}\[\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\]",
+          r"\bIpv[46]Addr::UNSPECIFIED\b|\bIpv4Addr::new\s{0,4}\(\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\)",
       )),
     R("JH118", "Review XML parser for XXE", "minor", "security",
       "XML parsers can resolve external entities or expand hostile payloads unless hardened.",
@@ -1643,7 +1674,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         message = ("A wildcard origin lets any site call this endpoint, but browsers send no cookies or "
                                    "credentials to a wildcard origin; it matters when the endpoint trusts network "
                                    "position (an intranet or localhost service) rather than a token.")
-                    if rule.id == "JH107" and m.group(0).startswith(("hashlib", "createHash", "MessageDigest")):
+                    if rule.id == "JH107" and _DIGEST_MATCH_RE.match(m.group(0)):
                         while m and m.start() in marked_hashes.get(idx, ()):
                             m = pat.search(line, m.end())
                         if not m:
@@ -1653,7 +1684,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         if not security and (_HASHING_TRICK_RE.search(line) and "digest" in line
                                              or _GIT_BLOB_HASH_RE.search(sf.nocomment[idx - 1])):
                             continue        # int(digest, 16) % n buckets; b"blob %d\0" is git's content address
-                        target = re.match(r"\s*(?:self\.)?(\w+)\s*=", sf.nocomment[idx - 1])
+                        target = _DIGEST_TARGET_RE.match(sf.nocomment[idx - 1])
                         above = " ".join(l for l in sf.raw[max(0, idx - 5):idx - 1]
                                          if re.match(r"\s*(?:#|//|/?\*|\"{3}|'{3})", l)).lower()
                         below = sf.nocomment[idx].lower() if idx < len(sf.nocomment) else ""
@@ -1686,6 +1717,19 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         severity, confidence = "minor", "low"
                         message = (rule.message + " ProcessBuilder runs no shell itself; its single argument hides "
                                    "what runs, so check that it never starts a shell with -c.")
+                    if rule.id == "JH103" and "Command::new" in pat.pattern:
+                        rust_shell = _rust_command_shell(sf, idx, m.start())
+                        if rust_shell is None:
+                            continue            # Command runs the program named, with no shell between
+                        if rust_shell == "fixed":
+                            severity, confidence = "minor", "medium"
+                            message = (rule.message + " The command is a fixed literal with no interpolated or "
+                                       "concatenated value, so nothing attacker-controlled reaches the shell; a "
+                                       "minor hygiene note, not a shell-injection.")
+                        elif rust_shell == "unseen":
+                            severity, confidence = "minor", "low"
+                            message = (rule.message + " A shell is started with -c, but the command string is not "
+                                       "on this statement; check where it comes from.")
                     if rule.id == "JH109" and _inside_prose_string(sf.nocomment[idx - 1], m.start()):
                         continue                # advice text ("origin: '*' lets any website ..."), not a setting
                     if rule.id in ("JH124", "JH125") and _inside_regex_literal(sf.nocomment[idx - 1], m.start()):
@@ -2204,7 +2248,9 @@ _WEB_FRAMEWORK_RE = re.compile(r"^\s*(?:from|import)\s+(?:flask\w*|quart|django|
 _CORS_CREDENTIALS_RE = re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*[:=,]\s*['\"]?true|"
                                   r"\bcredentials\s*:\s*true\b|\b(?:supports|allow)_credentials\s*=\s*True\b|"
                                   r"\bCORS_ALLOW_CREDENTIALS\s*=\s*True\b|\bAllowCredentials\s*\(\s*\)|"
-                                  r"allowCredentials\s*[:=(]\s*['\"]?true\b|\bAllowAnyOrigin\(\)\.AllowCredentials")
+                                  r"allowCredentials\s*[:=(]\s*['\"]?true\b|\bAllowAnyOrigin\(\)\.AllowCredentials|"
+                                  r"\.allow_credentials\s{0,4}\(\s{0,4}true\s{0,4}\)|\.supports_credentials\s{0,4}\(\s{0,4}\)|"
+                                  r"\bCorsLayer::very_permissive\b|\bCors::permissive\b")
 # a key inside a code sample that is itself a string: 'API_KEY = "sk-..."', '{"key":"sk-..."}'
 _CODE_SAMPLE_SECRET_RE = re.compile(r"""(?<![\w\\])(["'])(?:(?!\1)[^\n])*?\b[A-Za-z_][\w.]*(?:(?!\1)["'])?\s*[:=]\s*"""
                                     r"""(?:(?!\1)["'])?(?:Bearer\s+)?[\w\-]+$""")
@@ -2225,6 +2271,15 @@ _SQL_TAG_RE = re.compile(r"(?:\b(?:sql|SQL|Prisma\.sql|db\.sql|tx\.sql)|\$(?:que
 # JH107 digests that guard nothing: the hashing trick int(<digest>, 16) % n reduces a digest to a bucket
 # number, and git's object hash sha1(b"blob %d\0" ...) is content addressing. Matched exactly, so a plain
 # sha1(user_data) still fires; skipped only when the statement names no security use (an MD5 OTP stays).
+# JH107 matches that are a digest (MD5 or SHA-1), not a cipher: what is hashed and what the result is called decide
+# whether it guards anything (Python's hashlib, JavaScript's createHash, Java's MessageDigest, the Rust crates, .NET)
+_DIGEST_MATCH_RE = re.compile(r"(?:hashlib|createHash|MessageDigest|md5::compute|Md5::|Sha1::|sha1_smol::|"
+                              r"SHA1_FOR_LEGACY|(?:new\s{1,4})?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)?\b)")
+# the name a digest is assigned to: x = ..., self.x = ..., let [mut] x = ..., var x = ..., const x = ..., using var
+# x = ..., Type x = ..., this.x = ...
+_DIGEST_TARGET_RE = re.compile(r"\s{0,80}(?:(?:let|mut|var|const|using|final|val|auto|static|readonly)\s{1,8}){0,3}"
+                               r"(?:[A-Za-z_][\w<>\[\],.?]{0,60}\s{1,8}(?=\w+\s{0,4}[:=]))?(?:self\.|this\.)?(\w+)"
+                               r"\s{0,4}(?::\s{0,4}[^=\n]{1,60})?=(?!=)")
 _HASHING_TRICK_RE = re.compile(r"int\s*\(.*?,\s*16\s*\)\s*%\s*\S")
 _GIT_BLOB_HASH_RE = re.compile(r"hashlib\.(?:md5|sha1)\s*\(\s*b[\"']blob %d(?:\\0|\\x00)[\"']")
 
@@ -2521,16 +2576,72 @@ _FUNCTION_HEAD_RE = re.compile(
     r"[A-Za-z_$][\w$]{0,80}\s{0,4}\([^()\n]{0,300}\)\s{0,4}(?::\s{0,4}[^{=;\n]{1,80})?"
     r"(?:throws\s{1,4}[\w., ]{1,120})?\s{0,4}\{\s{0,4}$")
 _ASSIGN_OP_RE = re.compile(r"(?<![=!<>])(\+|-|\*|/|:|\|\||\?\?|&&)?=(?![=>~])")
-_DECLARED = re.compile(r"^\s{0,80}(?:(?:let|const|var|val|final|auto|string|String|str|my|local)\s{1,8}){0,2}\$?"
-                       r"([A-Za-z_][A-Za-z0-9_]{0,63})\s{0,4}(?::\s{0,4}[\w\[\]|<>]{1,40}\s{0,4})?$")
+_DECLARED = re.compile(r"^\s{0,80}(?:(?:let|mut|const|var|val|final|auto|string|String|str|my|local|static)\s{1,8}){0,3}"
+                       r"\$?([A-Za-z_][A-Za-z0-9_]{0,63})\s{0,4}(?::\s{0,4}[\w\[\]|<>&' ]{1,40}\s{0,4})?$")
+
+
+_RUST_INLINE_ARG_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]{0,63})(?::[^{}\n]{0,30})?\}")
+
+
+def _call_args(text: str, start: int) -> Optional[List[str]]:
+    """The comma-separated arguments of the call whose ( is just before start, up to its matching ), on this text
+    alone; None when it does not close here. Strings are skipped whole."""
+    depth, buf, out, k = 0, "", [], start
+    while k < len(text) and k - start < 2000:
+        ch = text[k]
+        if ch == '"':
+            lit = re.match(_PLAIN_LIT, text[k:k + 1200])
+            if not lit:
+                return None
+            buf += lit.group(0)
+            k += len(lit.group(0))
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                out.append(buf)
+                return [a.strip() for a in out if a.strip()]
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(buf)
+            buf = ""
+            k += 1
+            continue
+        buf += ch
+        k += 1
+    return None
+
+
+def _rust_format_operands(raw: str) -> Optional[List[str]]:
+    """The values each format!(...) on a line puts into its text: names written inside the format string ({name})
+    and every argument after it (a named one, name = value, gives its value). None when a format! does not close on
+    the line or its format string is not one plain literal."""
+    out: List[str] = []
+    for m in re.finditer(r"\bformat!\s{0,4}\(", raw):
+        args = _call_args(raw, m.end())
+        if not args or not re.fullmatch(_PLAIN_LIT, args[0]):
+            return None
+        out += _RUST_INLINE_ARG_RE.findall(args[0])
+        out += [a.split("=", 1)[1].strip() if re.match(r"[A-Za-z_]\w{0,63}\s{0,4}=(?!=)", a) else a for a in args[1:]]
+    return out
 
 
 def _sql_operands(sf: SourceFile, idx: int, raw: str) -> Optional[List[str]]:
     """The values a SQL line puts into its text: each ${...}, #{...} or f-string {...}, each operand joined to a
-    string by +, the operand of %, and the arguments of .format(...). None when the statement runs over more lines
-    (a template or chain whose other parts are on other lines) or holds more than SQL_RESOLVE_NAMES of them."""
+    string by +, the operand of %, the arguments of .format(...), and in Rust each value of a format!. None when the
+    statement runs over more lines (a template or chain whose other parts are on other lines) or holds more than
+    SQL_RESOLVE_NAMES of them."""
     prev = sf.nocomment[idx - 2].rstrip() if idx >= 2 else ""
     nxt = sf.nocomment[idx].lstrip() if idx < len(sf.nocomment) else ""
+    rust = _rust_format_operands(raw) if sf.lang == "rust" and "format!" in raw else None
+    if sf.lang == "rust" and "format!" in raw and rust is None:
+        return None
+    if rust is not None:
+        # a format! closed on its own line: a method chained on the next line is the query's, not the SQL text's
+        if raw.rstrip().endswith(("+", "(", ",")) or prev.endswith(("+", "(")) or nxt.startswith("+"):
+            return None
+        return rust if len(rust) <= SQL_RESOLVE_NAMES else None
     if raw.count("`") % 2 or '"""' in raw or "'''" in raw or raw.rstrip().endswith(("+", "%", "(", "\\", "||")) or \
             prev.endswith(("+", "%", "||", ".")) or nxt.startswith(("+", "%", ".", "||")):
         return None
@@ -2580,6 +2691,12 @@ def _fixed_operand(sf: SourceFile, idx: int, operand: str) -> bool:
     operand = operand.strip()
     if _IDENT_ESCAPE_RE.fullmatch(operand):
         return True
+    if re.fullmatch(_PLAIN_LIT + r"|\d{1,20}", operand):
+        return True                     # a literal argument (format!("... {}", "users")) is fixed text
+    if sf.lang == "rust":
+        operand = operand.lstrip("&")
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", operand):
+            return True                 # a Rust const or static: its value is fixed when the program is built
     if not _SQL_NAME_RE.match(operand):
         return False
     word = re.compile(r"(?<![\w.$])\$?%s(?![\w$])" % re.escape(operand))
@@ -2645,6 +2762,46 @@ _SHELL_ARGV_RE = re.compile(
     r'"(?:[^"\\]*/)?(?:sh|bash|dash|zsh|ksh|csh|tcsh|ash|fish|busybox)"\s*,\s*"-c"'
     r'|'
     r"'(?:[^'\\]*/)?(?:sh|bash|dash|zsh|ksh|csh|tcsh|ash|fish|busybox)'\s*,\s*'-c'")
+
+
+# the shells a Rust Command can hand a command string to, and the flag that makes the next argument one
+_COMMAND_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "ash", "fish", "busybox", "cmd", "powershell", "pwsh"}
+_SHELL_FLAG = r'"(?:-c|-lc|-ic|/c|/C|/k|/K|-Command|-command)"'
+
+
+def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
+    """JH103 in Rust. Command::new runs the program it names with separate arguments; no shell parses them. None
+    unless the statement starts a shell with a command flag: a shell named by a literal and given -c (or /c,
+    -Command), or any program given -c. Then "fixed" when the command string is a literal (or a format! with no
+    value), "major" when it holds a value, "unseen" when it is not on this statement."""
+    if sf.lang != "rust":
+        return None
+    text = " ".join([sf.nocomment[idx - 1][col:]] + sf.nocomment[idx:idx + 8])
+    end = re.search(r";", re.sub(_PLAIN_LIT, lambda m: " " * len(m.group(0)), text))
+    text = text[:end.start()] if end else text
+    program = re.match(r"(?:(?:std|tokio)::process::)?Command::new\s{0,4}\(\s{0,4}(%s)" % _PLAIN_LIT, text)
+    name = re.split(r"[\\/]", program.group(1)[1:-1])[-1].lower() if program else ""
+    name = re.sub(r"\.exe$", "", name)
+    flag = re.search(r"\.arg\s{0,4}\(\s{0,4}%s\s{0,4}\)|\.args\s{0,4}\(\s{0,4}&?\[[^\]]{0,200}?%s" % (_SHELL_FLAG, _SHELL_FLAG),
+                     text)
+    if not flag or (program and name not in _COMMAND_SHELLS):
+        return None
+    after = text[flag.end():]
+    if flag.group(0).startswith(".args"):
+        command = re.match(r"\s{0,4},\s{0,4}([^,\]]{1,400})", after)
+        command = command.group(1).strip() if command else None
+    else:
+        nxt = re.match(r"\s{0,40}\.arg\s{0,4}\(", after)
+        args = _call_args(after, nxt.end()) if nxt else None
+        command = args[0] if args else None
+    if command is None:
+        return "unseen"
+    if re.fullmatch(r"r?" + _PLAIN_LIT, command):
+        return "fixed"
+    if command.startswith(("format!", "&format!")):
+        fmt = _rust_format_operands(command.lstrip("&"))
+        return "fixed" if fmt == [] else "major"
+    return "fixed" if _fixed_operand(sf, idx, command.lstrip("&")) else "major"
 
 
 def _processbuilder_shell(tail: str) -> Optional[str]:

@@ -158,6 +158,34 @@ credentials no longer gives review in 10 repositories and the score rule in 10. 
 an export now reported at major was that export the only thing that rule counted. The reach map differs in no node,
 host, edge or snippet.
 
+### Languages
+
+A test of each rule against an obvious example in each language it names found rules that name a language and never
+fire for it. Each entry says what a rule now reports in that language, with the harmless shape beside it that is not
+reported, or reported lower.
+
+- **Rust.** `JH103` reports a shell started with a command string (`Command::new("sh").arg("-c").arg(format!(...))`,
+  `std::process::Command` and `tokio::process::Command`, `cmd /C`, `powershell -Command`); a program run with
+  separate arguments (`Command::new("git").args(["status"])`) is not reported, and a fixed literal command is minor.
+  `JH104` reads SQL built with `format!` (for `sqlx`, `rusqlite`, `diesel::sql_query`, `tokio-postgres`); a
+  `format!` whose values are literals, consts or names assigned only fixed text is not reported. `JH105` reports
+  `danger_accept_invalid_certs(true)` and `danger_accept_invalid_hostnames(true)` (`reqwest`, `native-tls`) and
+  `SslVerifyMode::NONE` (`openssl`); a `rustls` certificate verifier of the program's own is minor, because it may
+  pin a certificate. `JH107` reports the `md5`, `md-5`, `sha1` and `sha-1` crates, `openssl`'s MD5 and SHA-1 and
+  DES, RC4 and ECB ciphers, and `ring`'s legacy SHA-1, with the same reading as Python: a digest named or described
+  as an ETag, cache key or checksum is minor. `JH109` reports `CorsLayer::permissive()` and `allow_origin(Any)`
+  (`tower-http`) and `allow_any_origin()` and `send_wildcard()` (`actix-cors`), minor without credentials and major
+  with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110` reports
+  `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is not
+  reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
+  `dangerous_insecure_decode` (`jsonwebtoken`). `JH116` reports a `("0.0.0.0", port)` tuple, `SocketAddr` from
+  `[0, 0, 0, 0]` (`axum`, `warp`) and `Ipv4Addr::UNSPECIFIED`; `127.0.0.1` is not reported. `JH201` reports an
+  error arm that does nothing (`Err(_) => {}`, `Err(e) => ()`, `if let Err(_) = x {}`), major when what failed is a
+  write, a payment or a verification; an arm that logs or returns the error is not reported. Not covered: a shell
+  command built in a variable whose assignment is not visible, a SQL string passed to the query in a variable built
+  on another line, a `rustls` verifier's own code, and `let _ = fallible();`, which discards a `Result` on purpose
+  as often as by mistake.
+
 ## [4.23.3] — 2026-12-01
 
 A security release. A scanned folder's own git settings could still run a program, in two ways, through `review`,

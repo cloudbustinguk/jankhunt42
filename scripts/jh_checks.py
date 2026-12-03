@@ -228,12 +228,14 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
 
     cleanup = _cleanup_handlers(sf)
-    def add(line: int, end: int, message: Optional[str] = None, explained: bool = False) -> None:
+    def add(line: int, end: int, message: Optional[str] = None, explained: bool = False,
+            body: Optional[str] = None) -> None:
         if line in cleanup:
             out.append(make_finding(rule, sf, line + 1, severity="info",
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
             return
-        body = _try_body(sf, line, sf.lang == "python")
+        if body is None:
+            body = _try_body(sf, line, sf.lang == "python")
         severity, why = _handler_severity(sf, body, end + 1)
         # Attribute a state change only to the immediate, unconditional continuation.
         following = next((ln for ln in sf.code[end + 1:end + 5] if ln.strip()), "")
@@ -247,6 +249,11 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                                 confidence="medium" if severity == "minor" else None,
                                 message=(message + " " + why).strip() if message and why else (why or message)))
 
+    if sf.lang == "rust":
+        for i, line, end, scrutinee in _rust_empty_err_arms(sf):
+            add(i, end, "The error arm does nothing with the error.", explained=_explains(sf.raw[i], "//"),
+                body=scrutinee)
+        return out
     if sf.lang == "python":
         for i, line in enumerate(sf.code):
             m = re.match(r"^(\s*)except\b([^:]*?):\s*(pass|\.\.\.)?\s*$", line)
@@ -281,6 +288,50 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     add(i, j, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//") or
                         any(_explains(sf.raw[k], "//") for k in range(i + 1, j)))
     return out
+
+
+# Rust: an Err arm that does nothing (Err(_) => {}, Err(e) => (), on one line or with the braces on the next), and
+# `if let Err(..) = expr {}`
+_RUST_ERR_ARM_RE = re.compile(r"^\s{0,80}(?:[\w:]{0,80}::)?Err\s{0,4}\(\s{0,4}[\w.]{0,40}\s{0,4}\)\s{0,4}=>\s{0,4}"
+                              r"(?:\{\s{0,4}\}|\(\s{0,4}\)|(\{))\s{0,4},?\s{0,4}$")
+_RUST_IF_LET_ERR_RE = re.compile(r"\bif\s{1,4}let\s{1,4}(?:[\w:]{0,80}::)?Err\s{0,4}\(\s{0,4}[\w.]{0,40}\s{0,4}\)\s{0,4}="
+                                 r"\s{0,4}([^{}\n]{1,300}?)\s{0,4}\{\s{0,4}(\}|$)")
+
+
+def _rust_empty_err_arms(sf: SourceFile) -> Iterator[Tuple[int, str, int, str]]:
+    """(line, text, last line, what was matched on) for each Rust error arm that does nothing. What was matched on is
+    the nearest `match ... {` above (up to 30 lines), so the handler's severity reads what failed."""
+    for i, line in enumerate(sf.code):
+        if "Err" not in line:
+            continue
+        end = i
+        m = _RUST_ERR_ARM_RE.match(line)
+        scrutinee = ""
+        if m:
+            if m.group(1):                  # the arm's block opens here: empty only if the next line closes it
+                j = i + 1
+                while j < len(sf.code) and not sf.code[j].strip():
+                    j += 1
+                if j >= len(sf.code) or not re.match(r"^\s*\}\s*,?\s*$", sf.code[j]):
+                    continue
+                end = j
+            for k in range(i - 1, max(-1, i - 30), -1):
+                head = re.search(r"\bmatch\s{1,4}([^{\n]{1,300})\{\s*$", sf.code[k])
+                if head:
+                    scrutinee = head.group(1)
+                    break
+            yield i, line, end, scrutinee
+            continue
+        m = _RUST_IF_LET_ERR_RE.search(line)
+        if m:
+            if not m.group(2):
+                j = i + 1
+                while j < len(sf.code) and not sf.code[j].strip():
+                    j += 1
+                if j >= len(sf.code) or not re.match(r"^\s*\}\s*$", sf.code[j]):
+                    continue
+                end = j
+            yield i, line, end, m.group(1)
 
 
 _SECRET_GENERATOR_RE = re.compile(
@@ -3734,6 +3785,13 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
                         break
                 elif not _HTTP_CALLEE_RE.search(callee):
                     break
+            if "custom_certificate_verifier" in pat.pattern:
+                # rustls: a verifier of the program's own replaces the platform's checks; it may pin a certificate
+                # or accept any, which the code of the verifier decides
+                out.append(make_finding(rule, sf, i + 1, column=m.start() + 1, severity="minor", confidence="medium",
+                                        message="A certificate verifier of the program's own replaces the platform's "
+                                                "checks; it may pin a certificate or accept any. Check what it verifies."))
+                break
             out.append(make_finding(rule, sf, i + 1, column=m.start() + 1))
             break
     return out
