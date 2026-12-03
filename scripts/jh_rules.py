@@ -830,7 +830,11 @@ RULES: List[Rule] = [
                 # test.skip(condition, reason) inside a test (Playwright) is a skip too: the test stops there
                 r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
                 r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
-                r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b")),
+                r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b",
+                # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]; Rust's #[ignore]
+                r"\[\s{0,4}(?:Fact|Theory)\s{0,4}\([^)\n]{0,300}\bSkip\s{0,4}=",
+                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)",
+                r"^\s{0,40}#\[\s{0,4}ignore\b")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",
       "Assert the observable behavior, or remove the test if it only checks 'no exception'.",
@@ -845,7 +849,11 @@ RULES: List[Rule] = [
                 r"\.not\.toBe\s*\(\s*false\s*\)|\.to\.(?:be\.)?(?:true|ok)\b|\.to\.exist\b|"
                 r"\.to\.(?:be\.)?(?:equal|eql)\s*\(\s*true\s*\)|\.to\.not\.(?:be\.)?(?:false|null|undefined)\b|"
                 r"\.to\.not\.(?:be\.)?(?:equal|eql)\s*\(\s*false\s*\))",
-                r"\bassertEqual\s*\(\s*True\s*,\s*True")),
+                r"\bassertEqual\s*\(\s*True\s*,\s*True",
+                # C#: xUnit, NUnit and MSTest asserting a constant; Rust's assert macros on a constant
+                r"\bAssert\.(?:True|IsTrue)\s{0,4}\(\s{0,4}true\s{0,4}[,)]|\bAssert\.(?:False|IsFalse)\s{0,4}\(\s{0,4}false\s{0,4}[,)]|"
+                r"\bAssert\.That\s{0,4}\(\s{0,4}true\s{0,4}[,)]",
+                r"\bassert!\s{0,4}\(\s{0,4}(?:true|!\s{0,4}false)\s{0,4}[,)]|\bassert_eq!\s{0,4}\(\s{0,4}true\s{0,4},\s{0,4}true\s{0,4}[,)]")),
     R("JH505", "Focused test", "major", "tests",
       "A focused test (.only/fit/fdescribe) silently skips the rest of the suite in many runners.",
       "Remove the focus marker before merging.",

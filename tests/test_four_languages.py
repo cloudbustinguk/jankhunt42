@@ -394,6 +394,51 @@ class Python(unittest.TestCase):
         self.assertEqual(found("JH122", "ops/run.py", text.replace('"--privileged"', '"--rm"')), [])
 
 
+class TestRules(unittest.TestCase):
+    """JH501 (skipped test), JH502 (test without assertions) and JH504 (tautological assertion) in C# and Rust."""
+
+    CS = "public class CalcTests {\n    %s\n    public void Adds() {\n        %s\n    }\n}\n"
+
+    def test_jh501_csharp_and_rust_skips(self):
+        for attr in ('[Fact(Skip = "flaky on CI")]', '[Theory(DisplayName = "x", Skip = "later")]', '[Ignore("broken")]',
+                     '[Test, Ignore("broken")]'):
+            with self.subTest(attr=attr):
+                self.assertEqual(found("JH501", "tests/CalcTests.cs", self.CS % (attr, "Assert.Equal(3, 1 + 2);")),
+                                 [(2, "info")])
+        for attr in ("[Fact]", '[Fact(DisplayName = "adds")]', "[Theory]", "[TestMethod]"):
+            with self.subTest(attr=attr):
+                self.assertEqual(found("JH501", "tests/CalcTests.cs", self.CS % (attr, "Assert.Equal(3, 1 + 2);")), [])
+        rust = "#[test]\n#[ignore]\nfn slow() {\n    assert_eq!(add(1, 2), 3);\n}\n"
+        self.assertEqual(found("JH501", "tests/calc.rs", rust), [(2, "info")])
+        self.assertEqual(found("JH501", "tests/calc.rs", rust.replace("#[ignore]", '#[ignore = "needs a database"]')),
+                         [(2, "info")])
+        self.assertEqual(found("JH501", "tests/calc.rs", rust.replace("#[ignore]\n", "")), [])
+
+    def test_jh502_xunit_nunit_mstest(self):
+        for attr in ("[Fact]", "[Theory]", "[Test]", "[TestMethod]", "[TestCase(1, 2)]"):
+            with self.subTest(attr=attr):
+                self.assertEqual(found("JH502", "tests/CalcTests.cs", self.CS % (attr, "var r = Add(1, 2);")), [(3, "minor")])
+        for body in ("Assert.Equal(3, Add(1, 2));", "Add(1, 2).Should().Be(3);", "mock.Verify(m => m.Save(), Times.Once());",
+                     "Assert.Throws<ArgumentException>(() => Add(-1, 2));", "ClassicAssert.AreEqual(3, Add(1, 2));"):
+            with self.subTest(body=body):
+                self.assertEqual(found("JH502", "tests/CalcTests.cs", self.CS % ("[Fact]", body)), [])
+        self.assertEqual(found("JH502", "tests/CalcTests.cs", self.CS % ('[Fact(Skip = "later")]', "var r = Add(1, 2);")), [])
+
+    def test_jh504_constant_assertions(self):
+        for body in ("Assert.True(true);", "Assert.IsTrue(true);", "Assert.False(false);", "Assert.That(true);"):
+            with self.subTest(body=body):
+                self.assertEqual(found("JH504", "tests/CalcTests.cs", self.CS % ("[Fact]", body)), [(4, "minor")])
+        for body in ("Assert.True(result.Ok);", "Assert.True(Add(1, 2) == 3);", "Assert.False(list.Any());"):
+            with self.subTest(body=body):
+                self.assertEqual(found("JH504", "tests/CalcTests.cs", self.CS % ("[Fact]", body)), [])
+        for line in ("assert!(true);", 'assert!(true, "always");', "assert!(!false);", "assert_eq!(true, true);"):
+            with self.subTest(line=line):
+                self.assertEqual(found("JH504", "tests/calc.rs", "#[test]\nfn t() {\n    %s\n}\n" % line), [(3, "minor")])
+        for line in ("assert!(v.is_empty());", "assert_eq!(add(1, 2), 3);", "assert!(ok);"):
+            with self.subTest(line=line):
+                self.assertEqual(found("JH504", "tests/calc.rs", "#[test]\nfn t() {\n    %s\n}\n" % line), [])
+
+
 class Java(unittest.TestCase):
     """The view change behind JH107 (strings kept, calls in code only) also lets Java's MessageDigest name be read."""
 

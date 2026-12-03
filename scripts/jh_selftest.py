@@ -1654,6 +1654,14 @@ MUTANTS = [
     ('M1389-flask-cors-any-library', 'CORS(app) is read as Flask-CORS whatever it was imported from', 'jh_rules.py', 'pat.pattern.startswith("(?#flask_cors)") and "flask_cors" not in sf.text:', 'pat.pattern.startswith("(?#flask_cors)") and False:', 'test_four_languages.py'),
     ('M1390-flask-cors-bare-unread', 'CORS(app), which opens every origin, is not reported', 'jh_rules.py', '          r"(?#flask_cors)\\bCORS\\s{0,4}\\(\\s{0,4}\\w{1,40}\\s{0,4}\\)",\n', '', 'test_four_languages.py'),
     ('M1391-docker-list-any-flag', 'a docker run argument list without --privileged is reported', 'jh_rules.py', '[\'\\"](?:run|create)[\'\\"][^\\n]{0,300}?[\'\\"]--privileged[\'\\"]")),', '[\'\\"](?:run|create)[\'\\"]")),', 'test_four_languages.py'),
+    ('M1392-xunit-skip-unread', 'an xUnit test skipped with Skip = is not reported', 'jh_rules.py', '                r"\\[\\s{0,4}(?:Fact|Theory)\\s{0,4}\\([^)\\n]{0,300}\\bSkip\\s{0,4}=",\n', '', 'test_four_languages.py'),
+    ('M1393-rust-ignore-unread', 'a Rust test marked #[ignore] is not reported', 'jh_rules.py', '                r"^\\s{0,40}#\\[\\s{0,4}ignore\\b")),', '                r"^\\s{0,40}#\\[\\s{0,4}ignoreX\\b")),', 'test_four_languages.py'),
+    ('M1394-csharp-tests-unread', 'a C# test method without an assertion is not reported', 'jh_checks.py', '    if sf.lang == "csharp":\n        return _csharp_assertion_free(sf, rule)\n', '', 'test_four_languages.py'),
+    ('M1395-csharp-mock-verify-not-an-assertion', "a mock's Verify in a C# test is not taken for an assertion", 'jh_checks.py', '|\\.Should\\w{0,30}\\s{0,4}\\(|\\bVerify\\w{0,30}\\s{0,4}\\(|', '|\\.Should\\w{0,30}\\s{0,4}\\(|', 'test_four_languages.py'),
+    ('M1396-csharp-skipped-test-without-assertion', 'a skipped C# test is reported as a test without assertions', 'jh_checks.py', '        if re.search(r"\\bSkip\\s{0,4}=|\\[\\s{0,4}Ignore\\b|ExpectedException", head):\n            continue\n', '', 'test_four_languages.py'),
+    ('M1397-csharp-constant-assert-unread', 'Assert.True(true) in C# is not reported', 'jh_rules.py', 'r"\\bAssert\\.(?:True|IsTrue)\\s{0,4}\\(\\s{0,4}true\\s{0,4}[,)]|', 'r"\\bAssert\\.(?:TrueX)\\s{0,4}\\(\\s{0,4}true\\s{0,4}[,)]|', 'test_four_languages.py'),
+    ('M1398-csharp-assert-any-argument', 'Assert.True of any value is reported as tautological', 'jh_rules.py', 'r"\\bAssert\\.(?:True|IsTrue)\\s{0,4}\\(\\s{0,4}true\\s{0,4}[,)]|', 'r"\\bAssert\\.(?:True|IsTrue)\\s{0,4}\\(|', 'test_four_languages.py'),
+    ('M1399-rust-constant-assert-unread', 'assert!(true) in Rust is not reported', 'jh_rules.py', 'r"\\bassert!\\s{0,4}\\(\\s{0,4}(?:true|!\\s{0,4}false)\\s{0,4}[,)]|', 'r"\\bassert!\\s{0,4}\\(\\s{0,4}(?:trueX)\\s{0,4}[,)]|', 'test_four_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

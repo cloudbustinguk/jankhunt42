@@ -3294,6 +3294,8 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
 
     if sf.lang == "rust":
         return _rust_assertion_free(sf, rule)
+    if sf.lang == "csharp":
+        return _csharp_assertion_free(sf, rule)
     if sf.lang in _NOT_CODE:
         return out
     lines = sf.code
@@ -3369,6 +3371,39 @@ _RUST_TEST_ATTR_RE = re.compile(r"^\s*#\[(?:[\w:]+::)?test\b")
 _RUST_ASSERT_RE = re.compile(r"\b(?:assert\w*|debug_assert\w*|prop_assert\w*|panic|unreachable)!|"
                              r"\b(?:assert|check|verify|expect)_\w+\s*\(|\.unwrap(?:_err)?\(\)|\.expect(?:_err)?\(|"
                              r"\?\s*[;)]|\?\s*$|\.await\?")
+
+
+# C#: a test method of xUnit ([Fact], [Theory]), NUnit ([Test], [TestCase]) or MSTest ([TestMethod], [DataTestMethod])
+_CS_TEST_ATTR_RE = re.compile(r"^\s{0,40}\[\s{0,4}(?:[\w.]{0,40}\.)?(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod)"
+                              r"\s{0,4}(\([^\n]{0,300}\))?\s{0,4}[\],]")
+_CS_METHOD_RE = re.compile(r"\b(?:void|Task|ValueTask)\s{1,8}(\w{1,80})\s{0,4}\(")
+# what makes a C# test assert: an Assert or a Should, a mock's Verify, an expected exception
+_CS_ASSERT_RE = re.compile(r"\b\w{0,20}Assert\w{0,20}\s{0,4}\.\s{0,4}\w|\.Should\w{0,30}\s{0,4}\(|\bVerify\w{0,30}\s{0,4}\(|"
+                           r"\bExpect\w{0,30}\s{0,4}\(|\bthrow\b|\bThrows\w{0,20}\b|\bAssert\w{0,30}\s{0,4}\(|"
+                           r"\bExpectedException\b")
+
+
+def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH502 in C#: a test method (xUnit, NUnit, MSTest) whose body holds no Assert, Should, Verify, expected exception
+    or throw. A skipped test ([Fact(Skip = ...)], [Ignore]) is JH501's, not this rule's."""
+    out: List[Finding] = []
+    lines = sf.code
+    for i, line in enumerate(lines):
+        attr = _CS_TEST_ATTR_RE.match(line)
+        if not attr:
+            continue
+        head = "\n".join(sf.nocomment[i:i + 6])
+        if re.search(r"\bSkip\s{0,4}=|\[\s{0,4}Ignore\b|ExpectedException", head):
+            continue
+        j = next((k for k in range(i, min(i + 8, len(lines))) if _CS_METHOD_RE.search(lines[k])), None)
+        if j is None:
+            continue
+        end, opened = _brace_blocks(sf, j, max_lines=400)
+        body = "\n".join(lines[j:end + 1])
+        if opened and not _CS_ASSERT_RE.search(body):
+            out.append(make_finding(rule, sf, j + 1, end_line=end + 1,
+                                    message="Test '%s' contains no assertion." % _CS_METHOD_RE.search(lines[j]).group(1)))
+    return out
 
 
 def _rust_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:

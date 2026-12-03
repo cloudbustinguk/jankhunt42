@@ -223,6 +223,14 @@ reported, or reported lower.
   `subprocess.run(["docker", "run", "--privileged", image])`. Not covered: `ALLOWED_HOSTS` read from the
   environment with `*` as its default, Flask-CORS's `@cross_origin()` decorator, and an XML parser reached through
   an attribute chain or a variable.
+- **Tests in C# and Rust.** `JH501` reports xUnit's `[Fact(Skip = ...)]` and `[Theory(Skip = ...)]`, NUnit's and
+  MSTest's `[Ignore]`, and Rust's `#[ignore]`. `JH502` reads xUnit (`[Fact]`, `[Theory]`), NUnit (`[Test]`,
+  `[TestCase]`) and MSTest (`[TestMethod]`) test methods: one with no `Assert`, `Should`, mock `Verify`, expected
+  exception or `throw` is reported, and a skipped one is left to `JH501`. `JH504` reports `Assert.True(true)`,
+  `Assert.IsTrue(true)`, `Assert.False(false)` and `Assert.That(true)` in C#, and `assert!(true)`, `assert!(!false)`
+  and `assert_eq!(true, true)` in Rust; an assertion on a value is not reported. Not covered: a C# test that asserts
+  only through a helper method (helpers are collected for Python, JavaScript, TypeScript and Rust), and Rust unit
+  tests in a `src/` file, which is not a test path.
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
   `"SHA-1"`, whose names are strings, for the first time; the same digest reading applies.
 
