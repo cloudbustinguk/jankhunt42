@@ -27,7 +27,7 @@ jobs:
 
       - name: Python with Ruff
         run: |
-          python -m pip install --no-deps -r "$FIX/python/requirements.txt"
+          python -m pip install --require-hashes --no-deps -r "$FIX/python/requirements.txt"
           ruff --version
           (cd "$FIX/python" && ruff check --no-cache --select F401 --output-format sarif --output-file "$RUNNER_TEMP/ruff.sarif" .) || true
           python scripts/jankhunt42 scan "$FIX/python" --import "$RUNNER_TEMP/ruff.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/ruff.json" || true
@@ -36,7 +36,7 @@ jobs:
       - name: JavaScript with ESLint and its SARIF formatter
         run: |
           cd "$FIX/js"
-          npm install --no-save --no-audit --no-fund --ignore-scripts eslint@9.17.0 @microsoft/eslint-formatter-sarif@3.1.0
+          npm ci --ignore-scripts --no-audit --no-fund          # exact versions and integrity from package-lock.json
           npx --no-install eslint --version
           npx --no-install eslint --format @microsoft/eslint-formatter-sarif --output-file "$RUNNER_TEMP/eslint.sarif" app.js || true
           cd "$GITHUB_WORKSPACE"

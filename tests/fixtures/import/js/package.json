@@ -1,5 +1,9 @@
 {
   "name": "import-fixture-js",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "@microsoft/eslint-formatter-sarif": "3.1.0",
+    "eslint": "10.15.0"
+  }
 }
