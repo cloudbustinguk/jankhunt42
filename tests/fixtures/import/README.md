@@ -10,3 +10,8 @@ and checks with `expect.py` that the finding arrives with the expected path, lin
 | `js/` | ESLint with `@microsoft/eslint-formatter-sarif` | `no-unused-vars`, `app.js` line 1 |
 | `csharp/` | the .NET compiler | `CS0168` (a variable declared and never used), `Program.cs` line 5 |
 | `rust/` | Clippy through clippy-sarif | `clippy::needless_return`, `src/main.rs` line 2 |
+
+The tools are pinned: Ruff in `python/requirements.txt` with the SHA-256 of every file of its release (installed
+with `--require-hashes`), ESLint and its formatter in `js/package-lock.json` (installed with `npm ci`, no scripts;
+the lockfile's `funding` entries are removed, since they hold nothing an install needs), clippy-sarif by an exact
+version with `--locked`. The .NET SDK and cargo are the hosted runner's own.
