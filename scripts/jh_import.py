@@ -95,10 +95,17 @@ class ImportFile:
                 "not_imported": {r: self.counts[r] for r in REASONS if self.counts[r]}}
 
 
+# Two widely used tools write a name that reads badly as the first part of a rule id: the .NET compilers call
+# themselves "Microsoft (R) Visual C# Compiler", and Semgrep adds its edition. A short name stands for each.
+_TOOL_ALIASES = {"microsoft-r-visual-c-compiler": "dotnet", "microsoft-r-visual-basic-compiler": "dotnet",
+                 "semgrep-oss": "semgrep", "semgrep-pro": "semgrep"}
+
+
 def tool_id(name: Any) -> str:
-    """A tool's name as the first part of a rule id: lower case, letters, digits, '.', '_' and '-' only."""
+    """A tool's name as the first part of a rule id: lower case, letters, digits, '.', '_' and '-' only, with a
+    short name for the tools in _TOOL_ALIASES."""
     text = _TOOL_UNSAFE.sub("-", name.strip().lower()).strip("-.")[:MAX_TOOL] if isinstance(name, str) else ""
-    return text or "unnamed-tool"
+    return _TOOL_ALIASES.get(text, text) or "unnamed-tool"
 
 
 def _text(value: Any, limit: int) -> str:

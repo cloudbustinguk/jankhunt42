@@ -1704,6 +1704,7 @@ MUTANTS = [
     ('M1439-ruleset-imported-id-upper-cased', "a site ruleset's rating of an imported id is upper-cased and never matches", 'jh_ruleset.py', '        rs.severity[rid if imported else rid.upper()] = sev', '        rs.severity[rid.upper()] = sev', 'test_import.py'),
     ('M1440-ignore-rule-imported-id-upper-cased', '--ignore-rule upper-cases an imported id, so it never matches', 'jankhunt42', '    flags = {r.strip() if "/" in r else r.strip().upper()', '    flags = {r.strip().upper()', 'test_import.py'),
     ('M1441-review-receipt-without-import', 'a review receipt of an imported finding does not say where it came from', 'jh_review.py', "    if imported:                                 # where it came from: the import file's digest, the tool, its version\n", '    if False:\n', 'test_import.py'),
+    ('M1442-import-tool-names-not-shortened', 'the .NET compiler and Semgrep keep their long names as the first part of an imported rule id', 'jh_import.py', '    return _TOOL_ALIASES.get(text, text) or "unnamed-tool"\n', '    return text or "unnamed-tool"\n', 'test_import.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

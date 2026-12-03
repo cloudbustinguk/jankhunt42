@@ -100,8 +100,12 @@ class Mapping(Project):
         self.assertEqual(found[0]["title"], "F401")
 
     def test_tool_and_rule_names_are_made_safe(self):
-        self.assertEqual(jh_import.tool_id("Microsoft (R) Visual C# Compiler"), "microsoft-r-visual-c-compiler")
-        self.assertEqual(jh_import.tool_id("Semgrep OSS"), "semgrep-oss")
+        # two tools whose own name reads badly as the first part of a rule id get a short one
+        self.assertEqual(jh_import.tool_id("Microsoft (R) Visual C# Compiler"), "dotnet")
+        self.assertEqual(jh_import.tool_id("Microsoft (R) Visual Basic Compiler"), "dotnet")
+        self.assertEqual(jh_import.tool_id("Semgrep OSS"), "semgrep")
+        self.assertEqual(jh_import.tool_id("Semgrep PRO"), "semgrep")
+        self.assertEqual(jh_import.tool_id("Some Other (R) Compiler"), "some-other-r-compiler")
         self.assertEqual(jh_import.tool_id(""), "unnamed-tool")
         self.assertEqual(jh_import.tool_id("\x1b[31m" + "x" * 100), "31mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
         found, _ = self.imported(sarif([result(rule="clippy::needless return\x1b[0m")], tool="Clippy"))
@@ -540,7 +544,7 @@ class ToolShapes(Project):
                              tool="Microsoft (R) Visual C# Compiler", version="4.12.0-3.24572.7",
                              rules=[{"id": "CS0168", "shortDescription": {"text": "Variable is declared but never used"},
                                      "defaultConfiguration": {"level": "warning"}}]),
-                       ("microsoft-r-visual-c-compiler/CS0168", "App/Program.cs", 3, "minor")),
+                       ("dotnet/CS0168", "App/Program.cs", 3, "minor")),
             "semgrep": (sarif([{"ruleId": "python.lang.security.audit.hardcoded-password",
                                 "message": {"text": "Hardcoded password"},
                                 "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/app.py",
@@ -549,7 +553,7 @@ class ToolShapes(Project):
                               tool="Semgrep OSS", rules=[{"id": "python.lang.security.audit.hardcoded-password",
                                                           "defaultConfiguration": {"level": "error"},
                                                           "properties": {"security-severity": 7.5}}]),
-                        ("semgrep-oss/python.lang.security.audit.hardcoded-password", "src/app.py", 5, "major")),
+                        ("semgrep/python.lang.security.audit.hardcoded-password", "src/app.py", 5, "major")),
             "gitleaks": (sarif([{"ruleId": "generic-api-key", "message": {"text": "generic-api-key has detected secret for file src/app.py."},
                                  "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/app.py"},
                                                                      "region": {"startLine": 5, "snippet": {"text": SECRET}}}}]}],
