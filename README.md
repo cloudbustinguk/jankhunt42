@@ -309,22 +309,6 @@ their lines that did not run. jankhunt42 runs no tests; coverage never changes a
 passport. [How reports are read](references/coverage.md) ·
 [One gate on a pull request, per language](references/gate.md)
 
-### Coverage of added lines
-
-`review` also reads the coverage report a project's tests wrote (Cobertura XML or LCOV, from coverage.py, Coverlet,
-c8, nyc or cargo-llvm-cov) and counts, of the lines the change adds, how many the report lists as executable and how
-many of those ran:
-
-```sh
-jankhunt42 review . --base origin/main --coverage ../coverage.xml --min-new-coverage 80
-```
-
-What cannot be measured is listed, never counted: a changed file no report names is "no coverage data", an added
-line the report does not list counts neither way, and a change with no executable added line says "nothing to
-measure". `--min-new-coverage` fails the review below the given share and names the files that pull it down, with
-their lines that did not run. jankhunt42 runs no tests; coverage never changes a finding, the Jank Score or the
-passport. [How reports are read](references/coverage.md)
-
 Policy precedence is defaults, then an operator `--policy` from outside the repository, then hard floors. Repository config can only tighten. Jank Score 3.0 is a transparent prioritization device: three dimensions (security, reliability, tests), A-E grades, and a headline anchored to the worst dimension.
 
 ## The evidence model
