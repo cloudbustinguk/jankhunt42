@@ -1,0 +1,7 @@
+# The job copies this to Cargo.lock at run time (a committed Cargo.lock would raise an advisory alert on this
+# repository). regex 1.5.1 has an advisory published in 2022: RUSTSEC-2022-0013, CVE-2022-24713.
+version = 3
+
+[[package]]
+name = "regex"
+version = "1.5.1"

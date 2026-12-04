@@ -1,7 +1,8 @@
 name: import
 
 # Proves `jankhunt42 scan --import` against the real tools: each runs on a small project under
-# tests/fixtures/import/, writes SARIF, and expect.py checks the imported finding's path, line and level.
+# tests/fixtures/import/, writes SARIF, and expect.py checks the imported finding's path, line and level. Every step
+# runs even when an earlier one failed, so one run shows every failure.
 
 on:
   push:
@@ -26,6 +27,7 @@ jobs:
           python-version: "3.12"
 
       - name: Python with Ruff
+        if: ${{ !cancelled() }}
         run: |
           python -m pip install --require-hashes --no-deps -r "$FIX/python/requirements.txt"
           ruff --version
@@ -34,6 +36,7 @@ jobs:
           python "$FIX/expect.py" "$RUNNER_TEMP/ruff.json" /F401 app.py 1 major
 
       - name: JavaScript with ESLint and its SARIF formatter
+        if: ${{ !cancelled() }}
         run: |
           cd "$FIX/js"
           npm ci --ignore-scripts --no-audit --no-fund          # exact versions and integrity from package-lock.json
@@ -44,6 +47,7 @@ jobs:
           python "$FIX/expect.py" "$RUNNER_TEMP/eslint.json" /no-unused-vars app.js 1 major
 
       - name: C# with the .NET compiler
+        if: ${{ !cancelled() }}
         run: |
           dotnet --version
           dotnet build "$FIX/csharp/App.csproj" -nologo "-p:ErrorLog=$RUNNER_TEMP/build.sarif%2Cversion=2.1"
@@ -51,9 +55,76 @@ jobs:
           python "$FIX/expect.py" "$RUNNER_TEMP/build.json" /CS0168 Program.cs 5 minor
 
       - name: Rust with Clippy and clippy-sarif
+        if: ${{ !cancelled() }}
         run: |
           cargo clippy --version
           cargo install clippy-sarif --version 0.6.6 --locked
           (cd "$FIX/rust" && cargo clippy --message-format=json 2>/dev/null | clippy-sarif > "$RUNNER_TEMP/clippy.sarif")
           python scripts/jankhunt42 scan "$FIX/rust" --import "$RUNNER_TEMP/clippy.sarif" --exclude target --no-config --min-severity info --json > "$RUNNER_TEMP/clippy.json" || true
           python "$FIX/expect.py" "$RUNNER_TEMP/clippy.json" /clippy::needless_return src/main.rs 2 minor
+
+      - name: Data flow with Semgrep and a rule of our own
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install -r "$FIX/semgrep/requirements.txt"
+          semgrep --version
+          W="$RUNNER_TEMP/sg" && mkdir -p "$W" && cp -R "$FIX/semgrep/." "$W/"     # outside tests/, which Semgrep ignores by default
+          (cd "$W" && semgrep scan --config rules.yml --metrics off --sarif --output "$RUNNER_TEMP/semgrep.sarif" handler.py)
+          python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/semgrep.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/semgrep.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/semgrep.json" jh-fixture-param-to-output handler.py 4 major
+
+      - name: Secrets with Gitleaks
+        if: ${{ !cancelled() }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+          W="$RUNNER_TEMP/gl" && mkdir -p "$W" && cp -R "$FIX/gitleaks/." "$W/"
+          # an invented token in a format Gitleaks knows, put together here so that no file in the repository holds it
+          token="$(printf '%s%s%s%s%s' ghp_ N7qR2mXv9 Kp4Ls8Tz1 Wc6Yb3Hd5 Fg0JaEu2Q)"
+          printf '# settings\nGITHUB_TOKEN = "%s"\n' "$token" > "$W/settings.py"
+          (cd "$W" && "$RUNNER_TEMP/gitleaks" dir . --report-format sarif --report-path "$RUNNER_TEMP/gitleaks.sarif" --no-banner --exit-code 0)
+          grep -qF "$token" "$RUNNER_TEMP/gitleaks.sarif"      # the tool's own report holds the token, so the check below tests something
+          python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/gitleaks.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/gitleaks.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/gitleaks.json" /github-pat settings.py 2 minor --sarif "$RUNNER_TEMP/gitleaks.sarif" --shape no-level
+          for fmt in --json --md --sarif --html --summary --prompt; do
+            python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/gitleaks.sarif" --no-config --min-severity info $fmt > "$RUNNER_TEMP/gl-out" || true
+            if grep -qF "$token" "$RUNNER_TEMP/gl-out"; then echo "the token appears in scan $fmt"; exit 1; fi
+          done
+          git -C "$W" init -q
+          git -C "$W" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m base
+          for fmt in --json --md --sarif --brief --summary; do
+            python scripts/jankhunt42 review "$W" --import "$RUNNER_TEMP/gitleaks.sarif" --min-severity info $fmt > "$RUNNER_TEMP/gl-out" || true
+            if grep -qF "$token" "$RUNNER_TEMP/gl-out"; then echo "the token appears in review $fmt"; exit 1; fi
+          done
+          echo "the token appears in no scan or review output"
+
+      - name: Dependency advisories with OSV-Scanner (database downloaded, then scanned offline)
+        if: ${{ !cancelled() }}
+        env:
+          OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ runner.temp }}/osv-db
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+          W="$RUNNER_TEMP/osv" && mkdir -p "$W"
+          cp "$FIX/osv/lock.txt" "$W/Cargo.lock"
+          printf 'source = "registry+https://%s"\n' "github.com/rust-lang/crates.io-index" >> "$W/Cargo.lock"
+          # network: downloads the crates.io advisory database (one zip from the OSV bucket); the package list is not sent
+          "$RUNNER_TEMP/osv-scanner" scan --offline-vulnerabilities --download-offline-databases -L "$W/Cargo.lock" --format sarif --output-file "$RUNNER_TEMP/osv-download.sarif" || true
+          # no network: the scan whose report is imported
+          "$RUNNER_TEMP/osv-scanner" scan --offline -L "$W/Cargo.lock" --format sarif --output-file "$RUNNER_TEMP/osv.sarif" || true
+          python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/osv.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/osv.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/osv.json" "/CVE-2022-24713|/RUSTSEC-2022-0013|/GHSA-m5pq-gvj9-9vr8" Cargo.lock 1 minor --sarif "$RUNNER_TEMP/osv.sarif" --shape no-region
+
+      - name: Duplicate code with jscpd
+        if: ${{ !cancelled() }}
+        run: |
+          (cd "$FIX/jscpd" && npm install --no-save --no-audit --no-fund)
+          "$FIX/jscpd/node_modules/.bin/jscpd" --version
+          W="$RUNNER_TEMP/cpd" && mkdir -p "$W" && cp -R "$FIX/jscpd/src/." "$W/"
+          (cd "$W" && "$GITHUB_WORKSPACE/$FIX/jscpd/node_modules/.bin/jscpd" --reporters sarif --output "$RUNNER_TEMP/jscpd" .)
+          report="$(find "$RUNNER_TEMP/jscpd" -name '*.sarif' | head -n 1)"
+          test -n "$report"
+          python scripts/jankhunt42 scan "$W" --import "$report" --no-config --min-severity info --json > "$RUNNER_TEMP/jscpd.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/jscpd.json" /duplicate-code "orders.js|invoices.js" 2 minor --sarif "$report" --shape two-locations
