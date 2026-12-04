@@ -24,3 +24,8 @@ downloads. Their hashes, lockfile and checksums are still to be added.
 
 No file here holds a token or a lockfile with a known advisory: the job writes both at run time, so this
 repository's own secret checks and dependency alerts do not read them.
+
+Semgrep is pinned with everything it depends on, one wheel per line by its SHA-256, for Python 3.12 on x86-64 Linux
+(`semgrep/requirements.txt`, installed with `--require-hashes --only-binary=:all:`). Gitleaks and OSV-Scanner are
+release files checked against the SHA-256 their releases publish. jscpd is in `jscpd/package-lock.json` (installed
+with `npm ci`, no scripts; the same notes removed as for ESLint).
