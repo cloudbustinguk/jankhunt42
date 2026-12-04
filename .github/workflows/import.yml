@@ -117,7 +117,7 @@ jobs:
           # no network: the scan whose report is imported
           "$RUNNER_TEMP/osv-scanner" scan --offline -L "$W/Cargo.lock" --format sarif --output-file "$RUNNER_TEMP/osv.sarif" || true
           python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/osv.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/osv.json" || true
-          python "$FIX/expect.py" "$RUNNER_TEMP/osv.json" "/CVE-2022-24713|/RUSTSEC-2022-0013|/GHSA-m5pq-gvj9-9vr8" Cargo.lock 1 minor --sarif "$RUNNER_TEMP/osv.sarif" --shape no-region
+          python "$FIX/expect.py" "$RUNNER_TEMP/osv.json" "/CVE-2022-24713|/RUSTSEC-2022-0013|/GHSA-m5pq-gvj9-9vr8" Cargo.lock 1 major --sarif "$RUNNER_TEMP/osv.sarif" --shape no-region
 
       - name: Duplicate code with jscpd
         if: ${{ !cancelled() }}

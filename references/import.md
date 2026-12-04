@@ -165,7 +165,10 @@ with its path, line and level. For Gitleaks it also checks that the secret appea
 Some tools' results have a shape of their own:
 
 - Gitleaks writes no `level`, so its findings are minor (SARIF's default level is warning).
-- OSV-Scanner names the lockfile with no line, so its findings are at line 1 of the lockfile.
+- OSV-Scanner names the lockfile with no line, so its findings are at line 1 of the lockfile. It writes every result
+  at the level warning and gives the advisory's own score as `security-severity`, which is what rates the finding
+  (the advisory in the CI job scores 7.5 and arrives at major). One advisory reported under two of its ids at the same
+  place is imported once.
 - jscpd names both places of a duplicate; the first is read. Its rule ids already hold a slash, so a duplicate is
   `jscpd/jscpd/duplicate-code`.
 

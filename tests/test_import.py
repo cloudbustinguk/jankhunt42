@@ -614,13 +614,15 @@ class ToolShapes(Project):
             "osv-scanner": ({"version": "2.1.0", "runs": [{"tool": {"driver": {
                                 "name": "osv-scanner", "version": "2.7.1",
                                 "rules": [{"id": "CVE-2022-24713", "shortDescription": {"text": "CVE-2022-24713: regex"},
-                                           "deprecatedIds": ["CVE-2022-24713", "RUSTSEC-2022-0013", "GHSA-m5pq-gvj9-9vr8"]}]}},
+                                           "deprecatedIds": ["CVE-2022-24713", "RUSTSEC-2022-0013", "GHSA-m5pq-gvj9-9vr8"],
+                                           # the advisory's own score, which the real tool writes: it outranks the level
+                                           "properties": {"security-severity": "7.5"}}]}},
                              "artifacts": [{"location": {"uri": abs_uri + "/Cargo.lock"}, "length": -1}],
                              "results": [{"ruleId": "CVE-2022-24713", "ruleIndex": 0, "level": "warning",
                                           "message": {"text": "Package 'regex@1.5.1' is vulnerable to 'CVE-2022-24713' "
                                                               "(also known as 'RUSTSEC-2022-0013', 'GHSA-m5pq-gvj9-9vr8')."},
                                           "locations": [here(abs_uri + "/Cargo.lock")]}]}]},
-                            ("osv-scanner/CVE-2022-24713", "Cargo.lock", 1, "minor")),
+                            ("osv-scanner/CVE-2022-24713", "Cargo.lock", 1, "major")),
             "jscpd": (sarif([{"ruleId": "jscpd/duplicate-code", "level": "warning",
                               "message": {"text": "Clone detected in javascript: orders.js and invoices.js"},
                               "locations": [here("orders.js", 2, endLine=4), here("invoices.js", 2, endLine=4)]}],
