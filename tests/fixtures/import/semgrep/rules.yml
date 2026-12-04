@@ -1,0 +1,12 @@
+# One taint rule of our own, so the job needs no rule download and no login: a value read by read_param() that
+# reaches write_out() through any assignment or concatenation.
+rules:
+  - id: jh-fixture-param-to-output
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: a value read by read_param() reaches write_out() unchanged
+    pattern-sources:
+      - pattern: read_param(...)
+    pattern-sinks:
+      - pattern: write_out(...)

@@ -54,6 +54,21 @@ semantic versioning.
 
 ### Added
 
+- **`--import` proved against a data-flow scanner, a secret scanner, an advisory scanner and a duplicate-code
+  detector, and a guide to one gate per language.** The import CI job (`.github/workflows/import.yml`) now also runs
+  Semgrep with a taint rule of our own, Gitleaks, OSV-Scanner (its database downloaded, then the scan run offline)
+  and jscpd on small projects under `tests/fixtures/import/`, and checks each imported finding's path, line and
+  severity, and each tool's own shape: Gitleaks writes no level (minor), OSV-Scanner names the lockfile with no line
+  (line 1), jscpd names two places (the first is read; its rule id is `jscpd/jscpd/duplicate-code`). For Gitleaks
+  the job also checks that the token, which it writes at run time, appears in no `scan` or `review` output format.
+  Every step of the job runs even when an earlier one failed. The coverage job runs one review with the linter's
+  SARIF and the coverage report together in Python and C#. [references/gate.md](references/gate.md) gives a
+  complete GitHub Actions job for C#, Python, JavaScript/TypeScript and Rust (linter to SARIF, tests with coverage,
+  then one `review --import --coverage --fail-on --min-new-coverage`), the optional blocks for the four tools above,
+  what the job prints when it fails, what the gate decides and does not, and what a team gives up without a server.
+  A test checks that every tool command in the guide uses only options the named CI steps use, that every review
+  command parses, and that the failure it shows is what `review` prints.
+
 - **`review --coverage FILE` and `--min-new-coverage N`: coverage of the lines a change adds.** `review` reads the
   coverage report a project's tests wrote, Cobertura XML or LCOV told apart by content (coverage.py, Coverlet, c8,
   nyc, cargo-llvm-cov), and counts, for each changed file it read, the added lines the report lists as executable

@@ -278,5 +278,148 @@ class PinningLadder(unittest.TestCase):
         self.assertNotIn("is shown by a default scan.**", text)
 
 
+class GateGuide(unittest.TestCase):
+    """references/gate.md: every command block says whether this repository's CI runs it, and a block it runs uses
+    only commands and options the named CI steps use; every review command parses; the failure it shows is what
+    review prints for the example project."""
+
+    GUIDE = os.path.join("references", "gate.md")
+    KNOWN = {"ruff", "coverage", "pip", "eslint", "c8", "npm", "dotnet", "cargo", "clippy-sarif", "rustup", "semgrep",
+             "gitleaks", "osv-scanner", "jscpd", "jankhunt42"}
+    SUBCOMMANDS = {"ruff", "coverage", "pip", "npm", "dotnet", "cargo", "rustup", "semgrep", "gitleaks", "osv-scanner",
+                   "jankhunt42"}
+
+    def blocks(self):
+        """(marker, language, body) for each ```yaml and ```sh block of the guide."""
+        out = []
+        for m in re.finditer(r"(?:<!-- (.*?) -->\n)?```(yaml|sh)\n(.*?)```", read(self.GUIDE), re.S):
+            out.append((m.group(1), m.group(2), m.group(3)))
+        return out
+
+    @staticmethod
+    def steps(workflow):
+        """step name -> its run text, for a workflow file of this repository."""
+        out, name = {}, None
+        for line in read(os.path.join(".github", "workflows", workflow)).splitlines():
+            m = re.match(r"\s*- (?:name: (.*)|uses: .*)$", line)
+            if m:
+                name = m.group(1)
+                if name:
+                    out[name] = ""
+            elif name:
+                out[name] += line + "\n"
+        return out
+
+    def commands(self, text):
+        """(tool, subcommand, options) for each command of a known tool in a block of shell or a workflow."""
+        import shlex
+        found = []
+        for line in text.splitlines():
+            line = re.sub(r"^\s*(?:- )?(?:run:\s*\|?)?", "", line)
+            for segment in re.split(r"\|\||&&|[|;()]", line):
+                try:
+                    words = shlex.split(segment, comments=True)
+                except ValueError:
+                    continue
+                while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+                    words.pop(0)
+                if not words:
+                    continue
+                if words[0] == "npx":
+                    words = [w for w in words[1:] if w not in ("--no-install", "--yes", "-y")]
+                elif words[0] in ("python", "python3") and len(words) > 1:
+                    words = words[2:] if words[1] == "-m" else ["jankhunt42"] + words[2:] \
+                        if words[1].endswith("jankhunt42") or words[1] == "$JANKHUNT42" else []
+                if not words:
+                    continue
+                tool = os.path.basename(words[0])
+                if tool not in self.KNOWN:
+                    continue
+                rest = words[1:]
+                sub = next((w for w in rest if not w.startswith("-")), "") if tool in self.SUBCOMMANDS else ""
+                options = {re.split(r"[=:]", w, 1)[0] for w in rest if w.startswith("-") and len(w) > 1}
+                found.append((tool, sub, options, rest))
+        return found
+
+    def test_every_block_is_marked(self):
+        blocks = self.blocks()
+        self.assertGreaterEqual(len(blocks), 10)
+        for marker, _, body in blocks:
+            with self.subTest(block=body[:60]):
+                self.assertTrue(marker and (marker.startswith("ci: ") or marker == "not run in this repository's CI"),
+                                marker)
+        text = read(self.GUIDE)
+        self.assertEqual(text.count("<!-- not run in this repository's CI -->"),
+                         text.count("_Not run in this repository's CI._"))
+
+    def test_a_block_ci_runs_uses_only_what_ci_uses(self):
+        workflows = {name: self.steps(name) for name in ("import.yml", "coverage.yml")}
+        checked = 0
+        for marker, _, body in self.blocks():
+            if not marker.startswith("ci: "):
+                continue
+            ci = []
+            for ref in marker[4:].split(" | "):
+                workflow, _, step = ref.partition("#")
+                self.assertIn(step, workflows[workflow], ref)
+                ci += self.commands(workflows[workflow][step])
+            for tool, sub, options, rest in self.commands(body):
+                with self.subTest(command=" ".join([tool] + rest)[:120]):
+                    self.assertTrue(any(t == tool and s == sub and options <= o for t, s, o, _ in ci),
+                                    "no command in the named CI steps runs %s %s with %s" % (tool, sub, sorted(options)))
+                    checked += 1
+        self.assertGreaterEqual(checked, 20)
+
+    def test_every_review_command_parses(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("jh_cli_docs", _util.CLI)
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader("jh_cli_docs", loader))
+        loader.exec_module(cli)
+        parsed = 0
+        for _, _, body in self.blocks():
+            for tool, _, _, rest in self.commands(body):
+                if tool == "jankhunt42":
+                    args = cli.build_parser().parse_args(rest)
+                    self.assertEqual((args.command, args.fail_on, args.md), ("review", "major", True))
+                    self.assertTrue(args.import_files and args.coverage_files and args.min_new_coverage)
+                    parsed += 1
+        self.assertEqual(parsed, 5)
+
+    @unittest.skipUnless(shutil.which("sh") and shutil.which("git"), "needs sh and git")
+    def test_the_failure_shown_is_what_review_prints(self):
+        sample = read(self.GUIDE).split("## What the job prints when it fails", 1)[1].split("```text\n", 1)[1]
+        sample = sample.split("```", 1)[0]
+        tmp = tempfile.mkdtemp(prefix="jh-gate-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        project = os.path.join(tmp, "py")
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", **GIT_ENV)
+        subprocess.run(["sh", os.path.join(_util.FIXTURES, "coverage", "history.sh"),
+                        os.path.join(_util.FIXTURES, "coverage", "python"), project],
+                       check=True, capture_output=True, env=env, timeout=60)
+        lines = "".join('<line number="%d" hits="%d"/>' % (n, n < 6 or n == 8) for n in (1, 2, 3, 4, 5, 8, 9, 10, 11, 12))
+        with open(os.path.join(tmp, "coverage.xml"), "w") as fh:   # invented, in the documented Cobertura shape
+            fh.write('<?xml version="1.0" ?><coverage version="7.17.4"><sources><source>%s</source></sources>'
+                     '<packages><package name="."><classes><class name="calc.py" filename="calc.py"><methods/>'
+                     '<lines>%s</lines></class></classes></package></packages></coverage>' % (project, lines))
+        with open(os.path.join(tmp, "ruff.sarif"), "w") as fh:
+            json.dump({"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "ruff"}}, "results": []}]}, fh)
+        proc = subprocess.run([sys.executable, _util.CLI, "review", project, "--base", "HEAD~1", "--import",
+                               os.path.join(tmp, "ruff.sarif"), "--coverage", os.path.join(tmp, "coverage.xml"),
+                               "--fail-on", "major", "--min-new-coverage", "60", "--md"],
+                              capture_output=True, text=True, env=env, timeout=120)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        for line in sample.splitlines():
+            if line.strip():
+                self.assertIn(line, proc.stdout.splitlines())
+
+    def test_linked_from_the_import_and_coverage_pages(self):
+        readme = read("README.md")
+        for section in ("### Other tools' findings", "### Coverage of added lines"):
+            self.assertIn("references/gate.md", readme.split(section, 1)[1].split("\n#", 1)[0], section)
+        for page in ("import.md", "coverage.md"):
+            self.assertIn("(gate.md)", read(os.path.join("references", page)), page)
+
+
 if __name__ == "__main__":
     unittest.main()

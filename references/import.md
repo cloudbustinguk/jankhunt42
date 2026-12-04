@@ -157,6 +157,19 @@ jankhunt42 scan . --import ../clippy.sarif
 ```
 
 The same works for any tool that writes SARIF 2.1.0, such as Semgrep (`--sarif`), Gitleaks
-(`--report-format sarif`) and OSV-Scanner (`--format sarif`). A CI job in this repository runs Ruff, ESLint, the
-.NET compiler and Clippy on small projects under `tests/fixtures/import/` and checks that the expected finding
-arrives with its path, line and level.
+(`--report-format sarif`), OSV-Scanner (`--format sarif`) and jscpd (`--reporters sarif`). A CI job in this
+repository (`.github/workflows/import.yml`) runs Ruff, ESLint, the .NET compiler, Clippy, Semgrep, Gitleaks,
+OSV-Scanner and jscpd on small projects under `tests/fixtures/import/` and checks that the expected finding arrives
+with its path, line and level. For Gitleaks it also checks that the secret appears in no output format.
+
+Some tools' results have a shape of their own:
+
+- Gitleaks writes no `level`, so its findings are minor (SARIF's default level is warning).
+- OSV-Scanner names the lockfile with no line, so its findings are at line 1 of the lockfile. It writes every result
+  at the level warning and gives the advisory's own score as `security-severity`, which is what rates the finding
+  (the advisory in the CI job scores 7.5 and arrives at major). One advisory reported under two of its ids at the same
+  place is imported once.
+- jscpd names both places of a duplicate; the first is read. Its rule ids already hold a slash, so a duplicate is
+  `jscpd/jscpd/duplicate-code`.
+
+[One gate on a pull request](gate.md) puts a linter's SARIF and the tests' coverage into one `review`, per language.

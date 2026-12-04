@@ -570,6 +570,76 @@ class ToolShapes(Project):
                 self.assertEqual([(f["rule"], f["path"], f["line"], f["severity"]) for f in found], [want])
                 self.assertNotIn(SECRET, json.dumps(d))
 
+    def test_the_rest_of_the_stack(self):
+        """The shapes the import job's Semgrep, Gitleaks, OSV-Scanner and jscpd steps produce, as their documentation
+        describes them: a taint result with a code flow, a secret with no level and the secret in its snippet, an
+        advisory on a lockfile with no line, a duplicate named at two places."""
+        token = "ghp_" + "N7qR2mXv9" + "Kp4Ls8Tz1" + "Wc6Yb3Hd5" + "Fg0JaEu2Q"
+        abs_uri = "file://" + self.root
+        self.write("handler.py", 'def handle(read_param, write_out):\n    value = read_param("name")\n'
+                                 '    message = "hello " + value\n    write_out(message)\n')
+        self.write("settings.py", '# settings\nGITHUB_TOKEN = "%s"\n' % token)
+        self.write("orders.js", "const KIND = 1\nfunction summarise(items) {\n  return items.length;\n}\n")
+        self.write("invoices.js", "const KIND = 2\nfunction summarise(items) {\n  return items.length;\n}\n")
+        here = lambda uri, line=None, **region: {"physicalLocation": dict(
+            {"artifactLocation": {"uri": uri}}, **({"region": dict({"startLine": line}, **region)} if line else {}))}
+        docs = {
+            "semgrep": (sarif([{"ruleId": "tmp.sg.jh-fixture-param-to-output", "level": "error",
+                                "message": {"text": "a value read by read_param() reaches write_out() unchanged"},
+                                "locations": [{"physicalLocation": {"artifactLocation": {"uri": "handler.py",
+                                                                                         "uriBaseId": "%SRCROOT%"},
+                                                                    "region": {"startLine": 4, "startColumn": 5,
+                                                                               "endLine": 4, "endColumn": 23,
+                                                                               "snippet": {"text": "write_out(message)"}}}}],
+                                "codeFlows": [{"threadFlows": [{"locations": [{"location": here("handler.py", 2)},
+                                                                              {"location": here("handler.py", 4)}]}]}],
+                                "fingerprints": {"matchBasedId/v1": "0" * 64}, "properties": {}}],
+                              tool="Semgrep OSS", version="1.186.0",
+                              rules=[{"id": "tmp.sg.jh-fixture-param-to-output", "name": "tmp.sg.jh-fixture-param-to-output",
+                                      "shortDescription": {"text": "Semgrep Finding: tmp.sg.jh-fixture-param-to-output"},
+                                      "defaultConfiguration": {"level": "error"},
+                                      "properties": {"precision": "very-high", "tags": []}}]),
+                        ("semgrep/tmp.sg.jh-fixture-param-to-output", "handler.py", 4, "major")),
+            "gitleaks": (sarif([{"ruleId": "github-pat", "message": {"text": "github-pat has detected secret for file settings.py."},
+                                 "locations": [here("settings.py", 2, startColumn=16, endLine=2, endColumn=56,
+                                                    snippet={"text": token})],
+                                 "partialFingerprints": {"commitSha": "", "email": "", "author": "", "date": "",
+                                                         "commitMessage": ""},
+                                 "properties": {"tags": []}}],
+                               tool="gitleaks", version="v8.30.1",
+                               rules=[{"id": "github-pat", "shortDescription": {
+                                   "text": "Uncovered a GitHub Personal Access Token, potentially leading to unauthorized "
+                                           "repository access and sensitive content exposure."}}]),
+                         ("gitleaks/github-pat", "settings.py", 2, "minor")),
+            "osv-scanner": ({"version": "2.1.0", "runs": [{"tool": {"driver": {
+                                "name": "osv-scanner", "version": "2.7.1",
+                                "rules": [{"id": "CVE-2022-24713", "shortDescription": {"text": "CVE-2022-24713: regex"},
+                                           "deprecatedIds": ["CVE-2022-24713", "RUSTSEC-2022-0013", "GHSA-m5pq-gvj9-9vr8"],
+                                           # the advisory's own score, which the real tool writes: it outranks the level
+                                           "properties": {"security-severity": "7.5"}}]}},
+                             "artifacts": [{"location": {"uri": abs_uri + "/Cargo.lock"}, "length": -1}],
+                             "results": [{"ruleId": "CVE-2022-24713", "ruleIndex": 0, "level": "warning",
+                                          "message": {"text": "Package 'regex@1.5.1' is vulnerable to 'CVE-2022-24713' "
+                                                              "(also known as 'RUSTSEC-2022-0013', 'GHSA-m5pq-gvj9-9vr8')."},
+                                          "locations": [here(abs_uri + "/Cargo.lock")]}]}]},
+                            ("osv-scanner/CVE-2022-24713", "Cargo.lock", 1, "major")),
+            "jscpd": (sarif([{"ruleId": "jscpd/duplicate-code", "level": "warning",
+                              "message": {"text": "Clone detected in javascript: orders.js and invoices.js"},
+                              "locations": [here("orders.js", 2, endLine=4), here("invoices.js", 2, endLine=4)]}],
+                            tool="jscpd", version="5.4.3", rules=[{"id": "jscpd/duplicate-code"}]),
+                      ("jscpd/jscpd/duplicate-code", "orders.js", 2, "minor")),
+        }
+        for name, (doc, want) in docs.items():
+            with self.subTest(tool=name):
+                found, d = self.imported(doc)
+                self.assertEqual([(f["rule"], f["path"], f["line"], f["severity"]) for f in found], [want])
+                for fmt in ("--json", "--md", "--sarif", "--html", "--summary", "--prompt"):
+                    out = run_cli("scan", self.root, fmt, "--min-severity", "info", "--import", self.imp(doc)).stdout
+                    self.assertNotIn(token, out)
+        r = run_cli("scan", self.root, "--json", "--ignore-rule", "jscpd/jscpd/duplicate-code", "--import",
+                    self.imp(docs["jscpd"][0]))
+        self.assertNotIn("jscpd/jscpd/duplicate-code", [f["rule"] for f in json.loads(r.stdout)["findings"]])
+
 
 if __name__ == "__main__":
     unittest.main()
