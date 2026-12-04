@@ -126,7 +126,7 @@ class Grouped(unittest.TestCase):
         text = jh_prompt.combined([f])
         self.assertTrue(text.startswith("jankhunt42 found 1 minor finding beside a comment"), text)
 
-    def test_sarif_marks_them_as_low_ranked_notes(self):
+    def test_sarif_leaves_them_out_and_counts_them(self):
         # every minor finding is already a SARIF note; these also rank lowest and say why
         import subprocess
         env = dict(os.environ, GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
@@ -138,17 +138,54 @@ class Grouped(unittest.TestCase):
             subprocess.run(["git", "-C", self.tmp] + args, check=True, capture_output=True, env=env)
         for cmd in (("scan", self.tmp, "--sarif", "--no-progress"), ("review", self.tmp, "--sarif")):
             with self.subTest(cmd[0]):
+                # by default: not alerts, but counted in the file's notes
                 doc = json.loads(run_cli(*cmd).stdout)
+                res = [r for run in doc["runs"] for r in run["results"] if r["ruleId"] == "JH201"]
+                self.assertEqual([r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in res],
+                                 ["c.js"])
+                self.assertNotIn("rank", res[0])
+                notes = [n["message"]["text"] for run in doc["runs"] for inv in run.get("invocations", [])
+                         for n in inv.get("toolExecutionNotifications", [])]
+                self.assertTrue(any("2 minor finding(s) beside a comment" in n and "JH201 ×2" in n
+                                    and "--include-explained" in n for n in notes), notes)
+                # with the switch: every one, ranked low and labelled
+                doc = json.loads(run_cli(*(cmd + ("--include-explained",))).stdout)
                 res = [r for run in doc["runs"] for r in run["results"] if r["ruleId"] == "JH201"]
                 by = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]: r for r in res}
                 self.assertEqual(sorted(by), ["a.py", "b.py", "c.js"])
                 for uri in ("a.py", "b.py"):
                     self.assertEqual(by[uri]["level"], "note")
                     self.assertEqual(by[uri]["rank"], 10.0)
-                self.assertEqual(by["c.js"]["level"], "note")
                 self.assertNotIn("rank", by["c.js"])
                 if cmd[0] == "scan":
                     self.assertEqual(by["a.py"]["properties"]["author_says"], "deliberate")
+
+    def test_the_gates_leave_them_out_unless_asked_and_say_so(self):
+        import subprocess
+        p = run_cli("scan", self.tmp, "--json", "--no-progress", "--fail-on", "minor")
+        self.assertEqual(p.returncode, 1)                          # c.js has no comment: it still fails the gate
+        os.remove(os.path.join(self.tmp, "c.js"))
+        p = run_cli("scan", self.tmp, "--json", "--no-progress", "--fail-on", "minor")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("2 minor finding(s) beside a comment calling them deliberate were not counted", p.stderr)
+        p = run_cli("scan", self.tmp, "--json", "--no-progress", "--fail-on", "minor", "--include-explained")
+        self.assertEqual(p.returncode, 1)
+        env = dict(os.environ, GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                   GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        with open(os.path.join(self.tmp, "README"), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+        for args in (["init", "-q"], ["add", "README"], ["commit", "-qm", "init"]):
+            subprocess.run(["git", "-C", self.tmp] + args, check=True, capture_output=True, env=env)
+        # review: these are unverified, so only --include-unverified brings them to the gate; even then they wait
+        # for --include-explained
+        p = run_cli("review", self.tmp, "--json", "--fail-on", "minor", "--include-unverified")
+        gate = json.loads(p.stdout)["review"]["gate"]
+        self.assertEqual((p.returncode, gate["result"]), (0, "pass"), gate)
+        self.assertIn("2 new minor findings beside a comment calling them deliberate not counted",
+                      gate["not_counted"][0])
+        p = run_cli("review", self.tmp, "--json", "--fail-on", "minor", "--include-unverified", "--include-explained")
+        self.assertEqual((p.returncode, json.loads(p.stdout)["review"]["gate"]["result"]), (1, "fail"))
 
     def test_a_major_one_is_listed_as_usual(self):
         from jh_core import Finding

@@ -365,6 +365,13 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
     if not isinstance(aside, dict):
         return []
     out: List[Tuple[str, str]] = []
+    explained = aside.get("sarif_author_says") or {}
+    if explained:
+        out.append(("NOT IN SARIF", "%d minor finding(s) beside a comment in the code calling them deliberate (the "
+                    "comment was not checked) are not in this SARIF file, so code scanning shows no alert for them: %s; "
+                    "`--include-explained` puts them in, and JSON lists every one"
+                    % (sum(explained.values()), ", ".join("%s ×%d" % (safe_text(r), n)
+                                                         for r, n in sorted(explained.items())))))
     git_ignored = aside.get("git_ignored_read")
     if git_ignored:
         out.append(("READ", "%d untracked file(s) covered by git ignore rules were read, including %s"

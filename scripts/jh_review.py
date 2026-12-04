@@ -1045,15 +1045,25 @@ def run_review(args: Any) -> Dict[str, Any]:
         ]
 
     gate_reasons: List[str] = []
+    gate_notes: List[str] = []
     fail_on = getattr(args, "fail_on", None)
     include_unverified = bool(getattr(args, "include_unverified", False))
     if fail_on:
+        include_explained = bool(getattr(args, "include_explained", False))
         gated = [r for r in receipts
                  if r.get("scope") == "new" and sev_at_least(r["severity"], fail_on)
                  and (include_unverified or r.get("verification") != "unverified")]
+        # a minor finding beside a comment calling it deliberate does not fail the gate unless asked: counted below
+        explained = [r for r in gated if r.get("author_says")] if not include_explained else []
+        gated = [r for r in gated if r not in explained]
         if gated:
             gate_reasons.append("%d new finding%s at or above %s"
                                 % (len(gated), "" if len(gated) == 1 else "s", fail_on))
+        if explained:
+            gate_notes.append("%d new minor finding%s beside a comment calling %s deliberate not counted by "
+                              "--fail-on (the comment was not checked); --include-explained counts them"
+                              % (len(explained), "" if len(explained) == 1 else "s",
+                                 "it" if len(explained) == 1 else "them"))
     coverage = None
     minimum = getattr(args, "min_new_coverage", None)
     failed_by: List[str] = []
@@ -1071,6 +1081,7 @@ def run_review(args: Any) -> Dict[str, Any]:
         "fail_on": fail_on,
         "result": "fail" if gate_reasons else "pass",
         "reasons": gate_reasons,
+        **({"not_counted": gate_notes} if gate_notes else {}),
     }
     if coverage is not None and minimum is not None:
         gate.update({"min_new_coverage": minimum, "coverage_result": coverage["gate"]["result"],
@@ -1085,6 +1096,7 @@ def run_review(args: Any) -> Dict[str, Any]:
         "Only changed files and diff hunks were considered; unchanged code and full-repo context were not re-reviewed.",
         "Dependency advisories (CVEs) are out of scope; use Dependabot, osv-scanner or your registry's audit.",
     ]
+    unknowns.extend(gate_notes)
     if scope_meta["skipped_files"]:
         unknowns.append("%d changed file%s were skipped; see scope.skipped_files."
                         % (len(scope_meta["skipped_files"]),
@@ -1512,7 +1524,7 @@ def tty(review: Dict[str, Any], max_findings: int = 300, no_color: bool = False)
     return "\n".join(out)
 
 
-def sarif(review: Dict[str, Any]) -> str:
+def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
     import urllib.parse
     levels = {"blocker": "error", "critical": "error", "major": "warning",
               "minor": "note", "info": "note"}
@@ -1522,9 +1534,13 @@ def sarif(review: Dict[str, Any]) -> str:
     # the receipt hash also covers the whole review, so an unrelated change elsewhere would rename every alert
     stable = [hashlib.sha256(fp.encode("utf-8", "surrogateescape")).hexdigest()
               for fp in _fingerprints(review.get("findings", []))]
+    explained: Dict[str, int] = {}
     for n, r in enumerate(review.get("findings", [])):
         if "/" in r["rule"]:
             continue                              # an imported tool is a run of its own, below
+        if r.get("author_says") and not include_explained:
+            explained[r["rule"]] = explained.get(r["rule"], 0) + 1       # counted in the notes below, never an alert
+            continue
         if r["rule"] not in rules:
             rule = rule_by_id(r["rule"])
             rules[r["rule"]] = {
@@ -1571,6 +1587,8 @@ def sarif(review: Dict[str, Any]) -> str:
     # skipped are notes, never results: a run with no alerts still says what it did not show
     rv = review.get("review") or review           # the CLI passes the review record itself
     aside = rv.get("set_aside") or {}
+    if explained:
+        aside = dict(aside, sarif_author_says=explained)
     skipped = (rv.get("scope") or {}).get("skipped_files") or []
     import jh_render
     held = [text.replace("`", "") for _, text in jh_render.set_aside_lines({"set_aside": aside})]

@@ -1791,6 +1791,12 @@ MUTANTS = [
     ('M1527-author-says-tty-silent', 'the terminal report leaves out the grouped findings entirely', 'jh_render.py', '    for rule, title, fs in author_says_groups(findings):\n        out.append("  " + color.sev("minor"', '    for rule, title, fs in []:\n        out.append("  " + color.sev("minor"', 'test_author_says.py'),
     ('M1528-author-says-sarif-rank', 'the scan SARIF ranks a comment-explained finding like any other', 'jankhunt42', '            **({"rank": jh_review.AUTHOR_SAYS_RANK} if f.author_says() else {}),\n', '', 'test_author_says.py'),
     ('M1529-author-says-review-sarif-rank', 'the review SARIF ranks a comment-explained finding like any other', 'jh_review.py', '            **({"rank": AUTHOR_SAYS_RANK} if r.get("author_says") else {}),\n', '', 'test_author_says.py'),
+    ('M1530-explained-in-sarif', 'comment-explained minor findings are alerts in the scan SARIF by default', 'jankhunt42', '        if f.author_says() and not include_explained:\n', '        if False:\n', 'test_author_says.py'),
+    ('M1531-explained-in-review-sarif', 'comment-explained minor findings are alerts in the review SARIF by default', 'jh_review.py', '        if r.get("author_says") and not include_explained:\n', '        if False:\n', 'test_author_says.py'),
+    ('M1532-explained-uncounted-in-sarif', 'the SARIF file does not say how many findings it left out', 'jh_render.py', '    explained = aside.get("sarif_author_says") or {}\n', '    explained = {}\n', 'test_author_says.py'),
+    ('M1533-explained-fail-scan-gate', 'a comment-explained minor finding fails the scan gate by default', 'jankhunt42', 'for f in result.findings if include or not f.author_says()):', 'for f in result.findings):', 'test_author_says.py'),
+    ('M1534-explained-gate-silent', 'the scan gate leaves comment-explained findings out without saying so', 'jankhunt42', '    if explained:                       # said, never silent: the gate passed without them\n', '    if False:\n', 'test_author_says.py'),
+    ('M1535-explained-fail-review-gate', 'a comment-explained minor finding fails the review gate by default', 'jh_review.py', '        explained = [r for r in gated if r.get("author_says")] if not include_explained else []\n', '        explained = []\n', 'test_author_says.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

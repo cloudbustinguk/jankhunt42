@@ -8,22 +8,23 @@ semantic versioning.
 
 ### Changed
 
-- **What the code's author says is labelled, never taken as proof.** **Warning:** a pipeline that fails on minor
-  findings (`--fail-on minor`), or a code scanning page fed with SARIF, will see these findings where it did not
-  before: 14,184 new minor findings across the 2,475 repositories measured, in 815 of them. None of them meets
-  `--fail-on major`. An empty error handler (`JH201`) with an explaining comment beside it was not reported when it
-  rated minor: the comment was taken at its word. It is now reported at its usual level, and its message ends "A
-  comment here says this is deliberate; the comment was not checked." (the JSON finding also carries
-  `extra.author_says: "deliberate"`). At minor its confidence is low, so it weighs less in the Jank Score, and the
-  Markdown and terminal reports group such findings after the rest, one line per rule with the places behind it,
-  instead of listing each; the coding-agent prompt asks for them to be checked after the others, one by one. JSON and
-  SARIF list every one; in SARIF, where every minor finding is already a note, these also carry rank 10 (of 100) and
-  `properties.author_says`. A finding at major that has such a comment, which was already reported, carries the same
-  label. A tool directive (`// eslint-disable-line`, and now also `//!OCLINT` and `// NOSONAR`) is still not an
-  explanation. The report's **Set aside in this run** section now says which switch set each rule aside
-  (`--ignore-rule`, `--ignore-ci` or a ruleset's name; `set_aside.ignored_rules.by`), how many CI files `--ignore-ci`
-  left unchecked by every rule except the AI agent ones (`set_aside.ignored_rules.ci_files_not_checked`), and which
-  rules `jankhunt42: ignore` comments silenced (`set_aside.inline_ignore_rules`). This changes results: measured on
+- **What the code's author says is labelled, never taken as proof.** An empty error handler (`JH201`) with an
+  explaining comment beside it was not reported when it rated minor: the comment was taken at its word. It is now
+  reported at its usual level, and its message ends "A comment here says this is deliberate; the comment was not
+  checked." (the JSON finding also carries `extra.author_says: "deliberate"`). At minor its confidence is low, so it
+  weighs less in the Jank Score, and the Markdown and terminal reports group such findings after the rest, one line
+  per rule with the places behind it, instead of listing each; the coding-agent prompt asks for them to be checked
+  after the others, one by one. JSON lists every one. Machines do not act on them by default: SARIF leaves them out
+  and counts them, by rule, in the file's notes, so a code scanning page gains no alerts, and `--fail-on` does not
+  count them and says how many it left out (on standard error for `scan`, in `gate.not_counted` for `review`, where
+  they are also unverified). `--include-explained` (for `scan` and `review`) counts them in both, as SARIF notes at
+  rank 10 (of 100) with `properties.author_says`. A finding at major that has such a comment, which was already
+  reported, carries the same label. A tool directive (`// eslint-disable-line`, and now also `//!OCLINT` and `//
+  NOSONAR`) is still not an explanation. The report's **Set aside in this run** section now says which switch set each
+  rule aside (`--ignore-rule`, `--ignore-ci` or a ruleset's name; `set_aside.ignored_rules.by`), how many CI files
+  `--ignore-ci` left unchecked by every rule except the AI agent ones
+  (`set_aside.ignored_rules.ci_files_not_checked`), and which rules `jankhunt42: ignore` comments silenced
+  (`set_aside.inline_ignore_rules`). This changes what reports and JSON show, not what a gate decides: measured on
   2,475 repositories in locked-down containers, `JH201` findings become 49,879 from 35,695. 14,184 newly reported, all
   minor, in 815 repositories (TypeScript 7,228 with `.tsx`, JavaScript 3,456 with `.mjs` and `.cjs`, Python 1,322, C#
   1,268, Java 304); 1,926 findings at major gain the label; none is gone. On the Jank Score, 2,431 of the 2,475

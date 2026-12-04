@@ -76,7 +76,10 @@ finding carries `extra.author_says: "deliberate"`. At minor it has low
 confidence, so it weighs less in the Jank Score; the Markdown and
 terminal reports group these findings after the rest, one line per rule
 with the places behind it, and the coding-agent prompt asks for each to be
-checked after the others. JSON and SARIF list every one.
+checked after the others. JSON lists every one; SARIF leaves them out
+and counts them by rule in the file's notes, and `--fail-on` does not
+count them but says how many it left out. `--include-explained` counts
+them in both.
 
 A config file applies only to the repository it sits in: the search
 stops at the root of the git work tree, and without git only the scanned
