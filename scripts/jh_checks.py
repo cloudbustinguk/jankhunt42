@@ -85,7 +85,7 @@ def _brace_blocks(sf: SourceFile, start: int, max_lines: int = 4000) -> Tuple[in
 
 # Comments that silence a tool are not a reason for ignoring an error.
 _PRAGMA_RE = re.compile(r"(?i)^\s*(?:#|//|/\*+|\*)?\s*(?:noqa|pragma|type:\s*ignore|pylint:|nosec|fmt:|isort:|"
-                        r"eslint-disable|ts-ignore|@ts-ignore|@ts-expect-error|istanbul|c8\s|prettier-ignore|nolint)")
+                        r"eslint-disable|ts-ignore|@ts-ignore|@ts-expect-error|istanbul|c8\s|prettier-ignore|nolint|!?oclint\b|nosonar\b)")
 
 
 def _explains(text: str, marker: str) -> bool:

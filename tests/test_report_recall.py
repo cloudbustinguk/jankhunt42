@@ -45,7 +45,9 @@ class HandlerComments(unittest.TestCase):
                 self.assertTrue(f.message.endswith("the comment was not checked."), f.message)
                 self.assertEqual(f.extra.get("author_says"), "deliberate")
         # a tool pragma is not an explanation, and a handler with no comment carries no label
-        for source in ('load(path).catch(() => {}); // eslint-disable-line\n', 'load(path).catch(() => {});\n'):
+        for source in ('load(path).catch(() => {}); // eslint-disable-line\n', 'load(path).catch(() => {});\n',
+                       'try { a(); } catch (...) {} //!OCLINT - empty catch statement\n'.replace("(...)", "(e)"),
+                       'try { a(); } catch (e) {} // NOSONAR\n'):
             with self.subTest(source):
                 f = found("load.ts", source, "JH201")[0]
                 self.assertNotIn("comment was not checked", f.message)

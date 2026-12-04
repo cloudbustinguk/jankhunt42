@@ -12,8 +12,8 @@ semantic versioning.
   explaining comment beside it was not reported when it rated minor: the comment was taken at its word. It is now
   reported at its usual level, and its message ends "A comment here says this is deliberate; the comment was not
   checked." (the JSON finding also carries `extra.author_says: "deliberate"`). A finding at major that has such a
-  comment, which was already reported, carries the same label. A tool directive (`// eslint-disable-line`) is
-  still not an explanation. The report's **Set aside in this run** section now says which switch set each rule
+  comment, which was already reported, carries the same label. A tool directive (`// eslint-disable-line`, and
+  now also `//!OCLINT` and `// NOSONAR`) is still not an explanation. The report's **Set aside in this run** section now says which switch set each rule
   aside (`--ignore-rule`, `--ignore-ci` or a ruleset's name; `set_aside.ignored_rules.by`), how many CI files
   `--ignore-ci` left unchecked by every rule except the AI agent ones
   (`set_aside.ignored_rules.ci_files_not_checked`), and which rules `jankhunt42: ignore` comments silenced
@@ -21,6 +21,10 @@ semantic versioning.
   containers, `JH201` findings become 49,879 from 35,695. 14,184 newly reported, all minor, in 815 repositories
   (TypeScript 7,228 with `.tsx`, JavaScript 3,456 with `.mjs` and `.cjs`, Python 1,322, C# 1,268, Java 304); 1,926
   findings at major gain the label; none is gone. These count in the Jank Score, and none meets `--fail-on major`.
+  Of 36 of the new findings sampled from as many repositories and labelled by frontier AI models, 33 were
+  right but minor (the comment's claim held when checked against the code), 3 right (it did not hold: a test that
+  could never fail, a handler swallowing more failures than the one its comment names, a refresh whose failure
+  leaves stale state) and none wrong.
 
 - **Pinning findings sit on one ladder, and none is rated above minor.** A pinning finding is a reference to someone
   else's code or image that can be moved under the project: a tag, a branch, a version range, a package with no

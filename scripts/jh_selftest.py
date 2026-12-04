@@ -1782,6 +1782,7 @@ MUTANTS = [
     ('M1518-ignore-sources-unstated', 'the report does not say which switch set a rule aside', 'jankhunt42', '        out["ignored_rules"]["by"] = by\n', '', 'test_author_says.py'),
     ('M1519-ci-files-uncounted', '--ignore-ci does not count the CI files it leaves unchecked', 'jankhunt42', '    args._ci_files = sum(1 for s in sources if set(s.kinds) & CI_KINDS)', '    args._ci_files = 0', 'test_author_says.py'),
     ('M1520-inline-ignore-rules-unnamed', 'the report does not name the rules an inline ignore comment silenced', 'jankhunt42', '        out["inline_ignore_rules"] = sorted(result.suppressed_by_rule)     # which rules the comments silenced\n', '        pass\n', 'test_author_says.py'),
+    ('M1521-lint-markers-explain', 'a lint-suppression marker (OCLINT, NOSONAR) counts as an explanation', 'jh_checks.py', '|!?oclint\\b|nosonar\\b)")', ')")', 'test_report_recall.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")
