@@ -40,8 +40,8 @@ that lies inside the folder is not scanned as project code.
 not a number counts as none. A result's own `level` outranks its rule's `defaultConfiguration.level`. No import is
 ever rated blocker. A site ruleset's `severity` and `ignore`, `--ignore-rule`, `--rule` and `--category imported`
 apply to imported ids as to shipped ones, with the same trust rule ([rulesets](rulesets.md)); an imported id is
-matched exactly as reported (`ruff/F401`), the tool part in lower case. Two tools get a short name in place of their own: the .NET compilers, which call
-themselves "Microsoft (R) Visual C# Compiler", are `dotnet` (`dotnet/CS0168`, `dotnet/CA2100`), and Semgrep, which adds
+matched exactly as reported (`ruff/F401`), the tool part in lower case. Two tools get a short name in place of their
+own: the .NET compilers, which call themselves "Microsoft (R) Visual C# Compiler", are `dotnet` (`dotnet/CS0168`, `dotnet/CA2100`), and Semgrep, which adds
 its edition, is `semgrep`.
 
 ### Paths
