@@ -184,7 +184,20 @@ def method(body):
             % "".join("        %s\n" % line for line in body.split("\n")))
 
 
-class CSharp(unittest.TestCase):
+class _CSharpTestsOn:
+    """JH502 in C# is withdrawn (jh_checks.CSHARP_JH502); these tests keep its code tested for a later release."""
+
+    def setUp(self):
+        import jh_checks
+        self._was = jh_checks.CSHARP_JH502
+        jh_checks.CSHARP_JH502 = True
+
+    def tearDown(self):
+        import jh_checks
+        jh_checks.CSHARP_JH502 = self._was
+
+
+class CSharp(_CSharpTestsOn, unittest.TestCase):
     def cs(self, rule, body, name="Handler.cs"):
         return found(rule, name, method(body))
 
@@ -568,6 +581,9 @@ class TestRules(unittest.TestCase):
         self.assertEqual(found("JH501", "tests/calc.rs", rust.replace("#[ignore]\n", "")), [])
 
     def test_jh502_xunit_nunit_mstest(self):
+        import jh_checks
+        was, jh_checks.CSHARP_JH502 = jh_checks.CSHARP_JH502, True
+        self.addCleanup(setattr, jh_checks, "CSHARP_JH502", was)
         for attr in ("[Fact]", "[Theory]", "[Test]", "[TestMethod]", "[TestCase(1, 2)]"):
             with self.subTest(attr=attr):
                 self.assertEqual(found("JH502", "tests/CalcTests.cs", self.CS % (attr, "var r = Add(1, 2);")), [(3, "minor")])
@@ -599,7 +615,18 @@ def found_in(files, rule, path):
                   if f.rule == rule and f.path == path)
 
 
-class CSharpTestHelpers(unittest.TestCase):
+class CSharpJH502Withdrawn(unittest.TestCase):
+    def test_csharp_tests_are_not_read_by_default(self):
+        test = "public class T {\n    [Fact]\n    public void Places() {\n        Log(1);\n    }\n}\n"
+        self.assertEqual(found("JH502", "tests/OrderTests.cs", test), [])
+        # nor are C# helpers collected for other languages' tests
+        files = {"tests/Support/Checks.cs": "public static class Checks {\n    public static void confirm_placed(int o) {\n"
+                                            "        Assert.True(o > 0);\n    }\n}\n",
+                 "tests/test_order.py": "def test_places():\n    confirm_placed(1)\n"}
+        self.assertEqual(found_in(files, "JH502", "tests/test_order.py"), [(1, "minor")])
+
+
+class CSharpTestHelpers(_CSharpTestsOn, unittest.TestCase):
     """JH502 in C#: a test that calls a helper which asserts, in its own file or another of the test project (a base
     class, a static helper class, an extension method), asserts through it."""
 
