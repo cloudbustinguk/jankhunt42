@@ -199,6 +199,7 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     # an imported id (tool/ruleId) is kept as written: tools name their rules in either case
     flags = {r.strip() if "/" in r else r.strip().upper()
              for v in (getattr(args, "ignore_rule", None) or ()) for r in v.split(",") if r.strip()}
+    by_flag = set(flags)
     if getattr(args, "ignore_ci", False):
         flags |= ci_rule_ids()
     if not paths and not flags:
@@ -216,6 +217,17 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
         return "--ignore-rule: no such rule: %s" % ", ".join(unknown)
     args.rulesets = [rs.summary() for rs in rulesets]
     args.ignore_rule_ids = flags.union(*(rs.ignore for rs in rulesets))
+    # which switch set each rule aside, so the report can say so rather than list names alone
+    sources: Dict[str, List[str]] = {}
+    for rid in sorted(by_flag):
+        sources.setdefault(rid, []).append("--ignore-rule")
+    if getattr(args, "ignore_ci", False):
+        for rid in sorted(ci_rule_ids()):
+            sources.setdefault(rid, []).append("--ignore-ci")
+    for rs in rulesets:
+        for rid in sorted(rs.ignore):
+            sources.setdefault(rid, []).append("ruleset " + str(rs.summary().get("name") or "?"))
+    args.ignore_rule_sources = sources
     args.governance_ignore_ids = flags.union(*(rs.ignore for rs in rulesets if rs.trusted))
     args.severity_map = {k: v for rs in rulesets for k, v in rs.severity.items()}
     args.governance_severity_map = {k: v for rs in rulesets if rs.trusted for k, v in rs.severity.items()}
@@ -260,6 +272,7 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
     severity_map = getattr(args, "severity_map", None) or {}
     ignored_paths = not_read.get("_git_ignored_paths") or set()
     on_disk = {s.rel: s.fs_rel for s in sources if getattr(s, "fs_rel", "")}   # shown name -> name on disk
+    args._ci_files = sum(1 for s in sources if set(s.kinds) & CI_KINDS)        # what --ignore-ci leaves unchecked
 
     def rate(f: Any) -> Optional[str]:
         """The rating the operator configured, applied before the floor and the caps (so a promotion is shown at
@@ -335,10 +348,21 @@ def set_aside(result: ScanResult, not_read: Dict[str, Any], config_suppressed: i
     findings (inline ignore comments, the severity floor, rules set aside by name, the caps, the config) and input
     (folders not read by name, files over the size limit, the file limit). Version-control folders are left out."""
     out: Dict[str, Any] = {k: v for k, v in result.set_aside.items() if v}
+    if out.get("inline_ignore") and getattr(result, "suppressed_by_rule", None):
+        out["inline_ignore_rules"] = sorted(result.suppressed_by_rule)     # which rules the comments silenced
     if out.get("below_floor"):
         out["below_floor"] = dict(out["below_floor"], floor=getattr(args, "min_severity", "minor"))
     if ignored:
         out["ignored_rules"] = {"rules": sorted(ignored)}      # set aside by name: these rules did not run
+        sources = getattr(args, "ignore_rule_sources", None) or {}
+        by: Dict[str, List[str]] = {}
+        for rid in sorted(ignored):
+            for src in sources.get(rid) or ["--ignore-rule"]:
+                by.setdefault(src, []).append(rid)
+        out["ignored_rules"]["by"] = by
+        if getattr(args, "ignore_ci", False):
+            # what --ignore-ci left unread: the CI files no rule checked (agent rules still read them)
+            out["ignored_rules"]["ci_files_not_checked"] = int(getattr(args, "_ci_files", 0) or 0)
     selection = {k: sorted(v) for k, v in (("rules", getattr(args, "rule", None) or ()),
                                            ("categories", getattr(args, "category", None) or ())) if v}
     if selection:
@@ -407,13 +431,19 @@ def _scan_json(root: str, result: ScanResult, meta: Dict[str, object]) -> str:
 
 
 def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Dict[str, Any]] = None,
-           imports: Sequence[Dict[str, Any]] = ()) -> str:
+           imports: Sequence[Dict[str, Any]] = (), include_explained: bool = False) -> str:
     levels = {"blocker": "error", "critical": "error", "major": "warning", "minor": "note", "info": "note"}
     rules = {}
     results = []
+    explained: Dict[str, int] = {}
     for f in result.findings:
         if jh_import.imported(f):
             continue                              # each imported tool is a run of its own, below
+        if f.author_says() and not include_explained:
+            # a minor finding beside a comment calling it deliberate is not an alert: counted in the run's notes,
+            # listed in full by JSON, and put back by --include-explained
+            explained[f.rule] = explained.get(f.rule, 0) + 1
+            continue
         rule = rule_by_id(f.rule)
         if f.rule not in rules:
             rules[f.rule] = {
@@ -431,7 +461,9 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
             }
         results.append({
             "ruleId": f.rule,
-            "level": levels.get(f.severity, "note"),
+            # a minor finding the code's own comment calls deliberate is a note, ranked low (jh_review.AUTHOR_SAYS_RANK)
+            "level": "note" if f.author_says() else levels.get(f.severity, "note"),
+            **({"rank": jh_review.AUTHOR_SAYS_RANK} if f.author_says() else {}),
             "message": {"text": f.message or f.title},
             "locations": [{
                 "physicalLocation": {
@@ -455,6 +487,7 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
                 "fix": f.fix,
                 "tags": list(f.tags),
                 "owasp": jh_frameworks.owasp(f.rule),
+                **({"author_says": "deliberate"} if f.author_says() else {}),
             },
         })
     sarif = {
@@ -471,6 +504,8 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
     }
     # what the scan could not read (an archive member over a limit) is a warning; what the run held back (the floor,
     # ignore comments, rules off, folders and files not read) is a note: neither is a result, both are said
+    if explained:
+        set_aside = dict(set_aside or {}, sarif_author_says=explained)
     held = [text.replace("`", "") for _, text in jh_render.set_aside_lines({"set_aside": set_aside or {}})]
     if notes or held:
         sarif["runs"][0]["invocations"] = [{"executionSuccessful": True, "toolExecutionNotifications":
@@ -561,7 +596,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(text + ("\n\nImported from other tools (rerun each tool, then this scan with the same --import, to "
                       "check a fix):\n" + "\n".join("- " + line for line in imported_from) if imported_from else ""))
     elif args.sarif:
-        print(_sarif(result, meta.get("archive_warnings") or (), meta.get("set_aside"), meta.get("imports") or ()))
+        print(_sarif(result, meta.get("archive_warnings") or (), meta.get("set_aside"), meta.get("imports") or (),
+                     include_explained=getattr(args, "include_explained", False)))
     elif args.html:
         print(jh_html.render_scan(result, meta, args.max_findings))
     else:
@@ -574,8 +610,15 @@ def _scan_gate_fails(args: argparse.Namespace, result: Any) -> bool:
     """--fail-on: any finding at or above the threshold, including one the display limits held back."""
     if not args.fail_on:
         return False
-    if any(sev_at_least(f.severity, args.fail_on) for f in result.findings):
+    include = getattr(args, "include_explained", False)
+    if any(sev_at_least(f.severity, args.fail_on) for f in result.findings if include or not f.author_says()):
         return True
+    explained = 0 if include else sum(1 for f in result.findings
+                                      if f.author_says() and sev_at_least(f.severity, args.fail_on))
+    if explained:                       # said, never silent: the gate passed without them
+        print("jankhunt42: --fail-on %s: %d minor finding(s) beside a comment calling them deliberate were not "
+              "counted (the comment was not checked); --include-explained counts them" % (args.fail_on, explained),
+              file=sys.stderr)
     worst = getattr(result, "capped_worst", None)
     return bool(worst and sev_at_least(worst, args.fail_on))
 
@@ -620,7 +663,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     elif args.json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
     elif args.sarif:
-        print(jh_review.sarif(review))
+        print(jh_review.sarif(review, include_explained=getattr(args, "include_explained", False)))
     elif args.brief:
         print(jh_review.brief(review))
     elif args.md:
@@ -1287,6 +1330,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("paths", nargs="*", help="files or directories (default: .)")
         sp.add_argument("--json", action="store_true", help="machine-readable JSON")
         sp.add_argument("--sarif", action="store_true", help="SARIF 2.1.0 for CI code scanning")
+        sp.add_argument("--include-explained", action="store_true",
+                        help="also count minor findings beside a comment calling them deliberate: as SARIF results and "
+                        "in --fail-on "
+                             "(left out of both by default, and counted)")
         sp.add_argument("--md", action="store_true", help="force Markdown output")
         sp.add_argument("--html", action="store_true", help="self-contained HTML report (stdout)")
         sp.add_argument("--prompt", action="store_true",
@@ -1329,6 +1376,10 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--pr", metavar="N", help="review a checked-out GitHub PR by number or URL")
     out.add_argument("--json", action="store_true", help="machine-readable review receipts")
     out.add_argument("--sarif", action="store_true", help="SARIF 2.1.0 with receipt fingerprints")
+    out.add_argument("--include-explained", action="store_true",
+                     help="also count minor findings beside a comment calling them deliberate: as SARIF results and "
+                        "in --fail-on "
+                          "(left out of both by default, and counted)")
     out.add_argument("--md", action="store_true", help="force Markdown output")
     out.add_argument("--brief", action="store_true", help="Markdown review brief for the host agent")
     out.add_argument("--summary", action="store_true",

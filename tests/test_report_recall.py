@@ -12,6 +12,11 @@ def hits(path, text, rule):
     return [(f.line, f.severity) for f in sorted(result.findings, key=lambda f: f.line)]
 
 
+def found(path, text, rule):
+    source = jh_core.source_from_text(path, "/invented/" + path, text)
+    return jh_rules.scan_sources([source], jh_rules.ScanOptions(rule_ids={rule})).findings
+
+
 class HandlerComments(unittest.TestCase):
     def test_comment_cannot_hide_a_swallowed_database_write(self):
         source = 'try {\n  db.save(record);\n} catch (error) {\n  // silently dropped\n}\n'
@@ -29,9 +34,29 @@ class HandlerComments(unittest.TestCase):
         source = 'try:\n    db.save(record)\nexcept Exception:\n    pass  # best effort\n'
         self.assertEqual(hits("write.py", source, "JH201"), [(3, "major")])
 
-    def test_documented_cleanup_and_optional_fallback_stay_quiet(self):
-        self.assertEqual(hits("close.js", 'try { socket.close(); } catch { /* non-fatal cleanup */ }\n', "JH201"), [])
-        self.assertEqual(hits("optional.py", 'try:\n    read_optional()\nexcept ValueError:\n    pass  # optional input\n', "JH201"), [])
+    def test_documented_cleanup_and_optional_fallback_are_labelled_not_hidden(self):
+        # the comment is the author's word: the finding stays at its level and says the comment was not checked
+        for path, source in (("close.js", 'try { socket.close(); } catch { /* non-fatal cleanup */ }\n'),
+                             ("optional.py", 'try:\n    read_optional()\nexcept ValueError:\n    pass  # optional input\n'),
+                             ("load.ts", 'load(path).catch(() => {}); // the file may be missing\n')):
+            with self.subTest(path):
+                self.assertEqual(hits(path, source, "JH201"), [(1 if path != "optional.py" else 3, "minor")])
+                f = found(path, source, "JH201")[0]
+                self.assertTrue(f.message.endswith("the comment was not checked."), f.message)
+                self.assertEqual(f.extra.get("author_says"), "deliberate")
+        # a tool pragma is not an explanation, and a handler with no comment carries no label
+        for source in ('load(path).catch(() => {}); // eslint-disable-line\n', 'load(path).catch(() => {});\n',
+                       'try { a(); } catch (...) {} //!OCLINT - empty catch statement\n'.replace("(...)", "(e)"),
+                       'try { a(); } catch (e) {} // NOSONAR\n'):
+            with self.subTest(source):
+                f = found("load.ts", source, "JH201")[0]
+                self.assertNotIn("comment was not checked", f.message)
+                self.assertNotIn("author_says", f.extra)
+
+    def test_a_major_finding_with_a_comment_is_labelled_too(self):
+        f = found("write.py", 'try:\n    db.save(record)\nexcept Exception:\n    pass  # best effort\n', "JH201")[0]
+        self.assertEqual(f.severity, "major")
+        self.assertIn("the comment was not checked", f.message)
 
     def test_handled_errors_and_import_only_exceptions_stay_quiet(self):
         self.assertEqual(hits("write.js", 'try { db.save(record); } catch (e) { throw e; }\n', "JH201"), [])
