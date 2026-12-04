@@ -8,6 +8,20 @@ semantic versioning.
 
 ### Changed
 
+- **What the code's author says is labelled, never taken as proof.** An empty error handler (`JH201`) with an
+  explaining comment beside it was not reported when it rated minor: the comment was taken at its word. It is now
+  reported at its usual level, and its message ends "A comment here says this is deliberate; the comment was not
+  checked." (the JSON finding also carries `extra.author_says: "deliberate"`). A finding at major that has such a
+  comment, which was already reported, carries the same label. A tool directive (`// eslint-disable-line`) is
+  still not an explanation. The report's **Set aside in this run** section now says which switch set each rule
+  aside (`--ignore-rule`, `--ignore-ci` or a ruleset's name; `set_aside.ignored_rules.by`), how many CI files
+  `--ignore-ci` left unchecked by every rule except the AI agent ones
+  (`set_aside.ignored_rules.ci_files_not_checked`), and which rules `jankhunt42: ignore` comments silenced
+  (`set_aside.inline_ignore_rules`). This changes results: measured on 2,475 repositories in locked-down
+  containers, `JH201` findings become 49,879 from 35,695. 14,184 newly reported, all minor, in 815 repositories
+  (TypeScript 7,228 with `.tsx`, JavaScript 3,456 with `.mjs` and `.cjs`, Python 1,322, C# 1,268, Java 304); 1,926
+  findings at major gain the label; none is gone. These count in the Jank Score, and none meets `--fail-on major`.
+
 - **Pinning findings sit on one ladder, and none is rated above minor.** A pinning finding is a reference to someone
   else's code or image that can be moved under the project: a tag, a branch, a version range, a package with no
   version. Two rungs. Info, below what a default scan shows (`--min-severity info` shows it): every container image

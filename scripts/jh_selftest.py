@@ -60,8 +60,7 @@ MUTANTS = [
     ("M14-hidden-tags-ignored", "invisible Unicode tag characters are not reported", "jh_checks.py",
      'if not flag:\n                hit("tag", run, i)', 'if False:\n                hit("tag", run, i)',
      "test_agents.py"),
-    ('M237-comments-hide-failed-writes', 'a comment hides a consequential write failure in an empty handler', 'jh_checks.py',
-     '        if explained and severity != "major":', '        if explained:', 'test_report_recall.py'),
+    ('M237-comments-hide-handlers', 'a comment beside an empty handler hides the finding', 'jh_checks.py', '        if explained:\n            # A comment beside', '        if explained:\n            return\n            # A comment beside', 'test_report_recall.py'),
     ('M238-credential-generator-return-missed', 'weak randomness returned by a credential generator is missed', 'jh_checks.py',
      '    if sf.lang not in ("js", "ts", "vue", "svelte"):', '    if True:', 'test_report_recall.py'),
     ("M15-mcp-unpinned-as-pinned", "an MCP server fetched by npx without a version counts as pinned", "jh_agent.py",
@@ -1779,6 +1778,10 @@ MUTANTS = [
     ('M1514-csharp-own-file-helper-unread', 'an asserting helper of a long test file is not followed', 'jh_checks.py', '        if any(c.group(2) in asserting and c.group(2) != name and (not c.group(1) or c.group(1) in ("this", "base"))\n               for c in _CS_CALL_RE.finditer(inner)):\n            continue\n', '', 'test_four_languages.py'),
     ('M1515-csharp-handed-helper-unread', 'an asserting helper handed over by its name is not followed', 'jh_checks.py', '        if any(h.group(1) != name and (h.group(1) in asserting', '        if any(False and h.group(1) != name and (h.group(1) in asserting', 'test_four_languages.py'),
     ('M1516-csharp-interpolated-value-unread', 'the value inside an interpolated C# verbatim string is read as text, so a quote in it ends the string', 'jh_core.py', '                if ch == "{":\n                    self.cs_hole = 1\n', '', 'test_four_languages.py'),
+    ('M1517-author-says-unlabelled', 'a finding a comment calls deliberate carries no label', 'jh_checks.py', '            text = (text or rule.message).rstrip() + " " + AUTHOR_SAYS_NOTE\n', '', 'test_report_recall.py'),
+    ('M1518-ignore-sources-unstated', 'the report does not say which switch set a rule aside', 'jankhunt42', '        out["ignored_rules"]["by"] = by\n', '', 'test_author_says.py'),
+    ('M1519-ci-files-uncounted', '--ignore-ci does not count the CI files it leaves unchecked', 'jankhunt42', '    args._ci_files = sum(1 for s in sources if set(s.kinds) & CI_KINDS)', '    args._ci_files = 0', 'test_author_says.py'),
+    ('M1520-inline-ignore-rules-unnamed', 'the report does not name the rules an inline ignore comment silenced', 'jankhunt42', '        out["inline_ignore_rules"] = sorted(result.suppressed_by_rule)     # which rules the comments silenced\n', '        pass\n', 'test_author_says.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

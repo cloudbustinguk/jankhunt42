@@ -223,6 +223,10 @@ def _cleanup_handlers(sf: SourceFile) -> Dict[int, str]:
     return actions
 
 
+# a finding the code's own comment calls deliberate (JH201): kept, and labelled
+AUTHOR_SAYS_NOTE = "A comment here says this is deliberate; the comment was not checked."
+
+
 @check("empty_handler")
 def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
@@ -243,11 +247,15 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                 and indent_of(following) == indent_of(sf.code[line])
                 and re.match(r"\s*[\w.]+(?:\.[\w]+\s*=(?!=)|\.(?:add|push|append|remove)\()", following)):
             why = "This handler discards an error from close(). The failure path continues to a state update."
-        if explained and severity != "major":
-            return                      # documented cleanup/fallbacks stay quiet; comments cannot hide failed writes
+        text = (message + " " + why).strip() if message and why else (why or message)
+        extra = None
+        if explained:
+            # A comment beside the handler says it is deliberate. That is the author's word, not evidence: the finding
+            # stays at its level, and says what the comment claims was not checked
+            text = (text or rule.message).rstrip() + " " + AUTHOR_SAYS_NOTE
+            extra = {"author_says": "deliberate"}
         out.append(make_finding(rule, sf, line + 1, end_line=end + 1 if end != line else None, severity=severity,
-                                confidence="medium" if severity == "minor" else None,
-                                message=(message + " " + why).strip() if message and why else (why or message)))
+                                confidence="medium" if severity == "minor" else None, message=text, extra=extra))
 
     if sf.lang == "rust":
         for i, line, end, scrutinee in _rust_empty_err_arms(sf):

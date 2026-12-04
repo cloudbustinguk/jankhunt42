@@ -199,6 +199,7 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     # an imported id (tool/ruleId) is kept as written: tools name their rules in either case
     flags = {r.strip() if "/" in r else r.strip().upper()
              for v in (getattr(args, "ignore_rule", None) or ()) for r in v.split(",") if r.strip()}
+    by_flag = set(flags)
     if getattr(args, "ignore_ci", False):
         flags |= ci_rule_ids()
     if not paths and not flags:
@@ -216,6 +217,17 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
         return "--ignore-rule: no such rule: %s" % ", ".join(unknown)
     args.rulesets = [rs.summary() for rs in rulesets]
     args.ignore_rule_ids = flags.union(*(rs.ignore for rs in rulesets))
+    # which switch set each rule aside, so the report can say so rather than list names alone
+    sources: Dict[str, List[str]] = {}
+    for rid in sorted(by_flag):
+        sources.setdefault(rid, []).append("--ignore-rule")
+    if getattr(args, "ignore_ci", False):
+        for rid in sorted(ci_rule_ids()):
+            sources.setdefault(rid, []).append("--ignore-ci")
+    for rs in rulesets:
+        for rid in sorted(rs.ignore):
+            sources.setdefault(rid, []).append("ruleset " + str(rs.summary().get("name") or "?"))
+    args.ignore_rule_sources = sources
     args.governance_ignore_ids = flags.union(*(rs.ignore for rs in rulesets if rs.trusted))
     args.severity_map = {k: v for rs in rulesets for k, v in rs.severity.items()}
     args.governance_severity_map = {k: v for rs in rulesets if rs.trusted for k, v in rs.severity.items()}
@@ -260,6 +272,7 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
     severity_map = getattr(args, "severity_map", None) or {}
     ignored_paths = not_read.get("_git_ignored_paths") or set()
     on_disk = {s.rel: s.fs_rel for s in sources if getattr(s, "fs_rel", "")}   # shown name -> name on disk
+    args._ci_files = sum(1 for s in sources if set(s.kinds) & CI_KINDS)        # what --ignore-ci leaves unchecked
 
     def rate(f: Any) -> Optional[str]:
         """The rating the operator configured, applied before the floor and the caps (so a promotion is shown at
@@ -335,10 +348,21 @@ def set_aside(result: ScanResult, not_read: Dict[str, Any], config_suppressed: i
     findings (inline ignore comments, the severity floor, rules set aside by name, the caps, the config) and input
     (folders not read by name, files over the size limit, the file limit). Version-control folders are left out."""
     out: Dict[str, Any] = {k: v for k, v in result.set_aside.items() if v}
+    if out.get("inline_ignore") and getattr(result, "suppressed_by_rule", None):
+        out["inline_ignore_rules"] = sorted(result.suppressed_by_rule)     # which rules the comments silenced
     if out.get("below_floor"):
         out["below_floor"] = dict(out["below_floor"], floor=getattr(args, "min_severity", "minor"))
     if ignored:
         out["ignored_rules"] = {"rules": sorted(ignored)}      # set aside by name: these rules did not run
+        sources = getattr(args, "ignore_rule_sources", None) or {}
+        by: Dict[str, List[str]] = {}
+        for rid in sorted(ignored):
+            for src in sources.get(rid) or ["--ignore-rule"]:
+                by.setdefault(src, []).append(rid)
+        out["ignored_rules"]["by"] = by
+        if getattr(args, "ignore_ci", False):
+            # what --ignore-ci left unread: the CI files no rule checked (agent rules still read them)
+            out["ignored_rules"]["ci_files_not_checked"] = int(getattr(args, "_ci_files", 0) or 0)
     selection = {k: sorted(v) for k, v in (("rules", getattr(args, "rule", None) or ()),
                                            ("categories", getattr(args, "category", None) or ())) if v}
     if selection:

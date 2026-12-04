@@ -62,6 +62,18 @@ same facts in `set_aside`:
 | folders not read: dependencies, build output, caches | scan the folder by its path |
 | files over the size limit, or past the file limit | `--max-file-bytes`, `--max-files` |
 
+What the code's author says is labelled, never taken as proof. An
+inline ignore comment hides its findings, and the report names the rules
+it silenced (`set_aside.inline_ignore_rules`). For rules set aside by
+name, the report says which switch did it (`set_aside.ignored_rules.by`:
+`--ignore-rule`, `--ignore-ci` or the ruleset's name), and `--ignore-ci`
+adds how many CI files no rule then checked
+(`set_aside.ignored_rules.ci_files_not_checked`; the AI agent rules still
+read them). An empty error handler (`JH201`) with an explaining comment
+beside it is reported at its usual level, its message ending "A comment
+here says this is deliberate; the comment was not checked.", and the JSON
+finding carries `extra.author_says: "deliberate"`.
+
 A config file applies only to the repository it sits in: the search
 stops at the root of the git work tree, and without git only the scanned
 folder itself is searched, so a stray config in a parent folder never

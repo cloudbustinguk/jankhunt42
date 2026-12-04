@@ -398,13 +398,21 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
         out.append(("BELOW FLOOR", "%d finding(s) under the severity floor (%s): %s; `--min-severity info` shows them"
                     % (sum(held.values()), floor.get("floor", "minor"), parts)))
     if aside.get("inline_ignore"):
-        out.append(("INLINE IGNORE", "%d finding(s) hidden by `jankhunt42: ignore` comments in the code; "
-                    "`--no-inline-ignore` shows them" % aside["inline_ignore"]))
+        rules = sorted(aside.get("inline_ignore_rules") or [])
+        named = " (rules %s%s)" % (", ".join(safe_text(r) for r in rules[:12]), ", …" if len(rules) > 12 else "") \
+            if rules else ""
+        out.append(("INLINE IGNORE", "%d finding(s) hidden by `jankhunt42: ignore` comments in the code%s, on the "
+                    "author's word; `--no-inline-ignore` shows them" % (aside["inline_ignore"], named)))
     ignored = aside.get("ignored_rules") or {}
     if ignored:
         rules = ignored.get("rules") or []
         out.append(("RULES OFF", "%d rule(s) set aside by name and not run: %s%s"
                     % (len(rules), ", ".join(rules[:12]), ", …" if len(rules) > 12 else "")))
+        for source, ids in sorted((ignored.get("by") or {}).items()):
+            note = "%d of them by %s" % (len(ids), safe_text(source).replace("`", "\\`"))
+            if source == "--ignore-ci" and "ci_files_not_checked" in ignored:
+                note += ": %d CI file(s) read by no rule except the AI agent ones" % ignored["ci_files_not_checked"]
+            out.append(("RULES OFF", note))
     if aside.get("config"):
         out.append(("CONFIG", "%s set aside %d finding(s). `--no-config` shows everything held by this config"
                     % (safe_text(str(meta["config"])), aside["config"])))
