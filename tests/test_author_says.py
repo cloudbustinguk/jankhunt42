@@ -126,6 +126,30 @@ class Grouped(unittest.TestCase):
         text = jh_prompt.combined([f])
         self.assertTrue(text.startswith("jankhunt42 found 1 minor finding beside a comment"), text)
 
+    def test_sarif_marks_them_as_low_ranked_notes(self):
+        # every minor finding is already a SARIF note; these also rank lowest and say why
+        import subprocess
+        env = dict(os.environ, GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                   GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        with open(os.path.join(self.tmp, "README"), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+        for args in (["init", "-q"], ["add", "README"], ["commit", "-qm", "init"]):      # the rest is the change
+            subprocess.run(["git", "-C", self.tmp] + args, check=True, capture_output=True, env=env)
+        for cmd in (("scan", self.tmp, "--sarif", "--no-progress"), ("review", self.tmp, "--sarif")):
+            with self.subTest(cmd[0]):
+                doc = json.loads(run_cli(*cmd).stdout)
+                res = [r for run in doc["runs"] for r in run["results"] if r["ruleId"] == "JH201"]
+                by = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]: r for r in res}
+                self.assertEqual(sorted(by), ["a.py", "b.py", "c.js"])
+                for uri in ("a.py", "b.py"):
+                    self.assertEqual(by[uri]["level"], "note")
+                    self.assertEqual(by[uri]["rank"], 10.0)
+                self.assertEqual(by["c.js"]["level"], "note")
+                self.assertNotIn("rank", by["c.js"])
+                if cmd[0] == "scan":
+                    self.assertEqual(by["a.py"]["properties"]["author_says"], "deliberate")
+
     def test_a_major_one_is_listed_as_usual(self):
         from jh_core import Finding
         f = Finding("JH201", "Empty error handler", "major", "reliability", "w.py", 3, extra={"author_says": "deliberate"})

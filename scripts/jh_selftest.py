@@ -1789,6 +1789,8 @@ MUTANTS = [
     ('M1525-author-says-group-dropped', 'the markdown report drops the grouped findings instead of listing them', 'jh_render.py', '                for f in fs[:max_findings]:\n                    out.append("  - `%s:%d`"', '                for f in fs[:0]:\n                    out.append("  - `%s:%d`"', 'test_author_says.py'),
     ('M1526-author-says-prompt-silent', 'the agent prompt leaves out the grouped findings entirely', 'jh_prompt.py', '    if grouped:\n        lines += ["", AUTHOR_SAYS', '    if False:\n        lines += ["", AUTHOR_SAYS', 'test_author_says.py'),
     ('M1527-author-says-tty-silent', 'the terminal report leaves out the grouped findings entirely', 'jh_render.py', '    for rule, title, fs in author_says_groups(findings):\n        out.append("  " + color.sev("minor"', '    for rule, title, fs in []:\n        out.append("  " + color.sev("minor"', 'test_author_says.py'),
+    ('M1528-author-says-sarif-rank', 'the scan SARIF ranks a comment-explained finding like any other', 'jankhunt42', '            **({"rank": jh_review.AUTHOR_SAYS_RANK} if f.author_says() else {}),\n', '', 'test_author_says.py'),
+    ('M1529-author-says-review-sarif-rank', 'the review SARIF ranks a comment-explained finding like any other', 'jh_review.py', '            **({"rank": AUTHOR_SAYS_RANK} if r.get("author_says") else {}),\n', '', 'test_author_says.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

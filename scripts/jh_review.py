@@ -794,9 +794,14 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") 
     if imported:                                 # where it came from: the import file's digest, the tool, its version
         receipt["import"] = {"tool": imported.get("tool", ""), "version": imported.get("version", ""),
                              "file": imported.get("file", ""), "sha256": imported.get("sha256", "")}
+    if f.author_says():                          # a minor finding the code's own comment calls deliberate, unchecked
+        receipt["author_says"] = "deliberate"
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
     return receipt
+
+
+AUTHOR_SAYS_RANK = 10.0       # SARIF rank (0 to 100) of a finding the code's own comment calls deliberate
 
 
 def _finding_from_any(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1533,7 +1538,10 @@ def sarif(review: Dict[str, Any]) -> str:
             }
         result = {
             "ruleId": r["rule"],
-            "level": levels.get(r["severity"], "note"),
+            # a minor finding the code's own comment calls deliberate is a note, ranked low: lowest on a code
+            # scanning page, still one alert each
+            "level": "note" if r.get("author_says") else levels.get(r["severity"], "note"),
+            **({"rank": AUTHOR_SAYS_RANK} if r.get("author_says") else {}),
             "message": {"text": r.get("message") or r["title"]},
             "locations": [{
                 "physicalLocation": {

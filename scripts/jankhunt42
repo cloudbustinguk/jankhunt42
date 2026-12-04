@@ -455,7 +455,9 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
             }
         results.append({
             "ruleId": f.rule,
-            "level": levels.get(f.severity, "note"),
+            # a minor finding the code's own comment calls deliberate is a note, ranked low (jh_review.AUTHOR_SAYS_RANK)
+            "level": "note" if f.author_says() else levels.get(f.severity, "note"),
+            **({"rank": jh_review.AUTHOR_SAYS_RANK} if f.author_says() else {}),
             "message": {"text": f.message or f.title},
             "locations": [{
                 "physicalLocation": {
@@ -479,6 +481,7 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
                 "fix": f.fix,
                 "tags": list(f.tags),
                 "owasp": jh_frameworks.owasp(f.rule),
+                **({"author_says": "deliberate"} if f.author_says() else {}),
             },
         })
     sarif = {
