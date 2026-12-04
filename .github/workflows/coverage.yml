@@ -1,0 +1,80 @@
+name: coverage
+
+# Proves `jankhunt42 review --coverage` against the real coverage tools: each project under
+# tests/fixtures/coverage/ gets a two-commit history (history.sh), its tests run under the language's own coverage
+# tool, and expect.py checks the counts of added lines in the review: 4 executable, 2 run, and the untested
+# function's two added lines listed as not run. A second review with --min-new-coverage 60 must fail on coverage.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      FIX: tests/fixtures/coverage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Python with coverage.py (Cobertura and LCOV)
+        run: |
+          python -m pip install --no-deps -r "$FIX/python/requirements.txt"
+          python -m coverage --version
+          sh "$FIX/history.sh" "$FIX/python" "$RUNNER_TEMP/py"
+          (cd "$RUNNER_TEMP/py" && python -m coverage run -m unittest && python -m coverage xml -o "$RUNNER_TEMP/py-cov.xml" && python -m coverage lcov -o "$RUNNER_TEMP/py-cov.info")
+          for report in py-cov.xml py-cov.info; do
+            python scripts/jankhunt42 review "$RUNNER_TEMP/py" --base HEAD~1 --coverage "$RUNNER_TEMP/$report" --json > "$RUNNER_TEMP/py.json"
+            python "$FIX/expect.py" "$RUNNER_TEMP/py.json" 4 2 calc.py 10-11
+          done
+          rc=0
+          python scripts/jankhunt42 review "$RUNNER_TEMP/py" --base HEAD~1 --coverage "$RUNNER_TEMP/py-cov.xml" --min-new-coverage 60 --json > "$RUNNER_TEMP/py-gate.json" || rc=$?
+          test "$rc" = 1
+          python "$FIX/expect.py" --gate "$RUNNER_TEMP/py-gate.json" 4 2 calc.py 10-11
+
+      - name: JavaScript with Node's test runner and c8 (LCOV and Cobertura)
+        run: |
+          node --version
+          sh "$FIX/history.sh" "$FIX/js" "$RUNNER_TEMP/js"
+          cd "$RUNNER_TEMP/js"
+          npm install --no-save --ignore-scripts --no-audit --no-fund
+          npx --no-install c8 --version
+          npx --no-install c8 --reporter=lcov --reporter=cobertura --reports-dir "$RUNNER_TEMP/js-cov" node --test calc.test.js
+          cd "$GITHUB_WORKSPACE"
+          for report in lcov.info cobertura-coverage.xml; do
+            python scripts/jankhunt42 review "$RUNNER_TEMP/js" --base HEAD~1 --coverage "$RUNNER_TEMP/js-cov/$report" --json > "$RUNNER_TEMP/js.json"
+            python "$FIX/expect.py" "$RUNNER_TEMP/js.json" 4 2 calc.js 10-11
+          done
+
+      - name: C# with dotnet test and coverlet.collector (Cobertura)
+        run: |
+          dotnet --version
+          major=$(dotnet --version | cut -d. -f1)
+          sh "$FIX/history.sh" "$FIX/csharp" "$RUNNER_TEMP/cs"
+          dotnet test "$RUNNER_TEMP/cs/Calc.Tests/Calc.Tests.csproj" -nologo "-p:TargetFramework=net$major.0" --collect:"XPlat Code Coverage" --results-directory "$RUNNER_TEMP/cs-results"
+          report=$(find "$RUNNER_TEMP/cs-results" -name coverage.cobertura.xml | head -n 1)
+          test -n "$report"
+          python scripts/jankhunt42 review "$RUNNER_TEMP/cs" --base HEAD~1 --coverage "$report" --json > "$RUNNER_TEMP/cs.json"
+          python "$FIX/expect.py" "$RUNNER_TEMP/cs.json" 4 2 Calc/Ops.cs 16-17
+
+      - name: Rust with cargo-llvm-cov (LCOV and Cobertura)
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --version 0.9.3 --locked
+          cargo llvm-cov --version
+          sh "$FIX/history.sh" "$FIX/rust" "$RUNNER_TEMP/rs"
+          (cd "$RUNNER_TEMP/rs" && cargo llvm-cov --lcov --output-path "$RUNNER_TEMP/rs.info" && cargo llvm-cov report --cobertura --output-path "$RUNNER_TEMP/rs.xml")
+          for report in rs.info rs.xml; do
+            python scripts/jankhunt42 review "$RUNNER_TEMP/rs" --base HEAD~1 --coverage "$RUNNER_TEMP/$report" --json > "$RUNNER_TEMP/rs.json"
+            python "$FIX/expect.py" "$RUNNER_TEMP/rs.json" 4 2 src/lib.rs 10-11
+          done
