@@ -219,8 +219,9 @@ semgrep scan --config rules.yml --metrics off --sarif --output "$RUNNER_TEMP/sem
 ```
 
 **Secrets: Gitleaks.** Its SARIF holds each secret it found; jankhunt42 never copies it, and reads the evidence
-from the file itself, masked. The CI step checks that the secret appears in no output format. Run in this
-repository's CI: the `import.yml` step "Secrets with Gitleaks" (installed from the release archive).
+from the file itself, masked. Gitleaks states no level, and its findings arrive at critical, so `--fail-on major`
+fails on one. The CI step checks that the secret appears in no output format. Run in this repository's CI: the
+`import.yml` step "Secrets with Gitleaks" (installed from the release archive).
 <!-- ci: import.yml#Secrets with Gitleaks -->
 ```sh
 gitleaks dir . --report-format sarif --report-path "$RUNNER_TEMP/gitleaks.sarif" --no-banner --exit-code 0

@@ -87,7 +87,7 @@ jobs:
           (cd "$W" && "$RUNNER_TEMP/gitleaks" dir . --report-format sarif --report-path "$RUNNER_TEMP/gitleaks.sarif" --no-banner --exit-code 0)
           grep -qF "$token" "$RUNNER_TEMP/gitleaks.sarif"      # the tool's own report holds the token, so the check below tests something
           python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/gitleaks.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/gitleaks.json" || true
-          python "$FIX/expect.py" "$RUNNER_TEMP/gitleaks.json" /github-pat settings.py 2 minor --sarif "$RUNNER_TEMP/gitleaks.sarif" --shape no-level
+          python "$FIX/expect.py" "$RUNNER_TEMP/gitleaks.json" /github-pat settings.py 2 critical --sarif "$RUNNER_TEMP/gitleaks.sarif" --shape no-level
           for fmt in --json --md --sarif --html --summary --prompt; do
             python scripts/jankhunt42 scan "$W" --import "$RUNNER_TEMP/gitleaks.sarif" --no-config --min-severity info $fmt > "$RUNNER_TEMP/gl-out" || true
             if grep -qF "$token" "$RUNNER_TEMP/gl-out"; then echo "the token appears in scan $fmt"; exit 1; fi

@@ -11,7 +11,7 @@ and checks with `expect.py` that the finding arrives with the expected path, lin
 | `csharp/` | the .NET compiler | `CS0168` (a variable declared and never used), `Program.cs` line 5 |
 | `rust/` | Clippy through clippy-sarif | `clippy::needless_return`, `src/main.rs` line 2 |
 | `semgrep/` | Semgrep, with the taint rule in `rules.yml` | `jh-fixture-param-to-output`, `handler.py` line 4 (major) |
-| `gitleaks/` | Gitleaks | `github-pat`, `settings.py` line 2 (minor: no level); the job writes `settings.py` from pieces, and checks the token appears in no output |
+| `gitleaks/` | Gitleaks | `github-pat`, `settings.py` line 2 (critical: Gitleaks states no level, and a secret scanner's finding is rated as `JH101` is); the job writes `settings.py` from pieces, and checks the token appears in no output |
 | `osv/` | OSV-Scanner, database downloaded then scanned offline | `CVE-2022-24713` (regex 1.5.1), `Cargo.lock` line 1 (no region), major by the advisory's score; the job copies `lock.txt` to `Cargo.lock` |
 | `jscpd/` | jscpd's SARIF reporter | `jscpd/duplicate-code`, `orders.js` or `invoices.js` (copied from `src/`) line 2 (two places; the first is read) |
 
