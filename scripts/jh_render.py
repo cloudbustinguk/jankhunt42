@@ -313,6 +313,11 @@ def render_summary(result: Any, meta: Dict[str, Any], out_path: Optional[str] = 
         lines.append("set aside:")
         for _, text in held:
             lines.append("  " + _short(text.replace("`", ""), 160))
+    imported_from = import_lines(meta)
+    if imported_from:
+        lines.append("imported (not in the Jank Score):")
+        for text in imported_from[:20]:
+            lines.append("  " + _short(text, 200))
     unread = list(meta.get("archive_warnings") or ())
     if unread:                                   # never a clean-looking overview when part of the project was not read
         lines.append("not read: %d item%s, e.g. %s" % (len(unread), "" if len(unread) == 1 else "s",
@@ -344,6 +349,13 @@ def _tail(path: Any, limit: int) -> str:
 def _short(text: Any, limit: int) -> str:
     s = " ".join(str(text or "").split())
     return s if len(s) <= limit else s[:limit - 1] + "\u2026"
+
+
+def import_lines(meta: Dict[str, object]) -> List[str]:
+    """One line per --import file: the tool and version, results read, imported, and the rest by reason."""
+    import jh_import
+    summaries = meta.get("imports") or []
+    return [_no_control(text) for text in jh_import.lines(summaries)] if isinstance(summaries, list) else []
 
 
 def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
@@ -446,6 +458,14 @@ def _scan_markdown_meta(result, meta: Dict[str, object], root: str,
         out.append("### Set aside in this run")
         out.append("")
         out.extend("- %s" % text for _, text in aside)
+    imported_from = import_lines(meta)
+    if imported_from:
+        out.append("")
+        out.append("### Imported from other tools")
+        out.append("")
+        out.extend("- %s" % text.replace("`", "'") for text in imported_from)
+        out.append("")
+        out.append("_Imported findings are not part of the Jank Score._")
     minified = meta.get("minified") or []
     if minified:
         names = ", ".join("`%s`" % safe_text(p).replace("`", "\\`") for p in minified[:5])
@@ -597,6 +617,8 @@ def _tty_summary(counts: Dict[str, int], meta: Dict[str, object], color: "Colors
         out.append("  " + color.yellow("no findings from the built-in rules — not proof of correctness"))
     for label, text in set_aside_lines(meta):
         out.append("  " + color.yellow(label) + "  " + color.grey(text.replace("`", "")))
+    for text in import_lines(meta):
+        out.append("  " + color.cyan("IMPORTED") + "  " + color.grey(text))
     for warning in (meta.get("archive_warnings") or [])[:5]:
         out.append("  " + color.yellow("NOT READ") + "  " + color.grey(str(warning)))
     minified = meta.get("minified") or []

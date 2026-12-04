@@ -28,6 +28,7 @@ from jh_core import (  # noqa: E402
 )
 import jh_rules  # noqa: E402
 import jh_ruleset  # noqa: E402
+import jh_import  # noqa: E402
 from jh_rules import RULES, ScanOptions, ScanResult, scan_sources, rule_by_id  # noqa: E402
 import jh_fence  # noqa: E402
 import jh_ceiling  # noqa: E402
@@ -158,8 +159,9 @@ def _positive_int(value: str) -> int:
 def _rule_list(value: str) -> str:
     """--ignore-rule's value: rule ids, comma-separated. Whether each exists is checked by prepare_rules, once any
     site rules are loaded, so a typo cannot pass for an ignore that took effect."""
-    if not all(re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{1,31}", p.strip()) for p in value.split(",") if p.strip()):
-        raise argparse.ArgumentTypeError("expected rule ids such as JH417, comma-separated")
+    if not all(re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{1,31}", p.strip()) or jh_import.IMPORTED_ID.match(p.strip())
+               for p in value.split(",") if p.strip()):
+        raise argparse.ArgumentTypeError("expected rule ids such as JH417 or ruff/E501, comma-separated")
     return value
 
 
@@ -182,7 +184,9 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     the main scan, and one for the citizen governance scans, which take only the operator's own say (--ignore-rule
     and rulesets outside the repository). The error to print, or None."""
     paths = getattr(args, "ruleset", None) or []
-    flags = {r.strip().upper() for v in (getattr(args, "ignore_rule", None) or ()) for r in v.split(",") if r.strip()}
+    # an imported id (tool/ruleId) is kept as written: tools name their rules in either case
+    flags = {r.strip() if "/" in r else r.strip().upper()
+             for v in (getattr(args, "ignore_rule", None) or ()) for r in v.split(",") if r.strip()}
     if getattr(args, "ignore_ci", False):
         flags |= ci_rule_ids()
     if not paths and not flags:
@@ -195,7 +199,7 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
         return "ruleset: %s" % exc
     for rs in rulesets:
         jh_rules.register(rs.rules)
-    unknown = sorted(flags - {r.id for r in RULES})
+    unknown = sorted(f for f in flags - {r.id for r in RULES} if "/" not in f)    # imported ids are known later
     if unknown:
         return "--ignore-rule: no such rule: %s" % ", ".join(unknown)
     args.rulesets = [rs.summary() for rs in rulesets]
@@ -236,6 +240,9 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
     else:
         root, sources, skipped = _load_sources(args.paths, args.exclude or (), args.max_files, args.max_file_bytes,
                                                spinner, not_read, config_excludes=cfg.ignore_globs)
+    if getattr(args, "imports", None):           # an import file is input, not the project's code
+        given = {os.path.realpath(i.path) for i in args.imports}
+        sources = [s for s in sources if os.path.realpath(s.abspath) not in given]
     if spinner:
         spinner.update("scanning %d files with %d rules…" % (len(sources), len(RULES)))
     severity_map = getattr(args, "severity_map", None) or {}
@@ -272,6 +279,8 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
         honor_suppressions=getattr(args, "honor_suppressions", True) and not getattr(args, "no_inline_ignore", False),
         rate=rate,
         own_organisations=getattr(args, "own_organisations", None),
+        imported=jh_import.findings(args.imports, str(root), sources, args.max_file_bytes)
+        if getattr(args, "imports", None) else None,
     )
     result = scan_sources(sources, opts)              # its set_aside carries the files a structured check could not parse
     config_suppressed = int(result.set_aside.get("config", 0)) if cfg.source else 0
@@ -292,6 +301,8 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
         meta["ignored_rules"] = sorted(ignored_rules(args))
     if getattr(args, "rulesets", None):
         meta["rulesets"] = args.rulesets
+    if getattr(args, "imports", None):
+        meta["imports"] = [imp.summary() for imp in args.imports]
     meta["set_aside"] = set_aside(result, not_read, config_suppressed, ignored_rules(args), args, cfg.source)
     for rid in sorted(result.site_overrun):
         note = "site rule %s ran over its %g-second budget and was switched off for this run; its findings are " \
@@ -377,17 +388,20 @@ def _scan_json(root: str, result: ScanResult, meta: Dict[str, object]) -> str:
         "findings": [dict(asdict(f), owasp=jh_frameworks.owasp(f.rule), prompt=jh_prompt.finding_prompt(f))
                      for f in result.findings],
     }
-    for key in ("ignored_rules", "rulesets"):          # only when used, so a default report is unchanged
+    for key in ("ignored_rules", "rulesets", "imports"):          # only when used, so a default report is unchanged
         if meta.get(key):
             data[key] = meta[key]
     return json.dumps(data, indent=2, ensure_ascii=False)
 
 
-def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Dict[str, Any]] = None) -> str:
+def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Dict[str, Any]] = None,
+           imports: Sequence[Dict[str, Any]] = ()) -> str:
     levels = {"blocker": "error", "critical": "error", "major": "warning", "minor": "note", "info": "note"}
     rules = {}
     results = []
     for f in result.findings:
+        if jh_import.imported(f):
+            continue                              # each imported tool is a run of its own, below
         rule = rule_by_id(f.rule)
         if f.rule not in rules:
             rules[f.rule] = {
@@ -452,6 +466,9 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
             + [{"level": "note", "message": {"text": h}} for h in held]}]
     if set_aside:
         sarif["runs"][0]["properties"] = {"setAside": set_aside}
+    if imports:
+        sarif["runs"][0].setdefault("properties", {})["imports"] = list(imports)
+        sarif["runs"].extend(jh_import.sarif_runs(result.findings, imports, levels))
     return json.dumps(sarif, indent=2, ensure_ascii=False)
 
 
@@ -527,9 +544,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
     elif args.json:
         print(_scan_json(root, result, meta))
     elif args.prompt:
-        print(jh_prompt.combined(result.findings, held=[t.replace("`", "") for _, t in jh_render.set_aside_lines(meta)]))
+        text = jh_prompt.combined(result.findings, held=[t.replace("`", "") for _, t in jh_render.set_aside_lines(meta)])
+        imported_from = jh_import.lines(meta.get("imports") or ())
+        print(text + ("\n\nImported from other tools (rerun each tool, then this scan with the same --import, to "
+                      "check a fix):\n" + "\n".join("- " + line for line in imported_from) if imported_from else ""))
     elif args.sarif:
-        print(_sarif(result, meta.get("archive_warnings") or (), meta.get("set_aside")))
+        print(_sarif(result, meta.get("archive_warnings") or (), meta.get("set_aside"), meta.get("imports") or ()))
     elif args.html:
         print(jh_html.render_scan(result, meta, args.max_findings))
     else:
@@ -1265,6 +1285,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="show the Jank Score breakdown (dimensions, grades, policy) instead of the findings")
         sp.add_argument("--fail-policy", action="store_true",
                         help="with --score: exit 1 when the advisory policy is 'fail' (not a substitute for --fail-on)")
+        sp.add_argument("--import", dest="import_files", action="append", metavar="FILE.sarif",
+                        help="add another tool's findings from a SARIF 2.1.0 file (repeatable; references/import.md)")
 
     sp = sub.add_parser("scan", help="scan code, infra, CI, and config")
     add_scan_opts(sp)
@@ -1307,6 +1329,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="a site ruleset (jankhunt.ruleset.v1): your own rules, and shipped rules set aside or "
                               "re-rated (repeatable; references/rulesets.md)")
     filters.add_argument("--exclude", action="append", help="glob to exclude (repeatable)")
+    filters.add_argument("--import", dest="import_files", action="append", metavar="FILE.sarif",
+                         help="add another tool's findings from a SARIF 2.1.0 file (repeatable; references/import.md)")
     limits.add_argument("--max-files", type=_positive_int, default=20000)
     limits.add_argument("--max-file-bytes", type=int, default=1500000)
     limits.add_argument("--max-per-file-rule", type=_positive_int, default=None,
@@ -1539,6 +1563,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if problem:
         print("jankhunt42: %s" % jh_core_safe(problem), file=sys.stderr)
         return 2
+    if getattr(args, "import_files", None):
+        try:
+            args.imports = jh_import.load_all(args.import_files)
+        except jh_import.ImportRefused as exc:
+            print("jankhunt42: import: %s" % jh_core_safe(str(exc)), file=sys.stderr)
+            return 2
     try:
         return int(args.func(args))
     except KeyboardInterrupt:

@@ -11,7 +11,11 @@
     {"source": "GITHUB_TOKEN (provenance.yml)", "kind": "writes", "capability": "write", "target": "GitHub repository (this repo)",
      "why": "permissions: contents: write, attestations: write"},
     {"source": "GITHUB_TOKEN (provenance.yml)", "kind": "authenticates-as", "capability": "unknown", "target": "OIDC federation (provenance.yml)",
-     "why": "permissions: id-token: write (Sigstore signing for build provenance)"}
+     "why": "permissions: id-token: write (Sigstore signing for build provenance)"},
+    {"source": "CI workflow import.yml", "kind": "authenticates-as", "capability": "unknown", "target": "GITHUB_TOKEN (import.yml)",
+     "why": "every workflow run receives a token"},
+    {"source": "GITHUB_TOKEN (import.yml)", "kind": "reads", "capability": "read", "target": "GitHub repository (this repo)",
+     "why": "permissions: contents: read"}
   ],
   "must_not_contain": ["database", "storage", "queue"],
   "notes": "jankhunt42 has no database, storage, or queue dependencies; any such node in a self-map is a false positive. Since 4.6.0 it makes no network calls outside `sandbox --fetch`, whose origins come from the operator at run time, so no static edge is expected for it."

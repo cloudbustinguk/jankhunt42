@@ -1,0 +1,59 @@
+name: import
+
+# Proves `jankhunt42 scan --import` against the real tools: each runs on a small project under
+# tests/fixtures/import/, writes SARIF, and expect.py checks the imported finding's path, line and level.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      FIX: tests/fixtures/import
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Python with Ruff
+        run: |
+          python -m pip install --require-hashes --no-deps -r "$FIX/python/requirements.txt"
+          ruff --version
+          (cd "$FIX/python" && ruff check --no-cache --select F401 --output-format sarif --output-file "$RUNNER_TEMP/ruff.sarif" .) || true
+          python scripts/jankhunt42 scan "$FIX/python" --import "$RUNNER_TEMP/ruff.sarif" --no-config --min-severity info --json > "$RUNNER_TEMP/ruff.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/ruff.json" /F401 app.py 1 major
+
+      - name: JavaScript with ESLint and its SARIF formatter
+        run: |
+          cd "$FIX/js"
+          npm ci --ignore-scripts --no-audit --no-fund          # exact versions and integrity from package-lock.json
+          npx --no-install eslint --version
+          npx --no-install eslint --format @microsoft/eslint-formatter-sarif --output-file "$RUNNER_TEMP/eslint.sarif" app.js || true
+          cd "$GITHUB_WORKSPACE"
+          python scripts/jankhunt42 scan "$FIX/js" --import "$RUNNER_TEMP/eslint.sarif" --exclude node_modules --no-config --min-severity info --json > "$RUNNER_TEMP/eslint.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/eslint.json" /no-unused-vars app.js 1 major
+
+      - name: C# with the .NET compiler
+        run: |
+          dotnet --version
+          dotnet build "$FIX/csharp/App.csproj" -nologo "-p:ErrorLog=$RUNNER_TEMP/build.sarif%2Cversion=2.1"
+          python scripts/jankhunt42 scan "$FIX/csharp" --import "$RUNNER_TEMP/build.sarif" --exclude bin --exclude obj --no-config --min-severity info --json > "$RUNNER_TEMP/build.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/build.json" /CS0168 Program.cs 5 minor
+
+      - name: Rust with Clippy and clippy-sarif
+        run: |
+          cargo clippy --version
+          cargo install clippy-sarif --version 0.6.6 --locked
+          (cd "$FIX/rust" && cargo clippy --message-format=json 2>/dev/null | clippy-sarif > "$RUNNER_TEMP/clippy.sarif")
+          python scripts/jankhunt42 scan "$FIX/rust" --import "$RUNNER_TEMP/clippy.sarif" --exclude target --no-config --min-severity info --json > "$RUNNER_TEMP/clippy.json" || true
+          python "$FIX/expect.py" "$RUNNER_TEMP/clippy.json" /clippy::needless_return src/main.rs 2 minor
