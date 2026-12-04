@@ -271,6 +271,7 @@ class Gate(Repo):
         self.assertEqual((gate["result"], gate["failed_by"], gate["coverage_result"]),
                          ("fail", ["min-new-coverage"], "fail"))
         reason = gate["reasons"][0]
+        self.assertIn("lowest first:", reason)       # the wording references/gate.md shows a reader
         self.assertIn("5 of 7 executable added lines ran (71.4%), below 72%", reason)
         self.assertLess(reason.index("src/util.py (1 of 2; not run: 5)"), reason.index("src/calc.py (4 of 5; not run: 12)"))
 
