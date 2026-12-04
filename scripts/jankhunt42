@@ -29,6 +29,7 @@ from jh_core import (  # noqa: E402
 import jh_rules  # noqa: E402
 import jh_ruleset  # noqa: E402
 import jh_import  # noqa: E402
+import jh_coverage  # noqa: E402
 from jh_rules import RULES, ScanOptions, ScanResult, scan_sources, rule_by_id  # noqa: E402
 import jh_fence  # noqa: E402
 import jh_ceiling  # noqa: E402
@@ -153,6 +154,17 @@ def _positive_int(value: str) -> int:
         raise argparse.ArgumentTypeError("expected a whole number")
     if n < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
+def _percent(value: str) -> float:
+    """--min-new-coverage: a share from 0 to 100."""
+    try:
+        n = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a number from 0 to 100")
+    if not 0 <= n <= 100:                     # also refuses nan
+        raise argparse.ArgumentTypeError("expected a number from 0 to 100")
     return n
 
 
@@ -575,10 +587,19 @@ def cmd_review(args: argparse.Namespace) -> int:
         print("jankhunt42: choose one output format: --md, --json, --sarif, --brief or --summary",
               file=sys.stderr)
         return 2
+    if getattr(args, "min_new_coverage", None) is not None and not getattr(args, "coverage_files", None):
+        print("jankhunt42: --min-new-coverage needs --coverage FILE (a coverage report the tests wrote)",
+              file=sys.stderr)
+        return 2
     try:
+        if getattr(args, "coverage_files", None):
+            jh_coverage.check_paths(args.coverage_files)
         data = jh_review.run_review(args)
     except jh_review.ReviewError as exc:
         print("jankhunt42: %s" % exc, file=sys.stderr)
+        return 2
+    except jh_coverage.CoverageRefused as exc:
+        print("jankhunt42: coverage: %s" % jh_core_safe(str(exc)), file=sys.stderr)
         return 2
     if getattr(args, "save_baseline", ""):
         try:
@@ -1331,6 +1352,11 @@ def build_parser() -> argparse.ArgumentParser:
     filters.add_argument("--exclude", action="append", help="glob to exclude (repeatable)")
     filters.add_argument("--import", dest="import_files", action="append", metavar="FILE.sarif",
                          help="add another tool's findings from a SARIF 2.1.0 file (repeatable; references/import.md)")
+    gates.add_argument("--coverage", dest="coverage_files", action="append", metavar="FILE",
+                       help="a coverage report the tests wrote (Cobertura XML or LCOV; repeatable): how many of the "
+                            "added lines it lists as executable ran (references/coverage.md)")
+    gates.add_argument("--min-new-coverage", type=_percent, metavar="N",
+                       help="exit 1 when under N%% of the executable added lines ran (0-100; needs --coverage)")
     limits.add_argument("--max-files", type=_positive_int, default=20000)
     limits.add_argument("--max-file-bytes", type=int, default=1500000)
     limits.add_argument("--max-per-file-rule", type=_positive_int, default=None,

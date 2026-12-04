@@ -291,6 +291,22 @@ folder. Its evidence is read from the scanned file and masked; nothing is copied
 Every report counts, per file, what was read, imported and not imported, and why. Imported findings do not enter the
 Jank Score or the passport. [How results are read](references/import.md)
 
+### Coverage of added lines
+
+`review` also reads the coverage report a project's tests wrote (Cobertura XML or LCOV, from coverage.py, Coverlet,
+c8, nyc or cargo-llvm-cov) and counts, of the lines the change adds, how many the report lists as executable and how
+many of those ran:
+
+```sh
+jankhunt42 review . --base origin/main --coverage ../coverage.xml --min-new-coverage 80
+```
+
+What cannot be measured is listed, never counted: a changed file no report names is "no coverage data", an added
+line the report does not list counts neither way, and a change with no executable added line says "nothing to
+measure". `--min-new-coverage` fails the review below the given share and names the files that pull it down, with
+their lines that did not run. jankhunt42 runs no tests; coverage never changes a finding, the Jank Score or the
+passport. [How reports are read](references/coverage.md)
+
 Policy precedence is defaults, then an operator `--policy` from outside the repository, then hard floors. Repository config can only tighten. Jank Score 3.0 is a transparent prioritization device: three dimensions (security, reliability, tests), A-E grades, and a headline anchored to the worst dimension.
 
 ## The evidence model
@@ -467,6 +483,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/change-review.md`](references/change-review.md) | `passport --base`: the new access a change asks for, and approving one change so CI passes it next time |
 | [`references/sandbox.md`](references/sandbox.md) | `sandbox`: running the install hooks, the dependencies as they load, and what runs on open in a sandbox, the audit log, canaries and limits |
 | [`references/dotnet.md`](references/dotnet.md) | ASP.NET Core leads, their limits, and offline NuGet restore/build |
+| [`references/coverage.md`](references/coverage.md) | `review --coverage`: coverage of added lines from Cobertura and LCOV reports, path matching, what is not measured, the gate, bounds |
 | [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
 | [`references/development.md`](references/development.md) | Architecture, development workflow, self-assurance, compatibility and migration notes |

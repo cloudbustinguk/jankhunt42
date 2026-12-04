@@ -54,6 +54,24 @@ semantic versioning.
 
 ### Added
 
+- **`review --coverage FILE` and `--min-new-coverage N`: coverage of the lines a change adds.** `review` reads the
+  coverage report a project's tests wrote, Cobertura XML or LCOV told apart by content (coverage.py, Coverlet, c8,
+  nyc, cargo-llvm-cov), and counts, for each changed file it read, the added lines the report lists as executable
+  and, of those, the ones with a hit count above nought: per file and in total, with the share rounded down. A
+  changed file no report names is listed as "no coverage data" and counted neither way; an added line the report
+  does not list is not counted; a change with no executable added line says "nothing to measure", never 100%. A
+  report's paths, often written on another machine, are matched as written, then under each Cobertura source root,
+  then by a path ending only when exactly one changed file fits and two or more parts agree; anything that could
+  name two files is listed as not matched. `--min-new-coverage N` exits 1 below N%, naming the files that pull the
+  share down, lowest first, with their added lines that did not run as ranges; with nothing to measure it does not
+  fail and says it measured nothing; with `--fail-on` each reason names the option it comes from. Reports are
+  untrusted input that can only inform: bounded, XML with entities refused and nothing fetched (a plain DOCTYPE line
+  is accepted), and a file that is neither format stops the review with exit code 2. Every review output shows the
+  counts; JSON gains a `coverage` object with each report's SHA-256, also part of the `scan_id`, and SARIF carries it
+  in the run's properties. A review without `--coverage` is unchanged. Not covered: branch and function coverage,
+  whole-project coverage, coverage on `scan`, and any effect on findings, the Jank Score or the passport.
+  [How reports are read](references/coverage.md)
+
 - **`--import FILE` on `scan` and `review`: other tools' findings from SARIF 2.1.0.** Each result a tool such as
   Ruff, ESLint, the .NET analysers, Clippy, Semgrep, Gitleaks or OSV-Scanner wrote becomes a finding named
   `tool/ruleId`, in the category `imported`, at its path in the scanned folder. Its severity comes from

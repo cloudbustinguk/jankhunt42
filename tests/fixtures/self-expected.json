@@ -15,6 +15,10 @@
     {"source": "CI workflow import.yml", "kind": "authenticates-as", "capability": "unknown", "target": "GITHUB_TOKEN (import.yml)",
      "why": "every workflow run receives a token"},
     {"source": "GITHUB_TOKEN (import.yml)", "kind": "reads", "capability": "read", "target": "GitHub repository (this repo)",
+     "why": "permissions: contents: read"},
+    {"source": "CI workflow coverage.yml", "kind": "authenticates-as", "capability": "unknown", "target": "GITHUB_TOKEN (coverage.yml)",
+     "why": "every workflow run receives a token"},
+    {"source": "GITHUB_TOKEN (coverage.yml)", "kind": "reads", "capability": "read", "target": "GitHub repository (this repo)",
      "why": "permissions: contents: read"}
   ],
   "must_not_contain": ["database", "storage", "queue"],
