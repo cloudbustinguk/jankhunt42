@@ -287,6 +287,80 @@ class CSharp(unittest.TestCase):
         self.assertEqual(self.cs("JH110", 'File.SetUnixFileMode(p, UnixFileMode.UserRead | UnixFileMode.OtherRead);'), [])
 
 
+    FACT = "public class T {\n    [Fact]\n    public %s\n}\n"
+
+    def no_assertion(self, method, path="tests/OrderTests.cs"):
+        return found("JH502", path, self.FACT % method)
+
+    def test_jh502_checks_a_substitute_or_a_strict_mock_makes(self):
+        for body in ("await _uow.Received(1).SaveChangesAsync(token);", "_uow.DidNotReceive().Save();",
+                     "_uow.ReceivedWithAnyArgs().Save(0);", "_uow.DidNotReceiveWithAnyArgs().Save(0);",
+                     "Received.InOrder(() => { _uow.Save(); });",
+                     "var next = new Mock<INext>(MockBehavior.Strict);\n        Go(next.Object);",
+                     "Mockery_VerifyAllExpectationsHaveBeenMet();", "Expect.Once.On(_uow).Method(\"Save\");",
+                     "Law<Order>.assert(o);"):
+            with self.subTest(body):
+                self.assertEqual(self.no_assertion("void Saves() {\n        Act();\n        %s\n    }" % body), [])
+        # a property or a call that only has the word in it
+        for body in ("var n = order.Received;", "Receive(1);", "var b = MockBehavior.Loose;",
+                     # a strict mock that is set up may be called: nothing says that it was
+                     "var next = new Mock<INext>(MockBehavior.Strict);\n        next.Setup(n => n.Go()).Returns(1);\n        Go(next.Object);"):
+            with self.subTest(body):
+                self.assertEqual(self.no_assertion("void Saves() {\n        %s\n    }" % body), [(3, "minor")])
+
+    def test_jh502_an_expected_exception_through_shouldly(self):
+        for body in ("Should.Throw<DomainError>(() => Make(5001));", "await Should.ThrowAsync<DomainError>(() => MakeAsync());",
+                     "Should.NotThrow(() => Make(1));"):
+            with self.subTest(body):
+                self.assertEqual(self.no_assertion("void Limits() {\n        %s\n    }" % body), [])
+        self.assertEqual(self.no_assertion("void Limits() {\n        var s = ShouldRetry(1);\n    }"), [(3, "minor")])
+
+    def test_jh502_an_expression_bodied_test(self):
+        self.assertEqual(self.no_assertion("void Limits() =>\n        Should.Throw<DomainError>(() => Make(5001));"), [])
+        self.assertEqual(self.no_assertion("Task Limits() => new GeneratorTest { Source = S }.ExpectDiagnostic(D).RunAsync();"), [])
+        # its body ends at its own ; and the next method's assertion is not read into it
+        two = ("void Limits() =>\n        Make(5001);\n\n    [Fact]\n    public void Other() {\n        Assert.True(Make(1));\n    }")
+        self.assertEqual(self.no_assertion(two), [(3, "minor")])
+
+    def test_jh502_an_http_call_that_must_end_in_one_status(self):
+        self.assertEqual(self.no_assertion("async Task Me() {\n        await client.GetAndEnsureUnauthorizedAsync(\"/me\");\n    }"), [])
+        self.assertEqual(self.no_assertion("async Task Me() {\n        (await client.GetAsync(\"/me\")).EnsureSuccessStatusCode();\n    }"), [])
+        self.assertEqual(self.no_assertion("async Task Me() {\n        await db.EnsureCreatedAsync();\n    }"), [(3, "minor")])
+
+    SIBLING = ("\n\n    [Fact]\n    public void Add_RejectsNull() {\n"
+               "        Assert.Throws<ArgumentException>(() => queue.Add(null));\n    }")
+
+    def test_jh502_a_test_that_says_nothing_must_be_thrown(self):
+        # the test says so, and the same file's tests show that the call can throw
+        for name in ("Add_DoesNotThrowOnDuplicate", "Add_WithNoHandlers_IsNoOp", "Add_MissingFile_DoesNothing",
+                     "AddingManyShouldNotCrash", "Should_not_throw_exception_when_name_is_null", "Adds_Without_Exception",
+                     "Add_AcceptsEmptyKeys", "AllowsNestedAdd"):
+            with self.subTest(name):
+                test = "void %s() {\n        queue.Add(1);\n    }" % name
+                self.assertEqual(self.no_assertion(test + self.SIBLING), [])
+                self.assertEqual(self.no_assertion(test), [(3, "minor")])        # its word alone is not enough
+        for comment in ("// must not throw", "// Act & Assert (should not throw)", "// Act/Assert.", "// Does not throw.",
+                        "/* no exception here */"):
+            with self.subTest(comment):
+                test = "void Adds() {\n        %s\n        queue.Add(1);\n    }" % comment
+                self.assertEqual(self.no_assertion(test + self.SIBLING), [])
+                self.assertEqual(self.no_assertion(test), [(3, "minor")])
+
+    def test_jh502_what_does_not_make_a_must_not_throw_test(self):
+        # a name or a comment that says something else, beside the same sibling
+        for name in ("Add_KeepsTheFirst", "NoOptionsGiven", "Nothing_Is_Lost", "Adds_NotNull", "Add_ReturnsTrue"):
+            with self.subTest(name):
+                self.assertEqual(self.no_assertion("void %s() {\n        queue.Add(1);\n    }" % name + self.SIBLING),
+                                 [(3, "minor")])
+        self.assertEqual(self.no_assertion("void Adds() {\n        // Assert\n        queue.Add(1);\n    }" + self.SIBLING),
+                         [(3, "minor")])
+        # the call is commented out; the call is another one than the file shows throwing
+        self.assertEqual(self.no_assertion("void Add_DoesNotThrow() {\n        // queue.Add(1);\n    }" + self.SIBLING),
+                         [(3, "minor")])
+        self.assertEqual(self.no_assertion("void Add_DoesNotThrow() {\n        queue.Push(1);\n    }" + self.SIBLING),
+                         [(3, "minor")])
+
+
 def jsfn(body, head="export async function handler(req, res, host, name, row, token, pw, file) {"):
     """A JS/TS function around body; body's first line is line 2."""
     return "%s\n%s}\n" % (head, "".join("  %s\n" % line for line in body.split("\n")))
@@ -360,8 +434,11 @@ class JavaScript(unittest.TestCase):
         for body in ("db.insert(row).catch(() => {});", "await saveOrder(row).catch(function () {});",
                      "db.insert(row)\n  .then(done)\n  .catch(_ => undefined);"):
             with self.subTest(body=body):
-                self.assertEqual([s for _, s in self.js("JH201", body)], ["major"])
+                self.assertEqual([s for _, s in self.js("JH201", body)], ["minor"])
         self.assertEqual([s for _, s in self.js("JH201", "fs.promises.unlink(file).catch(() => {});")], ["minor"])
+        # nor is it raised by what the next line says
+        self.assertEqual([s for _, s in self.js("JH201", "await revoke(token).catch(() => undefined);\nreturn { ok: true };")],
+                         ["minor"])
         for body in ("db.insert(row).catch((e) => logger.warn(e));", "db.insert(row).catch(handleError);",
                      "db.insert(row).catch((e) => { throw new AppError(e); });"):
             with self.subTest(body=body):
@@ -529,6 +606,65 @@ class CSharpTestHelpers(unittest.TestCase):
         test = self.TEST % "ConfirmPlaced(o);"
         test = test[:-2] + "    private void ConfirmPlaced(Order o) {\n        Assert.Equal(Status.Placed, o.Status);\n    }\n}\n"
         self.assertEqual(found_in({self.PATH: test}, "JH502", self.PATH), [])
+
+    def test_helpers_as_dotnet_projects_write_them(self):
+        base = "tests/Support/TestBase.cs"
+        cases = {
+            "a call with type arguments": ("RoundTrip<Order>(o);", {base:
+                "public abstract class TestBase {\n    protected void RoundTrip<T>(T o) {\n        Assert.Equal(o, Read(Write(o)));\n    }\n}\n"}),
+            "a method without a modifier": ("ConfirmPlaced(o);", {base:
+                "public abstract class TestBase {\n    void ConfirmPlaced(Order o) {\n        Assert.True(o.Placed);\n    }\n}\n"}),
+            "a signature over several lines": ("ConfirmPlaced(o, 1);", {base:
+                "public abstract class TestBase {\n    protected void ConfirmPlaced(\n        Order o,\n        int n)\n    {\n        Assert.True(o.Placed);\n    }\n}\n"}),
+            "an overload that passes on to the one that asserts": ("ConfirmPlaced(o);", {base:
+                "public abstract class TestBase {\n    protected void ConfirmPlaced(Order o) {\n        ConfirmPlaced(o, 1);\n    }\n"
+                "    protected void ConfirmPlaced(Order o, int n) {\n        Assert.True(o.Placed);\n    }\n}\n"}),
+            "type arguments that hold type arguments": ("RoundTrip<IList<Order>>(o);", {base:
+                "public abstract class TestBase {\n    protected void RoundTrip<T>(T o) {\n        Assert.Equal(o, Read(Write(o)));\n    }\n}\n"}),
+            "a helper that passes on to one with an everyday name": ("ConfirmPlaced(o);", {base:
+                "public abstract class TestBase {\n    void Test(Order o) {\n        Assert.True(o.Placed);\n    }\n"
+                "    void ConfirmPlaced(Order o) =>\n        Test(o);\n}\n"}),
+            "a helper with a long name that begins with Assert": ("AssertThePlacedOrderKeepsEveryLineItTookFromTheBasket(o);", {}),
+        }
+        for label, (call, helpers) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.lines(call, helpers), [])
+                self.assertEqual(self.lines("Log(o);", helpers), [(3, "minor")])
+
+    def test_overloads_in_the_test_file_itself(self):
+        test = self.TEST % "ConfirmPlaced(o);"
+        test = test[:-2] + ("    private void ConfirmPlaced(Order o) {\n        ConfirmPlaced(o, 1);\n    }\n"
+                            "    private void ConfirmPlaced(Order o, int n) {\n        Assert.True(o.Placed);\n    }\n}\n")
+        self.assertEqual(found_in({self.PATH: test}, "JH502", self.PATH), [])
+
+    def test_another_class_method_of_the_tests_own_name(self):
+        shared = {"tests/Support/StorageChecks.cs":
+                  "public static class StorageChecks {\n    public static void Places() {\n        Assert.True(Store.Ready);\n    }\n}\n"}
+        self.assertEqual(self.lines("StorageChecks.Places();", shared), [])
+        self.assertEqual(self.lines("Places();", shared), [(3, "minor")])          # itself: no helper
+        self.assertEqual(self.lines("this.Places();", shared), [(3, "minor")])
+
+    def test_a_helper_with_an_everyday_name_counts_only_without_a_receiver(self):
+        helpers = {"tests/Support/TestBase.cs":
+                   "public abstract class TestBase {\n    protected void Run(Order o) {\n        Assert.True(o.Placed);\n    }\n}\n"}
+        for call in ("Run(o);", "this.Run(o);", "base.Run(o);"):
+            with self.subTest(call):
+                self.assertEqual(self.lines(call, helpers), [])
+        for call in ("o.Run(o);", "Engine.Run(o);", "var e = new Run(o);"):
+            with self.subTest(call):
+                self.assertEqual(self.lines(call, helpers), [(3, "minor")])
+        runner = {"tests/Support/SpecRunner.cs":
+                  "public static class SpecRunner {\n    public static void Run(Order o) {\n        Assert.True(o.Placed);\n    }\n}\n"}
+        self.assertEqual(self.lines("SpecRunner.Run(o);", runner), [])
+        self.assertEqual(self.lines("Engine.Run(o);", runner), [(3, "minor")])
+        quiet = {"tests/Support/TestBase.cs":
+                 "public abstract class TestBase {\n    protected void Run(Order o) {\n        Log(o);\n    }\n}\n"}
+        self.assertEqual(self.lines("Run(o);", quiet), [(3, "minor")])
+
+    def test_a_declaration_without_a_body_is_no_helper(self):
+        helpers = {"tests/Support/IChecks.cs": "public interface IChecks {\n    void ConfirmPlaced(Order o);\n}\n"
+                   "public class Other {\n    public void Use() {\n        Assert.True(true);\n    }\n}\n"}
+        self.assertEqual(self.lines("ConfirmPlaced(o);", helpers), [(3, "minor")])
 
     def test_test_project_paths(self):
         import jh_checks
