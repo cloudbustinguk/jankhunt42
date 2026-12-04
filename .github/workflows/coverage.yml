@@ -29,7 +29,7 @@ jobs:
 
       - name: Python with coverage.py (Cobertura and LCOV)
         run: |
-          python -m pip install --no-deps -r "$FIX/python/requirements.txt"
+          python -m pip install --require-hashes --no-deps -r "$FIX/python/requirements.txt"
           python -m coverage --version
           sh "$FIX/history.sh" "$FIX/python" "$RUNNER_TEMP/py"
           (cd "$RUNNER_TEMP/py" && python -m coverage run -m unittest && python -m coverage xml -o "$RUNNER_TEMP/py-cov.xml" && python -m coverage lcov -o "$RUNNER_TEMP/py-cov.info")
@@ -47,7 +47,7 @@ jobs:
           node --version
           sh "$FIX/history.sh" "$FIX/js" "$RUNNER_TEMP/js"
           cd "$RUNNER_TEMP/js"
-          npm install --no-save --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund          # exact versions and integrity from package-lock.json
           npx --no-install c8 --version
           npx --no-install c8 --reporter=lcov --reporter=cobertura --reports-dir "$RUNNER_TEMP/js-cov" node --test calc.test.js
           cd "$GITHUB_WORKSPACE"
@@ -70,7 +70,7 @@ jobs:
       - name: Rust with cargo-llvm-cov (LCOV and Cobertura)
         run: |
           rustup component add llvm-tools-preview
-          cargo install cargo-llvm-cov --version 0.9.3 --locked
+          cargo install cargo-llvm-cov --version 0.9.2 --locked
           cargo llvm-cov --version
           sh "$FIX/history.sh" "$FIX/rust" "$RUNNER_TEMP/rs"
           (cd "$RUNNER_TEMP/rs" && cargo llvm-cov --lcov --output-path "$RUNNER_TEMP/rs.info" && cargo llvm-cov report --cobertura --output-path "$RUNNER_TEMP/rs.xml")

@@ -1,1 +1,5 @@
-coverage==7.18.0
+# coverage.py for the coverage job: the source archive and the wheel for Python 3.12 on x86-64 Linux, each by its
+# SHA-256 (pip installs with --require-hashes and refuses any other file).
+coverage==7.17.4 \
+    --hash=sha256:e98a2382f5c26b8e17628ae832aab59ed642490b37514525f9983b312e98819e \
+    --hash=sha256:25ed180a4fb75b487509a4568acead1de41aefab8bedb06ac1ed5c14223fef97
