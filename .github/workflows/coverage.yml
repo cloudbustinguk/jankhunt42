@@ -43,6 +43,7 @@ jobs:
           python "$FIX/expect.py" --gate "$RUNNER_TEMP/py-gate.json" 4 2 calc.py 10-11
 
       - name: JavaScript with Node's test runner and c8 (LCOV and Cobertura)
+        if: ${{ !cancelled() }}
         run: |
           node --version
           sh "$FIX/history.sh" "$FIX/js" "$RUNNER_TEMP/js"
@@ -57,17 +58,18 @@ jobs:
           done
 
       - name: C# with dotnet test and coverlet.collector (Cobertura)
+        if: ${{ !cancelled() }}
         run: |
           dotnet --version
-          major=$(dotnet --version | cut -d. -f1)
           sh "$FIX/history.sh" "$FIX/csharp" "$RUNNER_TEMP/cs"
-          dotnet test "$RUNNER_TEMP/cs/Calc.Tests/Calc.Tests.csproj" -nologo "-p:TargetFramework=net$major.0" --collect:"XPlat Code Coverage" --results-directory "$RUNNER_TEMP/cs-results"
+          dotnet test "$RUNNER_TEMP/cs/Calc.Tests/Calc.Tests.csproj" -nologo --collect:"XPlat Code Coverage" --results-directory "$RUNNER_TEMP/cs-results"
           report=$(find "$RUNNER_TEMP/cs-results" -name coverage.cobertura.xml | head -n 1)
           test -n "$report"
           python scripts/jankhunt42 review "$RUNNER_TEMP/cs" --base HEAD~1 --coverage "$report" --json > "$RUNNER_TEMP/cs.json"
           python "$FIX/expect.py" "$RUNNER_TEMP/cs.json" 4 2 Calc/Ops.cs 16-17
 
       - name: Rust with cargo-llvm-cov (LCOV and Cobertura)
+        if: ${{ !cancelled() }}
         run: |
           rustup component add llvm-tools-preview
           cargo install cargo-llvm-cov --version 0.9.2 --locked
