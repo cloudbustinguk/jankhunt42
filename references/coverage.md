@@ -173,3 +173,5 @@ jankhunt42 review . --base origin/main --coverage ../lcov.info
 A CI job in this repository (`.github/workflows/coverage.yml`) runs these four tools on small projects under
 `tests/fixtures/coverage/`, each with a tested and an untested function and a change that adds lines to both. It
 checks the counts the review gives.
+
+[One gate on a pull request](gate.md) puts the coverage report and a linter's SARIF into one `review`, per language.

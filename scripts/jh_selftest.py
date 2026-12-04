@@ -1750,6 +1750,10 @@ MUTANTS = [
     ('M1485-cov-terminal-missing', 'the terminal leaves out the coverage', 'jh_review.py', '    for text in jh_coverage.lines(review.get("coverage") or {}):', '    for text in []:', 'test_coverage.py'),
     ('M1486-cov-min-without-report', '--min-new-coverage without --coverage is accepted', 'jankhunt42', '    if getattr(args, "min_new_coverage", None) is not None and not getattr(args, "coverage_files", None):', '    if False:', 'test_coverage.py'),
     ('M1487-cov-min-over-100', '--min-new-coverage over 100 is accepted', 'jankhunt42', '    if not 0 <= n <= 100:', '    if not 0 <= n:', 'test_coverage.py'),
+    ('M1488-import-last-location', 'a result naming two places is read at its last place, not its first', 'jh_import.py', '    first = locations[0] if locations else None', '    first = locations[-1] if locations else None', 'test_import.py'),
+    ('M1489-import-slash-in-rule-replaced', "a slash in a tool's own rule id (jscpd/duplicate-code) is replaced", 'jh_import.py', '_RULE_UNSAFE = re.compile(r"[^A-Za-z0-9._:@/+-]+")', '_RULE_UNSAFE = re.compile(r"[^A-Za-z0-9._:@+-]+")', 'test_import.py'),
+    ('M1490-import-no-region-line-zero', 'a result naming a file and no line (OSV-Scanner) is placed at line 0', 'jh_import.py', '    line = number("startLine") or 1', '    line = number("startLine") or 0', 'test_import.py'),
+    ('M1491-gate-guide-failure-text', "the coverage gate's reason no longer reads as references/gate.md shows it", 'jh_coverage.py', '"--min-new-coverage %s: %s, below %s%%; lowest first: %s%s"', '"--min-new-coverage %s: %s, below %s%%; worst first: %s%s"', 'test_docs.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

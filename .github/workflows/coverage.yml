@@ -4,6 +4,7 @@ name: coverage
 # tests/fixtures/coverage/ gets a two-commit history (history.sh), its tests run under the language's own coverage
 # tool, and expect.py checks the counts of added lines in the review: 4 executable, 2 run, and the untested
 # function's two added lines listed as not run. A second review with --min-new-coverage 60 must fail on coverage.
+# In Python and C#, a review that also imports the linter's SARIF runs the one-gate command references/gate.md shows.
 
 on:
   push:
@@ -42,6 +43,18 @@ jobs:
           test "$rc" = 1
           python "$FIX/expect.py" --gate "$RUNNER_TEMP/py-gate.json" 4 2 calc.py 10-11
 
+      - name: One gate in Python, as references/gate.md shows it (Ruff and coverage.py in one review)
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install --require-hashes --no-deps -r tests/fixtures/import/python/requirements.txt
+          (cd "$RUNNER_TEMP/py" && ruff check --output-format sarif --output-file "$RUNNER_TEMP/py-ruff.sarif" .) || true
+          rc=0
+          python scripts/jankhunt42 review "$RUNNER_TEMP/py" --base HEAD~1 --import "$RUNNER_TEMP/py-ruff.sarif" --coverage "$RUNNER_TEMP/py-cov.xml" --fail-on major --min-new-coverage 60 --md > "$RUNNER_TEMP/py-gate.md" || rc=$?
+          cat "$RUNNER_TEMP/py-gate.md"
+          test "$rc" = 1
+          grep -qF -- "--min-new-coverage 60: 2 of 4 executable added lines ran (50.0%), below 60%; lowest first: calc.py (2 of 4; not run: 10-11)" "$RUNNER_TEMP/py-gate.md"
+          grep -qF "ruff" "$RUNNER_TEMP/py-gate.md"
+
       - name: JavaScript with Node's test runner and c8 (LCOV and Cobertura)
         if: ${{ !cancelled() }}
         run: |
@@ -67,6 +80,13 @@ jobs:
           test -n "$report"
           python scripts/jankhunt42 review "$RUNNER_TEMP/cs" --base HEAD~1 --coverage "$report" --json > "$RUNNER_TEMP/cs.json"
           python "$FIX/expect.py" "$RUNNER_TEMP/cs.json" 4 2 Calc/Ops.cs 16-17
+          # one gate, as references/gate.md shows it: the compiler's SARIF and the coverage report in one review
+          dotnet build "$RUNNER_TEMP/cs/Calc/Calc.csproj" -nologo --no-incremental "-p:ErrorLog=$RUNNER_TEMP/cs-build.sarif%2Cversion=2.1"
+          rc=0
+          python scripts/jankhunt42 review "$RUNNER_TEMP/cs" --base HEAD~1 --import "$RUNNER_TEMP/cs-build.sarif" --coverage "$report" --fail-on major --min-new-coverage 60 --md > "$RUNNER_TEMP/cs-gate.md" || rc=$?
+          cat "$RUNNER_TEMP/cs-gate.md"
+          test "$rc" = 1
+          grep -qF -- "--min-new-coverage 60: 2 of 4 executable added lines ran (50.0%), below 60%; lowest first: Calc/Ops.cs (2 of 4; not run: 16-17)" "$RUNNER_TEMP/cs-gate.md"
 
       - name: Rust with cargo-llvm-cov (LCOV and Cobertura)
         if: ${{ !cancelled() }}

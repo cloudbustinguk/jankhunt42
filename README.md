@@ -289,7 +289,8 @@ jankhunt42 scan . --import ../ruff.sarif --import ../eslint.sarif --fail-on majo
 Each result becomes a finding named `tool/ruleId`, rated from its `security-severity` or `level`, at its path in the
 folder. Its evidence is read from the scanned file and masked; nothing is copied from the SARIF file's snippets.
 Every report counts, per file, what was read, imported and not imported, and why. Imported findings do not enter the
-Jank Score or the passport. [How results are read](references/import.md)
+Jank Score or the passport. [How results are read](references/import.md) ·
+[One gate on a pull request, per language](references/gate.md)
 
 ### Coverage of added lines
 
@@ -305,7 +306,8 @@ What cannot be measured is listed, never counted: a changed file no report names
 line the report does not list counts neither way, and a change with no executable added line says "nothing to
 measure". `--min-new-coverage` fails the review below the given share and names the files that pull it down, with
 their lines that did not run. jankhunt42 runs no tests; coverage never changes a finding, the Jank Score or the
-passport. [How reports are read](references/coverage.md)
+passport. [How reports are read](references/coverage.md) ·
+[One gate on a pull request, per language](references/gate.md)
 
 Policy precedence is defaults, then an operator `--policy` from outside the repository, then hard floors. Repository config can only tighten. Jank Score 3.0 is a transparent prioritization device: three dimensions (security, reliability, tests), A-E grades, and a headline anchored to the worst dimension.
 
@@ -483,6 +485,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/change-review.md`](references/change-review.md) | `passport --base`: the new access a change asks for, and approving one change so CI passes it next time |
 | [`references/sandbox.md`](references/sandbox.md) | `sandbox`: running the install hooks, the dependencies as they load, and what runs on open in a sandbox, the audit log, canaries and limits |
 | [`references/dotnet.md`](references/dotnet.md) | ASP.NET Core leads, their limits, and offline NuGet restore/build |
+| [`references/gate.md`](references/gate.md) | One gate on a pull request for C#, Python, JavaScript/TypeScript or Rust: the linter's SARIF and the tests' coverage in one `review`, and what it does not decide |
 | [`references/coverage.md`](references/coverage.md) | `review --coverage`: coverage of added lines from Cobertura and LCOV reports, path matching, what is not measured, the gate, bounds |
 | [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
