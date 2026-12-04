@@ -1784,6 +1784,11 @@ MUTANTS = [
     ('M1520-inline-ignore-rules-unnamed', 'the report does not name the rules an inline ignore comment silenced', 'jankhunt42', '        out["inline_ignore_rules"] = sorted(result.suppressed_by_rule)     # which rules the comments silenced\n', '        pass\n', 'test_author_says.py'),
     ('M1521-lint-markers-explain', 'a lint-suppression marker (OCLINT, NOSONAR) counts as an explanation', 'jh_checks.py', '|!?oclint\\b|nosonar\\b)")', ')")', 'test_report_recall.py'),
     ('M1522-csharp-jh502-on', 'JH502 reads C# tests although the rule is withdrawn for C#', 'jh_checks.py', 'CSHARP_JH502 = False\n', 'CSHARP_JH502 = True\n', 'test_four_languages.py'),
+    ('M1523-author-says-full-confidence', 'a minor finding a comment calls deliberate keeps medium confidence', 'jh_checks.py', '        confidence = ("low" if explained else "medium") if severity == "minor" else None\n', '        confidence = "medium" if severity == "minor" else None\n', 'test_author_says.py'),
+    ('M1524-author-says-ungrouped', 'reports list comment-explained minor findings one by one among the rest', 'jh_core.py', '        return self.severity == "minor" and bool(self.extra.get("author_says"))\n', '        return False\n', 'test_author_says.py'),
+    ('M1525-author-says-group-dropped', 'the markdown report drops the grouped findings instead of listing them', 'jh_render.py', '                for f in fs[:max_findings]:\n                    out.append("  - `%s:%d`"', '                for f in fs[:0]:\n                    out.append("  - `%s:%d`"', 'test_author_says.py'),
+    ('M1526-author-says-prompt-silent', 'the agent prompt leaves out the grouped findings entirely', 'jh_prompt.py', '    if grouped:\n        lines += ["", AUTHOR_SAYS', '    if False:\n        lines += ["", AUTHOR_SAYS', 'test_author_says.py'),
+    ('M1527-author-says-tty-silent', 'the terminal report leaves out the grouped findings entirely', 'jh_render.py', '    for rule, title, fs in author_says_groups(findings):\n        out.append("  " + color.sev("minor"', '    for rule, title, fs in []:\n        out.append("  " + color.sev("minor"', 'test_author_says.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

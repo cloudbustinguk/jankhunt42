@@ -72,7 +72,11 @@ adds how many CI files no rule then checked
 read them). An empty error handler (`JH201`) with an explaining comment
 beside it is reported at its usual level, its message ending "A comment
 here says this is deliberate; the comment was not checked.", and the JSON
-finding carries `extra.author_says: "deliberate"`.
+finding carries `extra.author_says: "deliberate"`. At minor it has low
+confidence, so it weighs less in the Jank Score; the Markdown and
+terminal reports group these findings after the rest, one line per rule
+with the places behind it, and the coding-agent prompt asks for each to be
+checked after the others. JSON and SARIF list every one.
 
 A config file applies only to the repository it sits in: the search
 stops at the root of the git work tree, and without git only the scanned

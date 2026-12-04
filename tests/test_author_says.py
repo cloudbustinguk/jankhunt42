@@ -67,5 +67,70 @@ class IgnoreSources(unittest.TestCase):
         self.assertTrue(found[0]["message"].endswith("A comment here says this is deliberate; the comment was not checked."))
 
 
+class Grouped(unittest.TestCase):
+    """Minor findings the code's own comments call deliberate: low confidence, one line per rule in the reports,
+    never dropped; the JSON keeps every one."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        files = {"a.py": "try:\n    a()\nexcept ValueError:\n    pass  # optional input\n",
+                 "b.py": "try:\n    b()\nexcept KeyError:\n    pass  # cache miss is fine\n",
+                 "c.js": "try { c(); } catch (e) {}\n"}
+        for rel, text in files.items():
+            with open(os.path.join(self.tmp, rel), "w", encoding="utf-8") as fh:
+                fh.write(text)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_json_keeps_each_at_low_confidence(self):
+        doc = json.loads(run_cli("scan", self.tmp, "--json", "--no-progress").stdout)
+        got = sorted((f["path"], f["confidence"]) for f in doc["findings"] if f["rule"] == "JH201")
+        self.assertEqual(got, [("a.py", "low"), ("b.py", "low"), ("c.js", "medium")])
+
+    def test_markdown_groups_them_after_the_rest(self):
+        md = run_cli("scan", self.tmp, "--md", "--no-progress").stdout
+        listed, grouped = md.split("### A comment in the code calls it deliberate (not checked)", 1)
+        self.assertIn("`c.js:1`", listed)
+        self.assertNotIn("a.py:3", listed)
+        self.assertIn("**[JH201] Empty error handler** ×2", grouped)
+        self.assertIn("`a.py:3`", grouped)
+        self.assertIn("`b.py:3`", grouped)
+        self.assertIn("2 of the 3 findings", grouped)
+
+    def test_terminal_shows_one_line_per_rule(self):
+        import jh_render
+        from jh_core import Finding
+
+        class R:
+            files, loc = 3, 12
+            findings = [Finding("JH201", "Empty error handler", "minor", "reliability", p, 3, confidence="low",
+                                extra={"author_says": "deliberate"}) for p in ("a.py", "b.py")]
+        out = jh_render.scan_tty(R(), {"root": "."})
+        self.assertIn("×2", out)
+        self.assertIn("a comment in the code calls it deliberate (not checked)", out)
+        self.assertNotIn("a.py", out.split("FINDINGS", 1)[1])
+
+    def test_agent_prompt_lists_the_rest_and_asks_to_check_these(self):
+        prompt = run_cli("scan", self.tmp, "--prompt", "--no-progress").stdout
+        self.assertIn("`c.js`, line 1", prompt)
+        self.assertNotIn("`a.py`", prompt)
+        self.assertIn("jankhunt42 also found 2 minor findings beside a comment saying it is deliberate", prompt)
+        self.assertIn("where it does not, handle the error", prompt)
+        self.assertNotIn("more are not listed here", prompt)
+
+    def test_agent_prompt_with_only_these(self):
+        import jh_prompt
+        from jh_core import Finding
+        f = Finding("JH201", "Empty error handler", "minor", "reliability", "a.py", 3, extra={"author_says": "deliberate"})
+        text = jh_prompt.combined([f])
+        self.assertTrue(text.startswith("jankhunt42 found 1 minor finding beside a comment"), text)
+
+    def test_a_major_one_is_listed_as_usual(self):
+        from jh_core import Finding
+        f = Finding("JH201", "Empty error handler", "major", "reliability", "w.py", 3, extra={"author_says": "deliberate"})
+        self.assertFalse(f.author_says())
+
+
 if __name__ == "__main__":
     unittest.main()

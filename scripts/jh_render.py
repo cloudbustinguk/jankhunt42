@@ -533,9 +533,25 @@ def _scan_markdown_meta(result, meta: Dict[str, object], root: str,
     return out
 
 
+def author_says_groups(findings: Sequence[Finding]) -> List[Tuple[str, str, List[Finding]]]:
+    """(rule, title, findings) for the minor findings the code's own comments call deliberate, most first."""
+    by: Dict[str, List[Finding]] = {}
+    for f in findings:
+        if f.author_says():
+            by.setdefault(f.rule, []).append(f)
+    return sorted(((r, fs[0].title, fs) for r, fs in by.items()), key=lambda g: (-len(g[2]), g[0]))
+
+
+AUTHOR_SAYS_HEAD = "A comment in the code calls it deliberate (not checked)"
+
+
 def _scan_markdown_findings(findings: Sequence[Finding], max_findings: int) -> List[str]:
     out: List[str] = []
-    if findings:
+    groups = author_says_groups(findings)
+    grouped = sum(len(g[2]) for g in groups)
+    total = len(findings)
+    findings = [f for f in findings if not f.author_says()]
+    if findings or groups:
         out.append("## Findings")
         out.append("")
         by_file: Dict[str, List[Finding]] = {}
@@ -559,6 +575,25 @@ def _scan_markdown_findings(findings: Sequence[Finding], max_findings: int) -> L
         if len(findings) > max_findings:
             out.append("_Showing %d of %d findings. Use `--json` or `--sarif` for the full set._"
                        % (max_findings, len(findings)))
+        if groups:
+            out.append("### %s" % AUTHOR_SAYS_HEAD)
+            out.append("")
+            out.append("%d of the %d findings are minor and sit beside a comment saying they are deliberate. They are "
+                       "grouped here, one line per rule, because the comment usually holds; check each one, because "
+                       "sometimes it does not." % (grouped, total))
+            out.append("")
+            for rule, title, fs in groups:
+                out.append("- **[%s] %s** ×%d" % (rule, title, len(fs)))
+                out.append("")
+                out.append("  <details><summary>where</summary>")
+                out.append("")
+                for f in fs[:max_findings]:
+                    out.append("  - `%s:%d`" % (safe_text(f.path).replace("`", "\\`"), f.line))
+                if len(fs) > max_findings:
+                    out.append("  - _and %d more; `--json` lists every one_" % (len(fs) - max_findings))
+                out.append("")
+                out.append("  </details>")
+                out.append("")
     else:
         out.append("## Findings")
         out.append("")
@@ -753,7 +788,13 @@ def scan_tty(result, meta: Dict[str, object], max_findings: int = 300) -> str:
         out.append("  " + color.grey("Absence of evidence is not evidence of absence: "
                                       "run the compiler, tests, linters, and sanitizers."))
         return "\n".join(out)
-    out.extend(_tty_finding_cards(findings, max_findings, width, color))
+    out.extend(_tty_finding_cards([f for f in findings if not f.author_says()], max_findings, width, color))
+    for rule, title, fs in author_says_groups(findings):
+        out.append("  " + color.sev("minor", rule, strong=True) + "  " + color.bold(title) + color.grey("  ×%d  " % len(fs))
+                   + color.grey(AUTHOR_SAYS_HEAD.lower()) + color.grey("; ") + color.cyan("--md") + color.grey(" or ")
+                   + color.cyan("--json") + color.grey(" lists them"))
+    if author_says_groups(findings):
+        out.append("")
     out.append(color.dim("  " + "─" * (width - 4)))
     out.append("  " + color.grey("fix with your coding agent: ") + color.cyan("jankhunt42 scan . --prompt"))
     out.append("  " + color.grey("next: ") + color.cyan("jankhunt42 scan . --json") + color.grey("  ·  ")

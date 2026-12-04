@@ -254,8 +254,11 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             # stays at its level, and says what the comment claims was not checked
             text = (text or rule.message).rstrip() + " " + AUTHOR_SAYS_NOTE
             extra = {"author_says": "deliberate"}
+        # at minor, the author's word makes it less likely to matter, never gone: low confidence (it weighs less in the
+        # Jank Score, and reports group it); a major one rests on what the handler drops, not on the comment
+        confidence = ("low" if explained else "medium") if severity == "minor" else None
         out.append(make_finding(rule, sf, line + 1, end_line=end + 1 if end != line else None, severity=severity,
-                                confidence="medium" if severity == "minor" else None, message=text, extra=extra))
+                                confidence=confidence, message=text, extra=extra))
 
     if sf.lang == "rust":
         for i, line, end, scrutinee in _rust_empty_err_arms(sf):

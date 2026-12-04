@@ -70,6 +70,11 @@ class Finding:
     def sort_key(self) -> Tuple[int, str, int, str]:
         return (SEV_RANK.get(self.severity, 99), self.path, self.line, self.rule)
 
+    def author_says(self) -> bool:
+        """A minor finding whose code carries the author's own word that it is deliberate, unchecked. Reports group
+        these in one line per rule instead of listing each among the rest; nothing is hidden or dropped."""
+        return self.severity == "minor" and bool(self.extra.get("author_says"))
+
 
 @dataclass
 class SourceFile:

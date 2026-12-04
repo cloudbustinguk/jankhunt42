@@ -11,16 +11,20 @@ semantic versioning.
 - **What the code's author says is labelled, never taken as proof.** An empty error handler (`JH201`) with an
   explaining comment beside it was not reported when it rated minor: the comment was taken at its word. It is now
   reported at its usual level, and its message ends "A comment here says this is deliberate; the comment was not
-  checked." (the JSON finding also carries `extra.author_says: "deliberate"`). A finding at major that has such a
-  comment, which was already reported, carries the same label. A tool directive (`// eslint-disable-line`, and now
-  also `//!OCLINT` and `// NOSONAR`) is still not an explanation. The report's **Set aside in this run** section now
-  says which switch set each rule aside (`--ignore-rule`, `--ignore-ci` or a ruleset's name;
-  `set_aside.ignored_rules.by`), how many CI files `--ignore-ci` left unchecked by every rule except the AI agent ones
+  checked." (the JSON finding also carries `extra.author_says: "deliberate"`). At minor its confidence is low, so it
+  weighs less in the Jank Score, and the Markdown and terminal reports group such findings after the rest, one line
+  per rule with the places behind it, instead of listing each; the coding-agent prompt asks for them to be checked
+  after the others, one by one. JSON and SARIF list every one. A finding at major that has such a comment, which was
+  already reported, carries the same label. A tool directive (`// eslint-disable-line`, and now also `//!OCLINT` and
+  `// NOSONAR`) is still not an explanation. The report's **Set aside in this run** section now says which switch set
+  each rule aside (`--ignore-rule`, `--ignore-ci` or a ruleset's name; `set_aside.ignored_rules.by`), how many CI
+  files `--ignore-ci` left unchecked by every rule except the AI agent ones
   (`set_aside.ignored_rules.ci_files_not_checked`), and which rules `jankhunt42: ignore` comments silenced
   (`set_aside.inline_ignore_rules`). This changes results: measured on 2,475 repositories in locked-down containers,
   `JH201` findings become 49,879 from 35,695. 14,184 newly reported, all minor, in 815 repositories (TypeScript 7,228
   with `.tsx`, JavaScript 3,456 with `.mjs` and `.cjs`, Python 1,322, C# 1,268, Java 304); 1,926 findings at major
-  gain the label; none is gone. These count in the Jank Score, and none meets `--fail-on major`. Of 36 of the new
+  gain the label; none is gone. None meets `--fail-on major`. On the Jank Score, 2,431 of the 2,475 repositories keep
+  the same score, 44 rise by 1 to 3 points, no grade changes, and one policy moves from pass to warn. Of 36 of the new
   findings sampled from as many repositories and labelled by frontier AI models, 33 were right but minor (the
   comment's claim held when checked against the code), 3 right (it did not hold: a test that could never fail, a
   handler swallowing more failures than the one its comment names, a refresh whose failure leaves stale state) and
