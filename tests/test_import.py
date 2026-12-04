@@ -120,6 +120,13 @@ class Mapping(Project):
 
 
 class Severity(unittest.TestCase):
+    def test_a_tool_that_states_no_level_is_minor_unless_it_is_a_secret_scanner(self):
+        sev = jh_import.severity
+        self.assertEqual(sev("warning", None, "gitleaks"), "critical")      # asked only when no level was stated
+        self.assertEqual(sev("warning", None, "othertool"), "minor")
+        self.assertEqual(sev("warning", None, ""), "minor")
+        self.assertEqual(sev("warning", 5.0, "gitleaks"), "minor")          # a security-severity still decides
+
     def test_security_severity_then_level(self):
         sev = jh_import.severity
         self.assertEqual([sev(None, s) for s in (10, 9, 8.9, 7, 6.9, 4, 3.9, 0.1)],
@@ -136,6 +143,24 @@ class Severity(unittest.TestCase):
 
 
 class SeverityInFiles(Project):
+    def test_a_secret_scanner_that_states_no_level_is_critical(self):
+        # Gitleaks writes no level; a credential in a file is what jankhunt42 itself rates critical (JH101)
+        r = result(rule="github-pat", line=5, level=None, text="github-pat has detected secret")
+        found, _ = self.imported(sarif([r], tool="gitleaks"))
+        self.assertEqual([(f["rule"], f["severity"]) for f in found], [("gitleaks/github-pat", "critical")])
+        # a level the tool or its rule does state is kept, and so is a security-severity
+        for given, rules, want in (({"level": "warning"}, None, "minor"), ({"level": "note"}, None, "info"),
+                                   ({"level": None}, [{"id": "github-pat", "defaultConfiguration": {"level": "error"}}], "major"),
+                                   ({"level": None, "properties": {"security-severity": "5.0"}}, None, "minor")):
+            with self.subTest(given=given, rules=bool(rules)):
+                r = result(rule="github-pat", line=5, text="github-pat has detected secret", **given)
+                found, _ = self.imported(sarif([r], tool="gitleaks", rules=rules))
+                self.assertEqual([f["severity"] for f in found], [want])
+        # another tool with no level is minor, as before
+        r = result(rule="some-rule", line=5, level=None, text="something")
+        found, _ = self.imported(sarif([r], tool="othertool"))
+        self.assertEqual([f["severity"] for f in found], ["minor"])
+
     def test_the_result_outranks_the_rule(self):
         rules = [{"id": "X1", "defaultConfiguration": {"level": "note"}, "properties": {"security-severity": "9.1"}},
                  {"id": "X2", "defaultConfiguration": {"level": "error"}}]
@@ -558,7 +583,7 @@ class ToolShapes(Project):
                                  "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/app.py"},
                                                                      "region": {"startLine": 5, "snippet": {"text": SECRET}}}}]}],
                                tool="gitleaks", rules=[{"id": "generic-api-key", "shortDescription": {"text": "Generic API Key"}}]),
-                         ("gitleaks/generic-api-key", "src/app.py", 5, "minor")),
+                         ("gitleaks/generic-api-key", "src/app.py", 5, "critical")),
             "osv-scanner": (sarif([{"ruleId": "GHSA-0000-0000-0000", "level": "warning",
                                     "message": {"text": "Package 'example' is vulnerable to GHSA-0000-0000-0000"},
                                     "locations": [{"physicalLocation": {"artifactLocation": {"uri": abs_uri + "/Cargo.lock"}}}]}],
@@ -610,7 +635,7 @@ class ToolShapes(Project):
                                rules=[{"id": "github-pat", "shortDescription": {
                                    "text": "Uncovered a GitHub Personal Access Token, potentially leading to unauthorized "
                                            "repository access and sensitive content exposure."}}]),
-                         ("gitleaks/github-pat", "settings.py", 2, "minor")),
+                         ("gitleaks/github-pat", "settings.py", 2, "critical")),
             "osv-scanner": ({"version": "2.1.0", "runs": [{"tool": {"driver": {
                                 "name": "osv-scanner", "version": "2.7.1",
                                 "rules": [{"id": "CVE-2022-24713", "shortDescription": {"text": "CVE-2022-24713: regex"},

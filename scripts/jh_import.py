@@ -116,11 +116,21 @@ def _text(value: Any, limit: int) -> str:
     return safe_text(visible_text(" ".join(cut(value, limit * 2).split())))[:limit]
 
 
-def severity(level: Optional[str], security: Optional[float]) -> str:
+# A secret scanner's result is a credential in a file, which jankhunt42 rates critical when it finds one itself
+# (JH101). Gitleaks writes no level at all, so without this its findings would arrive at what a result with no level
+# gets, minor, and a gate on major would let a leaked token through. A level the tool does write is kept.
+_NO_LEVEL_SEVERITY = {"gitleaks": "critical"}
+
+
+def severity(level: Optional[str], security: Optional[float], unrated_tool: str = "") -> str:
     """security-severity (0 to 10) when given: 9 and over critical, 7 and over major, 4 and over minor, else info.
-    Otherwise the level: error major, warning minor, note or none info. Never blocker."""
+    Otherwise the level: error major, warning minor, note or none info. unrated_tool is the tool's id when neither
+    the result nor its rule states a level: such a result is minor, or what _NO_LEVEL_SEVERITY gives that tool.
+    Never blocker."""
     if security is not None:
         return "critical" if security >= 9 else "major" if security >= 7 else "minor" if security >= 4 else "info"
+    if unrated_tool in _NO_LEVEL_SEVERITY:
+        return _NO_LEVEL_SEVERITY[unrated_tool]
     return {"error": "major", "warning": "minor", "note": "info", "none": "info"}.get(level or "warning", "minor")
 
 
@@ -248,7 +258,8 @@ def _result(result: Any, tool: str, version: str, rules: Tuple[List[Dict[str, An
     rule = rule or by_id.get(rule_id, {})
     clean_rule = _RULE_UNSAFE.sub("_", rule_id.strip())[:MAX_RULE].strip("/") or "unnamed"
     config = rule.get("defaultConfiguration") if isinstance(rule.get("defaultConfiguration"), dict) else {}
-    level = _level(result.get("level")) or _level(config.get("level")) or ("warning" if kind == "fail" else "none")
+    stated = _level(result.get("level")) or _level(config.get("level"))
+    level = stated or ("warning" if kind == "fail" else "none")
     security = _security_severity(result.get("properties"))
     if security is None:
         security = _security_severity(rule.get("properties"))
@@ -294,7 +305,8 @@ def _result(result: Any, tool: str, version: str, rules: Tuple[List[Dict[str, An
     line = number("startLine") or 1
     end = number("endLine")
     return Item(tool=tool, version=version, rule="%s/%s" % (tool, clean_rule), title=title or clean_rule,
-                severity=severity(level, security), message=text, uri=uri, base=bases.get(base_id or ""),
+                severity=severity(level, security, "" if stated or kind != "fail" else tool), message=text,
+                uri=uri, base=bases.get(base_id or ""),
                 line=line, column=number("startColumn") or 1, end_line=end if end and end > line else None)
 
 

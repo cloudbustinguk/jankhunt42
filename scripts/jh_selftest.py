@@ -1681,7 +1681,7 @@ MUTANTS = [
     ('M1416-import-critical-threshold', 'a security-severity of 9 is not rated critical', 'jh_import.py', 'critical" if security >= 9 else', 'critical" if security >= 9.5 else', 'test_import.py'),
     ('M1417-import-error-level-critical', 'a SARIF error is rated critical, above what its level says', 'jh_import.py', '    return {"error": "major", "warning": "minor"', '    return {"error": "critical", "warning": "minor"', 'test_import.py'),
     ('M1418-import-default-level-error', 'a result with no level and no rule default is rated as an error', 'jh_import.py', '("warning" if kind == "fail" else "none")', '("error" if kind == "fail" else "none")', 'test_import.py'),
-    ('M1419-import-rule-level-first', "a rule's default level outranks the result's own", 'jh_import.py', '    level = _level(result.get("level")) or _level(config.get("level"))', '    level = _level(config.get("level")) or _level(result.get("level"))', 'test_import.py'),
+    ('M1419-import-rule-level-first', "a rule's default level outranks the result's own", 'jh_import.py', '    stated = _level(result.get("level")) or _level(config.get("level"))', '    stated = _level(config.get("level")) or _level(result.get("level"))', 'test_import.py'),
     ('M1420-import-zero-security-severity', 'a security-severity of 0 is read as a rating', 'jh_import.py', '    return number if 0 < number <= 10 else None', '    return number if 0 <= number <= 10 else None', 'test_import.py'),
     ('M1421-import-evidence-from-the-file-not', "an imported finding's evidence is taken from the SARIF file, not the scanned file", 'jh_import.py', '                f = make_finding(rule, sf, item.line, message=item.message or None,', '                f = make_finding(rule, sf, item.line, evidence=item.message, message=item.message or None,', 'test_import.py'),
     ('M1422-import-text-unredacted', "a secret in a rule's name is kept in the imported finding's title", 'jh_import.py', '    return safe_text(visible_text(" ".join(cut(value, limit * 2).split())))[:limit]', '    return safe_text(visible_text(" ".join(value[:limit * 2].split())))[:limit]', 'test_import.py'),
@@ -1754,6 +1754,8 @@ MUTANTS = [
     ('M1489-import-slash-in-rule-replaced', "a slash in a tool's own rule id (jscpd/duplicate-code) is replaced", 'jh_import.py', '_RULE_UNSAFE = re.compile(r"[^A-Za-z0-9._:@/+-]+")', '_RULE_UNSAFE = re.compile(r"[^A-Za-z0-9._:@+-]+")', 'test_import.py'),
     ('M1490-import-no-region-line-zero', 'a result naming a file and no line (OSV-Scanner) is placed at line 0', 'jh_import.py', '    line = number("startLine") or 1', '    line = number("startLine") or 0', 'test_import.py'),
     ('M1491-gate-guide-failure-text', "the coverage gate's reason no longer reads as references/gate.md shows it", 'jh_coverage.py', '"--min-new-coverage %s: %s, below %s%%; lowest first: %s%s"', '"--min-new-coverage %s: %s, below %s%%; worst first: %s%s"', 'test_coverage.py'),
+    ('M1492-import-gitleaks-no-level-is-minor', 'a Gitleaks finding, which states no level, arrives at minor, so a gate on major lets a leaked token through', 'jh_import.py', '    if unrated_tool in _NO_LEVEL_SEVERITY:\n        return _NO_LEVEL_SEVERITY[unrated_tool]\n', '', 'test_import.py'),
+    ('M1493-import-gitleaks-stated-level-overridden', 'a level Gitleaks or its rule does state is replaced by critical', 'jh_import.py', '"" if stated or kind != "fail" else tool', 'tool', 'test_import.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

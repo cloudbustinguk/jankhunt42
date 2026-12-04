@@ -34,6 +34,7 @@ that lies inside the folder is not scanned as project code.
 | `security-severity` above 0 and under 4.0 | info |
 | no `security-severity`, `level` `error` | major |
 | `level` `warning` (also the SARIF default when no level is given) | minor |
+| no level stated by the result or its rule, and the tool is Gitleaks | critical |
 | `level` `note` or `none` | info |
 
 `security-severity` is read from the result's `properties`, else from its rule's; 0, a value above 10 or one that is
@@ -164,7 +165,9 @@ with its path, line and level. For Gitleaks it also checks that the secret appea
 
 Some tools' results have a shape of their own:
 
-- Gitleaks writes no `level`, so its findings are minor (SARIF's default level is warning).
+- Gitleaks writes no `level`. Its findings are rated critical, as jankhunt42 rates a credential it finds itself
+  (`JH101`): at the default for a result with no level, minor, a gate on major would let a leaked token through.
+  A level Gitleaks or its rule does state is kept, and a site ruleset can re-rate any `gitleaks/` id.
 - OSV-Scanner names the lockfile with no line, so its findings are at line 1 of the lockfile. It writes every result
   at the level warning and gives the advisory's own score as `security-severity`, which is what rates the finding
   (the advisory in the CI job scores 7.5 and arrives at major). One advisory reported under two of its ids at the same
