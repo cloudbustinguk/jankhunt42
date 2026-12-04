@@ -44,6 +44,7 @@ from jh_core import (  # noqa: F401
 from jh_rules import RULES, ScanOptions, ScanResult, rule_by_id, scan_sources
 import jh_score
 import jh_import
+import jh_coverage
 
 _REVIEW_RECEIPT_VERSION = "1.0"
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -940,6 +941,20 @@ def run_review(args: Any) -> Dict[str, Any]:
     if getattr(args, "imports", None):           # an import file is input, not the project's code
         given = {os.path.realpath(i.path) for i in args.imports}
         sources = [s for s in sources if os.path.realpath(s.abspath) not in given]
+    coverage_paths = getattr(args, "coverage_files", None) or []
+    coverage_reports: List[jh_coverage.Report] = []
+    if coverage_paths:                           # a coverage report is input too, and is not a changed file to measure
+        given = {os.path.realpath(p) for p in coverage_paths}
+        held = [s for s in sources if os.path.realpath(s.abspath) in given]
+        sources = [s for s in sources if s not in held]
+        for s in held:                           # the scope says so, rather than counting it as reviewed code
+            scope_meta["reviewed_files"].remove(display_path(s.rel))
+            scope_meta["files_reviewed"] -= 1
+            scope_meta["changed_lines"] -= len(diff_scope.files[s.rel].added) if s.rel in diff_scope.files else 0
+            scope_meta["skipped_files"].append({"path": display_path(s.rel), "reason": "a --coverage report"})
+        added_lines = {s.rel: set(diff_scope.files[s.rel].added) for s in sources if s.rel in diff_scope.files}
+        matcher = jh_coverage.Matcher(root, added_lines)
+        coverage_reports = jh_coverage.load_all(coverage_paths, matcher.keep)
     untracked_set = set(scope_meta.get("untracked_files", []))
     # each new file by its path and length as well as its text, so moving a line from one new file to another
     # changes the hash (joining the texts alone gave both states the same input)
@@ -998,6 +1013,8 @@ def run_review(args: Any) -> Dict[str, Any]:
             "ignored": sorted(getattr(args, "ignore_rule_ids", None) or ()),
             "severity": dict(sorted((getattr(args, "severity_map", None) or {}).items())),
             **({"imports": [i.sha256 for i in args.imports]} if getattr(args, "imports", None) else {}),
+            **({"coverage": [r.sha256 for r in coverage_reports],
+                "min_new_coverage": getattr(args, "min_new_coverage", None)} if coverage_paths else {}),
         }).encode("utf-8")
     ).hexdigest()
     policy = _repro_policy(args, root)
@@ -1032,11 +1049,27 @@ def run_review(args: Any) -> Dict[str, Any]:
         if gated:
             gate_reasons.append("%d new finding%s at or above %s"
                                 % (len(gated), "" if len(gated) == 1 else "s", fail_on))
+    coverage = None
+    minimum = getattr(args, "min_new_coverage", None)
+    failed_by: List[str] = []
+    if coverage_paths:
+        coverage = jh_coverage.measure(coverage_reports, matcher, added_lines)
+        if minimum is not None:                  # two gates: each reason says which one it comes from
+            failed_by = ["fail-on"] if gate_reasons else []
+            gate_reasons = ["--fail-on %s: %s" % (fail_on, r) for r in gate_reasons]
+            outcome, text = jh_coverage.gate(coverage, minimum)
+            coverage["gate"] = {"min_new_coverage": minimum, "result": outcome, "text": text}
+            if outcome == "fail":
+                gate_reasons.append(text)
+                failed_by.append("min-new-coverage")
     gate = {
         "fail_on": fail_on,
         "result": "fail" if gate_reasons else "pass",
         "reasons": gate_reasons,
     }
+    if coverage is not None and minimum is not None:
+        gate.update({"min_new_coverage": minimum, "coverage_result": coverage["gate"]["result"],
+                     "failed_by": failed_by})
     scope_meta.update({
         "changed_files": diff_scope.changed_files,
         "changed_file_status": {display_path(p): f.status for p, f in diff_scope.files.items()},
@@ -1111,6 +1144,8 @@ def run_review(args: Any) -> Dict[str, Any]:
         data["rulesets"] = args.rulesets
     if getattr(args, "imports", None):               # each import file: tool, version, digest and what was taken
         data["imports"] = review["imports"] = [i.summary() for i in args.imports]
+    if coverage is not None:                     # added lines the coverage reports list as executable, and run
+        data["coverage"] = review["coverage"] = coverage
     return data
 
 
@@ -1201,6 +1236,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     if imported_from:
         out += ["", "### Imported from other tools", ""] + ["- %s" % t.replace("`", "'") for t in imported_from] + \
             ["", "_Imported findings are not part of the new-code Jank Score._"]
+    out += _coverage_markdown(review.get("coverage"))
     out.append("")
     out.append("| Metric | Value |")
     out.append("|---|---|")
@@ -1286,6 +1322,20 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     return "\n".join(out)
 
 
+def _coverage_markdown(coverage: Optional[Dict[str, Any]]) -> List[str]:
+    if not coverage:
+        return []
+    clean = lambda text: str(text).replace("`", "'").replace("|", "\\|")
+    out = ["", "### Coverage of added lines", ""] + ["- %s" % clean(t) for t in jh_coverage.lines(coverage)]
+    rows = jh_coverage.file_rows(coverage)
+    if rows:
+        out += ["", "| File | Added lines | Executable | Ran | Share | Not run |", "|---|---|---|---|---|---|"]
+        out += ["| `%s` | %d | %d | %d | %s | %s |" % (clean(p), a, e, c, s, clean(u) or "-")
+                for p, a, e, c, s, u in rows]
+    out += [""] + ["_%s_" % t for t in coverage.get("not_covered") or []]
+    return out
+
+
 def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int = 10) -> str:
     """A bounded overview of a review for an AI agent's conversation."""
     import jh_render
@@ -1312,6 +1362,9 @@ def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int =
     if imported_from:
         lines.append("imported (not in the Jank Score):")
         lines.extend("  " + jh_render._short(t, 200) for t in imported_from[:20])
+    if review.get("coverage"):
+        lines.append("coverage of added lines (not in the Jank Score):")
+        lines.extend("  " + jh_render._short(t, 300) for t in jh_coverage.lines(review["coverage"])[:20])
     lines.append("full review: %s" % (jh_render._tail(out_path, 120) + " (JSON; read only the parts you need)" if out_path
                                       else "rerun with --out FILE, then read only the parts you need"))
     return "\n".join(lines)
@@ -1348,6 +1401,12 @@ def brief(review: Dict[str, Any]) -> str:
         out.append("## Set aside in this review")
         out.append("")
         out.extend("- %s" % text for _, text in held)
+        out.append("")
+    if review.get("coverage"):                   # what the build's own coverage report says about the added lines
+        out.extend(["## Coverage of added lines (from the build's coverage report; not run by jankhunt42)", ""])
+        out.extend("- %s" % t for t in jh_coverage.lines(review["coverage"]))
+        out.extend("- %s: %d of %d executable added lines ran; not run: %s" % (p, c, e, u)
+                   for p, a, e, c, s, u in jh_coverage.file_rows(review["coverage"]) if u)
         out.append("")
     out.extend(["## Deterministic leads", ""])
     if review.get("findings"):
@@ -1407,6 +1466,8 @@ def tty(review: Dict[str, Any], max_findings: int = 300, no_color: bool = False)
                                         if baseline.get("unassessed") else "")))
     for label, text in jh_render.set_aside_lines({"set_aside": review.get("set_aside") or {}}):
         out.append("  " + color.grey("set aside: " + text.replace("`", "")))   # what the gate did not see
+    for text in jh_coverage.lines(review.get("coverage") or {}):
+        out.append("  " + color.grey("coverage: " + text))
     out.append("")
     counts = review["summary"]["counts"]
     bits = []
@@ -1523,6 +1584,8 @@ def sarif(review: Dict[str, Any]) -> str:
                                evidence=r.get("evidence", ""), message=r.get("message", ""),
                                extra={"import": r.get("import") or {}}) for r in receipts]
         runs += jh_import.sarif_runs(as_findings, imports, levels)
+    if rv.get("coverage"):
+        run.setdefault("properties", {})["coverage"] = rv["coverage"]
     return json.dumps({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
