@@ -19,6 +19,7 @@ SAMPLE_RE = re.compile(r"(<!-- sample:([\w.-]+) -->\n)(.*?)(<!-- /sample -->)", 
 # Commands documented but not executed here, and why.
 SKIP = [
     ("--import", "reads a SARIF file another tool wrote; tests/test_import.py covers it"),
+    ("--coverage", "reads a coverage report the tests wrote; tests/test_coverage.py covers it"),
     ("--cve", "contacts OSV.dev; the suite is offline"),
     ("--pr", "needs the GitHub CLI and a checked-out pull request"),
     ("selftest", "selftest runs this suite; executing it here would recurse"),
