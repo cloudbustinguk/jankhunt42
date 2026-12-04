@@ -3117,6 +3117,11 @@ _PY_ASSERT_RE = re.compile(r"\b(?:assert\w*|_{0,4}pytest\.(?:raises|warns|deprec
 # one of them by name, in its own file or another, asserts through it, unless its own file defines a function of
 # that name that does not assert.
 TEST_HELPERS: frozenset = frozenset()
+# JH502 in C# is withdrawn: judged samples found most of what it reported wrong (C# tests check in clean-up code,
+# base classes, test frameworks' own verifiers and helpers this reading cannot follow). Neither C# tests nor C#
+# helpers are read while this is False; the code stays for a later release, when a fresh judged sample shows that
+# most of what it reports is right
+CSHARP_JH502 = False
 # C#: asserting helpers whose name is an everyday one (Run, Test, Create). Such a name on some object says nothing
 # (client.Run()), so it counts only where the test calls it with no receiver (its own class's or a base class's), or
 # on a class declared in the file that defines it (SpecRunner.Run(...)): TEST_HELPERS_IN holds (class, name)
@@ -3285,7 +3290,9 @@ def _cs_block_end(sf: SourceFile, j: int, pos: int) -> int:
 
 
 def _helper_lang(sf: SourceFile) -> Optional[str]:
-    return {"python": "python", "rust": "rust", "js": "js", "ts": "js", "csharp": "csharp"}.get(sf.lang)
+    if sf.lang == "csharp":
+        return "csharp" if CSHARP_JH502 else None
+    return {"python": "python", "rust": "rust", "js": "js", "ts": "js"}.get(sf.lang)
 
 
 def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
@@ -3402,7 +3409,7 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
     if sf.lang == "rust":
         return _rust_assertion_free(sf, rule)
     if sf.lang == "csharp":
-        return _csharp_assertion_free(sf, rule)
+        return _csharp_assertion_free(sf, rule) if CSHARP_JH502 else out
     if sf.lang in _NOT_CODE:
         return out
     lines = sf.code
