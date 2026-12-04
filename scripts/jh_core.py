@@ -533,6 +533,10 @@ class _Sanitizer:
         self.regex = lang in ("js", "ts", "vue", "svelte")
         self.block_end: Optional[str] = None
         self.str_end: Optional[str] = None
+        self.csharp = lang == "csharp"
+        self.cs_verbatim = False                 # C#: inside @"...", which runs over lines and writes a quote as ""
+        self.cs_interpolated = False             # C#: that string is $@"...": {value} holds code, {{ is a brace
+        self.cs_hole = 0                         # C#: brace depth inside such a {value}
         self.php_line_template = False           # PHP: on a line where a comment closed the block, tags alternate
         self.php_doc = False                     # PHP: the document has an opening tag, so text outside tags is template
         self.php_template = False                # PHP: the scan position is in template text (kept across lines)
@@ -624,6 +628,40 @@ class _Sanitizer:
             i += 1
         return i
 
+    def _consume_verbatim(self, line: str, code: List[str], i: int, n: int) -> int:
+        """C#: the rest of a verbatim string. A backslash is a character like any other, "" is a quote inside the
+        string, and the string goes on over the line's end until a single quote closes it."""
+        while i < n:
+            ch = line[i]
+            if self.cs_hole:
+                # the value of an interpolated string is code: its own strings ("a" in {(x ? "a" : "b")}) do not end
+                # the string around it, and its closing brace gives the text back
+                if ch in "\"'":
+                    i = self._consume_quoted(line, code, i, n, ch)
+                    continue
+                self.cs_hole += (ch == "{") - (ch == "}")
+                if self.cs_hole == 0:
+                    code[i] = " "
+                i += 1
+                continue
+            if ch == '"':
+                if i + 1 < n and line[i + 1] == '"':
+                    code[i] = code[i + 1] = " "
+                    i += 2
+                    continue
+                self.cs_verbatim = False
+                return i + 1
+            if self.cs_interpolated and ch in "{}":
+                if i + 1 < n and line[i + 1] == ch:
+                    code[i] = code[i + 1] = " "
+                    i += 2
+                    continue
+                if ch == "{":
+                    self.cs_hole = 1
+            code[i] = " "
+            i += 1
+        return n
+
     def _scan_line(self, line: str, code: List[str], nc: List[str],
                    comments: List[str]) -> None:
         i = 0
@@ -632,6 +670,9 @@ class _Sanitizer:
         while i < n:
             if self.block_end is not None:
                 i = self._consume_block(line, code, nc, comments, i, n)
+                continue
+            if self.cs_verbatim:
+                i = self._consume_verbatim(line, code, i, n)
                 continue
             if self.php_template:
                 reopen = line.find("<?", i)          # template text until the next opening tag, on this line or a later one
@@ -715,6 +756,23 @@ class _Sanitizer:
                 i += 1
                 self.str_end = "`"
                 continue
+            if self.csharp and ch == '"':
+                if i and (line[i - 1] == "@" or (line[i - 1] == "$" and i > 1 and line[i - 2] == "@")):
+                    # before the raw form: @"""x""" is a verbatim string that begins with a quote
+                    self.cs_interpolated = line[i - 1] == "$" or (i > 1 and line[i - 2] == "$")
+                    self.cs_hole = 0
+                    i += 1
+                    self.cs_verbatim = True
+                    continue
+                if line.startswith('"""', i):
+                    # a raw string: three or more quotes open it, the same number close it, on this line or a later one
+                    k = 3
+                    while i + k < n and line[i + k] == '"':
+                        k += 1
+                    _blank(code, i, i + k)
+                    i += k
+                    self.str_end = '"' * k
+                    continue
             if ch in self.quotes:
                 i = self._consume_quoted(line, code, i, n, ch)
                 continue

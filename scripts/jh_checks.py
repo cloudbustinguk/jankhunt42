@@ -3131,8 +3131,9 @@ _SUPPORT_NAME_WORDS = frozenset(("testing", "testutil", "testutils", "testlib", 
 _SUPPORT_AFTER_TEST = frozenset(("util", "utils", "helper", "helpers", "support", "lib", "common", "base", "harness"))
 # C#, beyond Assert, .Should(), Verify and Throws: Shouldly's static Should (Should.Throw<T>(...)); a substitute's
 # record of calls (NSubstitute: x.Received(1).Save(), x.DidNotReceive().Save(), Received.InOrder); a mock library's
-# verification behind a prefix (Mockery_VerifyAll...) and its Expect.Once; an HTTP call that must end in one status (GetAndEnsureNotFoundAsync, EnsureSuccessStatusCode)
-_CS_ASSERT_MORE = (r"\bShould\s{0,4}\.\s{0,4}\w|\.\s{0,4}assert\w{0,30}\s{0,4}\(|\.\s{0,4}(?:Received|DidNotReceive)(?:WithAnyArgs)?\s{0,4}\(|"
+# verification behind a prefix (Mockery_VerifyAll...) and its Expect.Once; a Should with type arguments
+# (x.ShouldBeOfType<T>()); FakeItEasy's MustHaveHappened and MustNotHaveHappened; an HTTP call that must end in one status (GetAndEnsureNotFoundAsync, EnsureSuccessStatusCode)
+_CS_ASSERT_MORE = (r"\bShould\s{0,4}\.\s{0,4}\w|\.\s{0,4}Should\w{0,40}\s{0,4}<|\.\s{0,4}Must(?:Not)?HaveHappened\w{0,40}\s{0,4}\(|\.\s{0,4}assert\w{0,30}\s{0,4}\(|\.\s{0,4}(?:Received|DidNotReceive)(?:WithAnyArgs)?\s{0,4}\(|"
                    r"\bReceived\s{0,4}\.\s{0,4}InOrder\b|"
                    r"\b\w{1,40}_Verify\w{0,40}\s{0,4}\(|\bExpect\s{0,4}\.\s{0,4}\w|"
                    r"\b(?:Get|Post|Put|Patch|Delete)AndEnsure\w{1,40}Async\s{0,4}\(|\bEnsureSuccessStatusCode\s{0,4}\(")
@@ -3498,7 +3499,10 @@ _CS_NO_THROW_NAME_RE = re.compile(r"(?i)(?:not|no|never|doesnt|wont|without)_?(?
 _CS_NO_THROW_COMMENT_RE = re.compile(r"(?i)\b(?:not|no|never|without)\s{1,4}(?:throw|crash|rais|exception)|n't\s{1,4}(?:throw|crash)|"
                                      r"\bact\s{0,4}(?:/|&|and)\s{0,4}assert\b")
 # a test named for what the code lets through (Validate_AcceptsEmptyKeys, AllowsNestedCreate)
-_CS_ACCEPTS_WORDS = frozenset(("accept", "accepts", "allow", "allows", "permit", "permits"))
+_CS_ACCEPTS_WORDS = frozenset(("accept", "accepts", "accepted", "allow", "allows", "allowed", "permit", "permits",
+                               "permitted", "work", "works", "succeeds", "passes"))
+# a method handed over by its name: Run(Checks_Callback), Each(ParseBlockTest, x), nameof(Checks)
+_CS_HANDED_RE = re.compile(r"[(,]\s{0,4}(?:nameof\s{0,4}\(\s{0,4})?(?:this\s{0,4}\.\s{0,4})?([A-Za-z_]\w{2,80})\s{0,4}(?=[,)])")
 # a strict mock throws at any call nobody set up: with no Setup in the test, the test says it must never be called
 _CS_STRICT_MOCK_RE = re.compile(r"\bMockBehavior\s{0,4}\.\s{0,4}Strict\b")
 _CS_MOCK_SETUP_RE = re.compile(r"\.\s{0,4}Setup\w{0,20}\s{0,4}(?:<[^<>;(){}\n]{0,120}>)?\s{0,4}\(")
@@ -3585,13 +3589,15 @@ def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     lines = sf.code
     # a method of this file that neither asserts nor calls a project helper takes the place of a helper of its name
-    # (with overloads: only when none of them does)
+    # (with overloads: only when none of them does). A method of this file that does assert is a helper wherever the
+    # file lies and however long it is
     shadowed: Set[str] = set()
-    if TEST_HELPERS or TEST_HELPERS_BARE:
-        asserting: Set[str] = set()
+    asserting: Set[str] = set()
+    if True:
         for name, body in _defined_functions(sf):
             if _helper_asserts("csharp", name, body) or \
-                    any(c.group(2) in TEST_HELPERS and c.group(2) != name for c in _CS_CALL_RE.finditer(body)):
+                    any((c.group(2) in TEST_HELPERS or (c.group(2) in TEST_HELPERS_BARE and not c.group(1)))
+                        and c.group(2) != name for c in _CS_CALL_RE.finditer(body)):
                 asserting.add(name)
             else:
                 shadowed.add(name)
@@ -3611,6 +3617,13 @@ def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
         body = "\n".join(lines[j:end + 1])
         name = _CS_METHOD_RE.search(lines[j]).group(1)
         if not opened or _CS_ASSERT_RE.search(body) or _csharp_calls_helper(body, shadowed, name):
+            continue
+        inner = body.split("(", 1)[1] if "(" in body else ""           # past the declaration's own name
+        if any(c.group(2) in asserting and c.group(2) != name and (not c.group(1) or c.group(1) in ("this", "base"))
+               for c in _CS_CALL_RE.finditer(inner)):
+            continue
+        if any(h.group(1) != name and (h.group(1) in asserting or (h.group(1) in TEST_HELPERS and h.group(1) not in shadowed))
+               for h in _CS_HANDED_RE.finditer(inner)):
             continue
         if _CS_STRICT_MOCK_RE.search(body) and not _CS_MOCK_SETUP_RE.search(body):
             continue

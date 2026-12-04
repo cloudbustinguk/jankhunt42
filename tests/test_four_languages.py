@@ -360,6 +360,54 @@ class CSharp(unittest.TestCase):
         self.assertEqual(self.no_assertion("void Add_DoesNotThrow() {\n        queue.Push(1);\n    }" + self.SIBLING),
                          [(3, "minor")])
 
+    # C# strings that run over lines: what they hold is no code
+    def test_a_verbatim_string_does_not_end_a_test_early(self):
+        body = ('void Reads() {\n        string json = @"{\n  ""id"": 1, // not a comment\n  ""path"": ""C:\\""\n}";\n'
+                '        var o = Parse(json);\n        Assert.Equal(1, o.Id);\n    }')
+        self.assertEqual(self.no_assertion(body), [])
+        self.assertEqual(self.no_assertion(body.replace("Assert.Equal(1, o.Id);", "Log(o);")), [(3, "minor")])
+        # an assertion written inside the string is text
+        self.assertEqual(self.no_assertion('void Reads() {\n        var s = @"\n  Assert.True(x);\n";\n        Log(s);\n    }'),
+                         [(3, "minor")])
+
+    def test_a_raw_string_does_not_end_a_test_early(self):
+        body = ('void Reads() {\n        var json = """\n            { "id": 1 }\n            }}\n            """;\n'
+                '        Assert.Equal(1, Parse(json).Id);\n    }')
+        self.assertEqual(self.no_assertion(body), [])
+        self.assertEqual(self.no_assertion(body.replace("Assert.Equal(1, Parse(json).Id);", "Log(json);")), [(3, "minor")])
+
+    def test_csharp_string_views(self):
+        from jh_core import sanitize
+        code, nocomment, comments = sanitize('var a = @"x ""{"" \\"; // c\nvar b = @"{\n// in\n}"; var c = """ } """; var d = "y";\n'
+                                             'var e = @"""q"""; var f = 1;\n', "csharp")
+        self.assertEqual(code[0].rstrip(), 'var a = @"         ";')
+        self.assertEqual(comments[0], "// c")
+        self.assertEqual([code[1], code[2].strip(), code[3]], ['var b = @" ', "", ' "; var c =          ; var d = " ";'])
+        self.assertEqual(comments[2], "")
+        self.assertIn("// in", nocomment[2])
+        self.assertEqual(code[4], 'var e = @"     "; var f = 1;')           # verbatim, not a raw string
+
+    def test_csharp_interpolated_verbatim_string(self):
+        from jh_core import sanitize
+        code = sanitize('var s = $@"\nSELECT ""Id"" {{x}}\n{(only ? "AND \\"M\\"" : Empty)}\nUNION {name}"; var t = 1;\n', "csharp")[0]
+        self.assertEqual(code[1].strip(), "")                                # text, the doubled braces included
+        self.assertEqual(code[2].strip(), '(only ? "         " : Empty)')     # the value is code; its string is a string
+        self.assertEqual(code[3], '       name "; var t = 1;')
+
+    def test_jh139_sql_in_a_string_over_several_lines(self):
+        head = "class R {\n    void F(IDbConnection connection, string name, bool only) {\n"
+        dynamic = head + ('        connection.Execute($@"\nSELECT ""Id"" FROM ""Books""\n'
+                          '{(only ? "AND \\"Seen\\" = true" : string.Empty)}\nWHERE ""Name"" = \'{name}\'");\n    }\n}\n')
+        self.assertEqual([s for _, s in found("JH139", "src/R.cs", dynamic)], ["major"])
+        fixed = head + '        connection.Execute(@"\nSELECT ""Id"" FROM ""Books""\nWHERE ""Name"" = @name", new { name });\n    }\n}\n'
+        self.assertEqual(found("JH139", "src/R.cs", fixed), [])
+
+    def test_jh502_more_ways_to_assert(self):
+        for body in ("error.ShouldBeOfType<AnyError>();", "A.CallTo(() => _r.Save(1)).MustHaveHappened();",
+                     "A.CallTo(() => _r.Save(1)).MustNotHaveHappened();", "A.CallTo(() => _r.Save(1)).MustHaveHappenedOnceExactly();"):
+            with self.subTest(body):
+                self.assertEqual(self.no_assertion("void Saves() {\n        %s\n    }" % body), [])
+
 
 def jsfn(body, head="export async function handler(req, res, host, name, row, token, pw, file) {"):
     """A JS/TS function around body; body's first line is line 2."""
@@ -636,6 +684,13 @@ class CSharpTestHelpers(unittest.TestCase):
         test = test[:-2] + ("    private void ConfirmPlaced(Order o) {\n        ConfirmPlaced(o, 1);\n    }\n"
                             "    private void ConfirmPlaced(Order o, int n) {\n        Assert.True(o.Placed);\n    }\n}\n")
         self.assertEqual(found_in({self.PATH: test}, "JH502", self.PATH), [])
+        # the same name on an object, where the project has an asserting helper of that name: the file's own
+        # overloads do not take its place, since one of them asserts
+        shared = {"tests/Support/Checks.cs":
+                  "public class Checks {\n    public void ConfirmPlaced(Order o) {\n        Assert.True(o.Placed);\n    }\n}\n"}
+        on_object = test.replace("ConfirmPlaced(o);\n    }\n    private", "checks.ConfirmPlaced(o);\n    }\n    private", 1)
+        self.assertNotEqual(on_object, test)
+        self.assertEqual(found_in(dict({self.PATH: on_object}, **shared), "JH502", self.PATH), [])
 
     def test_another_class_method_of_the_tests_own_name(self):
         shared = {"tests/Support/StorageChecks.cs":
@@ -660,6 +715,24 @@ class CSharpTestHelpers(unittest.TestCase):
         quiet = {"tests/Support/TestBase.cs":
                  "public abstract class TestBase {\n    protected void Run(Order o) {\n        Log(o);\n    }\n}\n"}
         self.assertEqual(self.lines("Run(o);", quiet), [(3, "minor")])
+
+    def test_a_helper_of_the_tests_own_file_however_long_the_file(self):
+        import jh_checks
+        pad = "    // line\n" * (jh_checks.HELPER_FILE_LINES + 10)        # too long for the project's helper collection
+        test = (self.TEST % "ConfirmPlaced(o);")[:-2] + pad + "    private void ConfirmPlaced(Order o) {\n        Assert.True(o.Placed);\n    }\n}\n"
+        self.assertEqual(found_in({self.PATH: test}, "JH502", self.PATH), [])
+        quiet = test.replace("Assert.True(o.Placed);", "Log(o);")
+        self.assertEqual(found_in({self.PATH: quiet}, "JH502", self.PATH), [(3, "minor")])
+
+    def test_a_helper_handed_over_by_its_name(self):
+        tail = "    private void Places_Callback() {\n        Assert.True(Store.Ready);\n    }\n    private void Quiet() {\n        Log(1);\n    }\n}\n"
+        for call in ("Go(Places_Callback);", "Go(1, Places_Callback);", "Invoke(nameof(Places_Callback), typeof(int));",
+                     "Go(this.Places_Callback);"):
+            with self.subTest(call):
+                self.assertEqual(found_in({self.PATH: (self.TEST % call)[:-2] + tail}, "JH502", self.PATH), [])
+        for call in ("Go(Quiet);", "Go(Places_Callbacks);", "var Places_Callback = 1;"):
+            with self.subTest(call):
+                self.assertEqual(found_in({self.PATH: (self.TEST % call)[:-2] + tail}, "JH502", self.PATH), [(3, "minor")])
 
     def test_a_declaration_without_a_body_is_no_helper(self):
         helpers = {"tests/Support/IChecks.cs": "public interface IChecks {\n    void ConfirmPlaced(Order o);\n}\n"

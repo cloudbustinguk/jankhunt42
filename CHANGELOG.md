@@ -270,14 +270,14 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `algorithms: ["none"]`, and `jwt.decode` (and `decodeJwt`) at minor, since it reads a token without checking it;
   `jwt.verify` with a named algorithm is not reported. `JH103` reports `exec` imported from `child_process` by
   destructuring, by named import (also renamed or promisified) or through a namespace, given a command built from a
-  value; a fixed command is minor, and an `exec` that is not child_process's (a regular expression's, a database's)
-  is not reported. `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
+  value; a fixed command is minor, and an `exec` that is not child_process's (a regular expression's, a database's) is
+  not reported. `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
   `.catch(function () {})`), always at minor; a catch that logs, rethrows or calls a handler is not reported. It is
-  not raised to major by what the chain calls or by what the next line says, as an empty `catch` block is: of 30
-  such findings raised on those signs and judged, one deserved major (the others were teardown in tests,
-  best-effort notices, or a fallback value the next lines check). `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode switch,
-  and its patterns are Python's. Not covered: `exec` passed around under another name, a `spawn` with `shell: true`
-  and a command built from a value, and promises left without any `.catch`.
+  not raised to major by what the chain calls or by what the next line says, as an empty `catch` block is: of 30 such
+  findings raised on those signs and judged, one deserved major (the others were teardown in tests, best-effort
+  notices, or a fallback value the next lines check). `JH108` no longer names JavaScript or TypeScript: they have no
+  single debug-mode switch, and its patterns are Python's. Not covered: `exec` passed around under another name, a
+  `spawn` with `shell: true` and a command built from a value, and promises left without any `.catch`.
 - **Python.** `JH130` read lines with string contents blanked, so its `'*'` could never match and
   `ALLOWED_HOSTS = ["*"]` was never reported; it now reads strings, in a list or a tuple, and only where
   `ALLOWED_HOSTS` itself is code. `JH118` reports an XML parser called through the name it is imported under
@@ -293,30 +293,35 @@ reported, or reported lower. A pattern written for one language's syntax now run
   MSTest's `[Ignore]`, and Rust's `#[ignore]`. `JH502` reads xUnit (`[Fact]`, `[Theory]`), NUnit (`[Test]`,
   `[TestCase]`) and MSTest (`[TestMethod]`) test methods, with a block or an expression body: one with no `Assert`,
   `Should`, mock `Verify`, expected exception or `throw`, and no call to an asserting helper, is reported, and a
-  skipped one is left to `JH501`. Also taken for an assertion: Shouldly's `Should.Throw<T>(...)`; a substitute's
-  record of calls (`Received`, `DidNotReceive`, `Received.InOrder`); a strict mock with nothing set up on it, which
-  throws at any call; and an HTTP call that must end in one status (`EnsureSuccessStatusCode`,
-  `GetAndEnsureNotFoundAsync`). A test whose check is that nothing is thrown is not reported when two things hold:
-  it says so (a name such as `Add_DoesNotThrowOnDuplicate` or `Validate_AcceptsEmptyKeys`, or a comment such as
-  `// must not throw`), and another test of the same file expects an exception from a call it makes. Its word alone
-  changes nothing. C#
-  joins the project's helper collection: a method declared in a test file or a test project (a folder or file whose
-  name has the word Test or Tests, such as `MyApp.Tests/`) whose body asserts (an `Assert` class or method,
-  `Should`, `Verify`, `Expect`, `Throws`, a throw of something named for an assertion, or any throw under a checking
-  name) counts, in a base class in another file, a static helper class or an extension method, and so does one that
-  asserts through another such method. A helper is read when its parameters run over several lines, when it is
-  declared without an access modifier, and when it is called with type arguments (`RoundTrip<Order>(o)`). A method
-  of the same name in the test's own file takes its place when none of its overloads asserts, except for a call on
-  another class (`StorageChecks.Deletes()` inside a test named `Deletes`), and a helper that only builds a value is
-  not an assertion. A helper with an everyday name (`Run`, `Test`, `Create`) counts only where the test calls it
-  with no receiver or on the class that declares it. `JH504` reports `Assert.True(true)`,
-  `Assert.IsTrue(true)`, `Assert.False(false)` and `Assert.That(true)` in C#, and `assert!(true)`, `assert!(!false)`
-  and `assert_eq!(true, true)` in Rust; an assertion on a value is not reported. Not covered: a C# helper is matched
-  by its name alone, as for the other languages, so a call to a same-named method that is not the helper counts; a
-  C# local function is not read; a must-not-throw test is still reported when no test of its file expects an
-  exception from what it calls; C# test files outside a test path
-  (a test project folder named without Test) are not read by `JH502` at all; and Rust unit tests in a `src/` file,
-  which is not a test path.
+  skipped one is left to `JH501`. Also taken for an assertion: Shouldly's `Should.Throw<T>(...)` and a `Should` with
+  type arguments (`x.ShouldBeOfType<T>()`); a substitute's record of calls (`Received`, `DidNotReceive`,
+  `Received.InOrder`); FakeItEasy's `MustHaveHappened` and `MustNotHaveHappened`; a strict mock with nothing set up on
+  it, which throws at any call; and an HTTP call that must end in one status (`EnsureSuccessStatusCode`,
+  `GetAndEnsureNotFoundAsync`). A test whose check is that nothing is thrown is not reported when two things hold: it
+  says so (a name such as `Add_DoesNotThrowOnDuplicate`, `Validate_AcceptsEmptyKeys` or `ValidKeysAreAllowed`, or a
+  comment such as `// must not throw`), and another test of the same file expects an exception from a call it makes.
+  Its word alone changes nothing. C# joins the project's helper collection: a method declared in a test file or a test
+  project (a folder or file whose name has the word Test or Tests, such as `MyApp.Tests/`) whose body asserts (an
+  `Assert` class or method, `Should`, `Verify`, `Expect`, `Throws`, a throw of something named for an assertion, or
+  any throw under a checking name) counts, in a base class in another file, a static helper class or an extension
+  method, and so does one that asserts through another such method. A helper is read when its parameters run over
+  several lines, when it is declared without an access modifier, and when it is called with type arguments
+  (`RoundTrip<Order>(o)`). A method of the same name in the test's own file takes its place when none of its overloads
+  asserts, except for a call on another class (`StorageChecks.Deletes()` inside a test named `Deletes`), and a helper
+  that only builds a value is not an assertion. A helper with an everyday name (`Run`, `Test`, `Create`) counts only
+  where the test calls it with no receiver or on the class that declares it. An asserting method of the test's own
+  file counts however long the file is, and so does an asserting helper handed over by its name
+  (`Run(Checks_Callback)`, `nameof(Checks)`). `JH504` reports `Assert.True(true)`, `Assert.IsTrue(true)`,
+  `Assert.False(false)` and `Assert.That(true)` in C#, and `assert!(true)`, `assert!(!false)` and `assert_eq!(true,
+  true)` in Rust; an assertion on a value is not reported. Not covered: a C# helper is matched by its name alone, as
+  for the other languages, so a call to a same-named method that is not the helper counts; a C# local function is not
+  read; a must-not-throw test is still reported when no test of its file expects an exception from what it calls; C#
+  test files outside a test path (a test project folder named without Test) are not read by `JH502` at all; and Rust
+  unit tests in a `src/` file, which is not a test path.
+- **C# strings that run over lines.** A verbatim string (`@"..."`, where a quote is written `""` and a backslash
+  is a character) and a raw string (`"""..."""`) were read as code from their second line on: a brace in JSON text
+  ended a method early, `//` in a URL began a comment, and a pattern could match inside the text. Both are now read
+  as one string to their closing quote. This changes what every rule sees in a C# file with such strings.
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
   `"SHA-1"`, whose names are strings, for the first time (also in Kotlin); the same digest reading applies.
 
@@ -334,19 +339,29 @@ the Rust `JH104` findings, the C# `JH502` findings and the `JH201` findings at m
 passport changes no decision and no reason. The reach map differs in no node, host, edge or snippet.
 
 The C# `JH502` findings and the `JH201` findings on a dropped promise error were then judged, and both were changed
-as described above. Of 70 sampled C# `JH502` findings that frontier AI models labelled, 52 were wrong: the test
-asserted through a helper, a substitute's record of calls or Shouldly, or its check was that nothing is thrown. 44
-of the 52 are no longer reported; the 8 that remain are tests of the last kind in files where no test expects an
-exception from the call, so nothing read shows that it can throw. All 18 labelled right or minor are still
-reported. Of 30 sampled `JH201` promise findings at major, 29 were labelled as rated too high; all are now minor,
-the one that deserved major among them. Measured on 2,475 repositories (the 1,840 above and 635 more that are
-mainly .NET), in locked-down containers, with every finding read down to info: 327,462 findings become 323,791.
-4,021 C# `JH502` findings are gone and 363 are new (an expression-bodied test is now read to its own end, not to
-the next block's, and a helper with an everyday name no longer counts on any receiver); 765 `JH201` promise
-findings move from major to minor, and 13 that carry an explaining comment are no longer reported, as for any
-minor `JH201` finding. No other rule changes. One repository holds 33,354 of the 36,690 C# `JH502` findings that
-remain: files of 10,000 empty tests each, kept as data for measuring a test runner. Not checked: whether the 363
-new findings and the C# findings that remain are right beyond the sample.
+as described above. Of 104 sampled C# `JH502` findings that frontier AI models labelled, in two rounds (the second
+on what the first change still reported), 82 were wrong: the test asserted through a helper, a substitute's record
+of calls, Shouldly or FakeItEasy, its check was that nothing is thrown, or the scanner read a multi-line string as
+code and ended the test early. 61 of the 82 are no longer reported. The 21 that remain check in ways not read
+here: in `Dispose`, through reflection, through a code-analysis test framework's verifier, through an extension
+named `Is`, through a helper that throws an ordinary exception, or by expecting no exception where nothing read
+shows that the call can throw. All 22 labelled right or minor are still reported. Of 30 sampled `JH201` promise
+findings at major, 29 were labelled as rated too high; all are now minor, the one that deserved major among them.
+Measured on 2,475 repositories (the 1,840 above and 635 more that are mainly .NET), in locked-down containers, with
+every finding read down to info: 327,462 findings become 322,398. C# `JH502`: 5,160 gone and 277 new (an
+expression-bodied test is now read to its own end, and a helper with an everyday name no longer counts on any
+receiver). `JH201` promise findings: 765 move from major to minor, and 13 that carry an explaining comment are no
+longer reported, as for any minor `JH201` finding, 2 of them labelled right but minor; the comment is not checked.
+The multi-line string change moves other C# rules: `JH139` 152 gone and 22 new (its SQL argument had been read past
+the end of its string, taking `SELECT` or `$"` from later statements; read correctly, the gone ones are `CREATE` or
+`DROP` text, which the rule does not cover, text with no interpolated value, or values that resolve to fixed text),
+`JH140` 8 gone and 3 new (a setting tied to a serializer call it was not part of), `JH201` 27 gone and 1 new in C#
+and `JH306` 7 gone (an empty `catch` or a tool directive written inside a string), `JH135` 1 gone and 1 new. Of the
+judged findings of these rules from the earlier precision study, none labelled right or minor is lost, and 9 `JH139`
+findings labelled wrong are gone. No other rule changes. One repository holds 33,362 of the 35,511 C# `JH502`
+findings that remain: files of 10,000 empty tests each, kept as data for measuring a test runner. Not checked:
+whether the new findings are right beyond the samples. Not covered by `JH139`: SQL that defines tables (`CREATE`,
+`DROP`, `ALTER`) with an interpolated name.
 
 ## [4.23.3] — 2026-12-01
 
