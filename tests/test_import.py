@@ -449,6 +449,21 @@ class Reports(Project):
             with self.subTest(fmt=fmt):
                 self.assertNotIn("mported", run_cli("scan", self.root, fmt).stdout)
 
+    def test_a_long_import_path_never_hides_the_counts_in_a_summary(self):
+        # a summary shortens its lines; the file's path gives way, the counts behind it stay whole
+        deep = os.path.join(self.out, "d" * 100, "e" * 100)
+        os.makedirs(deep)
+        path = self.imp(sarif([result(), result(uri="../x.py"), result(line=2, suppressions=[{"kind": "external"}])]),
+                        where=deep)
+        expected = "3 result(s) read, 1 imported; not imported: 1 outside the scanned folder, 1 set aside by the tool"
+        out = run_cli("scan", self.root, "--summary", "--import", path).stdout
+        self.assertIn(expected, out)
+        self.assertIn("…" + "e" * 30, out)                      # the path keeps its end, shortened at its start
+        self.assertNotIn("d" * 100, out)
+        md = run_cli("scan", self.root, "--md", "--import", path).stdout
+        self.assertIn(expected, md)                                    # other reports keep the whole path
+        self.assertIn(os.path.join("d" * 100, "e" * 100), md)
+
     def test_every_format_says_what_was_imported(self):
         path = self.imp(sarif([result(), result(uri="../x.py"), result(line=2, suppressions=[{"kind": "external"}])]))
         expected = "3 result(s) read, 1 imported; not imported: 1 outside the scanned folder, 1 set aside by the tool"
@@ -532,6 +547,11 @@ class Review(Project):
         for fmt in ("--md", "--summary"):
             with self.subTest(fmt=fmt):
                 self.assertIn("3 result(s) read, 3 imported", run_cli("review", self.root, fmt, "--import", path).stdout)
+        deep = os.path.join(self.out, "d" * 100, "e" * 100)          # a long path gives way in the summary, not the counts
+        os.makedirs(deep)
+        out = run_cli("review", self.root, "--summary", "--import", self.imp(self.doc, where=deep)).stdout
+        self.assertIn("3 result(s) read, 3 imported", out)
+        self.assertNotIn("d" * 100, out)
 
 
 class ToolShapes(Project):

@@ -466,17 +466,21 @@ def imported(f: Finding) -> bool:
     return "/" in f.rule
 
 
-def lines(summaries: Sequence[Dict[str, Any]]) -> List[str]:
+def lines(summaries: Sequence[Dict[str, Any]], path_width: Optional[int] = None) -> List[str]:
     """One sentence per import file, for every report: tool and version, results read, imported, and the rest by
-    reason."""
+    reason. With path_width, a longer file path keeps its end, so a report that shortens its lines never loses the
+    counts behind a long path."""
     out = []
     for s in summaries:
+        name = str(s.get("file"))
+        if path_width and len(name) > path_width:
+            name = "\u2026" + name[-(path_width - 1):]
         tools = ", ".join(("%s %s" % (t["name"], t["version"])).strip() for t in s.get("tools") or []) or "no run"
         rest = s.get("not_imported") or {}
         held = "; not imported: " + ", ".join("%d %s" % (n, REASON_TEXT.get(r, r)) for r, n in rest.items()) \
             if rest else ""
         out.append(safe_text("%s (%s): %d result(s) read, %d imported%s" % (
-            s.get("file"), tools, s.get("results_read", 0), s.get("imported", 0), held)))
+            name, tools, s.get("results_read", 0), s.get("imported", 0), held)))
     return out
 
 
