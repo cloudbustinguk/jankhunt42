@@ -253,10 +253,7 @@ A test of each rule against an obvious example in each language it names found r
 fire for it. Each entry says what a rule now reports in that language, with the harmless shape beside it that is not
 reported, or reported lower. A pattern written for one language's syntax now runs only on that language's files.
 
-- **Rust.** `JH103` reports a shell started with a command string (`Command::new("sh").arg("-c").arg(format!(...))`,
-  `std::process::Command` and `tokio::process::Command`, `cmd /C`, `powershell -Command`); a program run with
-  separate arguments (`Command::new("git").args(["status"])`) is not reported, and a fixed literal command is minor.
-  `JH105` reports
+- **Rust.** `JH105` reports
   `danger_accept_invalid_certs(true)` and `danger_accept_invalid_hostnames(true)` (`reqwest`, `native-tls`) and
   `SslVerifyMode::NONE` (`openssl`); a `rustls` certificate verifier of the program's own is minor, because it may
   pin a certificate. `JH107` reports the `md5`, `md-5`, `sha1` and `sha-1` crates, `openssl`'s MD5 and SHA-1 and
@@ -266,8 +263,7 @@ reported, or reported lower. A pattern written for one language's syntax now run
   credentials and major with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110`
   reports `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is
   not reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
-  `dangerous_insecure_decode` (`jsonwebtoken`). Not covered: a shell command built in a variable whose assignment
-  is not visible, and a `rustls` verifier's own code.
+  `dangerous_insecure_decode` (`jsonwebtoken`). Not covered: a `rustls` verifier's own code.
 - **C#.** `JH103` reports `Process.Start` and `ProcessStartInfo` (positional or `FileName`/`Arguments`) that start
   `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program started
   with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is minor.
@@ -316,9 +312,10 @@ reported, or reported lower. A pattern written for one language's syntax now run
   through a test framework that verifies by itself, or through helpers that throw ordinary exceptions. No C# test is
   reported by `JH502`, and C# methods are not collected as assertion helpers. Not covered: a C# test without
   assertions is not reported at all.
-- **Six more language readings withdrawn before release.** Each was added after 4.23.3, and of sampled findings it
-  reported, labelled by frontier AI models, too many were wrong: most, for the first four, and more than one in five
-  for the last two, where the rule's earlier findings were nearly all right. None is reported now:
+- **Seven more language readings withdrawn before release.** Each was added after 4.23.3, and of sampled findings
+  it reported, labelled by frontier AI models, too many were wrong: most, for the first four; about half for the
+  fifth; more than one in five for the last two, where the rule's earlier findings were nearly all right. None is
+  reported now:
   - `JH104` on Rust SQL built with `format!`: nearly all sampled findings put into the SQL text a value that cannot
     come from outside: a number, a constant, or a table name from a fixed list, often in tests.
   - `JH116` on Rust's own forms of listening on every interface (a `("0.0.0.0", port)` tuple, `SocketAddr` from
@@ -329,6 +326,9 @@ reported, or reported lower. A pattern written for one language's syntax now run
     `--ignored`, typically against a real database (most of those in one project).
   - `JH118` on C#'s `DtdProcessing.Parse`, `XmlUrlResolver` and `ProhibitDtd = false`: most were a schema set's
     resolver, a resolver limited to the program's own resources, or a test of the hardening itself.
+  - `JH103` on Rust's `Command` (`std::process` and `tokio::process`) starting a shell: a `cmd /c start` given a
+    variable URL was called a fixed literal, a program started with no shell at all was reported, and a payload
+    passed on standard input was taken for the command.
   - `JH201` on a JavaScript or TypeScript promise whose error is dropped (`.catch(() => {})`, `.catch(() => null)`):
     the promise was also awaited or handled elsewhere, the failure was already logged inside the call, or the
     fallback value was checked on the next lines. An empty `catch` block is reported as in 4.23.3.

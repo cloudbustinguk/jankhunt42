@@ -10,15 +10,16 @@ from jh_rules import ScanOptions, scan_sources
 
 
 @contextlib.contextmanager
-def switched_on(name):
-    """A withdrawn reading (a False switch in jh_checks) turned on for one test, so its code stays tested."""
-    import jh_checks
-    was = getattr(jh_checks, name)
-    setattr(jh_checks, name, True)
+def switched_on(name, module="jh_checks"):
+    """A withdrawn reading (a False switch in jh_checks or jh_rules) turned on for one test, so its code stays tested."""
+    import importlib
+    mod = importlib.import_module(module)
+    was = getattr(mod, name)
+    setattr(mod, name, True)
     try:
         yield
     finally:
-        setattr(jh_checks, name, was)
+        setattr(mod, name, was)
 
 
 def found(rule, name, text):
@@ -42,8 +43,23 @@ class Rust(unittest.TestCase):
     def rs(self, rule, body, name="src/lib.rs"):
         return found(rule, name, fn(body))
 
-    # JH103: a shell started with a command string
+    # JH103: a shell started with a command string. Withdrawn before release (RUST_JH103): nothing reported by default
+    def test_jh103_withdrawn(self):
+        for body in ('Command::new("sh").arg("-c").arg(format!("ping -c 1 {}", host)).output()?;',
+                     'std::process::Command::new("cmd").args(["/c", "start", url]).spawn()?;',
+                     'Command::new("sh").arg("-c").arg("ls -la | wc -l").output()?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH103", body), [])
+
     def test_jh103_shell_command(self):
+        with switched_on("RUST_JH103", "jh_rules"):
+            self._jh103_shell_command()
+
+    def test_jh103_no_shell_or_a_fixed_command(self):
+        with switched_on("RUST_JH103", "jh_rules"):
+            self._jh103_no_shell_or_a_fixed_command()
+
+    def _jh103_shell_command(self):
         for body in ('Command::new("sh").arg("-c").arg(format!("ping -c 1 {}", host)).output()?;',
                      'std::process::Command::new("bash").args(["-c", &cmd]).status()?;',
                      'tokio::process::Command::new("cmd").arg("/C").arg(format!("ping {host}")).spawn()?;',
@@ -51,7 +67,7 @@ class Rust(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH103", body), [(2, "major")])
 
-    def test_jh103_no_shell_or_a_fixed_command(self):
+    def _jh103_no_shell_or_a_fixed_command(self):
         for body in ('Command::new("git").args(["status"]).output()?;',
                      'Command::new("ping").arg("-c").arg("1").arg(host).output()?;',
                      'Command::new(&program).args(&args).status()?;', 'Command::new("bash").arg("deploy.sh").status()?;'):

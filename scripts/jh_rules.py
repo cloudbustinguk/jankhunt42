@@ -1759,6 +1759,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         message = (rule.message + " ProcessBuilder runs no shell itself; its single argument hides "
                                    "what runs, so check that it never starts a shell with -c.")
                     if rule.id == "JH103" and "Command::new" in pat.pattern:
+                        if not RUST_JH103:
+                            continue            # withdrawn (RUST_JH103)
                         rust_shell = _rust_command_shell(sf, idx, m.start())
                         if rust_shell is None:
                             continue            # Command runs the program named, with no shell between
@@ -2877,6 +2879,12 @@ _SHELL_ARGV_RE = re.compile(
 # the shells a Rust Command can hand a command string to, and the flag that makes the next argument one
 _COMMAND_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "ash", "fish", "busybox", "cmd", "powershell", "pwsh"}
 _SHELL_FLAG = r'"(?:-c|-lc|-ic|/c|/C|/k|/K|-Command|-command)"'
+
+
+# JH103 on Rust's Command is withdrawn: judged samples found about half wrong (a `cmd /c start` given a variable URL
+# called a fixed literal, a program run with no shell at all, a payload passed on standard input taken for a command).
+# Not read while this is False; the code stays for a later release, when a fresh judged sample shows most of it right
+RUST_JH103 = False
 
 
 def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:

@@ -1795,6 +1795,7 @@ MUTANTS = [
     ('M1536-import-summary-path-whole', 'a long import path in a summary is kept whole, so the counts behind it are cut off', 'jh_import.py', '        if path_width and len(name) > path_width:\n', '        if False:\n', 'test_import.py'),
     ('M1537-promise-jh201-on', 'JH201 reports a dropped promise error although that reading is withdrawn', 'jh_checks.py', 'PROMISE_JH201 = False\n', 'PROMISE_JH201 = True\n', 'test_four_languages.py'),
     ('M1538-rust-jh201-on', 'JH201 reports a Rust error arm although that reading is withdrawn', 'jh_checks.py', 'RUST_JH201 = False\n', 'RUST_JH201 = True\n', 'test_four_languages.py'),
+    ('M1539-rust-jh103-on', "JH103 reads Rust's Command although that reading is withdrawn", 'jh_rules.py', 'RUST_JH103 = False\n', 'RUST_JH103 = True\n', 'test_four_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")
