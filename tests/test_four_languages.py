@@ -1,11 +1,24 @@
 """What each rule reports in C#, Python, JavaScript/TypeScript and Rust: for each language and rule, the standard idiom
 a reviewer expects reported, and beside it the nearest harmless shape that must not be reported at that level.
 Invented text only."""
+import contextlib
 import unittest
 
 import _util  # noqa: F401  (puts scripts/ on the path)
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
+
+
+@contextlib.contextmanager
+def switched_on(name):
+    """A withdrawn reading (a False switch in jh_checks) turned on for one test, so its code stays tested."""
+    import jh_checks
+    was = getattr(jh_checks, name)
+    setattr(jh_checks, name, True)
+    try:
+        yield
+    finally:
+        setattr(jh_checks, name, was)
 
 
 def found(rule, name, text):
@@ -159,8 +172,17 @@ class Rust(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH116", body), [])
 
-    # JH201: an error arm that does nothing
+    # JH201: an error arm that does nothing. Withdrawn before release (RUST_JH201): nothing is reported by default
+    def test_jh201_empty_error_arm_withdrawn(self):
+        for body in ('match db.insert(row) {\n    Ok(_) => {}\n    Err(_) => {}\n}', 'if let Err(_) = db.insert(row) {}'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH201", body), [])
+
     def test_jh201_empty_error_arm(self):
+        with switched_on("RUST_JH201"):
+            self._empty_error_arm()
+
+    def _empty_error_arm(self):
         for body in ('match db.insert(row) {\n    Ok(_) => {}\n    Err(_) => {}\n}',
                      'match save(&row) {\n    Ok(v) => v,\n    Err(e) => (),\n}',
                      'if let Err(_) = db.insert(row) {}',
@@ -487,8 +509,18 @@ class JavaScript(unittest.TestCase):
         self.assertEqual(found("JH115", "auth.py", 'def f(token, key):\n    return jwt.decode(token, key, algorithms=["HS256"])\n'),
                          [])
 
-    # JH201: a promise whose error is dropped
+    # JH201: a promise whose error is dropped. Withdrawn before release (PROMISE_JH201): nothing reported by default
+    def test_jh201_promise_catch_withdrawn(self):
+        for body in ("db.insert(row).catch(() => {});", "await saveOrder(row).catch(function () {});",
+                     "const data = await res.json().catch(() => null);"):
+            with self.subTest(body=body):
+                self.assertEqual(self.js("JH201", body), [])
+
     def test_jh201_promise_catch(self):
+        with switched_on("PROMISE_JH201"):
+            self._promise_catch()
+
+    def _promise_catch(self):
         for body in ("db.insert(row).catch(() => {});", "await saveOrder(row).catch(function () {});",
                      "db.insert(row)\n  .then(done)\n  .catch(_ => undefined);"):
             with self.subTest(body=body):

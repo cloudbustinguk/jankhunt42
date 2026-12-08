@@ -28,7 +28,9 @@ forms:
 | JH109 | `AllowAnyOrigin()`, `SetIsOriginAllowed(_ => true)` | Minor without `AllowCredentials()`; `WithOrigins(...)` is not reported |
 | JH110 | `SetUnixFileMode` or `UnixCreateMode` with `UnixFileMode.OtherWrite` | Modes without write for others |
 | JH115 | `RequireSignedTokens = false`, a `SignatureValidator` that returns a new token without checking it | `ValidateIssuerSigningKey = false` alone (the signature is still checked) |
-| JH118 | `DtdProcessing.Parse`, `XmlResolver = new XmlUrlResolver()`, `ProhibitDtd = false` | `DtdProcessing.Prohibit`, `XmlResolver = null` |
+
+XML parser settings (`JH118`) are not read in C#: most of what that reading reported was a schema set's resolver,
+a resolver limited to the program's own resources, or a test of the hardening.
 
 These checks use masked code, balanced call/block spans and project-local context.
 Simple boolean development checks and their branches are tracked; controls that

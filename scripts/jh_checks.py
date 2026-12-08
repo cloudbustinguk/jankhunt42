@@ -227,6 +227,14 @@ def _cleanup_handlers(sf: SourceFile) -> Dict[int, str]:
 AUTHOR_SAYS_NOTE = "A comment here says this is deliberate; the comment was not checked."
 
 
+# JH201 on a dropped promise error (JavaScript/TypeScript `.catch(() => {})`) and on a Rust error arm that does
+# nothing are withdrawn: judged samples found too many wrong (the promise awaited or handled elsewhere, a fallback
+# value checked on the next line; a Rust arm followed by a fallback, or a negative test). Neither is read while its
+# switch is False; the code stays for a later release, when a fresh judged sample shows most of what it reports right
+PROMISE_JH201 = False
+RUST_JH201 = False
+
+
 @check("empty_handler")
 def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
@@ -261,6 +269,8 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                                 confidence=confidence, message=text, extra=extra))
 
     if sf.lang == "rust":
+        if not RUST_JH201:
+            return out
         for i, line, end, scrutinee in _rust_empty_err_arms(sf):
             add(i, end, "The error arm does nothing with the error.", explained=_explains(sf.raw[i], "//"),
                 body=scrutinee)
@@ -287,7 +297,7 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         for i, line in enumerate(sf.code):
             if not re.search(r"\bcatch\b", line):
                 continue
-            promise = _JS_EMPTY_CATCH_RE.search(line) if sf.lang in ("js", "ts", "vue", "svelte") else None
+            promise = _JS_EMPTY_CATCH_RE.search(line) if PROMISE_JH201 and sf.lang in ("js", "ts", "vue", "svelte") else None
             if promise:
                 # promise.catch(() => {}): always minor. What the chain calls and what follows it do not say whether the
                 # failure matters here: of 30 such findings raised to major on those signs and judged, one deserved it

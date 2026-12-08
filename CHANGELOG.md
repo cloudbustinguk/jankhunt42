@@ -266,11 +266,8 @@ reported, or reported lower. A pattern written for one language's syntax now run
   credentials and major with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110`
   reports `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is
   not reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
-  `dangerous_insecure_decode` (`jsonwebtoken`). `JH201` reports an error arm
-  that does nothing (`Err(_) => {}`, `Err(e) => ()`, `if let Err(_) = x {}`), major when what failed is a write, a
-  payment or a verification; an arm that logs or returns the error is not reported. Not covered: a shell command
-  built in a variable whose assignment is not visible, a `rustls` verifier's own code, and `let _ = fallible();`,
-  which discards a `Result` on purpose as often as by mistake.
+  `dangerous_insecure_decode` (`jsonwebtoken`). Not covered: a shell command built in a variable whose assignment
+  is not visible, and a `rustls` verifier's own code.
 - **C#.** `JH103` reports `Process.Start` and `ProcessStartInfo` (positional or `FileName`/`Arguments`) that start
   `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program started
   with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is minor.
@@ -293,13 +290,9 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `jwt.verify` with a named algorithm is not reported. `JH103` reports `exec` imported from `child_process` by
   destructuring, by named import (also renamed or promisified) or through a namespace, given a command built from a
   value; a fixed command is minor, and an `exec` that is not child_process's (a regular expression's, a database's) is
-  not reported. `JH201` reports a promise whose error is dropped (`.catch(() => {})`, `.catch(() => undefined)`,
-  `.catch(function () {})`), always at minor; a catch that logs, rethrows or calls a handler is not reported. It is
-  not raised to major by what the chain calls or by what the next line says, as an empty `catch` block is: of 30 such
-  findings raised on those signs and judged, one deserved major (the others were teardown in tests, best-effort
-  notices, or a fallback value the next lines check). `JH108` no longer names JavaScript or TypeScript: they have no
-  single debug-mode switch, and its patterns are Python's. Not covered: `exec` passed around under another name, a
-  `spawn` with `shell: true` and a command built from a value, and promises left without any `.catch`.
+  not reported. `JH108` no longer names JavaScript or TypeScript: they have no single debug-mode switch, and its
+  patterns are Python's. Not covered: `exec` passed around under another name, and a `spawn` with `shell: true` and
+  a command built from a value.
 - **Python.** `JH130` read lines with string contents blanked, so its `'*'` could never match and
   `ALLOWED_HOSTS = ["*"]` was never reported; it now reads strings, in a list or a tuple, and only where
   `ALLOWED_HOSTS` itself is code. `JH118` reports an XML parser called through the name it is imported under
@@ -323,8 +316,9 @@ reported, or reported lower. A pattern written for one language's syntax now run
   through a test framework that verifies by itself, or through helpers that throw ordinary exceptions. No C# test is
   reported by `JH502`, and C# methods are not collected as assertion helpers. Not covered: a C# test without
   assertions is not reported at all.
-- **Four more language patterns withdrawn before release.** Each was added after 4.23.3, and of sampled findings it
-  reported, labelled by frontier AI models, most were wrong. None is reported now:
+- **Six more language readings withdrawn before release.** Each was added after 4.23.3, and of sampled findings it
+  reported, labelled by frontier AI models, too many were wrong: most, for the first four, and more than one in five
+  for the last two, where the rule's earlier findings were nearly all right. None is reported now:
   - `JH104` on Rust SQL built with `format!`: nearly all sampled findings put into the SQL text a value that cannot
     come from outside: a number, a constant, or a table name from a fixed list, often in tests.
   - `JH116` on Rust's own forms of listening on every interface (a `("0.0.0.0", port)` tuple, `SocketAddr` from
@@ -335,7 +329,12 @@ reported, or reported lower. A pattern written for one language's syntax now run
     `--ignored`, typically against a real database (most of those in one project).
   - `JH118` on C#'s `DtdProcessing.Parse`, `XmlUrlResolver` and `ProhibitDtd = false`: most were a schema set's
     resolver, a resolver limited to the program's own resources, or a test of the hardening itself.
-  Not covered: these shapes in Rust and C#, which may return once they can be told apart from the harmless ones.
+  - `JH201` on a JavaScript or TypeScript promise whose error is dropped (`.catch(() => {})`, `.catch(() => null)`):
+    the promise was also awaited or handled elsewhere, the failure was already logged inside the call, or the
+    fallback value was checked on the next lines. An empty `catch` block is reported as in 4.23.3.
+  - `JH201` on a Rust error arm that does nothing (`Err(_) => {}`, `if let Err(_) = x {}`): a fallback followed it,
+    or it was a test where the error is the expected outcome.
+  Not covered: these shapes, which may return once they can be told apart from the harmless ones.
 - **C# strings that run over lines.** A verbatim string (`@"..."`, where a quote is written `""` and a backslash
   is a character) and a raw string (`"""..."""`) were read as code from their second line on: a brace in JSON text
   ended a method early, `//` in a URL began a comment, and a pattern could match inside the text. Both are now read

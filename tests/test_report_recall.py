@@ -36,6 +36,9 @@ class HandlerComments(unittest.TestCase):
 
     def test_documented_cleanup_and_optional_fallback_are_labelled_not_hidden(self):
         # the comment is the author's word: the finding stays at its level and says the comment was not checked
+        import jh_checks
+        was, jh_checks.PROMISE_JH201 = jh_checks.PROMISE_JH201, True     # withdrawn by default; its labels still tested
+        self.addCleanup(setattr, jh_checks, "PROMISE_JH201", was)
         for path, source in (("close.js", 'try { socket.close(); } catch { /* non-fatal cleanup */ }\n'),
                              ("optional.py", 'try:\n    read_optional()\nexcept ValueError:\n    pass  # optional input\n'),
                              ("load.ts", 'load(path).catch(() => {}); // the file may be missing\n')):

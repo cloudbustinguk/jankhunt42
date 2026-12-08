@@ -1638,7 +1638,7 @@ MUTANTS = [
     ('M1378-exec-method-of-another-object', 'a method named exec on another object is read as child_process exec', 'jh_rules.py', 'out.append(re.compile(_CHILD_PROCESS_TAG + r"(?<![\\w$.])(?:%s)\\s{0,4}\\(" % ', 'out.append(re.compile(_CHILD_PROCESS_TAG + r"(?:%s)\\s{0,4}\\(" % ', 'test_four_languages.py'),
     ('M1379-exec-rename-unread', 'exec imported under another name is not read', 'jh_rules.py', '                    names.add(part.group(2) or part.group(1))\n', '                    names.add(part.group(1))\n', 'test_four_languages.py'),
     ('M1380-exec-fixed-command-major', 'exec by name with a fixed command is reported as an injection', 'jh_rules.py', 'or pat.pattern.startswith(_CHILD_PROCESS_TAG))', 'or False)', 'test_four_languages.py'),
-    ('M1381-promise-catch-unread', 'promise.catch(() => {}) is not reported', 'jh_checks.py', '            promise = _JS_EMPTY_CATCH_RE.search(line) if sf.lang in ("js", "ts", "vue", "svelte") else None\n', '            promise = None\n', 'test_four_languages.py'),
+    ('M1381-promise-catch-unread', 'promise.catch(() => {}) is not reported', 'jh_checks.py', '            promise = _JS_EMPTY_CATCH_RE.search(line) if PROMISE_JH201 and sf.lang in ("js", "ts", "vue", "svelte") else None\n', '            promise = None\n', 'test_four_languages.py'),
     ('M1382-promise-catch-raised', 'a dropped promise error is raised to major by what the next line says', 'jh_checks.py', '                    body="", raised=False)\n', '                    body="", raised=True)\n', 'test_four_languages.py'),
     ('M1383-promise-catch-with-body', 'a promise catch that does something is reported as empty', 'jh_checks.py', 'r"\\s{0,4}(?:\\{\\s{0,4}\\}|null|undefined|void\\s{1,4}0)|function', 'r"\\s{0,4}(?:\\{[^}]{0,80}\\}|null|undefined|void\\s{1,4}0)|function', 'test_four_languages.py'),
     ('M1384-debug-mode-in-javascript', 'JH108 names JavaScript again', 'jh_rules.py', '      confidence="high", langs=PY,\n      patterns=(r"\\bDEBUG', '      confidence="high", langs=PY + JS,\n      patterns=(r"\\bDEBUG', 'test_four_languages.py'),
@@ -1793,6 +1793,8 @@ MUTANTS = [
     ('M1534-explained-gate-silent', 'the scan gate leaves comment-explained findings out without saying so', 'jankhunt42', '    if explained:                       # said, never silent: the gate passed without them\n', '    if False:\n', 'test_author_says.py'),
     ('M1535-explained-fail-review-gate', 'a comment-explained minor finding fails the review gate by default', 'jh_review.py', '        explained = [r for r in gated if r.get("author_says")] if not include_explained else []\n', '        explained = []\n', 'test_author_says.py'),
     ('M1536-import-summary-path-whole', 'a long import path in a summary is kept whole, so the counts behind it are cut off', 'jh_import.py', '        if path_width and len(name) > path_width:\n', '        if False:\n', 'test_import.py'),
+    ('M1537-promise-jh201-on', 'JH201 reports a dropped promise error although that reading is withdrawn', 'jh_checks.py', 'PROMISE_JH201 = False\n', 'PROMISE_JH201 = True\n', 'test_four_languages.py'),
+    ('M1538-rust-jh201-on', 'JH201 reports a Rust error arm although that reading is withdrawn', 'jh_checks.py', 'RUST_JH201 = False\n', 'RUST_JH201 = True\n', 'test_four_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")
