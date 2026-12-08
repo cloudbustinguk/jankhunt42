@@ -1796,6 +1796,7 @@ MUTANTS = [
     ('M1537-promise-jh201-on', 'JH201 reports a dropped promise error although that reading is withdrawn', 'jh_checks.py', 'PROMISE_JH201 = False\n', 'PROMISE_JH201 = True\n', 'test_four_languages.py'),
     ('M1538-rust-jh201-on', 'JH201 reports a Rust error arm although that reading is withdrawn', 'jh_checks.py', 'RUST_JH201 = False\n', 'RUST_JH201 = True\n', 'test_four_languages.py'),
     ('M1539-rust-jh103-on', "JH103 reads Rust's Command although that reading is withdrawn", 'jh_rules.py', 'RUST_JH103 = False\n', 'RUST_JH103 = True\n', 'test_four_languages.py'),
+    ('M1540-rust-jh201-withdrawal-drops-catch', 'withdrawing the Rust error-arm reading also drops the catch reading 4.23.3 gave Rust files', 'jh_checks.py', '    if sf.lang == "rust" and RUST_JH201:\n', '    if sf.lang == "rust" and not RUST_JH201:\n        return out\n    if sf.lang == "rust":\n', 'test_four_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

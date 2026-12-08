@@ -268,9 +268,9 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         out.append(make_finding(rule, sf, line + 1, end_line=end + 1 if end != line else None, severity=severity,
                                 confidence=confidence, message=text, extra=extra))
 
-    if sf.lang == "rust":
-        if not RUST_JH201:
-            return out
+    # withdrawn (RUST_JH201 False): a Rust file is read as in 4.23.3, by the `catch` reading below, which still finds
+    # an empty catch in JavaScript that a Rust raw string holds
+    if sf.lang == "rust" and RUST_JH201:
         for i, line, end, scrutinee in _rust_empty_err_arms(sf):
             add(i, end, "The error arm does nothing with the error.", explained=_explains(sf.raw[i], "//"),
                 body=scrutinee)

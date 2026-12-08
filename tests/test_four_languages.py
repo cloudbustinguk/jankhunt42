@@ -194,6 +194,13 @@ class Rust(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH201", body), [])
 
+    def test_jh201_withdrawn_keeps_the_catch_reading_of_4_23_3(self):
+        # 4.23.3 read a Rust file by the `catch` reading; withdrawing the error-arm reading must not take that away:
+        # an empty catch in JavaScript a raw string holds (a script run through osascript) is still reported
+        text = ('const SCRIPT: &str = r#"\nfunction run(argv) {\n  try { app.delete(item(argv[0])); } catch (e) {}\n'
+                '  return "ok";\n}\n"#;\n')
+        self.assertEqual([line for line, _ in found("JH201", "src/script.rs", text)], [3])
+
     def test_jh201_empty_error_arm(self):
         with switched_on("RUST_JH201"):
             self._empty_error_arm()
