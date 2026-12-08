@@ -4,7 +4,16 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [Unreleased]
+## [4.24.0] — 2026-12-08
+
+Other analysers' findings come into the same report and the same gate: `--import` reads SARIF from a linter, a
+data-flow or secret scanner or an advisory scanner, and `review --coverage` gates on the test coverage of the lines a
+change adds. Rules that name a language read more of its usual forms in Rust, C#, JavaScript, TypeScript and
+Python; eight such readings added since 4.23.3 were withdrawn before release, because too many of their sampled
+findings were wrong. An empty error handler that a comment calls deliberate is reported with that label instead of
+being left out. Pinning findings sit on one ladder, none above minor, and fixes in five rules remove findings
+where what the rule claims is not there. The release measurement at the end of this entry says what moved on 2,475
+repositories, and what was judged.
 
 ### Changed
 
@@ -76,7 +85,10 @@ semantic versioning.
   not count. Otherwise it is minor, with one message in every language: the digest is not fit for passwords or
   signatures, nothing in the code says it is used for one, and as an identifier, cache key or checksum it is fine.
   A DES, RC4 or ECB cipher is not a digest and stays major, and `usedforsecurity=False` keeps its info level. This
-  changes results: digest findings with no security word move from major to minor, in Python too.
+  changes results: digest findings with no security word move from major to minor, in Python too. Not covered: a
+  word is read as written, so a digest in a function named `signature` that builds a key for spotting changed
+  files, or beside a `session_id` used as a label, is reported at major; on the 1,840 repositories of the release
+  measurement, nine digests that 4.23.3 reported at minor move to major this way.
 
 ### Added
 
@@ -310,8 +322,11 @@ reported, or reported lower. A pattern written for one language's syntax now run
   after two rounds of changes about three in four of what it still reported were wrong. C# tests check in ways one
   test method's text does not show: in the test class's clean-up code, in a base class reached by reflection,
   through a test framework that verifies by itself, or through helpers that throw ordinary exceptions. No C# test is
-  reported by `JH502`, and C# methods are not collected as assertion helpers. Not covered: a C# test without
-  assertions is not reported at all.
+  reported by `JH502`, and C# methods are not collected as assertion helpers. 4.23.3 had no reading of C# tests, but
+  read a C# file as it reads JavaScript: on the 2,475 repositories of the release measurement it reported 19 lines,
+  17 of them a call to a helper named `test` and two a script in another language held in a string. C# declares no
+  test that way, so those are no longer reported either. Not covered: a C# test without assertions is not reported
+  at all.
 - **Seven more language readings withdrawn before release.** Each was added after 4.23.3, and of sampled findings
   it reported, labelled by frontier AI models, too many were wrong: most, for the first four; about half for the
   fifth; more than one in five for the last two, where the rule's earlier findings were nearly all right. None is
@@ -333,7 +348,8 @@ reported, or reported lower. A pattern written for one language's syntax now run
     the promise was also awaited or handled elsewhere, the failure was already logged inside the call, or the
     fallback value was checked on the next lines. An empty `catch` block is reported as in 4.23.3.
   - `JH201` on a Rust error arm that does nothing (`Err(_) => {}`, `if let Err(_) = x {}`): a fallback followed it,
-    or it was a test where the error is the expected outcome.
+    or it was a test where the error is the expected outcome. An empty `catch` in a Rust file (in JavaScript that a
+    raw string holds) is reported as in 4.23.3.
   Not covered: these shapes, which may return once they can be told apart from the harmless ones.
 - **C# strings that run over lines.** A verbatim string (`@"..."`, where a quote is written `""` and a backslash
   is a character) and a raw string (`"""..."""`) were read as code from their second line on: a brace in JSON text
@@ -342,37 +358,65 @@ reported, or reported lower. A pattern written for one language's syntax now run
 - **Java.** The change in how `JH107` reads a line also lets it read `MessageDigest.getInstance("MD5")` and
   `"SHA-1"`, whose names are strings, for the first time (also in Kotlin); the same digest reading applies.
 
-Measured on the same 1,840 repositories against the code before the language changes, in locked-down containers,
-with every finding read down to info. 253,987 findings become 265,557: 11,619 are new, 49 are gone and 321 change
-level. New, by the language of the file: JavaScript and TypeScript 9,145, of which 8,112 are `JH201` on an empty
-promise handler (7,367 at minor), 559 `JH107` (433 at minor) and 410 `JH103`; Rust 1,417, of which 770 are `JH501`
-on `#[ignore]` (info), 265 `JH104` and 152 `JH116` (info); Python 696, of which 683 are `JH118` through an import
-alias (minor); C# 335, of which 246 are `JH502` and 57 `JH504`; Java and Kotlin 21, all `JH107`. Of the 321 that
-change level, 312 are Python `JH107` findings that move from major to minor and 9 move from minor to major, where a
-security word stands beside the digest. Checked against sampled findings of the rules touched that frontier AI
-models had labelled: none labelled right or minor is lost, and of the sampled `JH107` findings labelled wrong, all
-of them reported at major, all but one are now reported at minor. Not checked: whether the new findings are right;
-the Rust `JH104` findings, the C# `JH502` findings and the `JH201` findings at major have not been judged. The
-passport changes no decision and no reason. The reach map differs in no node, host, edge or snippet.
+What the language readings add, as counted in the release measurement below (2,475 repositories against 4.23.3,
+every finding read down to info). JavaScript and TypeScript: 566 `JH107` (440 at minor), 414 `JH103` (280 at major)
+and 74 `JH115` (minor). Rust: 72 `JH107` (65 at minor), 27 `JH105`, 15 `JH110`, 9 `JH109` and 9 `JH504`. Python: 744
+`JH118` through an import alias (minor). C#: 572 `JH501` (info), 379 `JH107` (283 at minor), 157 `JH504` (minor), 89
+`JH103` (50 at major), 54 `JH109`, 20 `JH139` and 3 `JH140`. Java and Kotlin: 23 `JH107`. In C#, reading multi-line
+strings as strings takes findings away. `JH139` reports 175 fewer: 163 of them have no interpolated value on their
+line (the SQL argument had been read past the end of its string, taking `SELECT` or `$"` from later statements), 2
+define tables, which the rule does not cover, and 10 put in a value that is fixed text (a choice between literals, or
+a constant). `JH140` reports 8 fewer (a setting tied to a serializer call it was not part of); `JH201` 27 fewer and
+`JH306` 7 fewer, each an empty `catch` or a tool directive written inside a string; `JH135` one fewer and one more.
+The seven `JH306` lines had been labelled right but minor by frontier AI models: each is a JavaScript directive inside
+a C# string that holds JavaScript, one of them a whole file of it, not a comment in the C# code. Not covered by
+`JH139`: SQL that defines tables (`CREATE`, `DROP`, `ALTER`) with an interpolated name.
 
-The C# `JH502` findings and the `JH201` findings on a dropped promise error were then judged. Of 30 sampled `JH201`
-promise findings at major, 29 were labelled as rated too high; all are now minor, the one that deserved major among
-them. Of 104 sampled C# `JH502` findings labelled in two rounds, 82 were wrong; changes to how C# tests were read
-removed 61 of them, but a fresh sample of what the first change still reported was mostly wrong, so `JH502` no longer
-reads C# (above). Measured on 2,475 repositories (the 1,840 above and 635 more that are mainly .NET), in locked-down
-containers, with every finding read down to info, against the code before these changes: 327,462 findings become
-286,887. `JH502` in C#: all 40,394 gone, of which 33,354 sit in one repository's files of 10,000 empty tests each,
-kept as data for measuring a test runner. `JH201` promise findings: 765 move from major to minor, and 13 that carry an
-explaining comment were no longer reported, 2 of them labelled right but minor; they are now reported with the label
-described under "What the code's author says". The multi-line string change moves other C# rules: `JH139` 152 gone and
-22 new (its SQL argument had been read past the end of its string, taking `SELECT` or `$"` from later statements; read
-correctly, the gone ones are `CREATE` or `DROP` text, which the rule does not cover, text with no interpolated value,
-or values that resolve to fixed text), `JH140` 8 gone and 3 new (a setting tied to a serializer call it was not part
-of), `JH201` 27 gone and 1 new in C# and `JH306` 7 gone (an empty `catch` or a tool directive written inside a
-string), `JH135` 1 gone and 1 new. Of the judged findings of these rules from the earlier precision study, none
-labelled right or minor is lost, and 9 `JH139` findings labelled wrong are gone. No other rule changes. Not checked:
-whether the new findings are right beyond the samples. Not covered by `JH139`: SQL that defines tables (`CREATE`,
-`DROP`, `ALTER`) with an interpolated name.
+**Release measurement.** Figures given with each change above were measured against the code just before it; where a
+later change or a withdrawal moved them, the figures here are the release's. Measured on the same 1,840 repositories
+against 4.23.3, in locked-down containers, with every finding read down to info: 4.23.3 reports 269,202 findings and
+4.24.0 reports 268,136. 242,973 are the same, 9,526 change level (9,517 down, 9 up), 15,637 are new, in 910
+repositories, and 16,703 are gone, in 382; 468 repositories have exactly the same findings. Down: the pinning findings
+described above (7,985 `JH417`, 1,003 `JH705`, 169 `JH142`), 312 `JH107` digests with no security word, and the 48
+`JH101` n8n exports that move from critical to major. Up: nine `JH107` digests (see its entry). New: 12,237 `JH201`
+empty handlers, all at minor; all but one carry an explaining comment and are labelled as the author's word (the other
+has a `//!OCLINT` directive, no longer taken as an explanation); 1,399 `JH435` Compose images (info); 683 `JH118` in
+Python; 679 `JH107` (142 at major); 410 `JH103` (276 at major); and 229 in ten other rules. Gone: 8,338 `JH101` (6,299
+fill-in values in n8n exports, 2,039 `hashed_secret` lines), 5,597 `JH502`, 1,655 `JH204`, 684 `JH104`, 390 `JH423`,
+26 `JH404` and 13 in three other rules.
+
+On 635 more repositories, mainly .NET, measured the same way: 20,123 findings become 22,987. 16,233 are the same,
+3,580 change level, all down (3,019 `JH417`, 542 `JH142`, 18 `JH705`, one `JH107`), 3,174 are new, in 334
+repositories, and 310 are gone, in 84. New: 1,815 `JH201` (all but one labelled as the author's word), 571 `JH501` on
+C# tests marked to skip (info), 362 `JH107` (90 at major), 100 `JH504`, 93 `JH103` (54 at major), 77 `JH435`, 61
+`JH118`, 49 `JH109`, 20 `JH139` and 26 in five other rules. Gone: 166 `JH139`, 54 `JH423`, 24 `JH201`, 24 `JH204`,
+18 `JH502`, 8 `JH140`, 8 `JH104`, 7 `JH306` and one `JH135`.
+
+Jank Score, on the 1,840: the grade is the same in 1,520 repositories, better in 275 and worse in 45. The policy goes
+from warn to pass in 167, from fail to warn in 44 and from fail to pass in 2; it goes from pass to warn in 12 and
+from warn to fail in 2. In 13 of those 14, every new finding is at info and among them are Compose images (`JH435`):
+a finding at info counts in the score, and in a repository with little code one or two are enough to cross a policy
+line (11 of the 13 have fewer than 1,000 lines). On the 635: the grade is the same in 497, better in 128 and worse in
+10; the policy goes from warn to pass in 93 and from fail to warn in 4, and from pass to warn in 8, each of which
+gains new `JH107`, `JH103` or `JH201` findings.
+The reach map, on the 1,840, differs in 5 repositories, each through SQL held in C# multi-line strings, now read: 6
+more edges from the application to a database (reads, writes and deletes), one more database node, whose target is
+not resolved, and 35 more snippets. No host is gone or new, and no snippet found by both versions changed.
+
+Judged: each finding 4.24.0 reports for the first time, or at another level, sits in a cell (the language of the file
+and the rule) with a sample labelled by frontier AI models: 31,917 such findings on the 2,475 repositories, in 41
+cells, with at least 10 labelled per cell (all of them where a cell has fewer); 641 in all, of which 354 were right,
+202 right but minor and 85 wrong. No cell's sample is worse than that rule's earlier labelled findings, except two
+whose findings only moved down a level and were reported by 4.23.3 at a higher one: 182 `JH417` lines in
+documentation files, example workflow text (10 of 12 wrong), and the 48 n8n exports above (16 of 20 wrong). Every
+finding 4.23.3 reported, now gone, that had been labelled right or right but minor was read again: one `JH104` whose
+interpolated value is a string literal assigned above it, and the seven `JH306` lines inside C# strings. Every other
+cell the release reports has a labelled sample too. In 42 cells that had none, all unchanged since 4.23.3, 173
+findings were labelled: 60 right, 34 right but minor, 78 wrong and one that could not be told. In nine of them every
+sampled finding was wrong: `JH502` in Go and in Ruby tests, `JH103` in Ruby, `JH104` in C and C++ and in files of
+languages without a group of their own, `JH501` in documentation files, `JH101` in PHP, `JH306` in configuration files (five
+sampled each) and `JH105` in Java and Kotlin (four). They are unchanged in this release. Not covered: a sample of 10 or
+so says whether a cell is mostly right or mostly wrong, not its exact share.
 
 ## [4.23.3] — 2026-12-01
 
