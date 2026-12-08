@@ -8,12 +8,13 @@ semantic versioning.
 
 Other analysers' findings come into the same report and the same gate: `--import` reads SARIF from a linter, a
 data-flow or secret scanner or an advisory scanner, and `review --coverage` gates on the test coverage of the lines a
-change adds. Rules that name a language read more of its usual forms in Rust, C#, JavaScript, TypeScript and
-Python; eight such readings added since 4.23.3 were withdrawn before release, because too many of their sampled
-findings were wrong. An empty error handler that a comment calls deliberate is reported with that label instead of
-being left out. Pinning findings sit on one ladder, none above minor, and fixes in five rules remove findings
-where what the rule claims is not there. The release measurement at the end of this entry says what moved on 2,475
-repositories, and what was judged.
+change adds. Rules that name a language read more of its usual forms in Rust, C#, JavaScript, TypeScript and Python;
+eight such readings added since 4.23.3 were withdrawn before release, because too many of their sampled findings were
+wrong, and four rules are no longer read in some languages, where every finding they gave on the corpus was read and
+most were wrong. An empty error handler that a comment calls deliberate is reported with that label instead of being
+left out. Pinning findings sit on one ladder, none above minor, and fixes in six rules remove findings where what the
+rule claims is not there. The release measurement at the end of this entry says what moved on 2,475 repositories, and
+what was judged.
 
 ### Changed
 
@@ -244,20 +245,30 @@ there.
   asserts only through another helper elsewhere, one in a file not named for testing, one that throws a plain
   `Error` under a name that says nothing of checking, or one in another language, is not seen, and its tests are
   still reported.
+- **`JH103` in Ruby leaves out `IO.popen` given an argument array.** `IO.popen(["wc", "-l", path])` runs the program
+  itself and hands it each element as one argument; no shell reads them. That form, an array after an environment
+  (`IO.popen(env, [ruby, script, *args])`), a `%w[...]` word list, and a local name whose every assignment in its
+  method is an array literal, looked up from the method's `def`, at most 60 lines above the call, to 60 lines below
+  it, are no longer reported. A command string is reported as before (at minor when it is one fixed literal), and so
+  is a name that is a parameter, has no assignment in sight, is ever assigned anything else, or is bound by a block or
+  a multiple assignment. On the 2,475 repositories of the release measurement, every Ruby `JH103` finding was read
+  against the code and labelled by frontier AI models: 47 of the 48 were this form, all wrong, and are no longer
+  reported; the one still reported, a deliberately vulnerable sample, was labelled right but minor. Not covered: an
+  array built another way (`base + extra`, a method's return value), held in a constant or an instance variable, or
+  assigned more than 60 lines above the call, is still reported.
 
-Measured on the same 1,840 repositories against the code before these fixes, in locked-down containers, with every
-finding read down to info. 270,604 findings become 253,987, 16,617 fewer, and none is new. `JH101` gives 8,338 fewer
-and reports 48 n8n exports at major where it gave critical, each one an export whose every reported value holds an
-example word; `JH502` gives 5,593 fewer, `JH204` 1,655, `JH104` 641 and `JH423` 390; no other rule changes. Of the
-13,046 `JH101` sites and lines that went (a file's sites are counted up to 50), 8,297 hold a fill-in marker, 2,419
-are expressions, 2,039 are `hashed_secret` lines and 291 are one variable reference; none went for lacking a digit
-or a letter, or for a word such as `test` or `passw`. Checked against sampled findings of these five rules that
-frontier AI models had labelled: more than half of those labelled wrong are no longer reported, and none labelled
-right is, apart from one `JH104` finding whose interpolated value is a string literal assigned above it. The
-passport gives "pass" where it gave "review" in 5 repositories and changes no other decision: the rule on exposed
-credentials no longer gives review in 10 repositories and the score rule in 10. In none of the 14 repositories with
-an export now reported at major was that export the only thing that rule counted. The reach map differs in no node,
-host, edge or snippet.
+Measured on the same 1,840 repositories against the code before the first five fixes, in locked-down containers, with
+every finding read down to info. 270,604 findings become 253,987, 16,617 fewer, and none is new. `JH101` gives 8,338
+fewer and reports 48 n8n exports at major where it gave critical, each one an export whose every reported value holds
+an example word; `JH502` gives 5,593 fewer, `JH204` 1,655, `JH104` 641 and `JH423` 390; no other rule changes. Of the
+13,046 `JH101` sites and lines that went (a file's sites are counted up to 50), 8,297 hold a fill-in marker, 2,419 are
+expressions, 2,039 are `hashed_secret` lines and 291 are one variable reference; none went for lacking a digit or a
+letter, or for a word such as `test` or `passw`. Checked against sampled findings of these five rules that frontier AI
+models had labelled: more than half of those labelled wrong are no longer reported, and none labelled right is, apart
+from one `JH104` finding whose interpolated value is a string literal assigned above it. The passport gives "pass"
+where it gave "review" in 5 repositories and changes no other decision: the rule on exposed credentials no longer
+gives review in 10 repositories and the score rule in 10. In none of the 14 repositories with an export now reported
+at major was that export the only thing that rule counted. The reach map differs in no node, host, edge or snippet.
 
 ### Languages
 
@@ -351,6 +362,27 @@ reported, or reported lower. A pattern written for one language's syntax now run
     or it was a test where the error is the expected outcome. An empty `catch` in a Rust file (in JavaScript that a
     raw string holds) is reported as in 4.23.3.
   Not covered: these shapes, which may return once they can be told apart from the harmless ones.
+- **Four rules are no longer read in some languages, where what they reported there was wrong.** Each was in
+  4.23.3. On the 2,475 repositories of the release measurement, every finding each gave there was read against the
+  code and labelled by frontier AI models: 178 findings in 39 repositories, of which none was right, 25 were right
+  but minor and 153 were wrong:
+  - `JH501` in documentation files (Markdown and text): 61 of 64 wrong, a skip call in prose, a checklist, a test
+    report or an example that nothing runs; 3 right but minor, test files kept as text for a tool to read.
+  - `JH306` in TOML and YAML files: 24 of 24 wrong, a comment naming another language's suppression (`# noqa`,
+    `nolint`, `# type: ignore`), which suppresses nothing in such a file; some were settings that turn on checks
+    against suppressions.
+  - `JH502` in Ruby: 12 of 12 wrong. A test written with parentheses, `it("...") { is_expected.to eq(0) }`, is not
+    read, so its expectation was missed.
+  - `JH502` in Go: 13 of 13 wrong. A call named `test(...)`, a helper's callback, a closure or jq's `test` in a
+    string, was taken for a test.
+  - `JH104` in C, C++ and Dart: 43 of 65 wrong, an integer, a constant table name or `?` placeholders taken for a
+    value put into the SQL; 22 right but minor, 21 of them in one test file that puts its own fixed data into SQL
+    text, and one a developer tool that quotes table names read from the database's own schema. All 65 were in C++
+    and Dart. C goes too: it has no `+` for strings, so the rule matched little there but pointer arithmetic, and a
+    `.h` header, which is read as C, often holds C++.
+  Not covered: a skipped test written in a documentation file, a suppression comment in a TOML or YAML file, a Ruby
+  or Go test without assertions, and SQL built from outside input in C, C++ or Dart are not reported, the 25 findings
+  labelled right but minor among them. Each may return once these shapes can be told apart.
 - **C# strings that run over lines.** A verbatim string (`@"..."`, where a quote is written `""` and a backslash
   is a character) and a raw string (`"""..."""`) were read as code from their second line on: a brace in JSON text
   ended a method early, `//` in a URL began a comment, and a pattern could match inside the text. Both are now read
@@ -375,30 +407,30 @@ a C# string that holds JavaScript, one of them a whole file of it, not a comment
 **Release measurement.** Figures given with each change above were measured against the code just before it; where a
 later change or a withdrawal moved them, the figures here are the release's. Measured on the same 1,840 repositories
 against 4.23.3, in locked-down containers, with every finding read down to info: 4.23.3 reports 269,202 findings and
-4.24.0 reports 268,136. 242,973 are the same, 9,526 change level (9,517 down, 9 up), 15,637 are new, in 910
-repositories, and 16,703 are gone, in 382; 468 repositories have exactly the same findings. Down: the pinning findings
+4.24.0 reports 267,953. 242,790 are the same, 9,526 change level (9,517 down, 9 up), 15,637 are new, in 910
+repositories, and 16,886 are gone, in 404; 467 repositories have exactly the same findings. Down: the pinning findings
 described above (7,985 `JH417`, 1,003 `JH705`, 169 `JH142`), 312 `JH107` digests with no security word, and the 48
 `JH101` n8n exports that move from critical to major. Up: nine `JH107` digests (see its entry). New: 12,237 `JH201`
 empty handlers, all at minor; all but one carry an explaining comment and are labelled as the author's word (the other
 has a `//!OCLINT` directive, no longer taken as an explanation); 1,399 `JH435` Compose images (info); 683 `JH118` in
 Python; 679 `JH107` (142 at major); 410 `JH103` (276 at major); and 229 in ten other rules. Gone: 8,338 `JH101` (6,299
-fill-in values in n8n exports, 2,039 `hashed_secret` lines), 5,597 `JH502`, 1,655 `JH204`, 684 `JH104`, 390 `JH423`,
-26 `JH404` and 13 in three other rules.
+fill-in values in n8n exports, 2,039 `hashed_secret` lines), 5,622 `JH502`, 1,655 `JH204`, 707 `JH104`, 390 `JH423`,
+64 `JH501`, 47 `JH103`, 26 `JH404`, 24 `JH306` and 13 in three other rules.
 
-On 635 more repositories, mainly .NET, measured the same way: 20,123 findings become 22,987. 16,233 are the same,
+On 635 more repositories, mainly .NET, measured the same way: 20,123 findings become 22,945. 16,191 are the same,
 3,580 change level, all down (3,019 `JH417`, 542 `JH142`, 18 `JH705`, one `JH107`), 3,174 are new, in 334
-repositories, and 310 are gone, in 84. New: 1,815 `JH201` (all but one labelled as the author's word), 571 `JH501` on
+repositories, and 352 are gone, in 84. New: 1,815 `JH201` (all but one labelled as the author's word), 571 `JH501` on
 C# tests marked to skip (info), 362 `JH107` (90 at major), 100 `JH504`, 93 `JH103` (54 at major), 77 `JH435`, 61
-`JH118`, 49 `JH109`, 20 `JH139` and 26 in five other rules. Gone: 166 `JH139`, 54 `JH423`, 24 `JH201`, 24 `JH204`,
-18 `JH502`, 8 `JH140`, 8 `JH104`, 7 `JH306` and one `JH135`.
+`JH118`, 49 `JH109`, 20 `JH139` and 26 in five other rules. Gone: 166 `JH139`, 54 `JH423`, 50 `JH104`, 24 `JH201`, 24
+`JH204`, 18 `JH502`, 8 `JH140`, 7 `JH306` and one `JH135`.
 
-Jank Score, on the 1,840: the grade is the same in 1,520 repositories, better in 275 and worse in 45. The policy goes
-from warn to pass in 167, from fail to warn in 44 and from fail to pass in 2; it goes from pass to warn in 12 and
-from warn to fail in 2. In 13 of those 14, every new finding is at info and among them are Compose images (`JH435`):
-a finding at info counts in the score, and in a repository with little code one or two are enough to cross a policy
-line (11 of the 13 have fewer than 1,000 lines). On the 635: the grade is the same in 497, better in 128 and worse in
-10; the policy goes from warn to pass in 93 and from fail to warn in 4, and from pass to warn in 8, each of which
-gains new `JH107`, `JH103` or `JH201` findings.
+Jank Score, on the 1,840: the grade is the same in 1,519 repositories, better in 276 and worse in 45. The policy goes
+from warn to pass in 168, from fail to warn in 44 and from fail to pass in 2; it goes from pass to warn in 12 and from
+warn to fail in 2. In 13 of those 14, every new finding is at info and among them are Compose images (`JH435`): a
+finding at info counts in the score, and in a repository with little code one or two are enough to cross a policy line
+(11 of the 13 have fewer than 1,000 lines). On the 635: the grade is the same in 497, better in 128 and worse in 10;
+the policy goes from warn to pass in 93 and from fail to warn in 4, and from pass to warn in 8, each of which gains
+new `JH107`, `JH103` or `JH201` findings.
 
 The reach map, on the 1,840, differs in 5 repositories, each through SQL held in C# multi-line strings, now read: 6
 more edges from the application to a database (reads, writes and deletes), one more database node, whose target is
@@ -414,13 +446,15 @@ cells, with at least 10 labelled per cell (all of them where a cell has fewer); 
 whose findings only moved down a level and were reported by 4.23.3 at a higher one: 182 `JH417` lines in documentation
 files, example workflow text (10 of 12 wrong), and the 48 n8n exports above (16 of 20 wrong). Every finding 4.23.3
 reported, now gone, that had been labelled right or right but minor was read again: one `JH104` whose interpolated
-value is a string literal assigned above it, and the seven `JH306` lines inside C# strings. Every other cell the
-release reports has a labelled sample too. In 42 cells that had none, all unchanged since 4.23.3 but one that lost one
-finding, 173 findings were labelled: 60 right, 34 right but minor, 78 wrong and one that could not be told. In nine of
-them every sampled finding was wrong: `JH502` in Go and in Ruby tests, `JH103` in Ruby, `JH104` in C and C++ and in
-files of languages without a group of their own, `JH501` in documentation files, `JH101` in PHP, `JH306` in
-configuration files (five sampled each) and `JH105` in Java and Kotlin (four). They are unchanged in this release. Not
-covered: a sample of 10 or so says whether a cell is mostly right or mostly wrong, not its exact share.
+value is a string literal assigned above it, and the seven `JH306` lines inside C# strings; 25 more labelled right but
+minor go with the withdrawn rules (above). Every other cell the release reports has a labelled sample too. In 42 cells
+that had none, all unchanged since 4.23.3 but one that lost one finding, 173 findings were labelled: 60 right, 34
+right but minor, 78 wrong and one that could not be told. In nine of them every sampled finding was wrong, so every
+finding of those nine was then read, 241 in all: six are withdrawn from their language and one is fixed (`JH103` in
+Ruby), both above, and two are kept. `JH101` in PHP: 11 findings, 3 right (already reported at minor), 1 right but
+minor and 7 wrong, 5 of them one honeypot's bait files and 2 a label printed before a value. `JH105` in Kotlin: 4, all
+right but minor, test data that switches verification off, reported at major. Not covered: a sample of 10 or so says
+whether a cell is mostly right or mostly wrong, not its exact share.
 
 ## [4.23.3] — 2026-12-01
 
