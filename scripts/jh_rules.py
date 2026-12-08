@@ -233,9 +233,7 @@ RULES: List[Rule] = [
           # quoted SQL text, the commonest injection shape)
           r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
           r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
-          # Rust: format! whose SQL text holds a {} placeholder or an inline {name}
-          r"(?i)\bformat!\s{0,4}\(\s{0,4}\"(?:[^\"\\\n]|\\.){0,400}?\b(?:select\b(?:[^\"\\\n]|\\.){0,200}\bfrom|"
-          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:[^\"\\\n]|\\.){0,400}?(?<!\{)\{(?!\{)(?#L:rust)",
+          # (Rust SQL built with format! was withdrawn before release: most sampled findings were wrong)
           _SQL_CALL_PATTERN,
       )),
     R("JH105", "TLS verification disabled", "major", "security",
@@ -375,20 +373,17 @@ RULES: List[Rule] = [
           r"(?i)\b(?:host|bind|listen|address|addr)\s*\(\s*['\"]0\.0\.0\.0",
           r"(?i)\b(?:listen|bind)\s*\(\s*[^,\n]{0,40},\s*['\"]0\.0\.0\.0",
           r"(?i)['\"]0\.0\.0\.0['\"]\s*,\s*(?:port|host)\b",
-          # Rust: a (host, port) tuple, SocketAddr from [0, 0, 0, 0], and the unspecified address constants
-          r"\b(?:bind|listen|serve|run)\s{0,4}\(\s{0,4}&?\(\s{0,4}\"0\.0\.0\.0\"(?#L:rust)",
-          r"(?:\bSocketAddr::(?:from|new)|\.bind|\.run|\.serve)\s{0,4}\(\s{0,4}\(\s{0,4}\[\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\](?#L:rust)",
-          r"\bIpv[46]Addr::UNSPECIFIED\b|\bIpv4Addr::new\s{0,4}\(\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\)(?#L:rust)",
+          # (Rust's (host, port) tuple, SocketAddr from [0, 0, 0, 0] and the unspecified address constants were
+          # withdrawn before release: most sampled findings were wrong)
       )),
     R("JH118", "Review XML parser for XXE", "minor", "security",
       "XML parsers can resolve external entities or expand hostile payloads unless hardened.",
       "Disable DTDs/external entities (defusedxml, resolve_entities=False) and cap input size.",
       confidence="low", langs=PY + JVM + ("php", "csharp", "ruby"),
       patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",
-                # C#: DTD processing switched on, or a resolver that fetches external entities
-                r"\bDtdProcessing\s{0,4}=\s{0,4}DtdProcessing\.Parse\b(?#L:csharp)",
-                r"\bXmlResolver\s{0,4}=\s{0,4}new\s{1,4}XmlUrlResolver\s{0,4}\((?#L:csharp)",
-                r"\bProhibitDtd\s{0,4}=\s{0,4}false\b(?#L:csharp)")),
+                # (C#'s DtdProcessing.Parse, XmlUrlResolver and ProhibitDtd = false were withdrawn before release: most
+                # sampled findings were wrong: a schema set's resolver, a test of the hardening, a restricted resolver)
+                )),
     R("JH119", "Unsafe tar extraction", "major", "security",
       "extractall on an untrusted tar can write outside the target directory (zip-slip/path traversal).",
       "Validate every member path, reject absolute/.. entries, and extract into a fresh sandbox directory.",
@@ -831,10 +826,10 @@ RULES: List[Rule] = [
                 r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
                 r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
                 r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b",
-                # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]; Rust's #[ignore]
+                # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]. (Rust's #[ignore] was withdrawn before release: about
+                # half the sampled findings were tests the project runs on purpose with --ignored)
                 r"\[\s{0,4}(?:Fact|Theory)\s{0,4}\([^)\n]{0,300}\bSkip\s{0,4}=(?#L:csharp)",
-                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)(?#L:csharp)",
-                r"^\s{0,40}#\[\s{0,4}ignore\b(?#L:rust)")),
+                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)(?#L:csharp)")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",
       "Assert the observable behavior, or remove the test if it only checks 'no exception'.",

@@ -256,8 +256,7 @@ reported, or reported lower. A pattern written for one language's syntax now run
 - **Rust.** `JH103` reports a shell started with a command string (`Command::new("sh").arg("-c").arg(format!(...))`,
   `std::process::Command` and `tokio::process::Command`, `cmd /C`, `powershell -Command`); a program run with
   separate arguments (`Command::new("git").args(["status"])`) is not reported, and a fixed literal command is minor.
-  `JH104` reads SQL built with `format!` (for `sqlx`, `rusqlite`, `diesel::sql_query`, `tokio-postgres`); a
-  `format!` whose values are literals, consts or names assigned only fixed text is not reported. `JH105` reports
+  `JH105` reports
   `danger_accept_invalid_certs(true)` and `danger_accept_invalid_hostnames(true)` (`reqwest`, `native-tls`) and
   `SslVerifyMode::NONE` (`openssl`); a `rustls` certificate verifier of the program's own is minor, because it may
   pin a certificate. `JH107` reports the `md5`, `md-5`, `sha1` and `sha-1` crates, `openssl`'s MD5 and SHA-1 and
@@ -267,13 +266,11 @@ reported, or reported lower. A pattern written for one language's syntax now run
   credentials and major with them (`very_permissive()` and actix's `Cors::permissive()` allow credentials). `JH110`
   reports `Permissions::from_mode` and `set_mode` with the write bit for others; a mode given to `OpenOptions` is
   not reported (the umask applies). `JH115` reports `insecure_disable_signature_validation()` and
-  `dangerous_insecure_decode` (`jsonwebtoken`). `JH116` reports a `("0.0.0.0", port)` tuple, `SocketAddr` from `[0,
-  0, 0, 0]` (`axum`, `warp`) and `Ipv4Addr::UNSPECIFIED`; `127.0.0.1` is not reported. `JH201` reports an error arm
+  `dangerous_insecure_decode` (`jsonwebtoken`). `JH201` reports an error arm
   that does nothing (`Err(_) => {}`, `Err(e) => ()`, `if let Err(_) = x {}`), major when what failed is a write, a
   payment or a verification; an arm that logs or returns the error is not reported. Not covered: a shell command
-  built in a variable whose assignment is not visible, a SQL string passed to the query in a variable built on
-  another line, a `rustls` verifier's own code, and `let _ = fallible();`, which discards a `Result` on purpose as
-  often as by mistake.
+  built in a variable whose assignment is not visible, a `rustls` verifier's own code, and `let _ = fallible();`,
+  which discards a `Result` on purpose as often as by mistake.
 - **C#.** `JH103` reports `Process.Start` and `ProcessStartInfo` (positional or `FileName`/`Arguments`) that start
   `cmd`, `sh`, `bash` or `powershell` with `/c`, `-c` or `-Command` and a command holding a value; a program started
   with its own arguments (`Process.Start("git", "status")`) is not reported, and a fixed literal command is minor.
@@ -283,12 +280,11 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `AllowAnyOrigin()` and `SetIsOriginAllowed(_ => true)`, minor without `AllowCredentials()`; `WithOrigins(...)` is
   not reported. `JH110` reports `SetUnixFileMode` or `UnixCreateMode` with `UnixFileMode.OtherWrite`. `JH115`
   reports `RequireSignedTokens = false` and a `SignatureValidator` that returns a new token without checking it;
-  `ValidateIssuerSigningKey = false` alone is not reported, since the signature is still checked. `JH118` reports
-  `DtdProcessing.Parse`, an `XmlUrlResolver` and `ProhibitDtd = false`. `JH104` (concatenation) and `JH139`
+  `ValidateIssuerSigningKey = false` alone is not reported, since the signature is still checked. `JH104`
+  (concatenation) and `JH139`
   (interpolation) no longer report SQL whose values are literals or locals assigned only fixed text above in the
   method. Not covered: a process started from a `ProcessStartInfo` built over several statements, a `const` declared
-  at class level (its use in SQL is still reported), `TripleDES`, and XML parsers left at a framework's older
-  defaults.
+  at class level (its use in SQL is still reported) and `TripleDES`.
 - **JavaScript and TypeScript.** `JH107` read lines with string contents blanked, so `createHash("md5")`, whose
   algorithm is a string, could never match; it now reads strings and reports only where the call itself is code, not
   text inside a string. It also reports `createCipheriv` with a DES, RC4 or ECB cipher. A digest is major only where
@@ -315,8 +311,8 @@ reported, or reported lower. A pattern written for one language's syntax now run
   `subprocess.run(["docker", "run", "--privileged", image])`. Not covered: `ALLOWED_HOSTS` read from the
   environment with `*` as its default, Flask-CORS's `@cross_origin()` decorator, and an XML parser reached through
   an attribute chain or a variable.
-- **Tests in C# and Rust.** `JH501` reports xUnit's `[Fact(Skip = ...)]` and `[Theory(Skip = ...)]`, NUnit's and
-  MSTest's `[Ignore]`, and Rust's `#[ignore]`. `JH504` reports `Assert.True(true)`, `Assert.IsTrue(true)`,
+- **Tests in C# and Rust.** `JH501` reports xUnit's `[Fact(Skip = ...)]` and `[Theory(Skip = ...)]`, and NUnit's
+  and MSTest's `[Ignore]`. `JH504` reports `Assert.True(true)`, `Assert.IsTrue(true)`,
   `Assert.False(false)` and `Assert.That(true)` in C#, and `assert!(true)`, `assert!(!false)` and `assert_eq!(true,
   true)` in Rust; an assertion on a value is not reported. Rust unit tests in a `src/` file, which is not a test
   path, are not read by `JH502`.
@@ -327,6 +323,19 @@ reported, or reported lower. A pattern written for one language's syntax now run
   through a test framework that verifies by itself, or through helpers that throw ordinary exceptions. No C# test is
   reported by `JH502`, and C# methods are not collected as assertion helpers. Not covered: a C# test without
   assertions is not reported at all.
+- **Four more language patterns withdrawn before release.** Each was added after 4.23.3, and of sampled findings it
+  reported, labelled by frontier AI models, most were wrong. None is reported now:
+  - `JH104` on Rust SQL built with `format!`: nearly all sampled findings put into the SQL text a value that cannot
+    come from outside: a number, a constant, or a table name from a fixed list, often in tests.
+  - `JH116` on Rust's own forms of listening on every interface (a `("0.0.0.0", port)` tuple, `SocketAddr` from
+    `[0, 0, 0, 0]`, `Ipv4Addr::UNSPECIFIED`): nearly all bound an outgoing socket to any local address, or wrote
+    the unspecified address into a protocol message (a proxy's reply), and neither listens. An address written as a
+    string (`bind("0.0.0.0:3000")`) is reported as in every language, as in 4.23.3.
+  - `JH501` on Rust's `#[ignore]`: about half were tests the project runs on purpose in CI or a script with
+    `--ignored`, typically against a real database (most of those in one project).
+  - `JH118` on C#'s `DtdProcessing.Parse`, `XmlUrlResolver` and `ProhibitDtd = false`: most were a schema set's
+    resolver, a resolver limited to the program's own resources, or a test of the hardening itself.
+  Not covered: these shapes in Rust and C#, which may return once they can be told apart from the harmless ones.
 - **C# strings that run over lines.** A verbatim string (`@"..."`, where a quote is written `""` and a backslash
   is a character) and a raw string (`"""..."""`) were read as code from their second line on: a brace in JSON text
   ended a method early, `//` in a URL began a comment, and a pattern could match inside the text. Both are now read
