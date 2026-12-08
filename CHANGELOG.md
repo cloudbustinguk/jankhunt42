@@ -401,7 +401,10 @@ line (11 of the 13 have fewer than 1,000 lines). On the 635: the grade is the sa
 gains new `JH107`, `JH103` or `JH201` findings.
 The reach map, on the 1,840, differs in 5 repositories, each through SQL held in C# multi-line strings, now read: 6
 more edges from the application to a database (reads, writes and deletes), one more database node, whose target is
-not resolved, and 35 more snippets. No host is gone or new, and no snippet found by both versions changed.
+not resolved, and 35 more snippets. No host is gone or new, and no snippet found by both versions changed. The
+passport gives "pass" where it gave "review" in 80 of the 1,840 and changes no other decision, and no repository
+gains a reason for review: the agent rule no longer gives review in 85 repositories, the score rule in 44 and the
+rule on exposed credentials in 10.
 
 Judged: each finding 4.24.0 reports for the first time, or at another level, sits in a cell (the language of the file
 and the rule) with a sample labelled by frontier AI models: 31,917 such findings on the 2,475 repositories, in 41
