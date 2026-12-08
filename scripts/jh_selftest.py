@@ -1797,6 +1797,16 @@ MUTANTS = [
     ('M1538-rust-jh201-on', 'JH201 reports a Rust error arm although that reading is withdrawn', 'jh_checks.py', 'RUST_JH201 = False\n', 'RUST_JH201 = True\n', 'test_four_languages.py'),
     ('M1539-rust-jh103-on', "JH103 reads Rust's Command although that reading is withdrawn", 'jh_rules.py', 'RUST_JH103 = False\n', 'RUST_JH103 = True\n', 'test_four_languages.py'),
     ('M1540-rust-jh201-withdrawal-drops-catch', 'withdrawing the Rust error-arm reading also drops the catch reading 4.23.3 gave Rust files', 'jh_checks.py', '    if sf.lang == "rust" and RUST_JH201:\n', '    if sf.lang == "rust" and not RUST_JH201:\n        return out\n    if sf.lang == "rust":\n', 'test_four_languages.py'),
+    ('M1541-withdrawn-readings-on', 'the rules withdrawn from a language before 4.24.0 report again', 'jh_rules.py', 'WITHDRAWN_READINGS_ON = False\n', 'WITHDRAWN_READINGS_ON = True\n', 'test_withdrawn_readings.py'),
+    ('M1542-withdrawn-readings-not-read', 'the table of withdrawn readings is never consulted', 'jh_rules.py', '            if (rule.id, sf.lang) in WITHDRAWN_READINGS and not WITHDRAWN_READINGS_ON:\n', '            if False:\n', 'test_withdrawn_readings.py'),
+    ('M1543-ruby-popen-argv-unread', "IO.popen given an argument array is reported as a shell command in Ruby", 'jh_rules.py', '        return sf.lang == "ruby" and _ruby_popen_argv(sf, idx, col)\n', '        return False\n', 'test_ruby_popen.py'),
+    ('M1544-ruby-popen-any-name', 'any name passed to IO.popen is taken for an argument array', 'jh_rules.py', '    return assigned\n', '    return True\n', 'test_ruby_popen.py'),
+    ('M1545-ruby-popen-block-param', 'a block parameter or a multiple assignment of the name is ignored', 'jh_rules.py', '            elif other.search(line):\n', '            elif False:\n', 'test_ruby_popen.py'),
+    ('M1546-ruby-popen-no-look-below', 'a string assigned to the name below the call, in a loop, is ignored', 'jh_rules.py', '    for lines, stop_after in ((above, True), (below, False)):\n', '    for lines, stop_after in ((above, True),):\n', 'test_ruby_popen.py'),
+    ('M1547-ruby-popen-first-only', 'an argument array after the environment is not read', 'jh_rules.py', '    for arg in args[:2]:\n', '    for arg in args[:1]:\n', 'test_ruby_popen.py'),
+    ('M1548-ruby-popen-string-assign', 'a name assigned a string is taken for an argument array', 'jh_rules.py', '                if not _RUBY_ARRAY_START.match(a.group(1)):\n', '                if False:\n', 'test_ruby_popen.py'),
+    ('M1549-ruby-popen-past-def', "the look back for the name's assignment runs past its method's def", 'jh_rules.py', '            if stop_after and re.match(r"\\s*def\\b", line):\n', '            if False:\n', 'test_ruby_popen.py'),
+    ('M1550-ruby-popen-no-word-array', 'a %w word array is not read as an argument array', 'jh_rules.py', '_RUBY_ARRAY_START = re.compile(r"\\s*(?:\\[|%[wWiI][\\[({<|])")\n', '_RUBY_ARRAY_START = re.compile(r"\\s*\\[")\n', 'test_ruby_popen.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

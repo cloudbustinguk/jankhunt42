@@ -1503,6 +1503,24 @@ class _FindingAcceptor:
         return kept
 
 
+# Rules withdrawn from a language before 4.24.0. Every finding each gave on the release measurement's 2,475
+# repositories was read against the code, and most were wrong, the rest at most minor (CHANGELOG, 4.24.0). They may
+# return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
+# C has no + on strings, so JH104 there matched little but pointer arithmetic, and a .h header read as C often holds C++.
+WITHDRAWN_READINGS_ON = False
+WITHDRAWN_READINGS = frozenset((
+    ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
+    ("JH501", "text"),
+    ("JH306", "toml"),         # another language's suppression syntax named in a comment, which suppresses nothing here
+    ("JH306", "yaml"),
+    ("JH502", "ruby"),         # `it("...") { ... }` with parentheses is not read, so its expectation is missed
+    ("JH502", "go"),           # a call named test(...) (a helper, a closure, jq's test) taken for a test
+    ("JH104", "c"),            # integers, constant names and ? placeholders taken for spliced-in values
+    ("JH104", "cpp"),
+    ("JH104", "dart"),
+))
+
+
 def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] = None) -> ScanResult:
     opts = options or ScanOptions()
     _compile_rules()
@@ -1529,6 +1547,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
         for rule in RULES:
             if not path_matches(rule, sf):
                 continue
+            if (rule.id, sf.lang) in WITHDRAWN_READINGS and not WITHDRAWN_READINGS_ON:
+                continue                # withdrawn before 4.24.0 (WITHDRAWN_READINGS)
             if "test-exclude" in rule.tags and "test" in sf.kinds:
                 continue
             if "minified" in sf.kinds and "secret" not in rule.tags and rule.category != "agent" and rule.id != "JH131" and "dotnet" not in rule.tags:
@@ -3119,12 +3139,83 @@ def _argv_without_shell(sf: SourceFile, idx: int, col: int, pattern: str) -> boo
     tail = sf.nocomment[idx - 1][col:]
     if "ProcessBuilder" in pattern:
         return False                    # decided by _processbuilder_shell in scan_sources
+    if pattern == r"\bIO\.popen\s*\(":
+        return sf.lang == "ruby" and _ruby_popen_argv(sf, idx, col)
     call = tail + " " + " ".join(sf.nocomment[idx:idx + 2])
     m = re.match(r"Runtime\.getRuntime\(\)\.exec\s*\(\s*new\s+String\s*\[\s*\]\s*\{\s*\"([^\"\\]*)\"", call)
     if not m:
         return False
     program = re.split(r"[\\/]", m.group(1).strip())[-1].lower()
     return bool(program) and re.sub(r"\.exe$", "", program) not in _SHELL_PROGRAMS
+
+
+_RUBY_ARRAY_START = re.compile(r"\s*(?:\[|%[wWiI][\[({<|])")
+
+
+def _ruby_popen_argv(sf: SourceFile, idx: int, col: int) -> bool:
+    """IO.popen given an argument array runs the program itself, with no shell (Ruby's argv form):
+    IO.popen(["wc", "-l", path]), IO.popen(env, [ruby, script, *args]), and a name assigned only array
+    literals in the lines above it. A string, a name assigned anything else, or one with no assignment in
+    sight is left to be reported. Read from the match on."""
+    text = " ".join([sf.code[idx - 1][col:]] + sf.code[idx:idx + 2])
+    m = re.match(r"IO\.popen\s*\(", text)
+    if not m:
+        return False
+    args: List[str] = []
+    depth, buf = 0, ""
+    for ch in text[m.end():]:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if ch == "," and depth == 0:
+            args.append(buf.strip())
+            buf = ""
+            if len(args) == 2:
+                break
+        else:
+            buf += ch
+    else:
+        return False                    # the call does not close within three lines: not read
+    if len(args) < 2:
+        args.append(buf.strip())
+    # the command is the first argument, or the second after an environment; an array in second place can only be
+    # the argument array, since the other second arguments, a mode or options, are a string or a hash
+    for arg in args[:2]:
+        if _RUBY_ARRAY_START.match(arg):
+            return True
+        if re.fullmatch(r"[a-z_]\w*", arg) and _ruby_name_is_array(sf, idx, arg):
+            return True
+    return False
+
+
+def _ruby_name_is_array(sf: SourceFile, idx: int, name: str) -> bool:
+    """name is a local of the call's method that is only ever assigned array literals: at least one assignment in
+    the 60 lines above the call, back to the method's def, and every assignment of it from there to 60 lines below
+    (or the next def) an array literal. A block parameter or a multiple assignment of the name is not read."""
+    n = re.escape(name)
+    assign = re.compile(r"\s*%s\s*(?:\|\||&&|\+)?=(?![=~>])\s*(.*)" % n)
+    other = re.compile(r"\|[^|]*\b%s\b[^|]*\||(?:\b%s\s*,|,\s*%s\b)[^=]*=(?![=~>])" % (n, n, n))
+    assigned = False
+    above = range(idx - 2, max(-1, idx - 62), -1)
+    below = range(idx, min(len(sf.code), idx + 60))
+    for lines, stop_after in ((above, True), (below, False)):
+        for k in lines:
+            line = sf.code[k]
+            if not stop_after and re.match(r"\s*def\b", line):
+                break
+            a = assign.match(line)
+            if a:
+                if not _RUBY_ARRAY_START.match(a.group(1)):
+                    return False
+                assigned = assigned or stop_after
+            elif other.search(line):
+                return False
+            if stop_after and re.match(r"\s*def\b", line):
+                break
+    return assigned
 
 
 # the command is the call's first argument and a plain literal (r/b/u prefixes, never f), followed
