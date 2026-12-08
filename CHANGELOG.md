@@ -399,6 +399,7 @@ a finding at info counts in the score, and in a repository with little code one 
 line (11 of the 13 have fewer than 1,000 lines). On the 635: the grade is the same in 497, better in 128 and worse in
 10; the policy goes from warn to pass in 93 and from fail to warn in 4, and from pass to warn in 8, each of which
 gains new `JH107`, `JH103` or `JH201` findings.
+
 The reach map, on the 1,840, differs in 5 repositories, each through SQL held in C# multi-line strings, now read: 6
 more edges from the application to a database (reads, writes and deletes), one more database node, whose target is
 not resolved, and 35 more snippets. No host is gone or new, and no snippet found by both versions changed. The
@@ -410,16 +411,16 @@ Judged: each finding 4.24.0 reports for the first time, or at another level, sit
 and the rule) with a sample labelled by frontier AI models: 31,917 such findings on the 2,475 repositories, in 41
 cells, with at least 10 labelled per cell (all of them where a cell has fewer); 641 in all, of which 354 were right,
 202 right but minor and 85 wrong. No cell's sample is worse than that rule's earlier labelled findings, except two
-whose findings only moved down a level and were reported by 4.23.3 at a higher one: 182 `JH417` lines in
-documentation files, example workflow text (10 of 12 wrong), and the 48 n8n exports above (16 of 20 wrong). Every
-finding 4.23.3 reported, now gone, that had been labelled right or right but minor was read again: one `JH104` whose
-interpolated value is a string literal assigned above it, and the seven `JH306` lines inside C# strings. Every other
-cell the release reports has a labelled sample too. In 42 cells that had none, all unchanged since 4.23.3, 173
-findings were labelled: 60 right, 34 right but minor, 78 wrong and one that could not be told. In nine of them every
-sampled finding was wrong: `JH502` in Go and in Ruby tests, `JH103` in Ruby, `JH104` in C and C++ and in files of
-languages without a group of their own, `JH501` in documentation files, `JH101` in PHP, `JH306` in configuration files (five
-sampled each) and `JH105` in Java and Kotlin (four). They are unchanged in this release. Not covered: a sample of 10 or
-so says whether a cell is mostly right or mostly wrong, not its exact share.
+whose findings only moved down a level and were reported by 4.23.3 at a higher one: 182 `JH417` lines in documentation
+files, example workflow text (10 of 12 wrong), and the 48 n8n exports above (16 of 20 wrong). Every finding 4.23.3
+reported, now gone, that had been labelled right or right but minor was read again: one `JH104` whose interpolated
+value is a string literal assigned above it, and the seven `JH306` lines inside C# strings. Every other cell the
+release reports has a labelled sample too. In 42 cells that had none, all unchanged since 4.23.3 but one that lost one
+finding, 173 findings were labelled: 60 right, 34 right but minor, 78 wrong and one that could not be told. In nine of
+them every sampled finding was wrong: `JH502` in Go and in Ruby tests, `JH103` in Ruby, `JH104` in C and C++ and in
+files of languages without a group of their own, `JH501` in documentation files, `JH101` in PHP, `JH306` in
+configuration files (five sampled each) and `JH105` in Java and Kotlin (four). They are unchanged in this release. Not
+covered: a sample of 10 or so says whether a cell is mostly right or mostly wrong, not its exact share.
 
 ## [4.23.3] — 2026-12-01
 
