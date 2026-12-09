@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from xml.parsers import expat
 
-from jh_core import display_path, safe_text, visible_text
+from jh_core import display_path, report_file_name, safe_text, visible_text
 
 MAX_FILES = 20                     # --coverage files in one run
 MAX_BYTES = 64 * 1024 * 1024       # one coverage file
@@ -297,7 +297,7 @@ def _lcov(raw: bytes, report: Report, keep: Callable[[str], bool], budget: _Budg
 
 def load(path: str, keep: Callable[[str], bool], budget: Optional[_Budget] = None) -> Report:
     raw = _read(path)
-    report = Report(path=path, shown=_shown(path), sha256=hashlib.sha256(raw).hexdigest())
+    report = Report(path=path, shown=_shown(report_file_name(path)), sha256=hashlib.sha256(raw).hexdigest())
     report.format = detect(raw)
     if not report.format:
         raise CoverageRefused("%s is neither a Cobertura XML nor an LCOV coverage report" % report.shown)
