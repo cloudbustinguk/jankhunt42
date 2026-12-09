@@ -52,14 +52,14 @@ Scored once before the fixes and once after. Before them, 138 of 288 flawed file
 | `JH101` | 2/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 2/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 37/42 |
 | `JH102` | 3/3 | 2/3 | 2/3 | – | – | – | – | 3/3 | 2/3 | – | – | – | – | – | 12/15 |
 | `JH103` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 2/3 | 3/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 37/42 |
-| `JH104` | 3/3 | 3/3 | 2/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 0/3 | 3/3 | 3/3 | 3/3 | 2/3 | 36/42 |
+| `JH104` | 3/3 | 3/3 | 2/3 | 1/3 | 1/3 | 2/3 | 2/3 | 0/3 | 2/3 | 0/3 | 1/3 | 2/3 | 0/3 | 1/3 | 20/42 |
 | `JH105` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
 | `JH106` | 3/3 | 1/2 | 1/2 | 2/3 | 2/3 | 3/3 | – | 3/3 | 1/3 | – | – | – | – | – | 16/22 |
 | `JH107` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
 | `JH115` | 3/3 | 3/3 | 2/3 | 2/3 | 2/3 | 3/3 | 2/3 | 1/3 | 2/3 | 2/3 | 2/3 | 2/3 | 1/2 | 1/3 | 28/41 |
-| all | 23/24 | 21/23 | 19/23 | 18/21 | 18/21 | 20/21 | 16/18 | 20/24 | 20/24 | 9/18 | 17/18 | 17/18 | 15/17 | 15/18 | 248/288 |
+| all | 23/24 | 21/23 | 19/23 | 16/21 | 17/21 | 19/21 | 15/18 | 17/24 | 19/24 | 9/18 | 15/18 | 16/18 | 12/17 | 14/18 | 232/288 |
 
-Flawed files reported: 248 of 288. Safe files reported anyway: 0 of 97.
+Flawed files reported: 232 of 288. Safe files reported anyway: 0 of 97.
 <!-- end of held-out recall table -->
 
 ### The first set
@@ -72,14 +72,14 @@ Before the fixes, 205 of 479 flawed files and 6 of 194 safe files were reported.
 | `JH101` | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 4/5 | 3/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 | 4/5 | 61/70 |
 | `JH102` | 5/5 | 4/5 | 2/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 16/24 |
 | `JH103` | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 5/5 | 5/5 | 64/70 |
-| `JH104` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 5/5 | 5/5 | 64/70 |
+| `JH104` | 4/5 | 4/5 | 2/5 | 2/5 | 1/5 | 3/5 | 3/5 | 1/5 | 4/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 29/70 |
 | `JH105` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 5/5 | 67/70 |
 | `JH106` | 4/5 | 2/4 | 1/4 | 3/5 | 2/5 | 2/5 | – | 4/5 (1 safe) | 2/5 | – | – | – | – | – | 20/38 |
 | `JH107` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 66/70 |
 | `JH115` | 4/5 | 4/5 | 4/5 | 2/5 | 3/5 | 4/5 | 3/5 | 1/4 | 4/5 | 4/5 | 4/5 | 3/5 | 1/3 | 2/5 | 43/67 |
-| all | 37/40 | 35/39 | 32/39 | 29/35 | 30/35 | 28/35 | 26/30 | 31/38 | 33/40 | 16/30 | 28/30 | 26/30 | 24/28 | 26/30 | 401/479 |
+| all | 36/40 | 34/39 | 29/39 | 26/35 | 26/35 | 27/35 | 24/30 | 27/38 | 32/40 | 16/30 | 24/30 | 23/30 | 19/28 | 23/30 | 366/479 |
 
-Flawed files reported: 401 of 479. Safe files reported anyway: 1 of 194.
+Flawed files reported: 366 of 479. Safe files reported anyway: 1 of 194.
 <!-- end of recall table -->
 
 ## What it shows
@@ -90,16 +90,24 @@ Flawed files reported: 401 of 479. Safe files reported anyway: 1 of 194.
   fourteen languages. `JH104` read SQL only in its commonest shapes: not PHP's `.` or `"... $id"`, not Kotlin's
   or Dart's `"$id"`, Swift's `"\(id)"`, Go's `fmt.Sprintf`, C's `snprintf`, a text block or heredoc, nor SQL
   appended to a builder.
-- **The fixes read those forms, with the same care as before.** A command string that is one literal is minor;
-  a program given its arguments as a list, with no shell, is not reported. SQL is reported only when a value
-  goes in that is not fixed text or a constant (in C, C++ and Dart, only where it stands as a value), and not
-  through a tag that binds its values. A weak digest is major only where the code names a security use. A call
-  whose only job is to read a token's claims without checking them is minor, as JavaScript's `jwt.decode` was
-  already.
+- **The fixes read those forms, with the same care as before.** A command string that is one literal is minor,
+  and not reported at all in Ruby when nothing in it is read by a shell (Ruby then runs the program itself); a
+  program given its arguments as a list, with no shell, is not reported. A weak digest is major only where the
+  code names a security use. A call whose only job is to read a token's claims without checking them is minor,
+  as JavaScript's `jwt.decode` was already.
+- **SQL in the new forms is reported only for a web request's own input.** On real code, most of what the new SQL
+  readings found was wrong, even where the value stood as a value: it was fixed in ways one file does not show (a
+  helper only ever called with literal names, a placeholder list built elsewhere, escaped text, a test's own
+  data). So in the new forms (PHP's `.` and `"... $id"`, Kotlin's, Dart's and Swift's interpolation,
+  `fmt.Sprintf`, `snprintf`, `String.format`, text over several lines, builders, fragments) a value is reported
+  only when it is read from a request on the spot (`$_POST[...]`, `params[...]`, `c.Query(...)`, `req.body`) or
+  assigned in sight from one. The forms that were read before are unchanged.
 - **What is still missed.** Rust's shell commands and SQL built with `format!` (both withdrawn earlier: most of the
-  findings sampled on real code were wrong). A JWT payload decoded by hand with base64, which nothing in the code
-  shows is trusted rather than shown. Decoding that is the first step of a check (jwt-cpp's `jwt::decode`,
-  Nimbus's `SignedJWT.parse`), jjwt's `parse`, and a key function whose error is thrown away. `JH106` and `JH102`
+  findings sampled on real code were wrong). SQL in the new forms built from a function's parameter or any value
+  not read from a request in sight: most of `JH104`'s misses (29 of 70 and 20 of 42 reported). A JWT payload
+  decoded by hand with base64, which nothing in the code shows is trusted rather than shown. Decoding that is the
+  first step of a check (jwt-cpp's `jwt::decode`, Nimbus's `SignedJWT.parse`), jjwt's `parse`, and a key function
+  whose error is thrown away. `JH106` and `JH102`
   were not worked on: about half of `JH106`'s flawed files are missed.
 - **Secrets are reported most often.** `JH101` misses a password passed straight into a connect call, PHP's
   `define('DB_PASSWORD', ...)`, a signing secret written as a byte string, and a database URL whose scheme names a

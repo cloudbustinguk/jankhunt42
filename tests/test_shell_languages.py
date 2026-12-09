@@ -32,8 +32,28 @@ class PHP(unittest.TestCase):
                                                 "$rows = $pdo->exec(\"DELETE FROM t WHERE id = $id\");\n"
                                                 "$q = $this->system($name);\n"), [])
 
+    def test_a_blade_template_is_not_php(self):
+        # outside @php blocks, echoes and directives, a Blade template is HTML and JavaScript
+        blade = ("<script>\n  sel.innerHTML += `<option value=\"${c.id}\">${c.name}</option>`;\n</script>\n"
+                 "@php\n  $out = shell_exec('du -sh ' . $dir);\n@endphp\n<p>{{ shell_exec('ls ' . $d) }}</p>\n"
+                 "@if(exec($cmd))\n@endif\n<?php system($x); ?>\n")
+        self.assertEqual(found("resources/views/admin.blade.php", blade),
+                         [(5, "major"), (7, "major"), (8, "major"), (10, "major")])
+
     def test_sql_names_in_backticks(self):
         self.assertEqual(found("app/repo.php", "<?php\n$sql = $db->query(\"x\") . `users`;\n"), [])
+        # backticks against a string's own quotes: a name quoted inside SQL text that runs over lines
+        self.assertEqual(found("app/migrate.php", "<?php\n$db->query(\"ALTER TABLE t\n"
+                                                  "  ADD COLUMN `\" . self::COLUMN . \"` varchar(10)\");\n"), [])
+
+    def test_only_php_code_is_read(self):
+        # the HTML and JavaScript of a template around the PHP: template literals, not commands
+        page = ("<?php $rows = load(); ?>\n<script>\nsel.innerHTML += `<option value=\"${c.id}\">${c.name}</option>`;\n"
+                "</script>\n<?php\n$out = shell_exec(\"du -sh \" . $dir);\n")
+        self.assertEqual(found("views/admin.php", page), [(6, "major")])
+        # a method named for a shell function, declared: nothing runs
+        self.assertEqual(found("src/Message.php", "<?php\nclass Message {\n"
+                                                  "  public static function system(string $content): self {}\n}\n"), [])
 
 
 class Ruby(unittest.TestCase):
@@ -47,11 +67,37 @@ class Ruby(unittest.TestCase):
                          [(1, "major"), (2, "major"), (3, "major"), (4, "major"), (5, "major")])
 
     def test_fixed_or_no_shell(self):
-        self.assertEqual(found("app/jobs/backup.rb", "rev = `git rev-parse HEAD`\n"), [(1, "minor")])
+        # a fixed command with something only a shell reads in it: minor
+        self.assertEqual(found("app/jobs/backup.rb", "rev = `git log -1 | head -c 7`\n"), [(1, "minor")])
+        # with nothing a shell reads, Ruby runs the program itself: no shell, not reported
+        self.assertEqual(found("app/jobs/backup.rb", "rev = `git rev-parse HEAD`\n"
+                                                     "system(\"git init --initial-branch=main\", out: File::NULL)\n"), [])
+        self.assertEqual(found("app/jobs/backup.rb", "system(\"FOO=1 make\")\n"), [(1, "minor")])
         self.assertEqual(found("app/jobs/backup.rb", "ok = system(\"tar\", \"-czf\", archive, \".\")\n"
+                                                     "ok = system(\"ls *.rb\", \"-l\")\n"
                                                      "out, st = Open3.capture2e(\"git\", \"clone\", \"--\", url, dest)\n"
                                                      "conn.exec(\"SELECT 1\")\n"
                                                      "result = record.system\n"), [])
+
+    def test_not_a_command(self):
+        # a backtick in a regular expression, the backtick method's own name, an argument list given by a splat
+        self.assertEqual(found("spec/user_spec.rb",
+                               "expect { x }.to raise_error(NoMethodError, /missing attribute `name'/)\n"
+                               "assert_match(/undefined method [`']real' for true/, error.message)\n"
+                               "allow_any_instance_of(Kernel).to receive(:`).and_return(\"1.0\")\n"
+                               "def `(cmd)\nend\n"
+                               "out, err, st = Open3.capture3(*cmd)\n"
+                               "spawn(**options) do |instance|\nend\n"), [])
+        # a slash that divides opens no expression: a backtick after it still runs a command
+        self.assertEqual(found("app/x.rb", "half = total / 2; out = `ls #{dir}`\n"), [(1, "major")])
+
+    def test_a_heredoc_run_as_a_command(self):
+        # <<-`EXEC`: the heredoc's own lines are the command, run by a shell
+        self.assertEqual(found("lib/tasks/build.rb", "out = <<-`EXEC`\n  make clean all\nEXEC\n"), [(1, "minor")])
+        self.assertEqual(found("lib/tasks/build.rb", "out = <<~`EXEC`\n  git clone #{url}\nEXEC\n"), [(1, "major")])
+        # the text of heredocs opened before it on the line is not its command
+        self.assertEqual(found("lib/tasks/build.rb", "docs = [<<BAR, <<-`EXEC`]\n  Hello #{name}\nBAR\n  make all\n  EXEC\n"),
+                         [(1, "minor")])
 
     def test_backticks_in_a_heredoc_are_text(self):
         self.assertEqual(found("lib/help.rb", "HELP = <<~TEXT\n  Run `bin/setup #{env}` first.\nTEXT\n"), [])
@@ -102,6 +148,9 @@ class CAndCpp(unittest.TestCase):
                                             "execvp(\"ping\", args);\nexecl(\"/usr/bin/convert\", \"convert\", in, out, NULL);\n"),
                          [])
 
+    def test_a_macro_defined_runs_nothing(self):
+        self.assertEqual(found("src/port.h", "#define popen(a,b) pgwin32_popen(a,b)\n#define\tsystem(x) my_system(x)\n"), [])
+
     def test_qt_and_boost(self):
         self.assertEqual(found("src/job.cpp", "proc.start(\"/bin/sh\", {\"-c\", \"unzip \" + archive});\n"
                                               "bp::child c(bp::search_path(\"sh\"), \"-c\", script);\n"
@@ -127,6 +176,28 @@ class Node(unittest.TestCase):
                                              "const q = spawn('ping', ['-c', '4', host]);\n"), [])
         self.assertEqual(found("src/run.js", "const c = spawn('npm', ['ci'], { shell: true });\n"), [(1, "minor")])
 
+    def test_a_name_fixed_in_sight(self):
+        # a shell given a name assigned once above, one literal with nothing put in: as if written in place
+        fixed = ("test('x', () => {\n  const script = `\nset -e\nprior=$1\necho \"$prior\"\n`;\n"
+                 "  const r = spawnSync('bash', ['-c', script, 'bash', prior]);\n});\n")
+        self.assertEqual(found("tests/run.test.mjs", fixed), [(7, "minor")])
+        # a value put in, text joined on, or added to later: still a value in the command
+        self.assertEqual(found("tests/run.test.mjs", "function f() {\n  const script = `echo ${dir}`;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(3, "major")])
+        self.assertEqual(found("tests/run.test.mjs", "function f() {\n  const script =\n    `echo a`\n    + more;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(5, "major")])
+        self.assertEqual(found("tests/run.test.mjs", "function f() {\n  let script = `echo a`;\n  script += more;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(4, "major")])
+        self.assertEqual(found("tests/run.test.mjs", "function f(a) {\n  let script = `echo a`;\n  if (a) script = a;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(4, "major")])
+        self.assertEqual(found("tests/run.test.mjs", "function f(a) {\n  let script = a;\n  if (!a) script = `echo a`;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(4, "major")])
+        self.assertEqual(found("tests/run.test.mjs", "function f() {\n  const script = `echo a` + more;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(3, "major")])
+        # the literal may start on the line after the name
+        self.assertEqual(found("tests/run.test.mjs", "function f() {\n  const script =\n    `echo a`;\n"
+                                                     "  spawnSync('bash', ['-c', script]);\n}\n"), [(4, "minor")])
+
     def test_shelljs(self):
         self.assertEqual(found("src/deploy.js", "const shell = require('shelljs');\n"
                                                 "shell.exec(`git checkout ${branch}`);\nshell.exec('npm ci');\n"),
@@ -135,6 +206,22 @@ class Node(unittest.TestCase):
 
 
 class DartSwiftCSharp(unittest.TestCase):
+
+    def test_a_name_fixed_in_sight(self):
+        # Go's raw string, Dart's and Swift's triple quotes: fixed text assigned once above is fixed
+        self.assertEqual(found("x/tty_test.go", "func TestTTY(t *testing.T) {\n"
+                                                "\tconst script = `if [ -t 1 ]; then echo TTY; fi`\n"
+                                                "\tout, err := exec.Command(\"sh\", \"-c\", script).Output()\n}\n"),
+                         [(3, "minor")])
+        dart = ("Future<void> f() async {\n  const String script = '''\n    Remove-Item -Path \"NAME.lnk\"\n  ''';\n"
+                "  await Process.run('powershell', ['-Command', script]);\n}\n")
+        self.assertEqual(found("lib/startup.dart", dart.replace("NAME", "startup")), [(5, "minor")])
+        self.assertEqual(found("lib/startup.dart", dart.replace("NAME", "$appName")), [(5, "major")])
+        swift = ("func f() {\n    let script = \"\"\"\n    sleep 1; open TARGET\n    \"\"\"\n    let p = Process()\n"
+                 "    p.executableURL = URL(fileURLWithPath: \"/bin/bash\")\n    p.arguments = [\"-c\", script]\n}\n")
+        self.assertEqual(found("Sources/App/Relaunch.swift", swift.replace("TARGET", "/Applications/App.app")),
+                         [(7, "minor")])
+        self.assertEqual(found("Sources/App/Relaunch.swift", swift.replace("TARGET", "\\(q(target))")), [(7, "major")])
 
     def test_dart(self):
         self.assertEqual(found("lib/thumbs.dart",

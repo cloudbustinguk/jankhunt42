@@ -10,7 +10,7 @@ import warnings
 from dataclasses import dataclass, field
 import html
 import urllib.parse
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import jh_core
 from jh_core import (
@@ -212,18 +212,19 @@ RULES: List[Rule] = [
           # (?#shell-string): decided by _shell_string_verdict, from the call's arguments: a command string with a
           # value in it is major, a fixed one minor, an argument list (no shell) not reported
           # PHP: the functions that hand their text to a shell, and the backtick operator
-          r"(?#shell-string)(?<![\w>:$\\])(?:shell_exec|system|passthru|exec|popen|proc_open)\s{0,4}\((?#L:php)",
+          r"(?#shell-string)(?<![\w>:$\\])(?<!function )(?:shell_exec|system|passthru|exec|popen|proc_open)\s{0,4}\((?#L:php)",
           r"(?#shell-string)`[^`\n]{1,400}`(?#L:php)",
           # Ruby: system, exec and spawn given one string, Open3's helpers, backticks and %x()
           r"(?#shell-string)(?<![\w.:$@])(?:system|exec|spawn)\b(?!\s{0,4}[=?!:])(?#L:ruby)",
           r"(?#shell-string)\bOpen3\s{0,4}\.\s{0,4}(?:capture2e?|capture3|popen2e?|popen3|pipeline_r|pipeline_w|"
           r"pipeline_rw|pipeline)\b(?#L:ruby)",
-          r"(?#shell-string)(?<![\w$])`(?#L:ruby)",
+          r"(?#shell-string)(?<![\w$:])`(?#L:ruby)",
           r"(?#shell-string)(?<![\w$])%x[(\[{<|!](?#L:ruby)",
           # Go: exec.Command starting a shell with -c
           r"(?#shell-string)\bexec\s{0,4}\.\s{0,4}Command(?:Context)?\s{0,4}\((?#L:go)",
           # C and C++: system() and popen(), an exec of a shell with -c, Qt's QProcess and Boost.Process
-          r"(?#shell-string)(?<![\w.>:])(?:std\s{0,4}::\s{0,4})?(?:system|popen|_popen|_wpopen|_wsystem)\s{0,4}\("
+          r"(?#shell-string)(?<![\w.>:])(?<!define )(?<!define\t)(?:std\s{0,4}::\s{0,4})?(?:system|popen|_popen|_wpopen|"
+          r"_wsystem)\s{0,4}\("
           r"(?#L:c,cpp)",
           r"(?#shell-string)(?<![\w.>:])execlp?\s{0,4}\((?#L:c,cpp)",
           r"(?#shell-string)\.\s{0,4}start(?:Detached)?\s{0,4}\(\s{0,4}\"(?#L:cpp)",
@@ -516,8 +517,9 @@ RULES: List[Rule] = [
           r"(?#L:java,kotlin)",
           # JavaScript and TypeScript: jose's decoder for tokens with no signature
           r"\bUnsecuredJWT\s{0,4}\.\s{0,4}decode\s{0,4}\((?#L:js,ts,vue,svelte)",
-          # C#: JWT.Net told not to verify
-          r"\.\s{0,4}DoNotVerifySignature\s{0,4}\(\s{0,4}\)|\bverify\s{0,4}:\s{0,4}false\b(?#L:csharp)",
+          # C#: JWT.Net told not to verify (verify: false given to its Decode call, never another call's option)
+          r"\.\s{0,4}DoNotVerifySignature\s{0,4}\(\s{0,4}\)|"
+          r"\bDecode(?:ToObject)?\s{0,4}(?:<[^<>\n]{0,80}>\s{0,4})?\([^;\n]{0,200}\bverify\s{0,4}:\s{0,4}false\b(?#L:csharp)",
           # Go: golang-jwt's sentinel that allows "none"
           r"\bjwt\s{0,4}\.\s{0,4}(?:UnsafeAllowNoneSignatureType|SigningMethodNone)\b(?#L:go)",
           # Swift: JWTKit's signer for unsigned tokens
@@ -535,7 +537,7 @@ RULES: List[Rule] = [
           r"(?#reads)\bJWT\s{0,4}\.\s{0,4}decode\s{0,4}\((?#L:java,kotlin,dart)",
           r"(?#reads)\.\s{0,4}Read(?:Jwt|JsonWeb)Token\s{0,4}\((?#L:csharp)",
           r"(?#reads)\.\s{0,4}(?:ParseUnverified|UnsafeClaimsWithoutVerification)\s{0,4}\((?#L:go)",
-          r"(?#reads)\bdecode\s{0,4}\(\s{0,4}jwt\s{0,4}:|\.\s{0,4}unverified\s{0,4}\(|"
+          r"(?#reads)\bdecode\s{0,4}\(\s{0,4}jwt\s{0,4}:|\b\w{1,40}\s{0,4}\.\s{0,4}unverified\s{0,4}\([^()\n]{1,200}\bas\s{0,4}:|"
           r"\bJWT\s{0,4}<\s{0,4}\w{1,40}\s{0,4}>\s{0,4}\(\s{0,4}jwtString\s{0,4}:\s{0,4}[^,)\n]{1,120}\)(?#L:swift)",
           r"(?#reads)\bJwtDecoder\s{0,4}\.\s{0,4}(?:decode|tryDecode|isExpired|getExpirationDate|getRemainingTime)\s{0,4}\("
           r"(?#L:dart)",
@@ -2035,7 +2037,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if rule.id in _TEST_DATA_MINOR and ("test" in sf.kinds or is_test_path(sf.rel) or
                                                         _cpp_test_file(sf)):
                         severity, confidence = "minor", "low"
-                        message = rule.message + " It is in test code, where it is usually test data."
+                        # after what this finding says (a read of a token's claims is not a check turned off)
+                        message = (message or rule.message) + " It is in test code, where it is usually test data."
                     if rule.id == "JH702":
                         message = ("This agent invocation supplies an option that requests disabled approval checks."
                                    if role == "invocation" else
@@ -3507,17 +3510,63 @@ def _plain_literal(arg: str, lang: str) -> Optional[str]:
     if not m or m.group(1) not in _STRING_QUOTES.get(lang, "'\""):
         return None
     body, quote = m.group(2), m.group(1)
-    if lang == "php" and quote == '"' and re.search(r"\$[\w{]|\{\$", body):
-        return None
-    if lang == "ruby" and quote in '"`' and "#{" in body:
-        return None
-    if lang in ("js", "ts", "vue", "svelte") and quote == "`" and "${" in body:
-        return None
-    if lang in ("dart", "kotlin", "groovy") and re.search(r"(?<!\\)\$[A-Za-z_{]", body):
-        return None
-    if lang == "swift" and "\\(" in body:
-        return None
-    return body
+    return None if _literal_interpolates(body, quote, lang) else body
+
+
+def _literal_interpolates(body: str, quote: str, lang: str) -> bool:
+    """Whether the text of a string literal written with this quote puts a value in: $name or {$...} in PHP's double
+    quotes, #{...} in Ruby, ${...} in a JS template literal, $name in Dart, Kotlin and Groovy, a backslash and (...) in Swift."""
+    return bool(lang == "php" and quote == '"' and re.search(r"\$[\w{]|\{\$", body) or
+                lang == "ruby" and quote in '"`' and "#{" in body or
+                lang in ("js", "ts", "vue", "svelte") and quote == "`" and "${" in body or
+                lang in ("dart", "kotlin", "groovy") and re.search(r"(?<!\\)\$[A-Za-z_{]", body) or
+                lang == "swift" and "\\(" in body)
+
+
+_TRIPLE_QUOTE_LANGS = ("dart", "swift", "kotlin", "groovy", "python")
+
+
+def _fixed_by_assignment(sf: SourceFile, idx: int, name: str, lang: str) -> bool:
+    """True when a plain name given to a shell as its command is assigned once above, in sight and in the same
+    function, one fixed literal (over several lines too: a template, Go's raw string, triple quotes) with nothing
+    put in, joined on or added later. Then the shell runs fixed text, as if the literal were written in place."""
+    name = name.strip()
+    if not re.fullmatch(r"[A-Za-z_]\w{0,60}", name):
+        return False
+    assign = re.compile(r"(?<![\w.$])%s\s{0,4}(?::[^=\n]{0,40})?(?::=|=(?![=>~]))\s{0,4}" % re.escape(name))
+    changed = re.compile(r"(?<![\w.$])%s\s{0,4}(?:[-+.|&]=|<<)" % re.escape(name))
+    found = []
+    for j in range(idx - 2, max(-1, idx - 2 - SQL_RESOLVE_LINES), -1):
+        line = sf.nocomment[j]
+        if changed.search(line):
+            return False                                    # script += ...: added to after
+        m = assign.search(line)
+        if m:
+            found.append((j, m.end()))
+        elif _FUNCTION_HEAD_RE.search(line):
+            break
+    if len(found) != 1:
+        return False
+    j, col = found[0]
+    text = "\n".join(sf.raw[j:idx - 1])[col:].lstrip()     # the raw text (a literal's own), from the next line too
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+    opener = next((q for q in ("'''", '"""', "`", "'", '"') if text.startswith(q)), "")
+    if not opener or opener[0] not in quotes or len(opener) == 3 and lang not in _TRIPLE_QUOTE_LANGS:
+        return False
+    if len(opener) == 3:
+        end = text.find(opener, 3)
+        body = text[3:end] if end > 0 else None
+    else:
+        q = re.escape(opener)
+        close = re.match(r"%s((?:(?!%s)[^\\]|\\.)*)%s" % (q, q, q), text, re.S)
+        body, end = (close.group(1), close.end() - 1) if close else (None, -1)
+        if body is not None and "\n" in body and opener != "`":
+            return False                                    # a one-line quote that runs on: not read
+    if body is None or _literal_interpolates(body, opener[0], lang):
+        return False
+    after, _, following = text[end + len(opener):].partition("\n")
+    nxt = next((x.strip() for x in following.split("\n") if x.strip()), "")
+    return after.strip() in ("", ";") and not re.match(r"[-+.*/%|&?:]", nxt)
 
 
 def _flatten_argv(args: List[str]) -> List[str]:
@@ -3535,7 +3584,7 @@ def _flatten_argv(args: List[str]) -> List[str]:
     return out
 
 
-def _shell_flag_verdict(argv: List[str], lang: str) -> Optional[str]:
+def _shell_flag_verdict(argv: List[str], lang: str, fixed: Optional[Callable[[str], bool]] = None) -> Optional[str]:
     """argv: a program and its arguments, as written. None unless the program is a shell named by a literal and given
     a command flag (-c, /c, -Command); then "major" when the command holds a value (for cmd and PowerShell, any
     argument after the flag, which joins them into one command line), "fixed" when it is one literal, "unseen" when
@@ -3557,7 +3606,8 @@ def _shell_flag_verdict(argv: List[str], lang: str) -> Optional[str]:
             after = rest[k + 1:] if name in _JOINING_SHELLS else rest[k + 1:k + 2]
             if not after:
                 return "unseen"
-            return "fixed" if all(_plain_literal(x, lang) is not None for x in after) else "major"
+            return "fixed" if all(_plain_literal(x, lang) is not None or fixed is not None and fixed(x)
+                                  for x in after) else "major"
     return None
 
 
@@ -3610,19 +3660,102 @@ def _swift_receiver(text: str) -> str:
     return re.match(r"\s{0,8}([A-Za-z_]\w{0,40})", text).group(1)
 
 
+_PHP_MODES: Dict[int, Tuple[SourceFile, List[bool]]] = {}
+
+
+def _php_code_at(sf: SourceFile, idx: int, col: int) -> bool:
+    """True when column col of line idx is PHP code, between <?php (or <?=) and ?>, not the HTML or JavaScript
+    around it. A file with no opening tag at all is taken as code; a Blade template (.blade.php) is not, outside its
+    @php blocks, echoes and directives."""
+    blade = sf.rel.lower().endswith(".blade.php")
+    tags = _BLADE_TAGS_RE if blade else _PHP_TAGS_RE
+    cached = _PHP_MODES.get(id(sf))
+    if cached is None or cached[0] is not sf:
+        starts, inside = [], not blade and not any("<?" in line for line in sf.raw)
+        for line in sf.raw:
+            starts.append(inside)
+            for m in tags.finditer(line):
+                inside = m.group(0) not in _PHP_CLOSE_TAGS
+        _PHP_MODES.clear()
+        cached = _PHP_MODES[id(sf)] = (sf, starts)
+    if idx - 1 >= len(cached[1]):
+        return True
+    inside = cached[1][idx - 1]
+    line = sf.raw[idx - 1]
+    for m in tags.finditer(line[:col]):
+        inside = m.group(0) not in _PHP_CLOSE_TAGS
+    if blade and not inside:
+        # an echo ({{ }}, {!! !!}) or a directive's own arguments (@if(...), @php(...)) is PHP on its line
+        for m in re.finditer(r"\{\{.*?(?:\}\}|$)|\{!!.*?(?:!!\}|$)|@\w{1,30}\s{0,4}\(.*$", line):
+            if m.start() <= col < m.end():
+                return True
+    return inside
+
+
+_PHP_TAGS_RE = re.compile(r"<\?(?:php\b|=)?|\?>")
+# Blade adds @php ... @endphp (an @php followed by "(" is one line, read as a directive's arguments)
+_BLADE_TAGS_RE = re.compile(r"<\?(?:php\b|=)?|\?>|@php\b(?!\s{0,4}\()|@endphp\b")
+
+_PHP_CLOSE_TAGS = ("?>", "@endphp")         # the template follows these; code follows the rest
+
+
+# what makes Ruby hand a command string to a shell rather than run the program itself (process.c): one of these
+# characters, or an assignment or a shell's own word first
+_RUBY_SHELL_META_RE = re.compile(r"[*?{}\[\]<>()~&|\\$;'`\"\n#]")
+_RUBY_SHELL_WORDS = frozenset(("case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if", "in",
+                               "select", "then", "until", "while", "!", ".", ":", "break", "continue", "eval", "exec",
+                               "exit", "export", "readonly", "return", "set", "shift", "times", "trap", "unset", "cd"))
+
+
+def _ruby_runs_without_shell(command: str) -> bool:
+    """True when Ruby runs this fixed command string itself, with no shell: no shell metacharacter, no assignment
+    in its first word, and not a shell's own word first."""
+    words = command.split()
+    return bool(words) and not _RUBY_SHELL_META_RE.search(command) and "=" not in words[0] and \
+        words[0] not in _RUBY_SHELL_WORDS
+
+
+def _ruby_in_regex(prefix: str) -> bool:
+    """True when the end of prefix (a Ruby line up to some column) lies inside a /.../ regex literal: a slash opens
+    one after an operator, a comma, a bracket, a keyword or the start of the line; a slash after a value divides."""
+    inside, k = False, 0
+    while k < len(prefix):
+        ch = prefix[k]
+        if ch == "\\":
+            k += 2
+            continue
+        if ch == "/":
+            if inside:
+                inside = False
+            else:
+                before = prefix[:k].rstrip()
+                if not before or before[-1] in "(,=~!|&[{;:?" or re.search(r"\b(?:when|if|unless|and|or|not|return|"
+                                                                          r"match\??|scan|sub|gsub|split|index)$", before):
+                    inside = True
+        k += 1
+    return inside
+
+
 def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, pattern: str) -> Optional[str]:
     """JH103 for a pattern marked (?#shell-string): "major" when the command a shell runs holds a value, "fixed" when
     it is one literal, "unseen" when it comes from a variable whose making is not in sight (C and C++), None when no
     shell runs (an argument list, a program that is not a shell) or this is not a command at all."""
     lang = sf.lang
     quotes = _STRING_QUOTES.get(lang, "'\"")
+
+    def flag(argv: List[str]) -> Optional[str]:            # a name given as a shell's command, fixed in sight
+        return _shell_flag_verdict(argv, lang, lambda name: _fixed_by_assignment(sf, idx, name, lang))
     text = " ".join([sf.nocomment[idx - 1][start:]] + sf.nocomment[idx:idx + 6])
     raw_tail = text[end - start:]
     if lang == "php":
+        if not _php_code_at(sf, idx, start):
+            return None                             # the HTML or JavaScript around the PHP: a template literal
         if text.startswith("`"):
             body = text[1:text.index("`", 1)] if "`" in text[1:] else ""
             if not re.search(r"\s", body):
                 return None                         # `users`: an SQL name in backticks, not a command
+            if re.fullmatch(r"([\"']).*\1", body.strip(), re.S):
+                return None                         # `" . $column . "`: backticks inside the text of strings
             return "major" if "$" in body else "fixed"
         args = _split_call_args(text, end - start, quotes)
         if not args or re.match(r"\[|array\s{0,4}\(", args[0]):
@@ -3632,34 +3765,57 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
         if idx in _ruby_heredoc_lines(sf):
             return None                             # backticks in a heredoc's text: Markdown, not a command
         if text.startswith("`"):
+            prefix = sf.nocomment[idx - 1][:start]
+            if re.search(r"<<[~-]?$", prefix):         # <<-`EXEC`: the heredoc's lines are the command, run by a shell
+                name = text[1:text.find("`", 1)] if "`" in text[1:] else ""
+                waiting = [h.group(2) for h in _RUBY_HEREDOC_RE.finditer(sf.code[idx - 1]) if h.end() <= start]
+                body = []
+                for later in sf.raw[idx:idx + 400]:     # heredocs opened earlier on the line come first
+                    if waiting:
+                        if later.strip() == waiting[0]:
+                            waiting.pop(0)
+                        continue
+                    if later.strip() == name:
+                        break
+                    body.append(later)
+                return "major" if any("#{" in b for b in body) else "fixed"
+            if _ruby_in_regex(prefix) or re.search(r"\bdef\s{1,4}(?:self\s{0,4}\.\s{0,4})?$", prefix):
+                return None                         # /missing `name'/, def `(cmd): not a command run
             body = text[1:text.index("`", 1)] if "`" in text[1:] else ""
-            return "major" if "#{" in body else "fixed"
+            if "#{" in body:
+                return "major"
+            return None if _ruby_runs_without_shell(body) else "fixed"
         if text.startswith("%x"):
             raw = sf.raw[idx - 1][start:] if idx - 1 < len(sf.raw) else ""
             close = {"(": ")", "[": "]", "{": "}", "<": ">"}.get(raw[2:3], raw[2:3])
             body = raw[3:raw.find(close, 3)] if close and raw.find(close, 3) > 0 else raw[3:]
-            return "major" if "#{" in body else "fixed"
+            if "#{" in body:
+                return "major"
+            return None if _ruby_runs_without_shell(body) else "fixed"
         args = _ruby_command_args(raw_tail, quotes)
         if not args:
             return None                             # a method named exec, or system with nothing given
-        if len(args) > 1 or re.match(r"\[", args[0]):
-            return None                             # system("tar", "-czf", ...): the program run with no shell
-        return "fixed" if _plain_literal(args[0], lang) is not None else "major"
+        if len(args) > 1 or re.match(r"\[|\*", args[0]):
+            return None                             # system("tar", "-czf", ...), system(*argv), spawn(**opts)
+        fixed = _plain_literal(args[0], lang)
+        if fixed is None:
+            return "major"
+        return None if _ruby_runs_without_shell(fixed) else "fixed"
     if lang == "go":
         args = _split_call_args(text, end - start, quotes)
         if args and "Context" in text[:end - start]:
             args = args[1:]                         # exec.CommandContext(ctx, ...)
-        return _shell_flag_verdict(args or [], lang)
+        return flag(args or [])
     if lang in ("c", "cpp"):
         if pattern.startswith(_SHELL_STRING_TAG + r"\.\s{0,4}start"):
             args = _split_call_args(text, text.index("(") + 1, quotes)     # QProcess::start(program, {arguments})
-            return _shell_flag_verdict(_flatten_argv(args or []), lang)
+            return flag(_flatten_argv(args or []))
         if "process" in pattern:
             call = re.match(r"[^({;]{0,80}[({]", raw_tail)               # bp::child c(...), bp::child{...}
             args = _split_call_args(raw_tail, call.end(), quotes) if call else None
-            return _shell_flag_verdict(_flatten_argv(args or []), lang)
+            return flag(_flatten_argv(args or []))
         if "execl" in pattern:
-            return _shell_flag_verdict(_split_call_args(text, end - start, quotes) or [], lang)
+            return flag(_split_call_args(text, end - start, quotes) or [])
         args = _split_call_args(text, end - start, quotes)
         if not args:
             return None
@@ -3689,7 +3845,7 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
         argv = _flatten_argv([a for a in args if not re.match(r"\w{1,40}\s{0,4}:", a)])
         if any(re.match(r"runInShell\s{0,4}:\s{0,4}true\b", a) for a in args):
             return "fixed" if all(_plain_literal(w, lang) is not None for w in argv) else "major"
-        return _shell_flag_verdict(argv, lang)
+        return flag(argv)
     if lang == "swift":
         given = re.search(r"\b(?:launchPath\s{0,4}:\s{0,4}|URL\s{0,4}\(\s{0,4}fileURLWithPath\s{0,4}:\s{0,4})(\"(?:[^\"\\\n]|\\.)*\")",
                           text)
@@ -3704,7 +3860,7 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
         if not given or not listed:
             return None
         elements = _split_call_args(text, listed.end(), quotes)
-        return _shell_flag_verdict([given.group(1)] + (elements or []), lang)
+        return flag([given.group(1)] + (elements or []))
     if lang == "csharp":
         args = _split_call_args(text, end - start, quotes)
         listed = re.search(r"\.\s{0,4}WithArguments\s{0,4}\(", text)
@@ -3712,7 +3868,7 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
             return None
         given = _split_call_args(text, listed.end(), quotes) or []
         if given and given[0].startswith(("new", "[", "{")):
-            return _shell_flag_verdict(_flatten_argv([args[0], given[0]]), lang)
+            return flag(_flatten_argv([args[0], given[0]]))
         if given and _plain_literal(args[0], lang) is not None and _CS_SHELL_ARGS.match(given[0]) and \
                 re.sub(r"\.exe$", "", re.split(r"[\\/]", _plain_literal(args[0], lang))[-1].lower()) in _COMMAND_SHELLS:
             return _command_string_kind(sf, idx, given[0])
@@ -3730,7 +3886,7 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
         if re.search(r"\bshell\s{0,4}:\s{0,4}(?:true\b|['\"])", options):
             words = [args[0]] + [w for w in _flatten_argv([a for a in args[1:] if a.startswith("[")])]
             return "fixed" if all(_plain_literal(w, lang) is not None for w in words) else "major"
-        return _shell_flag_verdict(_flatten_argv([a for a in args if not a.startswith("{")]), lang)
+        return flag(_flatten_argv([a for a in args if not a.startswith("{")]))
     return None
 
 
@@ -4184,15 +4340,57 @@ def _sql_builder_verdict(sf: SourceFile, idx: int, m: "re.Match[str]") -> bool:
     return found and bool(_SQL_STATEMENT_RE.search(history))
 
 
+# where a web request's own input is read: Rails params, Flask/Django/FastAPI request, Express req, PHP's
+# superglobals and Laravel's $request, Gin and Echo contexts, net/http, ASP.NET's Request
+_REQUEST_INPUT_RE = re.compile(
+    r"(?<![\w.$])(?:params\s{0,4}(?:\[|\.\s{0,4}(?:fetch|require|permit|dig)\b)|"
+    r"request\s{0,4}\.\s{0,4}(?:args|form|values|GET|POST|query_params|path_params|json|data|cookies|headers|query|body|"
+    r"params)\b|req\s{0,4}\.\s{0,4}(?:query|body|params|cookies|headers)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|"
+    r"\$request\s{0,4}->\s{0,4}(?:input|query|get|post)\b|(?:c|ctx)\s{0,4}\.\s{0,4}(?:Query|DefaultQuery|Param|PostForm|"
+    r"FormValue|QueryParam)\s{0,4}\(|r\s{0,4}\.\s{0,4}(?:URL\s{0,4}\.\s{0,4}Query\s{0,4}\(|(?:Post)?FormValue\s{0,4}\()|"
+    r"Request\s{0,4}\.\s{0,4}(?:Query|Form|Cookies|Headers|RouteValues)\b)")
+
+
+def _assigned_above(sf: SourceFile, idx: int, name: str) -> List[str]:
+    """What a plain name is assigned in the SQL_RESOLVE_LINES lines above line idx, up to the start of the function,
+    nearest first: the text right of each `name =` (`:=`, `$name =`, a typed `name: T =`)."""
+    if not _SQL_NAME_RE.match(name):
+        return []
+    assign = re.compile(r"(?<![\w.$])\$?%s\s{0,4}(?::[^=\n]{0,40})?(?::=|=(?![=>~]))\s{0,4}(.+)" % re.escape(name))
+    out = []
+    for j in range(idx - 2, max(-1, idx - 2 - SQL_RESOLVE_LINES), -1):
+        line = sf.nocomment[j]
+        m = assign.search(line)
+        if m:
+            out.append(m.group(1).strip().rstrip(";").strip())
+        elif _FUNCTION_HEAD_RE.search(line):
+            break
+    return out
+
+
+# On the 4.25.0 measurement, most of what the newer SQL readings (format calls, interpolation, text over several
+# lines, builders, fragments) reported for a value put into SQL text was wrong, even where the value stood as a value:
+# it was fixed in ways one file does not show (a helper only ever called with literal names, a placeholder list built
+# by a helper, escaped text, a test's own data). They report a value only when it is a web request's own input, read
+# on the spot or assigned in sight from one. Tests switch SQL_BUILT_ANY_VALUE on, so the rest stays tested.
+SQL_BUILT_ANY_VALUE = False
+
+
 def _sql_value_reported(sf: SourceFile, idx: int, value: str, before: str) -> bool:
-    """A value put into SQL text that the general reading would report: not fixed text, a constant, a number written
-    as text, a placeholder list or a number; in C, C++ and Dart only where it stands as a value."""
+    """Whether the newer SQL readings report a value put into SQL text. Never fixed text, a constant, a number written
+    as text, a placeholder list (or a name assigned only one) or a number. As shipped, only a web request's own input,
+    read here or assigned in sight from one (see SQL_BUILT_ANY_VALUE). Switched on, any other value too (in C, C++ and
+    Dart only where it stands as a value: there, names and clauses put in were almost all fixed in the code)."""
     value = value.strip().lstrip("&*").strip()
     if not value or _fixed_operand(sf, idx, value) or _constant_derived(value) or _number_as_text(value) or \
             _PLACEHOLDER_JOIN_RE.fullmatch(value) or re.fullmatch(r"-?\d[\d_.]{0,20}[LlUuFf]{0,2}", value) or \
             (sf.lang == "php" and _WP_TABLE_RE.fullmatch(value)):
         return False
-    return sf.lang not in SQL_VALUE_ONLY_LANGS or _sql_value_position(before)
+    assigned = _assigned_above(sf, idx, value)
+    if assigned and all(_PLACEHOLDER_JOIN_RE.fullmatch(a) for a in assigned):
+        return False
+    from_request = bool(_REQUEST_INPUT_RE.search(value)) or any(_REQUEST_INPUT_RE.search(a) for a in assigned)
+    return from_request or (SQL_BUILT_ANY_VALUE and (sf.lang not in SQL_VALUE_ONLY_LANGS or _sql_value_position(before)))
 
 
 def _sql_built(sf: SourceFile, idx: int, m: "re.Match[str]", pattern: str, earlier: List["re.Pattern[str]"]) -> bool:

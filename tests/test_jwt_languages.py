@@ -48,6 +48,18 @@ class TurnedOff(unittest.TestCase):
                          [(1, "critical")])
         self.assertEqual(found("internal/auth/key.go", "\treturn jwt.UnsafeAllowNoneSignatureType, nil\n"), [(1, "critical")])
         self.assertEqual(found("Sources/App/configure.swift", "app.jwt.signers.use(.unsecuredNone)\n"), [(1, "critical")])
+        self.assertEqual(found("Auth/Tokens.cs", "var json = decoder.Decode(token, key, verify: false);\n"),
+                         [(1, "critical")])
+
+    def test_a_flag_of_the_same_name_elsewhere(self):
+        # verify: false given to another call: a domain check, a file copy
+        self.assertEqual(found("Domains/Manage.cs", "return await ChangeAsync(tenantId, domain, request, verify: false);\n"
+                                                    "await CopyThenPublishAsync(source, target, verify: false, ct);\n"), [])
+        # a status named unverified, and JWTKit's read that names what it reads as
+        self.assertEqual(found("Sources/App/Signing.swift", "return .unverified(path)\n"
+                                                           "verifyCompanion: { _ in .unverified(\"/target\") }\n"), [])
+        self.assertEqual(found("Sources/App/Me.swift", "let p = try await keys.unverified(token, as: Session.self)\n"),
+                         [(1, "minor")])
 
     def test_c_and_cpp(self):
         self.assertEqual(found("src/auth.c", "if (jwt_decode(&jwt, header + 7, NULL, 0) != 0) return -1;\n"), [(1, "critical")])
@@ -63,6 +75,16 @@ class TurnedOff(unittest.TestCase):
 
 
 class ReadsWithoutChecking(unittest.TestCase):
+
+    def test_in_test_code_it_still_says_what_it_is(self):
+        # a read in a test keeps its own message, with the test note after it: it turns no check off
+        sf = source_from_text("tests/Api.Tests/AuthTests.cs", "/fixture/tests/Api.Tests/AuthTests.cs",
+                              "var jwt = new JwtSecurityTokenHandler().ReadJwtToken(response.AccessToken);\n")
+        (f,) = [f for f in scan_sources([sf], ScanOptions(rule_ids={"JH115"})).findings]
+        self.assertEqual((f.severity, f.confidence), ("minor", "low"))
+        self.assertTrue(f.message.startswith("This reads a token's claims without checking its signature"), f.message)
+        self.assertTrue(f.message.endswith("It is in test code, where it is usually test data."), f.message)
+        self.assertNotIn("Disabling", f.message)
 
     def test_minor(self):
         self.assertEqual(found("app/auth.py", "claims = jwt.get_unverified_claims(token)\n"), [(1, "minor")])

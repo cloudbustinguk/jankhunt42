@@ -8,8 +8,21 @@ Rust's format! stays withdrawn."""
 import unittest
 
 import _util  # noqa: F401  (puts scripts/ on the path)
+import jh_rules
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
+
+_SAVED = []
+
+
+def setUpModule():
+    # the readings themselves, with any value in sight (as shipped, only a web request's input: RequestInputOnly)
+    _SAVED.append(jh_rules.SQL_BUILT_ANY_VALUE)
+    jh_rules.SQL_BUILT_ANY_VALUE = True
+
+
+def tearDownModule():
+    jh_rules.SQL_BUILT_ANY_VALUE = _SAVED.pop()
 
 
 def found(name, text):
@@ -18,7 +31,49 @@ def found(name, text):
     return sorted((f.line, f.severity) for f in scan_sources([sf], ScanOptions(rule_ids={"JH104"})).findings)
 
 
+class RequestInputOnly(unittest.TestCase):
+    """As shipped: the newer readings report a value only when it is a web request's own input, read on the spot or
+    assigned in sight from one. On the corpus, most other values they found were fixed out of sight."""
+
+    def setUp(self):
+        was = jh_rules.SQL_BUILT_ANY_VALUE
+        jh_rules.SQL_BUILT_ANY_VALUE = False
+        self.addCleanup(setattr, jh_rules, "SQL_BUILT_ANY_VALUE", was)
+
+    def test_shipped_default(self):
+        self.assertIs(_SAVED[0], False)
+
+    def test_a_request_value_is_reported(self):
+        self.assertEqual(found("app/users.php", "<?php\n$sql = sprintf(\"SELECT * FROM users WHERE name = '%s'\", "
+                                                "$_POST['name']);\n"), [(2, "major")])
+        self.assertEqual(found("app/controllers/orders_controller.rb",
+                               "def index\n  sort = params.fetch(:sort, \"created_at\")\n"
+                               "  @orders = Order.order(Arel.sql(\"#{sort} DESC\"))\nend\n"), [(3, "major")])
+        self.assertEqual(found("internal/api/users.go",
+                               "func f(c *gin.Context, db *sql.DB) {\n\tname := c.Query(\"name\")\n"
+                               "\tdb.Query(fmt.Sprintf(\"SELECT id FROM users WHERE name = '%s'\", name))\n}\n"),
+                         [(3, "major")])
+
+    def test_any_other_value_is_not(self):
+        # a parameter, a name made out of sight, a placeholder list: the same forms, quiet
+        self.assertEqual(found("internal/store/users.go",
+                               "func f(db *sql.DB, name string) {\n"
+                               "\tdb.Query(fmt.Sprintf(\"SELECT id FROM users WHERE name = '%s'\", name))\n}\n"), [])
+        self.assertEqual(found("app/src/main/java/a/Dao.kt",
+                               "fun count(db: SQLiteDatabase, table: String): Long {\n"
+                               "    val c = db.rawQuery(\"SELECT COUNT(*) FROM $table\", null)\n    return 0\n}\n"), [])
+        self.assertEqual(found("app/Repo.php", "<?php\nfunction find($db, $table) {\n"
+                                               "  return $db->query(\"SELECT * FROM $table WHERE id = 1\");\n}\n"), [])
+
+
 class Robust(unittest.TestCase):
+
+    def test_in_test_code_the_rules_own_message_and_the_note(self):
+        sf = source_from_text("tests/test_db.py", "/fixture/tests/test_db.py",
+                              "def test_x(cur, name):\n    cur.execute(\"SELECT * FROM t WHERE n = '\" + name + \"'\")\n")
+        (f,) = scan_sources([sf], ScanOptions(rule_ids={"JH104"})).findings
+        self.assertEqual(f.severity, "minor")
+        self.assertTrue(f.message.endswith(" It is in test code, where it is usually test data."), f.message)
     """Shapes that once stopped a whole scan with an exception."""
 
     def test_a_join_with_nothing_readable_after_it(self):
