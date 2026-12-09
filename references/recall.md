@@ -51,15 +51,15 @@ Scored once before the fixes and once after. Before them, 138 of 288 flawed file
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `JH101` | 2/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 2/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 37/42 |
 | `JH102` | 3/3 | 2/3 | 2/3 | – | – | – | – | 3/3 | 2/3 | – | – | – | – | – | 12/15 |
-| `JH103` | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 1/3 | 0/3 | 2/3 | 3/3 | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 26/42 |
+| `JH103` | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 2/3 | 0/3 | 2/3 | 3/3 | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 27/42 |
 | `JH104` | 3/3 | 3/3 | 2/3 | 1/3 | 1/3 | 2/3 | 2/3 | 0/3 | 2/3 | 0/3 | 1/3 | 2/3 | 0/3 | 1/3 | 20/42 |
 | `JH105` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
 | `JH106` | 3/3 | 1/2 | 1/2 | 2/3 | 2/3 | 3/3 | – | 3/3 | 1/3 | – | – | – | – | – | 16/22 |
 | `JH107` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
 | `JH115` | 3/3 | 3/3 | 2/3 | 2/3 | 2/3 | 3/3 | 2/3 | 1/3 | 2/3 | 2/3 | 2/3 | 2/3 | 1/2 | 1/3 | 28/41 |
-| all | 23/24 | 21/23 | 18/23 | 16/21 | 17/21 | 18/21 | 12/18 | 17/24 | 19/24 | 9/18 | 12/18 | 13/18 | 12/17 | 14/18 | 221/288 |
+| all | 23/24 | 21/23 | 18/23 | 16/21 | 17/21 | 19/21 | 12/18 | 17/24 | 19/24 | 9/18 | 12/18 | 13/18 | 12/17 | 14/18 | 222/288 |
 
-Flawed files reported: 221 of 288. Safe files reported anyway: 0 of 97.
+Flawed files reported: 222 of 288. Safe files reported anyway: 0 of 97.
 <!-- end of held-out recall table -->
 
 ### The first set
@@ -71,15 +71,15 @@ Before the fixes, 205 of 479 flawed files and 6 of 194 safe files were reported.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `JH101` | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 4/5 | 3/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 | 4/5 | 61/70 |
 | `JH102` | 5/5 | 4/5 | 2/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 16/24 |
-| `JH103` | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 2/5 | 0/5 | 5/5 | 5/5 | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 | 44/70 |
+| `JH103` | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 | 47/70 |
 | `JH104` | 4/5 | 4/5 | 2/5 | 2/5 | 1/5 | 3/5 | 3/5 | 1/5 | 4/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 29/70 |
 | `JH105` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 5/5 | 67/70 |
 | `JH106` | 4/5 | 2/4 | 1/4 | 3/5 | 2/5 | 2/5 | – | 4/5 (1 safe) | 2/5 | – | – | – | – | – | 20/38 |
 | `JH107` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 66/70 |
 | `JH115` | 4/5 | 4/5 | 4/5 | 2/5 | 3/5 | 4/5 | 3/5 | 1/4 | 4/5 | 4/5 | 4/5 | 3/5 | 1/3 | 2/5 | 43/67 |
-| all | 36/40 | 33/39 | 28/39 | 26/35 | 26/35 | 24/35 | 19/30 | 27/38 | 32/40 | 16/30 | 19/30 | 18/30 | 19/28 | 23/30 | 346/479 |
+| all | 36/40 | 33/39 | 28/39 | 26/35 | 26/35 | 27/35 | 19/30 | 27/38 | 32/40 | 16/30 | 19/30 | 18/30 | 19/28 | 23/30 | 349/479 |
 
-Flawed files reported: 346 of 479. Safe files reported anyway: 1 of 194.
+Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 <!-- end of recall table -->
 
 ## What it shows
@@ -103,11 +103,14 @@ Flawed files reported: 346 of 479. Safe files reported anyway: 1 of 194.
   `fmt.Sprintf`, `snprintf`, `String.format`, text over several lines, builders, fragments) a value is reported
   only when it is read from a request on the spot (`$_POST[...]`, `params[...]`, `c.Query(...)`, `req.body`) or
   assigned in sight from one. The forms that were read before are unchanged.
-- **Shell commands in five languages are held back.** In JavaScript and TypeScript a shell given its command after
-  `-c` or `/c`, and in Go, C#, Dart and Swift every new shell reading (C# keeps the one it had), were judged wrong
+- **Shell commands in JavaScript, TypeScript, Go, Dart and Swift are held back.** In JavaScript and TypeScript a
+  shell given its command after `-c` or `/c`, and in Go, Dart and Swift every new shell reading, were judged wrong
   on a quarter to a half of a fresh sample of real code: whether the value put in was safe hung on code one file
   does not show (a closed list elsewhere, a caller passing only literals, a quoting helper). They are held back
   until they can tell those apart; the benchmark's Go, Swift and Dart shell files are not reported.
+- **C# keeps its new shell readings**, though they were judged wrong as often (4 of a fresh sample of 15), because
+  .NET coverage comes first. A parameter of a private method is read as fixed text when every call of the method in
+  the file passes fixed text there, and the finding says so; a value from another file is still reported.
 - **What is still missed.** Rust's shell commands and SQL built with `format!` (both withdrawn earlier: most of the
   findings sampled on real code were wrong), and the shell commands held back above. SQL in the new forms built from a function's parameter or any value
   not read from a request in sight: most of `JH104`'s misses (29 of 70 and 20 of 42 reported). A JWT payload

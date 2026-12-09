@@ -305,8 +305,8 @@ class DartSwiftCSharp(unittest.TestCase):
 
 class HeldBack(unittest.TestCase):
     """As shipped: in JavaScript and TypeScript a shell given a command flag is not reported, nor any of the new shell
-    readings in Go, C#, Dart and Swift (on the corpus, whether the value put in was safe hung on code out of sight).
-    Node's shell: true and shelljs stay, and C# keeps the reading 4.24.0 had."""
+    readings in Go, Dart and Swift (on the corpus, whether the value put in was safe hung on code out of sight).
+    Node's shell: true and shelljs stay, and C# keeps its new readings: .NET coverage comes first."""
 
     def setUp(self):
         was = jh_rules.SHELL_HELD_READINGS_ON
@@ -324,10 +324,6 @@ class HeldBack(unittest.TestCase):
         self.assertEqual(found("Sources/App/Run.swift", "let p = Process()\n"
                                                         "p.executableURL = URL(fileURLWithPath: \"/bin/sh\")\n"
                                                         "p.arguments = [\"-c\", \"ls \" + dir]\n"), [])
-        self.assertEqual(found("App/Run.cs", "Process.Start(new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\"));\n"
-                                             "var r = Cli.Wrap(\"sh\").WithArguments(new[] { \"-c\", cmd });\n"
-                                             "Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n"
-                                             "var p = new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\");\n"), [])
 
     def test_kept(self):
         self.assertEqual(found("src/run.js", "spawnSync(cmd, { shell: true });\n"
@@ -335,6 +331,12 @@ class HeldBack(unittest.TestCase):
                          [(1, "major"), (3, "major")])
         self.assertEqual(found("App/Run.cs", "var p = new ProcessStartInfo(\"cmd.exe\", \"/c \" + command);\n"),
                          [(1, "major")])
+        # C#: inside Process.Start, options before -Command, and CliWrap, as with every reading on
+        self.assertEqual(found("App/Run.cs", "Process.Start(new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\"));\n"
+                                             "var r = Cli.Wrap(\"sh\").WithArguments(new[] { \"-c\", cmd });\n"
+                                             "Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n"
+                                             "var p = new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\");\n"),
+                         [(1, "major"), (2, "major"), (3, "major"), (4, "major")])
 
 
 class ProcessBuilderOwnFlag(unittest.TestCase):
@@ -369,5 +371,136 @@ class ProcessBuilderOwnFlag(unittest.TestCase):
                          [(1, "major")])
 
 
+
+
+class RubyNotRun(unittest.TestCase):
+    """A method defined by the name of a command runner, and Ruby's embedded documentation, run nothing."""
+
+    def test_a_method_named_exec_or_system(self):
+        self.assertEqual(found("lib/runner.rb", "class Runner\n  def exec(cmd)\n    run(cmd)\n  end\nend\n"), [])
+        self.assertEqual(found("lib/host.rb", "module Host\n  def self.system(name)\n    @systems[name]\n  end\nend\n"), [])
+        self.assertEqual(found("lib/runner.rb", "  def exec(cmd)\n    system(\"sh -c #{cmd}\")\n  end\n"), [(2, "major")])
+
+    def test_embedded_documentation(self):
+        self.assertEqual(found("lib/task.rb", "=begin\nRun it like this:\n  `rake db:migrate #{env}`\n=end\nputs 1\n"), [])
+        self.assertEqual(found("lib/task.rb", "puts 1\n=begin\n`ls #{dir}`\n"), [])     # never closed: to the end
+        self.assertEqual(found("lib/task.rb", "=begin\nnote\n=end\nout = `ls #{dir}`\n"), [(4, "major")])
+
+    def test_only_at_the_start_of_a_line(self):
+        for text in ("x = 1\n  =begin\n`ls #{dir}`\n", "start=begin_time\n`ls #{dir}`\n", "=beginning\n`ls #{dir}`\n"):
+            self.assertEqual(found("lib/task.rb", text), [(len(text.splitlines()), "major")], text)
+
+    def test_not_inside_a_heredoc(self):
+        self.assertEqual(found("lib/task.rb", "doc = <<~TXT\n=begin\nTXT\nout = `ls #{dir}`\n"), [(4, "major")])
+
+
+_NET = """using System.Diagnostics;
+namespace A {
+    public static class Net {
+        public static void Show() {
+            Run(%s);
+        }
+
+        %s static void Run(string command)
+        {
+            var process = Process.Start(new ProcessStartInfo("cmd", "/c " + command)
+            {
+                UseShellExecute = false,
+            });
+            process.WaitForExit();
+        }
+    }
+}
+"""
+
+
+def net(caller='"ipconfig /all"', mods="private", edit=None):
+    text = _NET % (caller, mods)
+    return found("App/Net.cs", edit(text) if edit else text)
+
+
+class CSharpPrivateHelper(unittest.TestCase):
+    """A string parameter of a private C# method that every call in the file gives fixed text: the command is fixed
+    as the code stands, reported minor with what makes it so. Every other shape stays major."""
+
+    def test_every_caller_passes_fixed_text(self):
+        for caller in ('"ipconfig /all"', 'string.Format(@"ipconfig /all")', '$"ipconfig /all"', '@"ipconfig /all"'):
+            self.assertEqual(net(caller), [(10, "minor")], caller)
+
+    def test_it_says_why(self):
+        sf = source_from_text("App/Net.cs", "/fixture/App/Net.cs", _NET % ('"ipconfig /all"', "private"))
+        (f,) = scan_sources([sf], ScanOptions(rule_ids={"JH103"})).findings
+        self.assertEqual(f.confidence, "medium")
+        self.assertIn("every call of the method in this file passes fixed text", f.message)
+        self.assertNotIn("fixed literal with no interpolated", f.message)
+
+    def test_a_caller_passing_a_value(self):
+        for caller in ("userInput", '$"ping {host}"', 'string.Format("ping {0}", host)', '"ping " + host',
+                       'command: "ipconfig"'):
+            self.assertEqual(net(caller), [(10, "major")], caller)
+        self.assertEqual(net(edit=lambda t: t.replace("            Run(", "            Run(arg);\n            Run(")),
+                         [(11, "major")])
+
+    def test_a_method_others_can_call(self):
+        for mods in ("public", "internal", "protected", "private protected", "", "public static async"):
+            self.assertEqual(net(mods=mods), [(10, "major")], mods)
+        self.assertEqual(net(edit=lambda t: t.replace("static class", "static partial class")), [(10, "major")])
+
+    def test_the_method_named_without_a_call(self):
+        self.assertEqual(net(edit=lambda t: t.replace("            Run(", "            Action<string> a = Run;\n"
+                                                                        "            Run(")), [(11, "major")])
+        self.assertEqual(net(edit=lambda t: t.replace("            Run(", "            Log(nameof(Run));\n"
+                                                                        "            Run(")), [(11, "major")])
+
+    def test_no_caller(self):
+        self.assertEqual(net(edit=lambda t: t.replace('            Run("ipconfig /all");\n', "")), [(9, "major")])
+
+    def test_the_parameter_changed_before_the_shell(self):
+        for change in ("command += extra;", "command = Read();", "Fill(ref command);", "command ??= other;"):
+            self.assertEqual(net(edit=lambda t: t.replace("        {\n            var process",
+                                                          "        {\n            %s\n            var process" % change)),
+                             [(11, "major")], change)
+        self.assertEqual(net(edit=lambda t: t.replace("        {\n            var process",
+                                                      "        {\n            if (command == \"x\") return;\n"
+                                                      "            var process")), [(11, "minor")])
+
+    def test_a_parameter_with_a_default_or_modifier(self):
+        for sig in ('string command = "dir"', "ref string command", "params string[] command", "object command"):
+            self.assertEqual(net(edit=lambda t: t.replace("Run(string command)", "Run(%s)" % sig)), [(10, "major")], sig)
+
+    def test_another_parameter_of_the_same_method(self):
+        text = _NET % ('"ipconfig /all", user', "private")
+        text = text.replace("Run(string command)", "Run(string command, string extra)").replace(
+            '"/c " + command', '"/c " + command + extra')
+        self.assertEqual(found("App/Net.cs", text), [(10, "major")])
+        text = text.replace('"ipconfig /all", user', '"ipconfig /all", "/all"')
+        self.assertEqual(found("App/Net.cs", text), [(10, "minor")])
+
+    def test_a_private_method_above_whose_body_closed(self):
+        # the method around the line has a head this reading does not take (a return type with a space), so the
+        # nearest head above is the private one, whose body has closed
+        self.assertEqual(found("App/B.cs", "using System.Diagnostics;\npublic class B {\n"
+                                           "    private static void Helper(string command) { Log(command); }\n"
+                                           "    public static Dictionary<string, string> Go(string command)\n    {\n"
+                                           "        Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n"
+                                           "    }\n    public static void Main() { Helper(\"x\"); }\n}\n"),
+                         [(6, "major")])
+
+    def test_an_expression_bodied_private_method_above(self):
+        self.assertEqual(found("App/B.cs", "using System.Diagnostics;\npublic class B {\n"
+                                           "    private static string Q(string command) => command.Trim();\n"
+                                           "    public static Dictionary<string, string> Go(string command)\n    {\n"
+                                           "        Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n"
+                                           "    }\n    public static void Main() { Q(\"x\"); }\n}\n"),
+                         [(6, "major")])
+
+    def test_an_expression_bodied_method(self):
+        text = ("using System.Diagnostics;\npublic static class C {\n    public static void Main() { Run(\"dir\"); }\n"
+                "    private static Process Run(string command) => Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n}\n")
+        self.assertEqual(found("App/C.cs", text), [(4, "minor")])
+        self.assertEqual(found("App/C.cs", text.replace('Run(\"dir\")', "Run(arg)")), [(4, "major")])
+
+
 if __name__ == "__main__":
     unittest.main()
+

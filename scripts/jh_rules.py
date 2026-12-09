@@ -1703,6 +1703,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     _CPP_TEST_FILES.clear()
     _RUBY_HEREDOCS.clear()
+    _RUBY_DOCS.clear()
     _RUBY_PERCENT.clear()
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     # JH502: the project's assertion helpers, collected once, and only when the rule runs
@@ -1991,6 +1992,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             message = (rule.message + " The command is a fixed literal with no interpolated or "
                                        "concatenated value, so nothing attacker-controlled reaches the shell; a "
                                        "minor hygiene note, not a shell-injection.")
+                        elif verdict == "callers":
+                            severity, confidence = "minor", "medium"
+                            message = _CALLERS_FIXED_NOTE % rule.message
                         elif verdict == "unseen":
                             severity, confidence = "minor", "low"
                             message = (rule.message + " The command string comes from a variable made out of sight "
@@ -2004,6 +2008,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             message = (rule.message + " The command is a fixed literal with no interpolated or "
                                        "concatenated value, so nothing attacker-controlled reaches the shell; a "
                                        "minor hygiene note, not a shell-injection.")
+                        elif cs_shell == "callers":
+                            severity, confidence = "minor", "medium"
+                            message = _CALLERS_FIXED_NOTE % rule.message
                         elif cs_shell == "unseen":
                             severity, confidence = "minor", "low"
                             message = (rule.message + " A shell is started with a command flag, but the command "
@@ -3411,8 +3418,10 @@ def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
 
 
 def _command_string_kind(sf: SourceFile, idx: int, command: Optional[str]) -> str:
-    """How fixed a command string is: "fixed" for a literal or a name assigned only fixed text, "major" for one that
-    holds a value (an interpolation, a +, any other name), "unseen" when it is not there."""
+    """How fixed a command string is: "fixed" for a literal or a name assigned only fixed text, "callers" (C#) when a
+    part is a parameter of a private method that every caller in the file gives fixed text (_csharp_param_fixed_by_
+    callers), "major" for one that holds any other value (an interpolation, a +, any other name), "unseen" when it is
+    not there."""
     if command is None:
         return "unseen"
     command = command.strip()
@@ -3422,8 +3431,102 @@ def _command_string_kind(sf: SourceFile, idx: int, command: Optional[str]) -> st
         return "major" if re.search(r"(?<!\{)\{(?!\{)", command) else "fixed"
     if "+" in re.sub(_PLAIN_LIT, "''", command):
         parts = [p.strip() for p in re.sub(_PLAIN_LIT, "''", command).split("+")]
-        return "fixed" if all(p == "''" or _fixed_operand(sf, idx, p) for p in parts) else "major"
-    return "fixed" if _fixed_operand(sf, idx, command) else "major"
+    else:
+        parts = [command]
+    if all(p == "''" or _fixed_operand(sf, idx, p) for p in parts):
+        return "fixed"
+    if all(p == "''" or _fixed_operand(sf, idx, p) or _csharp_param_fixed_by_callers(sf, idx, p) for p in parts):
+        return "callers"                # fixed only through what every caller in the file passes
+    return "major"
+
+
+_CALLERS_FIXED_NOTE = ("%s The command joins a parameter of this private method, and every call of the method in "
+                       "this file passes fixed text there; a call added later that passes a value would make it a "
+                       "shell injection.")
+_CS_HEAD_RE = re.compile(r"^\s{0,80}((?:(?:public|private|protected|internal|static|async|virtual|override|sealed|"
+                         r"unsafe|extern|new|abstract|partial)\s{1,8})*)(?!(?:return|new|await|var|if|else|while|"
+                         r"for|foreach|switch|using|lock|catch|throw|yield)\b)[\w.<>\[\],?]{1,80}\s{1,8}"
+                         r"([A-Za-z_]\w{0,63})\s{0,4}\(([^()]{0,400})\)\s{0,4}(\{.{0,400}|=>.{0,400})?$")
+_CS_FIXED_ARG_RE = re.compile(r"@?%s|(?:\$@?|@\$)\"[^{}\"]*\"|(?:string|String)\.Format\s{0,4}\(\s{0,4}@?%s\s{0,4}\)"
+                              % (_PLAIN_LIT, _PLAIN_LIT))
+
+
+def _csharp_param_fixed_by_callers(sf: SourceFile, idx: int, name: str) -> bool:
+    """True when name is a string parameter of the explicitly private C# method around line idx, never assigned in it
+    before that line, the file declares no partial type, and every mention of the method elsewhere in the file (at
+    least one) is a call passing fixed text in that place: a literal, an interpolated string with no holes, or
+    string.Format of a literal with no format items. A private member of a whole type can be called only from that
+    type, so every caller is in this file. A private protected method, a parameter with a default or a modifier
+    (ref, out, params), a method passed or named without a call, or any other argument: False."""
+    if sf.lang != "csharp" or not re.fullmatch(r"[A-Za-z_]\w{0,63}", name):
+        return False
+    lines = sf.nocomment
+    if any(re.search(r"\bpartial\b", line) for line in lines):
+        return False
+    head = None
+    for j in range(idx - 1, max(-1, idx - 1 - 300), -1):
+        head = _CS_HEAD_RE.match(lines[j])
+        if head:
+            break
+    if not head:
+        return False
+    mods = head.group(1).split()
+    if "private" not in mods or "protected" in mods:
+        return False
+    # the method's body must still be open at line idx (a head above whose body closed is another method)
+    if (head.group(4) or "").startswith("=>"):
+        if j != idx - 1:
+            return False
+    else:
+        depth, opened = 0, False
+        for k in range(j, idx - 1):
+            for ch in re.sub(_PLAIN_LIT, "''", lines[k]) if k != j else re.sub(_PLAIN_LIT, "''", lines[k][head.end(3):]):
+                if ch == "{":
+                    depth, opened = depth + 1, True
+                elif ch == "}":
+                    depth -= 1
+                    if opened and depth == 0:
+                        return False
+        if not opened and not re.match(r"\s{0,80}\{", lines[idx - 1] if j == idx - 1 else ""):
+            if depth == 0 and j != idx - 1:
+                return False
+    params, buf, angle = [], "", 0
+    for ch in head.group(3):
+        angle += (ch == "<") - (ch == ">")
+        if ch == "," and angle == 0:
+            params.append(buf); buf = ""
+        else:
+            buf += ch
+    params.append(buf)
+    pos = None
+    for k, p in enumerate(params):
+        p = re.sub(r"^\s{0,8}(?:\[[^\]]{0,200}\]\s{0,8})*", "", p).strip()
+        words = p.split()
+        if words and words[-1] == name:
+            if len(words) != 2 or words[0] not in ("string", "String", "string?") or "=" in p:
+                return False
+            pos = k
+    if pos is None:
+        return False
+    assign = re.compile(r"(?<![\w.])%s\s{0,4}(?:[+\-*/?]{0,2}=)(?!=)|\b(?:ref|out)\s{1,4}%s\b" % (name, name))
+    if any(assign.search(re.sub(_PLAIN_LIT, "''", lines[k])) for k in range(j + 1, idx - 1)):
+        return False
+    method, calls = head.group(2), 0
+    mention = re.compile(r"(?<![\w$@])%s\b" % re.escape(method))
+    for i, line in enumerate(lines):
+        if i == j:
+            continue
+        bare = re.sub(_PLAIN_LIT, lambda m: " " * len(m.group(0)), line)
+        for m in mention.finditer(bare):
+            after = re.match(r"\s{0,4}\(", bare[m.end():])
+            if not after:
+                return False                    # passed as a delegate, named by nameof, or a field of that name
+            text = " ".join([line[m.end() + after.end():]] + lines[i + 1:i + 8])
+            args = _call_args("(" + text, 1)
+            if not args or len(args) <= pos or not _CS_FIXED_ARG_RE.fullmatch(args[pos].strip()):
+                return False
+            calls += 1
+    return calls > 0
 
 
 _CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:(?i:-NoProfile|-NonInteractive|-NoLogo|-ExecutionPolicy\s{1,4}\w{1,20}|'
@@ -3432,13 +3535,13 @@ _CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:(?i:-NoProfile|-NonInter
 
 # On the 4.25.0 measurement, a shell given its command after -c, /c or -Command was too often wrong in JavaScript,
 # TypeScript, Go, C#, Dart and Swift (a quarter to a half of a fresh sample): whether the value put in was safe hung on
-# code one file does not show (a closed list elsewhere, a caller passing only literals, a quoting helper). There the
-# new readings are held back: Node's shell: true and shelljs stay, and C# keeps the reading 4.24.0 had. Tests switch
-# SHELL_HELD_READINGS_ON on, so the rest stays tested.
+# code one file does not show (a closed list elsewhere, a caller passing only literals, a quoting helper). The new
+# readings are held back in all but C#: Node's shell: true and shelljs stay. C# keeps its new readings, because .NET
+# coverage comes first; the release notes give how often they were wrong. Tests switch SHELL_HELD_READINGS_ON on, so
+# the rest stays tested.
 SHELL_HELD_READINGS_ON = False
 SHELL_HELD_FLAG = frozenset(("js", "ts", "vue", "svelte"))          # only a shell given a command flag held
-SHELL_HELD_WHOLE = frozenset(("go", "csharp", "dart", "swift"))     # every new shell reading held
-_CS_SHELL_ARGS_424 = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
+SHELL_HELD_WHOLE = frozenset(("go", "dart", "swift"))               # every new shell reading held
 
 
 def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
@@ -3452,7 +3555,7 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     text = text[:end.start()] if end else text
     program = arguments = None
     call = re.match(r"(?:Process\.Start|new\s{1,4}ProcessStartInfo)\s{0,4}\(", text)
-    if call and SHELL_HELD_READINGS_ON and re.match(r"\s{0,4}new\s{1,4}ProcessStartInfo\b", text[call.end():]):
+    if call and re.match(r"\s{0,4}new\s{1,4}ProcessStartInfo\b", text[call.end():]):
         text = text[call.end():].lstrip()           # Process.Start(new ProcessStartInfo(...)): the inner call
         call = re.match(r"new\s{1,4}ProcessStartInfo\s{0,4}\(", text)
     args = _call_args(text, call.end()) if call else None
@@ -3466,8 +3569,7 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     if not program or not re.fullmatch(_PLAIN_LIT, program):
         return None
     name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1])[-1].lower())
-    flags = _CS_SHELL_ARGS if SHELL_HELD_READINGS_ON else _CS_SHELL_ARGS_424    # options before the flag: held
-    if name not in _COMMAND_SHELLS or not arguments or not flags.match(arguments):
+    if name not in _COMMAND_SHELLS or not arguments or not _CS_SHELL_ARGS.match(arguments):
         return None
     return _command_string_kind(sf, idx, arguments)
 
@@ -3643,6 +3745,32 @@ def _ruby_heredoc_lines(sf: SourceFile) -> Set[int]:
             continue
         waiting = [m.group(2) for m in _RUBY_HEREDOC_RE.finditer(sf.code[n - 1] if n <= len(sf.code) else line)]
     _RUBY_HEREDOCS[id(sf)] = (sf, inside)
+    return inside
+
+
+_RUBY_DOCS: Dict[int, Tuple[SourceFile, Set[int]]] = {}           # this scan's =begin ... =end lines by file
+
+
+def _ruby_doc_lines(sf: SourceFile) -> Set[int]:
+    """1-based numbers of the lines of Ruby's embedded documentation: from a line that starts with =begin to the line
+    that starts with =end, both included, which Ruby does not run. Only at the start of a line, as Ruby requires: a
+    `start=begin_time` in code opens nothing. An =begin never closed runs to the end of the file, as in Ruby. Lines
+    inside a heredoc are its text, so an =begin there opens nothing."""
+    known = _RUBY_DOCS.get(id(sf))
+    if known is not None and known[0] is sf:
+        return known[1]
+    inside: Set[int] = set()
+    heredoc = _ruby_heredoc_lines(sf)
+    open_ = False
+    for n, line in enumerate(sf.raw, 1):
+        if open_:
+            inside.add(n)
+            if re.match(r"=end(?:\s|$)", line):
+                open_ = False
+        elif n not in heredoc and re.match(r"=begin(?:\s|$)", line):
+            inside.add(n)
+            open_ = True
+    _RUBY_DOCS[id(sf)] = (sf, inside)
     return inside
 
 
@@ -3879,8 +4007,10 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
             return None                             # proc_open(['ls', $dir]): an argument list, no shell
         return "fixed" if _plain_literal(args[0], lang) is not None else "major"
     if lang == "ruby":
-        if idx in _ruby_heredoc_lines(sf) or _ruby_in_percent_literal(sf, idx, start):
-            return None                             # text: a heredoc's, %q( ... `x` ... ), %w[system exec]                             # backticks in a heredoc's text: Markdown, not a command
+        if idx in _ruby_heredoc_lines(sf) or idx in _ruby_doc_lines(sf) or _ruby_in_percent_literal(sf, idx, start):
+            return None                             # text: a heredoc's, =begin documentation, %q( `x` ), %w[exec]
+        if re.search(r"\bdef\s{1,4}(?:self\s{0,4}\.\s{0,4})?$", sf.nocomment[idx - 1][:start]):
+            return None                             # def exec(cmd), def self.system(name): a method defined by that name
         if text.startswith("`"):
             prefix = sf.nocomment[idx - 1][:start]
             if re.search(r"<<[~-]?$", prefix):         # <<-`EXEC`: the heredoc's lines are the command, run by a shell
