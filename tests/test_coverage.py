@@ -126,6 +126,12 @@ class Measure(Repo):
         self.assertEqual([r["format"] for r in cov["reports"]], ["cobertura", "lcov"])
         self.assertEqual([len(r["sha256"]) for r in cov["reports"]], [64, 64])
 
+    def test_a_report_is_named_without_the_folders_around_it(self):
+        path = self.report(lcov({"src/util.py": UTIL}))
+        r = self.review(reports=[path])
+        self.assertEqual(json.loads(r.stdout)["coverage"]["reports"][0]["file"], os.path.basename(path))
+        self.assertNotIn(self.out, self.review(reports=[path], fmt="--sarif").stdout)
+
     def test_a_changed_file_no_report_names_is_counted_neither_way(self):
         cov = self.coverage(cobertura({"src/calc.py": CALC}))
         self.assertEqual(cov["no_coverage_data"], ["NOTES.md", "src/util.py"])

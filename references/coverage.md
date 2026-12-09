@@ -125,7 +125,9 @@ removes or changes a finding, and it never enters the Jank Score or the passport
 | `--json` | a `coverage` object: `measured`, `added_lines`, `executable`, `covered`, `share` (null with nothing to measure), `files`, `no_coverage_data`, `reports` (each with its SHA-256), `not_covered`, and `gate` when `--min-new-coverage` is given; the review's `gate` gains `min_new_coverage`, `coverage_result` and `failed_by` |
 | `--sarif` | the same object in the jankhunt42 run's `properties.coverage` |
 
-The reports' SHA-256 digests are part of the review's `scan_id`. A review without `--coverage` is unchanged.
+The reports' SHA-256 digests are part of the review's `scan_id`. A review without `--coverage` is unchanged. A report
+is named relative to the working folder when it lies inside it, otherwise by its name alone, so no review carries the
+folders around it.
 
 ## Not covered
 
