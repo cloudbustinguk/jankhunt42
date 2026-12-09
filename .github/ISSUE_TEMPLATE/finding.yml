@@ -1,0 +1,49 @@
+name: A finding was wrong, or a problem was missed
+description: A finding that was wrong or rated too high or too low, a problem that was not reported, or a report that was hard to follow.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports like this are how the rules get better. Please do not paste private code, secrets or the name of a
+        private project: a few made-up lines with the same shape are enough.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened
+      options:
+        - A finding was wrong (what it claims is not there)
+        - A finding was right but rated too high or too low
+        - A problem was not reported
+        - The report was hard to follow
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `jankhunt42 --version` prints.
+      placeholder: jankhunt42 4.24.0
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule and language
+      description: The rule from the finding (for example JH104) and the file's language. For a missed problem, the language and what should have been reported.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: A small example
+      description: A few lines with the same shape as the code, made up if the code is private. No secrets.
+      render: text
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else (optional)
+      description: For example how the software was built (with an AI agent, a low-code tool, by hand) and which part of the report was unclear.
