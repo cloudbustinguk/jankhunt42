@@ -233,9 +233,7 @@ RULES: List[Rule] = [
           # quoted SQL text, the commonest injection shape)
           r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
           r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
-          # Rust: format! whose SQL text holds a {} placeholder or an inline {name}
-          r"(?i)\bformat!\s{0,4}\(\s{0,4}\"(?:[^\"\\\n]|\\.){0,400}?\b(?:select\b(?:[^\"\\\n]|\\.){0,200}\bfrom|"
-          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:[^\"\\\n]|\\.){0,400}?(?<!\{)\{(?!\{)(?#L:rust)",
+          # (Rust SQL built with format! was withdrawn before release: most sampled findings were wrong)
           _SQL_CALL_PATTERN,
       )),
     R("JH105", "TLS verification disabled", "major", "security",
@@ -375,20 +373,17 @@ RULES: List[Rule] = [
           r"(?i)\b(?:host|bind|listen|address|addr)\s*\(\s*['\"]0\.0\.0\.0",
           r"(?i)\b(?:listen|bind)\s*\(\s*[^,\n]{0,40},\s*['\"]0\.0\.0\.0",
           r"(?i)['\"]0\.0\.0\.0['\"]\s*,\s*(?:port|host)\b",
-          # Rust: a (host, port) tuple, SocketAddr from [0, 0, 0, 0], and the unspecified address constants
-          r"\b(?:bind|listen|serve|run)\s{0,4}\(\s{0,4}&?\(\s{0,4}\"0\.0\.0\.0\"(?#L:rust)",
-          r"(?:\bSocketAddr::(?:from|new)|\.bind|\.run|\.serve)\s{0,4}\(\s{0,4}\(\s{0,4}\[\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\](?#L:rust)",
-          r"\bIpv[46]Addr::UNSPECIFIED\b|\bIpv4Addr::new\s{0,4}\(\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4},\s{0,4}0\s{0,4}\)(?#L:rust)",
+          # (Rust's (host, port) tuple, SocketAddr from [0, 0, 0, 0] and the unspecified address constants were
+          # withdrawn before release: most sampled findings were wrong)
       )),
     R("JH118", "Review XML parser for XXE", "minor", "security",
       "XML parsers can resolve external entities or expand hostile payloads unless hardened.",
       "Disable DTDs/external entities (defusedxml, resolve_entities=False) and cap input size.",
       confidence="low", langs=PY + JVM + ("php", "csharp", "ruby"),
       patterns=(r"\b(?:xml\.etree\.ElementTree|xml\.dom\.minidom|xml\.sax|lxml\.etree)[^\n]{0,40}\.(?:parse|fromstring|XML)\s*\(",
-                # C#: DTD processing switched on, or a resolver that fetches external entities
-                r"\bDtdProcessing\s{0,4}=\s{0,4}DtdProcessing\.Parse\b(?#L:csharp)",
-                r"\bXmlResolver\s{0,4}=\s{0,4}new\s{1,4}XmlUrlResolver\s{0,4}\((?#L:csharp)",
-                r"\bProhibitDtd\s{0,4}=\s{0,4}false\b(?#L:csharp)")),
+                # (C#'s DtdProcessing.Parse, XmlUrlResolver and ProhibitDtd = false were withdrawn before release: most
+                # sampled findings were wrong: a schema set's resolver, a test of the hardening, a restricted resolver)
+                )),
     R("JH119", "Unsafe tar extraction", "major", "security",
       "extractall on an untrusted tar can write outside the target directory (zip-slip/path traversal).",
       "Validate every member path, reject absolute/.. entries, and extract into a fresh sandbox directory.",
@@ -831,10 +826,10 @@ RULES: List[Rule] = [
                 r"\b(?:describe|test|context|suite|specify|feature|module|QUnit|tap|fixture|scenario|bench)\.skip\s*\(",
                 r"(?<![\w$.])(?:it|t)\.skip\s*\(\s*[\"'`]", r"\bpytest\.skip\s*\(", r"\bthis\.skip\s*\(\s*\)",
                 r"\bxit\s*\(", r"\bxdescribe\s*\(", r"\bt\.Skip\s*\(", r"@Disabled\b",
-                # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]; Rust's #[ignore]
+                # C#: xUnit's Skip, NUnit's and MSTest's [Ignore]. (Rust's #[ignore] was withdrawn before release: about
+                # half the sampled findings were tests the project runs on purpose with --ignored)
                 r"\[\s{0,4}(?:Fact|Theory)\s{0,4}\([^)\n]{0,300}\bSkip\s{0,4}=(?#L:csharp)",
-                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)(?#L:csharp)",
-                r"^\s{0,40}#\[\s{0,4}ignore\b(?#L:rust)")),
+                r"^\s{0,40}\[\s{0,4}(?:[\w\s,()=\"]{0,200},\s{0,4})?Ignore\b(?!\w)(?#L:csharp)")),
     R("JH502", "Test without assertions", "minor", "tests",
       "This test executes code but never checks a result, so it cannot fail meaningfully.",
       "Assert the observable behavior, or remove the test if it only checks 'no exception'.",
@@ -1508,6 +1503,24 @@ class _FindingAcceptor:
         return kept
 
 
+# Rules withdrawn from a language before 4.24.0. Every finding each gave on the release measurement's 2,475
+# repositories was read against the code, and most were wrong, the rest at most minor (CHANGELOG, 4.24.0). They may
+# return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
+# C has no + on strings, so JH104 there matched little but pointer arithmetic, and a .h header read as C often holds C++.
+WITHDRAWN_READINGS_ON = False
+WITHDRAWN_READINGS = frozenset((
+    ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
+    ("JH501", "text"),
+    ("JH306", "toml"),         # another language's suppression syntax named in a comment, which suppresses nothing here
+    ("JH306", "yaml"),
+    ("JH502", "ruby"),         # `it("...") { ... }` with parentheses is not read, so its expectation is missed
+    ("JH502", "go"),           # a call named test(...) (a helper, a closure, jq's test) taken for a test
+    ("JH104", "c"),            # integers, constant names and ? placeholders taken for spliced-in values
+    ("JH104", "cpp"),
+    ("JH104", "dart"),
+))
+
+
 def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] = None) -> ScanResult:
     opts = options or ScanOptions()
     _compile_rules()
@@ -1534,6 +1547,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
         for rule in RULES:
             if not path_matches(rule, sf):
                 continue
+            if (rule.id, sf.lang) in WITHDRAWN_READINGS and not WITHDRAWN_READINGS_ON:
+                continue                # withdrawn before 4.24.0 (WITHDRAWN_READINGS)
             if "test-exclude" in rule.tags and "test" in sf.kinds:
                 continue
             if "minified" in sf.kinds and "secret" not in rule.tags and rule.category != "agent" and rule.id != "JH131" and "dotnet" not in rule.tags:
@@ -1764,6 +1779,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         message = (rule.message + " ProcessBuilder runs no shell itself; its single argument hides "
                                    "what runs, so check that it never starts a shell with -c.")
                     if rule.id == "JH103" and "Command::new" in pat.pattern:
+                        if not RUST_JH103:
+                            continue            # withdrawn (RUST_JH103)
                         rust_shell = _rust_command_shell(sf, idx, m.start())
                         if rust_shell is None:
                             continue            # Command runs the program named, with no shell between
@@ -2884,6 +2901,12 @@ _COMMAND_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "ash", "fi
 _SHELL_FLAG = r'"(?:-c|-lc|-ic|/c|/C|/k|/K|-Command|-command)"'
 
 
+# JH103 on Rust's Command is withdrawn: judged samples found about half wrong (a `cmd /c start` given a variable URL
+# called a fixed literal, a program run with no shell at all, a payload passed on standard input taken for a command).
+# Not read while this is False; the code stays for a later release, when a fresh judged sample shows most of it right
+RUST_JH103 = False
+
+
 def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     """JH103 in Rust. Command::new runs the program it names with separate arguments; no shell parses them. None
     unless the statement starts a shell with a command flag: a shell named by a literal and given -c (or /c,
@@ -3116,12 +3139,83 @@ def _argv_without_shell(sf: SourceFile, idx: int, col: int, pattern: str) -> boo
     tail = sf.nocomment[idx - 1][col:]
     if "ProcessBuilder" in pattern:
         return False                    # decided by _processbuilder_shell in scan_sources
+    if pattern == r"\bIO\.popen\s*\(":
+        return sf.lang == "ruby" and _ruby_popen_argv(sf, idx, col)
     call = tail + " " + " ".join(sf.nocomment[idx:idx + 2])
     m = re.match(r"Runtime\.getRuntime\(\)\.exec\s*\(\s*new\s+String\s*\[\s*\]\s*\{\s*\"([^\"\\]*)\"", call)
     if not m:
         return False
     program = re.split(r"[\\/]", m.group(1).strip())[-1].lower()
     return bool(program) and re.sub(r"\.exe$", "", program) not in _SHELL_PROGRAMS
+
+
+_RUBY_ARRAY_START = re.compile(r"\s*(?:\[|%[wWiI][\[({<|])")
+
+
+def _ruby_popen_argv(sf: SourceFile, idx: int, col: int) -> bool:
+    """IO.popen given an argument array runs the program itself, with no shell (Ruby's argv form):
+    IO.popen(["wc", "-l", path]), IO.popen(env, [ruby, script, *args]), and a name assigned only array
+    literals in the lines above it. A string, a name assigned anything else, or one with no assignment in
+    sight is left to be reported. Read from the match on."""
+    text = " ".join([sf.code[idx - 1][col:]] + sf.code[idx:idx + 2])
+    m = re.match(r"IO\.popen\s*\(", text)
+    if not m:
+        return False
+    args: List[str] = []
+    depth, buf = 0, ""
+    for ch in text[m.end():]:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if ch == "," and depth == 0:
+            args.append(buf.strip())
+            buf = ""
+            if len(args) == 2:
+                break
+        else:
+            buf += ch
+    else:
+        return False                    # the call does not close within three lines: not read
+    if len(args) < 2:
+        args.append(buf.strip())
+    # the command is the first argument, or the second after an environment; an array in second place can only be
+    # the argument array, since the other second arguments, a mode or options, are a string or a hash
+    for arg in args[:2]:
+        if _RUBY_ARRAY_START.match(arg):
+            return True
+        if re.fullmatch(r"[a-z_]\w*", arg) and _ruby_name_is_array(sf, idx, arg):
+            return True
+    return False
+
+
+def _ruby_name_is_array(sf: SourceFile, idx: int, name: str) -> bool:
+    """name is a local of the call's method that is only ever assigned array literals: at least one assignment in
+    the 60 lines above the call, back to the method's def, and every assignment of it from there to 60 lines below
+    (or the next def) an array literal. A block parameter or a multiple assignment of the name is not read."""
+    n = re.escape(name)
+    assign = re.compile(r"\s*%s\s*(?:\|\||&&|\+)?=(?![=~>])\s*(.*)" % n)
+    other = re.compile(r"\|[^|]*\b%s\b[^|]*\||(?:\b%s\s*,|,\s*%s\b)[^=]*=(?![=~>])" % (n, n, n))
+    assigned = False
+    above = range(idx - 2, max(-1, idx - 62), -1)
+    below = range(idx, min(len(sf.code), idx + 60))
+    for lines, stop_after in ((above, True), (below, False)):
+        for k in lines:
+            line = sf.code[k]
+            if not stop_after and re.match(r"\s*def\b", line):
+                break
+            a = assign.match(line)
+            if a:
+                if not _RUBY_ARRAY_START.match(a.group(1)):
+                    return False
+                assigned = assigned or stop_after
+            elif other.search(line):
+                return False
+            if stop_after and re.match(r"\s*def\b", line):
+                break
+    return assigned
 
 
 # the command is the call's first argument and a plain literal (r/b/u prefixes, never f), followed

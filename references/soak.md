@@ -59,9 +59,12 @@ longer available.
 
 **Release measurement.** A release is compared, before it ships, with the previous one on a full scan of the same
 **1,840** repositories from this corpus (1,239 found by code search, 396 ordinary, 205 vibe-coded), in the same
-locked-down containers; the release's changelog entry states what changed. 4.22.0, 4.22.1, 4.22.2, 4.23.1, 4.23.2
-and 4.23.3 were measured this way; for 4.23.2 the reach map was measured as well, and for 4.23.3 the reach map and
-the passport. 4.22.3, 4.22.4, 4.22.5 and 4.23.0
+locked-down containers; the release's changelog entry states what changed. 4.22.0, 4.22.1, 4.22.2, 4.23.1, 4.23.2,
+4.23.3 and 4.24.0 were measured this way; for 4.23.2 the reach map was measured as well, and for 4.23.3 and 4.24.0
+the reach map and the passport. 4.24.0 was also measured on 635 more repositories, mainly .NET, and every finding
+it reports for the first time or at another level sits in a group (the file's language and the rule) of which a
+sample was labelled by frontier AI models. The groups unchanged since 4.23.3 were sampled too, and where every
+sampled finding of a group was wrong, every finding in it was read. 4.22.3, 4.22.4, 4.22.5 and 4.23.0
 were not: before they shipped, 4.22.4, 4.22.5 and 4.23.0 were
 compared on 126 repositories from the corpus and 4.22.3 on none, and their changelog entries carry no measurement.
 All four were measured on the 1,840 after release, on 2026-11-29, each against the release before it:

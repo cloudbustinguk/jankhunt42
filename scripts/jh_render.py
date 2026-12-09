@@ -313,11 +313,11 @@ def render_summary(result: Any, meta: Dict[str, Any], out_path: Optional[str] = 
         lines.append("set aside:")
         for _, text in held:
             lines.append("  " + _short(text.replace("`", ""), 160))
-    imported_from = import_lines(meta)
+    imported_from = import_lines(meta, path_width=60)      # the path shortens, never the counts behind it
     if imported_from:
         lines.append("imported (not in the Jank Score):")
         for text in imported_from[:20]:
-            lines.append("  " + _short(text, 200))
+            lines.append("  " + _short(text, 300))
     unread = list(meta.get("archive_warnings") or ())
     if unread:                                   # never a clean-looking overview when part of the project was not read
         lines.append("not read: %d item%s, e.g. %s" % (len(unread), "" if len(unread) == 1 else "s",
@@ -351,11 +351,11 @@ def _short(text: Any, limit: int) -> str:
     return s if len(s) <= limit else s[:limit - 1] + "\u2026"
 
 
-def import_lines(meta: Dict[str, object]) -> List[str]:
+def import_lines(meta: Dict[str, object], path_width: Optional[int] = None) -> List[str]:
     """One line per --import file: the tool and version, results read, imported, and the rest by reason."""
     import jh_import
     summaries = meta.get("imports") or []
-    return [_no_control(text) for text in jh_import.lines(summaries)] if isinstance(summaries, list) else []
+    return [_no_control(text) for text in jh_import.lines(summaries, path_width)] if isinstance(summaries, list) else []
 
 
 def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:

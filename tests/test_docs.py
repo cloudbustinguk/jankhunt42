@@ -272,7 +272,8 @@ class PinningLadder(unittest.TestCase):
             self.assertEqual(table[rid], "minor", rid)      # JH417 and JH424 also give info; the table shows the highest
 
     def test_the_changelog_names_each_rating(self):
-        text = " ".join(read("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0].split())
+        # the ladder came with 4.24.0: its entry, wherever later entries put it
+        text = " ".join(read("CHANGELOG.md").split("## [4.24.0]", 1)[1].split("\n## [", 1)[0].split())
         for rid in ("JH417", "JH705", "JH421", "JH142", "JH404", "JH435"):
             self.assertIn("`%s`" % rid, text)
         self.assertNotIn("is shown by a default scan.**", text)

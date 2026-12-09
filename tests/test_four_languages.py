@@ -1,11 +1,25 @@
 """What each rule reports in C#, Python, JavaScript/TypeScript and Rust: for each language and rule, the standard idiom
 a reviewer expects reported, and beside it the nearest harmless shape that must not be reported at that level.
 Invented text only."""
+import contextlib
 import unittest
 
 import _util  # noqa: F401  (puts scripts/ on the path)
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
+
+
+@contextlib.contextmanager
+def switched_on(name, module="jh_checks"):
+    """A withdrawn reading (a False switch in jh_checks or jh_rules) turned on for one test, so its code stays tested."""
+    import importlib
+    mod = importlib.import_module(module)
+    was = getattr(mod, name)
+    setattr(mod, name, True)
+    try:
+        yield
+    finally:
+        setattr(mod, name, was)
 
 
 def found(rule, name, text):
@@ -29,8 +43,23 @@ class Rust(unittest.TestCase):
     def rs(self, rule, body, name="src/lib.rs"):
         return found(rule, name, fn(body))
 
-    # JH103: a shell started with a command string
+    # JH103: a shell started with a command string. Withdrawn before release (RUST_JH103): nothing reported by default
+    def test_jh103_withdrawn(self):
+        for body in ('Command::new("sh").arg("-c").arg(format!("ping -c 1 {}", host)).output()?;',
+                     'std::process::Command::new("cmd").args(["/c", "start", url]).spawn()?;',
+                     'Command::new("sh").arg("-c").arg("ls -la | wc -l").output()?;'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH103", body), [])
+
     def test_jh103_shell_command(self):
+        with switched_on("RUST_JH103", "jh_rules"):
+            self._jh103_shell_command()
+
+    def test_jh103_no_shell_or_a_fixed_command(self):
+        with switched_on("RUST_JH103", "jh_rules"):
+            self._jh103_no_shell_or_a_fixed_command()
+
+    def _jh103_shell_command(self):
         for body in ('Command::new("sh").arg("-c").arg(format!("ping -c 1 {}", host)).output()?;',
                      'std::process::Command::new("bash").args(["-c", &cmd]).status()?;',
                      'tokio::process::Command::new("cmd").arg("/C").arg(format!("ping {host}")).spawn()?;',
@@ -38,7 +67,7 @@ class Rust(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH103", body), [(2, "major")])
 
-    def test_jh103_no_shell_or_a_fixed_command(self):
+    def _jh103_no_shell_or_a_fixed_command(self):
         for body in ('Command::new("git").args(["status"]).output()?;',
                      'Command::new("ping").arg("-c").arg("1").arg(host).output()?;',
                      'Command::new(&program).args(&args).status()?;', 'Command::new("bash").arg("deploy.sh").status()?;'):
@@ -50,15 +79,15 @@ class Rust(unittest.TestCase):
                 self.assertEqual(self.rs("JH103", body), [(2, "minor")])
         self.assertEqual(self.rs("JH103", 'Command::new("sh").arg("-c").args(rest).output()?;'), [(2, "minor")])
 
-    # JH104: SQL built with format!
-    def test_jh104_sql_from_format(self):
+    # JH104: SQL built with format! was withdrawn before release (most sampled findings were wrong)
+    def test_jh104_sql_from_format_withdrawn(self):
         for body in ('sqlx::query(&format!("SELECT * FROM users WHERE name = \'{}\'", name)).execute(pool).await?;',
                      'conn.execute(&format!("DELETE FROM users WHERE id = {}", id), [])?;',
                      'diesel::sql_query(format!("UPDATE users SET name = \'{name}\' WHERE id = 1")).execute(c)?;',
                      'client.query(&format!("SELECT * FROM t WHERE a = {}", name), &[]).await?;',
                      'let q = format!("SELECT * FROM {} WHERE id = {}", TABLE, id);'):
             with self.subTest(body=body):
-                self.assertEqual(self.rs("JH104", body), [(2, "major")])
+                self.assertEqual(self.rs("JH104", body), [])
 
     def test_jh104_format_of_fixed_text(self):
         for body in ('let q = format!("SELECT * FROM {} WHERE id = $1", TABLE);',
@@ -146,22 +175,37 @@ class Rust(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH115", body), [])
 
-    # JH116: listening on every interface
+    # JH116: listening on every interface. Rust's own forms (a tuple, SocketAddr from [0, 0, 0, 0], the unspecified
+    # address constants) were withdrawn before release; an address string is read as in every language
     def test_jh116_bind(self):
-        for body in ('HttpServer::new(|| App::new()).bind(("0.0.0.0", 8080))?.run().await',
+        self.assertEqual(self.rs("JH116", 'let l = TcpListener::bind("0.0.0.0:3000").await?;'), [(2, "info")])
+        for body in ('HttpServer::new(|| App::new()).bind("127.0.0.1:8080")?.run().await',
+                     'HttpServer::new(|| App::new()).bind(("0.0.0.0", 8080))?.run().await',
                      'let addr = SocketAddr::from(([0, 0, 0, 0], 3000));',
                      'warp::serve(routes).run(([0, 0, 0, 0], 3030)).await;',
-                     'let l = TcpListener::bind("0.0.0.0:3000").await?;',
-                     'let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);'):
-            with self.subTest(body=body):
-                self.assertEqual(self.rs("JH116", body), [(2, "info")])
-        for body in ('HttpServer::new(|| App::new()).bind("127.0.0.1:8080")?.run().await',
+                     'let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);',
                      'let addr = SocketAddr::from(([127, 0, 0, 1], 3000));', 'let mask = [0, 0, 0, 0];'):
             with self.subTest(body=body):
                 self.assertEqual(self.rs("JH116", body), [])
 
-    # JH201: an error arm that does nothing
+    # JH201: an error arm that does nothing. Withdrawn before release (RUST_JH201): nothing is reported by default
+    def test_jh201_empty_error_arm_withdrawn(self):
+        for body in ('match db.insert(row) {\n    Ok(_) => {}\n    Err(_) => {}\n}', 'if let Err(_) = db.insert(row) {}'):
+            with self.subTest(body=body):
+                self.assertEqual(self.rs("JH201", body), [])
+
+    def test_jh201_withdrawn_keeps_the_catch_reading_of_4_23_3(self):
+        # 4.23.3 read a Rust file by the `catch` reading; withdrawing the error-arm reading must not take that away:
+        # an empty catch in JavaScript a raw string holds (a script run through osascript) is still reported
+        text = ('const SCRIPT: &str = r#"\nfunction run(argv) {\n  try { app.delete(item(argv[0])); } catch (e) {}\n'
+                '  return "ok";\n}\n"#;\n')
+        self.assertEqual([line for line, _ in found("JH201", "src/script.rs", text)], [3])
+
     def test_jh201_empty_error_arm(self):
+        with switched_on("RUST_JH201"):
+            self._empty_error_arm()
+
+    def _empty_error_arm(self):
         for body in ('match db.insert(row) {\n    Ok(_) => {}\n    Err(_) => {}\n}',
                      'match save(&row) {\n    Ok(v) => v,\n    Err(e) => (),\n}',
                      'if let Err(_) = db.insert(row) {}',
@@ -272,13 +316,11 @@ class CSharp(_CSharpTestsOn, unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.cs("JH115", body), [])
 
-    # JH118: XML parsers that resolve external entities
-    def test_jh118_xml(self):
+    # JH118: C#'s XML settings were withdrawn before release (most sampled findings were wrong)
+    def test_jh118_xml_withdrawn(self):
         for body in ('var s = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse };',
-                     'var d = new XmlDocument { XmlResolver = new XmlUrlResolver() };', 'settings.ProhibitDtd = false;'):
-            with self.subTest(body=body):
-                self.assertEqual(self.cs("JH118", body), [(3, "minor")])
-        for body in ('var s = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };',
+                     'var d = new XmlDocument { XmlResolver = new XmlUrlResolver() };', 'settings.ProhibitDtd = false;',
+                     'var s = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };',
                      'var d = new XmlDocument { XmlResolver = null };'):
             with self.subTest(body=body):
                 self.assertEqual(self.cs("JH118", body), [])
@@ -490,8 +532,18 @@ class JavaScript(unittest.TestCase):
         self.assertEqual(found("JH115", "auth.py", 'def f(token, key):\n    return jwt.decode(token, key, algorithms=["HS256"])\n'),
                          [])
 
-    # JH201: a promise whose error is dropped
+    # JH201: a promise whose error is dropped. Withdrawn before release (PROMISE_JH201): nothing reported by default
+    def test_jh201_promise_catch_withdrawn(self):
+        for body in ("db.insert(row).catch(() => {});", "await saveOrder(row).catch(function () {});",
+                     "const data = await res.json().catch(() => null);"):
+            with self.subTest(body=body):
+                self.assertEqual(self.js("JH201", body), [])
+
     def test_jh201_promise_catch(self):
+        with switched_on("PROMISE_JH201"):
+            self._promise_catch()
+
+    def _promise_catch(self):
         for body in ("db.insert(row).catch(() => {});", "await saveOrder(row).catch(function () {});",
                      "db.insert(row)\n  .then(done)\n  .catch(_ => undefined);"):
             with self.subTest(body=body):
@@ -574,11 +626,12 @@ class TestRules(unittest.TestCase):
         for attr in ("[Fact]", '[Fact(DisplayName = "adds")]', "[Theory]", "[TestMethod]"):
             with self.subTest(attr=attr):
                 self.assertEqual(found("JH501", "tests/CalcTests.cs", self.CS % (attr, "Assert.Equal(3, 1 + 2);")), [])
+        # Rust's #[ignore] was withdrawn before release: about half the sampled findings were tests the project
+        # runs on purpose with --ignored
         rust = "#[test]\n#[ignore]\nfn slow() {\n    assert_eq!(add(1, 2), 3);\n}\n"
-        self.assertEqual(found("JH501", "tests/calc.rs", rust), [(2, "info")])
-        self.assertEqual(found("JH501", "tests/calc.rs", rust.replace("#[ignore]", '#[ignore = "needs a database"]')),
-                         [(2, "info")])
-        self.assertEqual(found("JH501", "tests/calc.rs", rust.replace("#[ignore]\n", "")), [])
+        for body in (rust, rust.replace("#[ignore]", '#[ignore = "needs a database"]'), rust.replace("#[ignore]\n", "")):
+            with self.subTest(body=body):
+                self.assertEqual(found("JH501", "tests/calc.rs", body), [])
 
     def test_jh502_xunit_nunit_mstest(self):
         import jh_checks

@@ -126,6 +126,7 @@ class Grouped(unittest.TestCase):
         text = jh_prompt.combined([f])
         self.assertTrue(text.startswith("jankhunt42 found 1 minor finding beside a comment"), text)
 
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_sarif_leaves_them_out_and_counts_them(self):
         # every minor finding is already a SARIF note; these also rank lowest and say why
         import subprocess
@@ -160,6 +161,7 @@ class Grouped(unittest.TestCase):
                 if cmd[0] == "scan":
                     self.assertEqual(by["a.py"]["properties"]["author_says"], "deliberate")
 
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_the_gates_leave_them_out_unless_asked_and_say_so(self):
         import subprocess
         p = run_cli("scan", self.tmp, "--json", "--no-progress", "--fail-on", "minor")

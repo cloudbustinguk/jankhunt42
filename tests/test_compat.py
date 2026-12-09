@@ -29,7 +29,7 @@ REMOVED_RULES = {"JH202", "JH203", "JH205", "JH206", "JH207", "JH301", "JH302", 
                  "JH308", "JH315", "JH413", "JH503", "JH601", "JH901"}
 REMOVED_KEYS = {"calibration", "cve", "cve_packages", "dynamic"}   # dynamic: JH901 was the only one
 RESCORED_KEYS = {"jank", "jank_score"}      # Jank Score 3.0 has no maintainability dimension
-# Pinning findings sit on one ladder (CHANGELOG, Unreleased): these older rules now give at most minor. The workflow
+# Pinning findings sit on one ladder (CHANGELOG, 4.24.0): these older rules now give at most minor. The workflow
 # that exercises JH417 is compared separately in test_documented_pinning_change, so everything else stays strict.
 RERATED_RULES = {"JH417": "minor", "JH421": "minor"}
 # 4.11.0 adds, per finding and rule, the OWASP risks it is an instance of and a fix prompt; SARIF tags gain the IDs

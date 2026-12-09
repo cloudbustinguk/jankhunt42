@@ -1375,10 +1375,10 @@ def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int =
     if held:
         lines.append("set aside:")
         lines.extend("  " + jh_render._short(text.replace("`", ""), 160) for _, text in held)
-    imported_from = jh_render.import_lines(review)
+    imported_from = jh_render.import_lines(review, path_width=60)      # the path shortens, never the counts
     if imported_from:
         lines.append("imported (not in the Jank Score):")
-        lines.extend("  " + jh_render._short(t, 200) for t in imported_from[:20])
+        lines.extend("  " + jh_render._short(t, 300) for t in imported_from[:20])
     if review.get("coverage"):
         lines.append("coverage of added lines (not in the Jank Score):")
         lines.extend("  " + jh_render._short(t, 300) for t in jh_coverage.lines(review["coverage"])[:20])

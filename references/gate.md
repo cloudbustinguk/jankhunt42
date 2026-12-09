@@ -12,8 +12,8 @@ Every job below does the same five things:
 4. Run one `jankhunt42 review --base ... --import ... --coverage ... --fail-on ... --min-new-coverage ...`.
 5. Fail the job when `review` exits 1, with the reasons printed in the log.
 
-`--import` and `--coverage` are listed under "Unreleased" in the changelog: use the first release that includes them.
-Nothing below uses the jankhunt42 Action; its inputs for these options come after that release.
+`--import` and `--coverage` are in 4.24.0 and later. Nothing below uses the jankhunt42 Action; its inputs for these
+options come after 4.24.0.
 
 Each block says whether this repository's CI runs it. "Run in this repository's CI" names the job steps
 (`.github/workflows/import.yml`, `.github/workflows/coverage.yml`) that run the same commands with the same options
