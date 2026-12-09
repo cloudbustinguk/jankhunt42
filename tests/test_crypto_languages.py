@@ -57,6 +57,17 @@ class Digests(unittest.TestCase):
         self.assertEqual(found("src/auth.ts", "const h = CryptoJS.SHA256(token).toString();\n"), [])
         self.assertEqual(found("lib/auth.dart", "final h = sha256.convert(utf8.encode(token));\n"), [])
 
+    def test_a_c_macro_that_records_a_digest_hashes_nothing(self):
+        # a table of expected image digests, and the macro it is written with: invented names and values
+        table = ("#define SHA1(x) \"s:\" #x \"#\"\n#define MD5(x)\t\"m:\" #x \"#\"\n"
+                 "IMAGE_LOAD( \"boot.bin\", 0x0000, 0x0800, SUM(1a2b3c4d) SHA1(0123456789abcdef0123456789abcdef01234567) )\n"
+                 "IMAGE_LOAD( \"game.bin\", 0x0800, 0x0800, MD5( 0123456789ABCDEF0123456789ABCDEF ) )\n")
+        self.assertEqual(found("src/drivers/board.c", table), [])
+        # a call that hashes is still read, one argument or three
+        self.assertEqual(found("src/auth/token.c", "unsigned char out[20];\nSHA1(buf, len, out);\n"
+                                                   "char *h = MD5(name);\nMD5_Init(&ctx);\n"),
+                         [(2, "minor"), (3, "minor"), (4, "minor")])
+
 
 class Ciphers(unittest.TestCase):
 

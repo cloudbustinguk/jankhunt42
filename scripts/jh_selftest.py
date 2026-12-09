@@ -1876,7 +1876,7 @@ MUTANTS = [
     ('M1618-ruby-cipher-unread', "Ruby's OpenSSL::Cipher with DES is not read", 'jh_rules.py', '          r"\\bOpenSSL\\s{0,4}::\\s{0,4}Cipher\\s{0,4}\\.\\s{0,4}new\\s{0,4}\\(\\s{0,4}[\'\\"](?i:des[\\w-]{0,20}|rc4[\\w-]{0,10}|"\n', '          r"(?!x)x"\n', 'test_crypto_languages.py'),
     ('M1619-go-digest-unread', "Go's md5.Sum is not read", 'jh_rules.py', '          r"\\b(?:md5|sha1)\\s{0,4}\\.\\s{0,4}(?:Sum|New)\\s{0,4}\\((?#L:go)",\n', '          r"(?!x)x",\n', 'test_crypto_languages.py'),
     ('M1620-go-cipher-unread', "Go's crypto/des is not read", 'jh_rules.py', '          r"\\bdes\\s{0,4}\\.\\s{0,4}New(?:TripleDES)?Cipher\\s{0,4}\\(|\\brc4\\s{0,4}\\.\\s{0,4}NewCipher\\s{0,4}\\((?#L:go)",\n', '          r"(?!x)x",\n', 'test_crypto_languages.py'),
-    ('M1621-c-digest-unread', "C's MD5() and Qt's Md5 are not read", 'jh_rules.py', '          r"(?<![\\w.>:])(?:MD5|SHA1)(?:_Init|_Update|_Final)?\\s{0,4}\\(|\\bEVP_(?:md5|sha1)\\s{0,4}\\(\\s{0,4}\\)|"\n', '          r"(?!x)x"\n', 'test_crypto_languages.py'),
+    ('M1621-c-digest-unread', "C's MD5() and Qt's Md5 are not read", 'jh_rules.py', '          r"(?<![\\w.>:])(?<!define )(?<!define\\t)(?:MD5|SHA1)(?:_Init|_Update|_Final)?\\s{0,4}\\("\n          r"(?!\\s{0,4}(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{40})\\s{0,4}\\))|\\bEVP_(?:md5|sha1)\\s{0,4}\\(\\s{0,4}\\)|"\n', '          r"(?!x)x"\n', 'test_crypto_languages.py'),
     ('M1622-c-cipher-unread', "OpenSSL's ECB ciphers and Crypto++'s ECB_Mode are not read", 'jh_rules.py', '          r"\\bEVP_(?:des_\\w{1,20}|\\w{1,20}_ecb|rc4)\\s{0,4}\\(\\s{0,4}\\)|\\bDES_(?:ecb|ncbc|ede3_cbc)_encrypt\\s{0,4}\\(|"\n', '          r"(?!x)x"\n', 'test_crypto_languages.py'),
     ('M1623-java-digestutils-unread', "Java's DigestUtils is not read", 'jh_rules.py', '          r"\\bDigestUtils\\s{0,4}\\.\\s{0,4}(?:md5|sha1|sha)(?:Hex|DigestAsHex|Digest)?\\s{0,4}\\(|"\n', '          r"(?!x)x"\n', 'test_crypto_languages.py'),
     ('M1624-java-cipher-unread', "Java's DES and ECB cipher names are not read", 'jh_rules.py', '          r"\\bCipher\\s{0,4}\\.\\s{0,4}getInstance\\s{0,4}\\(\\s{0,4}[\'\\"](?:(?:DES|DESede|TripleDES|RC4|ARCFOUR)[\'\\"/]|AES[\'\\"]|"\n', '          r"(?!x)x"\n', 'test_crypto_languages.py'),
@@ -1960,6 +1960,8 @@ MUTANTS = [
     ('M1702-sql-join-at-end', 'a join that ends the text read is followed past the end', 'jh_rules.py', '        if k >= len(text):              # the join ends the text read: nothing after it to tell\n            break\n', '', 'test_sql_languages.py'),
     ('M1703-sql-named-mapping', 'a literal mapping\'s values are not read for %(name)s', 'jh_rules.py', '            value = named.get(f.group(1)) if named else (args[0] if len(args) == 1 else None)', '            value = None', 'test_sql_languages.py'),
     ('M1704-sql-mapping-operand', 'a % operand that is a mapping is read as one name', 'jh_rules.py', '        if operand.startswith("{"):     # a mapping for %(name)s: its values are what goes in', '        if False:', 'test_sql_languages.py'),
+    ('M1705-c-digest-hex-arg', 'a C macro given a digest written in hex is taken for hashing', 'jh_rules.py', '(?!\\s{0,4}(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{40})\\s{0,4}\\))', '', 'test_crypto_languages.py'),
+    ('M1706-c-digest-define', 'a C macro named SHA1 being defined is taken for a call', 'jh_rules.py', '(?<!define )(?<!define\\t)', '', 'test_crypto_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

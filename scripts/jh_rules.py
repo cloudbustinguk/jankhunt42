@@ -403,8 +403,11 @@ RULES: List[Rule] = [
           # Go: crypto/md5 and crypto/sha1; crypto/des and crypto/rc4
           r"\b(?:md5|sha1)\s{0,4}\.\s{0,4}(?:Sum|New)\s{0,4}\((?#L:go)",
           r"\bdes\s{0,4}\.\s{0,4}New(?:TripleDES)?Cipher\s{0,4}\(|\brc4\s{0,4}\.\s{0,4}NewCipher\s{0,4}\((?#L:go)",
-          # C and C++: OpenSSL's MD5 and SHA-1 calls and EVP digests, Qt's; DES, RC4 and ECB ciphers
-          r"(?<![\w.>:])(?:MD5|SHA1)(?:_Init|_Update|_Final)?\s{0,4}\(|\bEVP_(?:md5|sha1)\s{0,4}\(\s{0,4}\)|"
+          # C and C++: OpenSSL's MD5 and SHA-1 calls and EVP digests, Qt's; DES, RC4 and ECB ciphers. Not a macro of
+          # that name being defined, nor one given only a digest written out in hex (an emulator's ROM table records
+          # each image's expected SHA-1 that way): neither hashes anything
+          r"(?<![\w.>:])(?<!define )(?<!define\t)(?:MD5|SHA1)(?:_Init|_Update|_Final)?\s{0,4}\("
+          r"(?!\s{0,4}(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{40})\s{0,4}\))|\bEVP_(?:md5|sha1)\s{0,4}\(\s{0,4}\)|"
           r"\bQCryptographicHash\s{0,4}::\s{0,4}(?:Md5|Sha1)\b(?#L:c,cpp)",
           r"\bEVP_(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)|\bDES_(?:ecb|ncbc|ede3_cbc)_encrypt\s{0,4}\(|"
           r"\bECB_Mode\s{0,4}<(?#L:c,cpp)",
