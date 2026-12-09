@@ -1342,6 +1342,21 @@ def link_inside(path: str, roots: Sequence[str]) -> Optional[str]:
 _NAME_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]")
 
 
+def report_file_name(path: str) -> str:
+    """How a report names a file given to the run (an `--import` or `--coverage` report): relative to the working
+    folder when it lies inside it, otherwise by its name alone, so a report never carries the folders around it (a
+    home folder, a CI runner's temporary folder). The SHA-256 the report gives beside it says exactly which file was
+    read."""
+    try:
+        full = os.path.abspath(path)
+        rel = os.path.relpath(full, os.getcwd())
+    except (OSError, ValueError):       # no working folder, or another drive
+        return os.path.basename(os.path.normpath(path)) or path
+    if os.path.isabs(rel) or rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return os.path.basename(full) or path
+    return rel.replace(os.sep, "/")
+
+
 def display_path(rel: str) -> str:
     """A path as reports show it. A file name byte that is not valid UTF-8 (kept by the file system's decoding as a
     lone surrogate) is written as the text \\xNN, and so is each byte of a control, invisible or bidi-reordering

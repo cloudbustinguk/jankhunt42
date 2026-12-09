@@ -1823,6 +1823,9 @@ MUTANTS = [
     ('M1564-cpp-test-file-unread', 'a C++ file defining test cases outside a test folder is not test code', 'jh_rules.py', '        known = (sf, any(_CPP_TEST_CASE_RE.match(line) for line in sf.code))\n', '        known = (sf, False)\n', 'test_sql_value_only.py'),
     ('M1565-cpp-test-file-in-comment', 'a test-case macro inside a comment makes a C++ file test code', 'jh_rules.py', '        known = (sf, any(_CPP_TEST_CASE_RE.match(line) for line in sf.code))\n', '        known = (sf, any(_CPP_TEST_CASE_RE.match(line) for line in sf.raw))\n', 'test_sql_value_only.py'),
     ('M1566-sql-c-not-value-only', 'a C header holding C++ is read as in every other language', 'jh_rules.py', 'SQL_VALUE_ONLY_LANGS = ("c", "cpp", "dart")\n', 'SQL_VALUE_ONLY_LANGS = ("cpp", "dart")\n', 'test_sql_value_only.py'),
+    ('M1710-report-name-outside', 'a file given from outside the working folder is named by its full path', 'jh_core.py', '        return os.path.basename(full) or path', '        return full', 'test_import.py'),
+    ('M1711-import-name-as-typed', 'an import file is named as typed, folders and all', 'jh_import.py', 'shown=display_path(report_file_name(path))', 'shown=display_path(path)', 'test_import.py'),
+    ('M1712-coverage-name-as-typed', 'a coverage report is named as typed, folders and all', 'jh_coverage.py', 'shown=_shown(report_file_name(path))', 'shown=_shown(path)', 'test_coverage.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

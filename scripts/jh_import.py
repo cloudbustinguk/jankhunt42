@@ -21,8 +21,8 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from jh_core import (Finding, Rule, SourceFile, cut, display_path, make_finding, safe_text, source_from_text,
-                     visible_text)
+from jh_core import (Finding, Rule, SourceFile, cut, display_path, make_finding, report_file_name, safe_text,
+                     source_from_text, visible_text)
 
 SARIF_VERSION = "2.1.0"
 CATEGORY = "imported"
@@ -313,7 +313,7 @@ def _result(result: Any, tool: str, version: str, rules: Tuple[List[Dict[str, An
 def load(path: str, budget: List[int]) -> ImportFile:
     """Read one SARIF 2.1.0 file. budget[0] is how many results the run may still read; it is spent here."""
     raw = _read(path)
-    imp = ImportFile(path=path, shown=display_path(path), sha256=hashlib.sha256(raw).hexdigest())
+    imp = ImportFile(path=path, shown=display_path(report_file_name(path)), sha256=hashlib.sha256(raw).hexdigest())
     try:
         doc = json.loads(raw.decode("utf-8-sig"))
     except UnicodeError:

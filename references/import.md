@@ -68,7 +68,9 @@ redacted, and it is cut to 300 characters and made safe for every report format,
 ## What is counted, never dropped
 
 Every report says, for each import file, the tools and versions, the results read, the results imported, and the
-rest by reason. The JSON report carries the same in `imports`, with the file's SHA-256.
+rest by reason. The JSON report carries the same in `imports`, with the file's SHA-256. A file is named relative to
+the working folder when it lies inside it, otherwise by its name alone, so no report carries the folders around it
+(a home folder, a CI runner's temporary folder); the SHA-256 says exactly which file was read.
 
 | Reason | When |
 |---|---|
