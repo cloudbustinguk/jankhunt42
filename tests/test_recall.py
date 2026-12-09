@@ -1,0 +1,193 @@
+"""The recall benchmark (references/recall.md): for eight security rules and the languages each reads, a few files
+with the flaw written the way common code writes it, and a few with the safe form. tests/recall/baseline.json records
+which flawed files a default scan reports and which safe files it reports anyway. A change that stops reporting one,
+or starts reporting a safe one, fails here; one that reports more fails too, until the baseline and the table in
+references/recall.md say so:
+
+    python3 tests/test_recall.py --write
+"""
+import json
+import os
+import re
+import sys
+import unittest
+from collections import defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import jh_core   # noqa: E402
+import jh_rules  # noqa: E402
+
+CASES = os.path.join(HERE, "recall")
+BASELINE = os.path.join(CASES, "baseline.json")
+DOC = os.path.join(ROOT, "references", "recall.md")
+MARK = "~~JOIN~~"          # inside every invented token, so no complete token is stored; removed before scanning
+SHOWN = {"minor", "major", "critical", "blocker"}       # what a default scan shows
+KEYS = ["id", "lang", "file", "rule", "expect", "idiom", "framework", "line", "code"]
+LANGS = ["python", "js", "ts", "java", "kotlin", "csharp", "go", "php", "ruby", "rust", "swift", "dart", "c", "cpp"]
+TABLE_START, TABLE_END = "<!-- recall table: written by tests/test_recall.py --write -->", "<!-- end of recall table -->"
+
+
+def load_cases():
+    cases = []
+    for lang in LANGS:
+        with open(os.path.join(CASES, lang + ".json"), encoding="utf-8") as fh:
+            cases.extend(json.load(fh))
+    return cases
+
+
+def code_of(case):
+    """The file's text: stored as a list of lines, so a diff shows the line that changed."""
+    return "\n".join(case["code"])
+
+
+def rules_of(case):
+    return case["rule"] if isinstance(case["rule"], list) else [case["rule"]]
+
+
+def reported(case):
+    """Whether a default scan reports any of the case's rules in its file. The file is read as text, never run."""
+    rel = "%s/%s" % (case["id"], case["file"])
+    sf = jh_core.source_from_text(rel, os.path.join(os.sep, "nonexistent", rel), code_of(case).replace(MARK, ""))
+    saved = jh_rules.WITHDRAWN_READINGS_ON
+    jh_rules.WITHDRAWN_READINGS_ON = False          # as shipped, whatever another test left behind
+    try:
+        result = jh_rules.scan_sources([sf], jh_rules.ScanOptions(min_severity="info", rule_ids=set(rules_of(case))))
+    finally:
+        jh_rules.WITHDRAWN_READINGS_ON = saved
+    return any(f.severity in SHOWN for f in result.findings)
+
+
+def measure(cases):
+    return {case["id"]: reported(case) for case in cases}
+
+
+def table(cases, got):
+    """The Markdown table of references/recall.md: per rule and language, flawed files reported of those written,
+    and a mark for each safe file reported."""
+    cells = defaultdict(lambda: [0, 0, 0])            # reported, written, safe files reported
+    for case in cases:
+        cell = cells[(rules_of(case)[0], case["lang"])]
+        if case["expect"] == "report":
+            cell[0] += got[case["id"]]
+            cell[1] += 1
+        else:
+            cell[2] += got[case["id"]]
+    langs = [lang for lang in LANGS if any(lang == key[1] for key in cells)]
+    rules = sorted({key[0] for key in cells})
+    names = {"python": "Python", "js": "JS", "ts": "TS", "java": "Java", "kotlin": "Kotlin", "csharp": "C#",
+             "go": "Go", "php": "PHP", "ruby": "Ruby", "rust": "Rust", "swift": "Swift", "dart": "Dart", "c": "C",
+             "cpp": "C++"}
+    lines = ["| rule | " + " | ".join(names[lang] for lang in langs) + " | all |",
+             "|---|" + "---:|" * (len(langs) + 1)]
+    for rule in rules:
+        row, found, written = [], 0, 0
+        for lang in langs:
+            cell = cells.get((rule, lang))
+            if not cell or not cell[1]:
+                row.append("–")
+                continue
+            found, written = found + cell[0], written + cell[1]
+            row.append("%d/%d%s" % (cell[0], cell[1], " (%d safe)" % cell[2] if cell[2] else ""))
+        lines.append("| `%s` | %s | %d/%d |" % (rule, " | ".join(row), found, written))
+    per_lang = []
+    for lang in langs:
+        found = sum(cells[(r, lang)][0] for r in rules if (r, lang) in cells)
+        written = sum(cells[(r, lang)][1] for r in rules if (r, lang) in cells)
+        per_lang.append("%d/%d" % (found, written))
+    total_found = sum(c[0] for c in cells.values())
+    total_written = sum(c[1] for c in cells.values())
+    lines.append("| all | %s | %d/%d |" % (" | ".join(per_lang), total_found, total_written))
+    safe = sum(1 for case in cases if case["expect"] == "quiet")
+    flagged = sum(got[case["id"]] for case in cases if case["expect"] == "quiet")
+    lines.append("")
+    lines.append("Flawed files reported: %d of %d. Safe files reported anyway: %d of %d." % (
+        total_found, total_written, flagged, safe))
+    return "\n".join(lines)
+
+
+def baseline_of(cases, got):
+    return {"reported": sorted(c["id"] for c in cases if c["expect"] == "report" and got[c["id"]]),
+            "safe_reported": sorted(c["id"] for c in cases if c["expect"] == "quiet" and got[c["id"]])}
+
+
+def doc_table(text):
+    m = re.search(re.escape(TABLE_START) + r"\n(.*?)\n" + re.escape(TABLE_END), text, re.S)
+    return m.group(1) if m else None
+
+
+def write():
+    cases = load_cases()
+    got = measure(cases)
+    with open(BASELINE, "w", encoding="utf-8") as fh:
+        json.dump(baseline_of(cases, got), fh, indent=1)
+        fh.write("\n")
+    with open(DOC, encoding="utf-8") as fh:
+        text = fh.read()
+    old = doc_table(text)
+    if old is None:
+        raise SystemExit("references/recall.md has no recall table markers")
+    with open(DOC, "w", encoding="utf-8") as fh:
+        fh.write(text.replace(old, table(cases, got)))
+    print(table(cases, got))
+
+
+class Cases(unittest.TestCase):
+    """Each case is well formed and reads as application code."""
+
+    def test_shape(self):
+        cases = load_cases()
+        ids = [c["id"] for c in cases]
+        self.assertEqual(len(ids), len(set(ids)))
+        known = {r.id for r in jh_rules.RULES}
+        for case in cases:
+            self.assertEqual(list(case), KEYS, case["id"])
+            self.assertIn(case["expect"], ("report", "quiet"), case["id"])
+            self.assertTrue(set(rules_of(case)) <= known, case["id"])
+            self.assertTrue(case["id"].startswith("%s-%s-" % (case["lang"], rules_of(case)[0])), case["id"])
+            self.assertTrue(isinstance(case["code"], list) and 5 <= len(case["code"]) <= 41, case["id"])
+            self.assertTrue(1 <= case["line"] <= len(case["code"]), case["id"])
+            self.assertFalse(jh_core.is_test_path(case["file"]), case["id"])
+            sf = jh_core.source_from_text(case["file"], case["file"], code_of(case))
+            self.assertEqual(sf.lang, case["lang"], case["id"])
+
+    def test_no_complete_token_is_stored(self):
+        for case in load_cases():
+            if case["rule"] == "JH101" and case["expect"] == "report":
+                self.assertIn(MARK, code_of(case), case["id"])
+
+
+class Recall(unittest.TestCase):
+    """What a default scan reports is what the baseline and the table say."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = load_cases()
+        cls.got = measure(cls.cases)
+        with open(BASELINE, encoding="utf-8") as fh:
+            cls.baseline = json.load(fh)
+
+    def test_no_flawed_file_lost(self):
+        lost = [i for i in self.baseline["reported"] if not self.got[i]]
+        self.assertEqual(lost, [], "flawed files no longer reported")
+
+    def test_no_safe_file_newly_reported(self):
+        now = baseline_of(self.cases, self.got)["safe_reported"]
+        self.assertEqual(sorted(set(now) - set(self.baseline["safe_reported"])), [], "safe files now reported")
+
+    def test_baseline_is_current(self):
+        self.assertEqual(baseline_of(self.cases, self.got), self.baseline,
+                         "run python3 tests/test_recall.py --write and say what changed")
+
+    def test_the_documented_table_is_measured(self):
+        with open(DOC, encoding="utf-8") as fh:
+            self.assertEqual(doc_table(fh.read()), table(self.cases, self.got))
+
+
+if __name__ == "__main__":
+    if "--write" in sys.argv:
+        write()
+    else:
+        unittest.main()
