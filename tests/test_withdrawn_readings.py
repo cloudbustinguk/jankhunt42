@@ -60,7 +60,7 @@ class WithdrawnReadings(unittest.TestCase):
 
     def test_the_same_rules_still_report_in_other_languages(self):
         kept = {
-            "JH501": ("tests/test_upload.py", "import pytest\n\n@pytest.mark.skip\ndef test_upload():\n    assert send()\n"),
+            "JH501": ("tests/test_upload.py", "import pytest\n\ndef test_upload():\n    pytest.skip('flaky')\n    assert send()\n"),
             "JH306": ("app/main.py", "import os  # noqa: F401\n"),
             "JH502": ("tests/cart.test.js", "test('adds an item', () => {\n  cart.add(item)\n})\n"),
             "JH104": ("app/db.py", "def find(cur, name):\n    cur.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n"),
