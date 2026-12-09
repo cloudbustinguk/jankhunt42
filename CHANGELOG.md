@@ -8,6 +8,32 @@ semantic versioning.
 
 ### Changed
 
+- **What the code's author says is labelled, never taken as proof.** An empty error handler (`JH201`) with an
+  explaining comment beside it was not reported when it rated minor: the comment was taken at its word. It is now
+  reported at its usual level, and its message ends "A comment here says this is deliberate; the comment was not
+  checked." (the JSON finding also carries `extra.author_says: "deliberate"`). At minor its confidence is low, so it
+  weighs less in the Jank Score, and the Markdown and terminal reports group such findings after the rest, one line
+  per rule with the places behind it, instead of listing each; the coding-agent prompt asks for them to be checked
+  after the others, one by one. JSON lists every one. Machines do not act on them by default: SARIF leaves them out
+  and counts them, by rule, in the file's notes, so a code scanning page gains no alerts, and `--fail-on` does not
+  count them and says how many it left out (on standard error for `scan`, in `gate.not_counted` for `review`, where
+  they are also unverified). `--include-explained` (for `scan` and `review`) counts them in both, as SARIF notes at
+  rank 10 (of 100) with `properties.author_says`. A finding at major that has such a comment, which was already
+  reported, carries the same label. A tool directive (`// eslint-disable-line`, and now also `//!OCLINT` and `//
+  NOSONAR`) is still not an explanation. The report's **Set aside in this run** section now says which switch set each
+  rule aside (`--ignore-rule`, `--ignore-ci` or a ruleset's name; `set_aside.ignored_rules.by`), how many CI files
+  `--ignore-ci` left unchecked by every rule except the AI agent ones
+  (`set_aside.ignored_rules.ci_files_not_checked`), and which rules `jankhunt42: ignore` comments silenced
+  (`set_aside.inline_ignore_rules`). This changes what reports and JSON show, not what a gate decides: measured on
+  2,475 repositories in locked-down containers, `JH201` findings become 49,879 from 35,695. 14,184 newly reported, all
+  minor, in 815 repositories (TypeScript 7,228 with `.tsx`, JavaScript 3,456 with `.mjs` and `.cjs`, Python 1,322, C#
+  1,268, Java 304); 1,926 findings at major gain the label; none is gone. On the Jank Score, 2,431 of the 2,475
+  repositories keep the same score, 44 rise by 1 to 3 points, no grade changes, and one policy moves from pass to
+  warn. Of 36 of the new findings sampled from as many repositories and labelled by frontier AI models, 33 were right
+  but minor (the comment's claim held when checked against the code), 3 right (it did not hold: a test that could
+  never fail, a handler swallowing more failures than the one its comment names, a refresh whose failure leaves stale
+  state) and none wrong.
+
 - **Pinning findings sit on one ladder, and none is rated above minor.** A pinning finding is a reference to someone
   else's code or image that can be moved under the project: a tag, a branch, a version range, a package with no
   version. Two rungs. Info, below what a default scan shows (`--min-severity info` shows it): every container image
@@ -324,22 +350,21 @@ passport changes no decision and no reason. The reach map differs in no node, ho
 The C# `JH502` findings and the `JH201` findings on a dropped promise error were then judged. Of 30 sampled `JH201`
 promise findings at major, 29 were labelled as rated too high; all are now minor, the one that deserved major among
 them. Of 104 sampled C# `JH502` findings labelled in two rounds, 82 were wrong; changes to how C# tests were read
-removed 61 of them, but a fresh sample of what the first change still reported was mostly wrong, so `JH502` no
-longer reads C# (above).
-Measured on 2,475 repositories (the 1,840 above and 635 more that are mainly .NET), in locked-down containers, with
-every finding read down to info, against the code before these changes: 327,462 findings become 286,887. `JH502`
-in C#: all 40,394 gone, of which 33,354 sit in one repository's files of 10,000 empty tests each, kept as data for
-measuring a test runner. `JH201` promise findings: 765 move from major to minor, and 13 that carry an explaining
-comment are no longer reported, as for any minor `JH201` finding, 2 of them labelled right but minor; the comment is
-not checked. The multi-line string change moves other C# rules: `JH139` 152 gone and 22 new (its SQL argument had
-been read past the end of its string, taking `SELECT` or `$"` from later statements; read correctly, the gone ones
-are `CREATE` or `DROP` text, which the rule does not cover, text with no interpolated value, or values that resolve
-to fixed text), `JH140` 8 gone and 3 new (a setting tied to a serializer call it was not part of), `JH201` 27 gone
-and 1 new in C# and `JH306` 7 gone (an empty `catch` or a tool directive written inside a string), `JH135` 1 gone
-and 1 new. Of the judged findings of these rules from the earlier precision study, none labelled right or minor is
-lost, and 9 `JH139` findings labelled wrong are gone. No other rule changes. Not checked: whether the new findings
-are right beyond the samples. Not covered by `JH139`: SQL that defines tables (`CREATE`, `DROP`, `ALTER`) with an
-interpolated name.
+removed 61 of them, but a fresh sample of what the first change still reported was mostly wrong, so `JH502` no longer
+reads C# (above). Measured on 2,475 repositories (the 1,840 above and 635 more that are mainly .NET), in locked-down
+containers, with every finding read down to info, against the code before these changes: 327,462 findings become
+286,887. `JH502` in C#: all 40,394 gone, of which 33,354 sit in one repository's files of 10,000 empty tests each,
+kept as data for measuring a test runner. `JH201` promise findings: 765 move from major to minor, and 13 that carry an
+explaining comment were no longer reported, 2 of them labelled right but minor; they are now reported with the label
+described under "What the code's author says". The multi-line string change moves other C# rules: `JH139` 152 gone and
+22 new (its SQL argument had been read past the end of its string, taking `SELECT` or `$"` from later statements; read
+correctly, the gone ones are `CREATE` or `DROP` text, which the rule does not cover, text with no interpolated value,
+or values that resolve to fixed text), `JH140` 8 gone and 3 new (a setting tied to a serializer call it was not part
+of), `JH201` 27 gone and 1 new in C# and `JH306` 7 gone (an empty `catch` or a tool directive written inside a
+string), `JH135` 1 gone and 1 new. Of the judged findings of these rules from the earlier precision study, none
+labelled right or minor is lost, and 9 `JH139` findings labelled wrong are gone. No other rule changes. Not checked:
+whether the new findings are right beyond the samples. Not covered by `JH139`: SQL that defines tables (`CREATE`,
+`DROP`, `ALTER`) with an interpolated name.
 
 ## [4.23.3] — 2026-12-01
 

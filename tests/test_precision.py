@@ -866,8 +866,11 @@ class Scanner(unittest.TestCase):
         self.assertEqual(self.hits("JH106", "app/load.js"), [])
         self.assertEqual(self.lines("JH106", "app/load.py"), [2])
         self.assertEqual(self.lines("JH106", "app/Read.java"), [1])
-        self.assertEqual(self.lines("JH201", "app/handlers.ts"), [6])
-        self.assertEqual(self.hits("JH201", "app/handlers.py"), [])
+        # a commented handler is reported with its label (the comment is the author's word); an empty one is plain
+        self.assertEqual(self.lines("JH201", "app/handlers.ts"), [3, 6])
+        self.assertEqual([("comment was not checked" in f["message"]) for f in self.hits("JH201", "app/handlers.ts")],
+                         [True, False])
+        self.assertEqual(self.lines("JH201", "app/handlers.py"), [3])
         self.assertEqual(self.lines("JH204", "src/server.js"), [3])
         self.assertEqual(self.lines("JH415", "deploy/secret.yaml"), [10])
 
