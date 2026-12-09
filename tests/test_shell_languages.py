@@ -501,6 +501,85 @@ class CSharpPrivateHelper(unittest.TestCase):
         self.assertEqual(found("App/C.cs", text.replace('Run(\"dir\")', "Run(arg)")), [(4, "major")])
 
 
+
+def cs(body):
+    """(line, severity) of each JH103 finding in a C# class holding body."""
+    return found("App/T.cs", "using System.Diagnostics;\npublic class T {\n%s\n}\n" % body)
+
+
+def cs_message(body):
+    sf = source_from_text("App/T.cs", "/fixture/App/T.cs", "using System.Diagnostics;\npublic class T {\n%s\n}\n" % body)
+    (f,) = scan_sources([sf], ScanOptions(rule_ids={"JH103"})).findings
+    return f.message
+
+
+class CSharpValuesInSight(unittest.TestCase):
+    """C#: each hole of an interpolated command, and each operand of a +, read on its own. A number, a name given only
+    fixed text in sight, or a name every declaration types as a number or bool: minor, saying so. Anything else:
+    major."""
+
+    def test_a_number_typed_name(self):
+        self.assertEqual(cs('    public static void S(int seconds) {\n        Process.Start(new ProcessStartInfo('
+                            '"powershell", $"-NoProfile -Command Start-Sleep {seconds}"));\n    }'), [(4, "minor")])
+        self.assertEqual(cs('    public static void S(long? seconds) {\n        Process.Start(new ProcessStartInfo('
+                            '"cmd", "/c timeout " + seconds));\n    }'), [(4, "minor")])
+        self.assertEqual(cs('    public void C(int n) {\n        Process.Start(new ProcessStartInfo("cmd", '
+                            '$"/c echo {n:D4} {n,5}"));\n    }'), [(4, "minor")])
+
+    def test_it_says_what_the_values_are(self):
+        message = cs_message('    public static void S(int seconds) {\n        Process.Start(new ProcessStartInfo('
+                             '"powershell", $"-Command Start-Sleep {seconds}"));\n    }')
+        self.assertIn("Each value put into the command is a number, or a name given only fixed text", message)
+        self.assertNotIn("fixed literal with no interpolated", message)
+
+    def test_a_name_typed_otherwise(self):
+        self.assertEqual(cs('    public static void S(string seconds) {\n        Process.Start(new ProcessStartInfo('
+                            '"powershell", $"-Command Start-Sleep {seconds}"));\n    }'), [(4, "major")])
+        self.assertEqual(cs('    int n;\n    public void A(string n) {\n        Process.Start(new ProcessStartInfo('
+                            '"cmd", $"/c echo {n}"));\n    }'), [(5, "major")])
+        self.assertEqual(cs('    int s;\n    void E() {\n        list.ForEach(s => Process.Start(new ProcessStartInfo('
+                            '"cmd", $"/c echo {s}")));\n    }'), [(5, "major")])
+        self.assertEqual(cs('    void G() {\n        var n = 5;\n        Process.Start(new ProcessStartInfo("cmd", '
+                            '$"/c echo {n}"));\n    }'), [(5, "major")])
+
+    def test_a_choice_between_literals(self):
+        body = ('    public void P(bool dotnet, string other) {\n        var command = dotnet ? "dotnet publish" : %s;\n'
+                '        var psi = new ProcessStartInfo("cmd.exe", $"/d /s /c \\"({command}) 2>&1\\"");\n    }')
+        self.assertEqual(cs(body % '"npm run build"'), [(5, "minor")])
+        self.assertEqual(cs(body % "other"), [(5, "major")])
+
+    def test_any_other_hole(self):
+        for hole in ("PathHelper.WIKI_URL", "n.ToString()", "(n > 0 ? \"a\" : \"b\")", "new[] {1}[0]"):
+            self.assertEqual(cs('    public void F(int n) {\n        Process.Start(new ProcessStartInfo("cmd", '
+                                '$"/c echo {%s}"));\n    }' % hole), [(4, "major")], hole)
+
+    def test_escaped_braces_are_text(self):
+        self.assertEqual(cs('    void D() {\n        Process.Start(new ProcessStartInfo("powershell", '
+                            '$"-Command if (1) {{ exit 0 }}"));\n    }'), [(4, "minor")])
+
+
+class CSharpArgumentsWhole(unittest.TestCase):
+    """Arguments = ... in an object initializer is read to its end, past commas and braces inside its strings."""
+
+    def args(self, value):
+        return cs('    public void Go(string name, string x) {\n        var psi = new ProcessStartInfo\n        {\n'
+                  '            FileName = "powershell",\n            Arguments = %s,\n            UseShellExecute = false,\n'
+                  '        };\n    }' % value)
+
+    def test_a_hole_after_a_comma(self):
+        self.assertEqual(self.args('$"-NoProfile -Command \\"$m = New-Object System.Threading.Mutex($false, '
+                                   '\'{name}\'); Start-Sleep 5\\""'), [(4, "major")])
+
+    def test_commas_and_braces_in_a_literal(self):
+        self.assertEqual(self.args('"-Command dir, Get-Date"'), [(4, "minor")])
+        self.assertEqual(self.args('"-Command if ($true) { exit 0 }"'), [(4, "minor")])
+
+    def test_verbatim_strings(self):
+        self.assertEqual(self.args('@"-Command dir C:\\temp\\"'), [(4, "minor")])
+        self.assertEqual(self.args('@"-Command ""dir"" C:\\x"'), [(4, "minor")])
+        self.assertEqual(self.args('$@"-Command dir {x}\\"'), [(4, "major")])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -1992,6 +1992,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             message = (rule.message + " The command is a fixed literal with no interpolated or "
                                        "concatenated value, so nothing attacker-controlled reaches the shell; a "
                                        "minor hygiene note, not a shell-injection.")
+                        elif verdict == "values":
+                            severity, confidence = "minor", "medium"
+                            message = _VALUES_FIXED_NOTE % rule.message
                         elif verdict == "callers":
                             severity, confidence = "minor", "medium"
                             message = _CALLERS_FIXED_NOTE % rule.message
@@ -2008,6 +2011,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             message = (rule.message + " The command is a fixed literal with no interpolated or "
                                        "concatenated value, so nothing attacker-controlled reaches the shell; a "
                                        "minor hygiene note, not a shell-injection.")
+                        elif cs_shell == "values":
+                            severity, confidence = "minor", "medium"
+                            message = _VALUES_FIXED_NOTE % rule.message
                         elif cs_shell == "callers":
                             severity, confidence = "minor", "medium"
                             message = _CALLERS_FIXED_NOTE % rule.message
@@ -3425,21 +3431,82 @@ def _command_string_kind(sf: SourceFile, idx: int, command: Optional[str]) -> st
     if command is None:
         return "unseen"
     command = command.strip()
-    if re.fullmatch(r"@?" + _PLAIN_LIT, command):
-        return "fixed"
+    if re.fullmatch(r"@?" + _PLAIN_LIT, command) or re.fullmatch(r'@"(?:[^"]|"")*"', command):
+        return "fixed"                  # a literal: regular, or verbatim (doubled quotes, a backslash as itself)
     if re.match(r"(?:\$@?|@\$)\"", command):
-        return "major" if re.search(r"(?<!\{)\{(?!\{)", command) else "fixed"
-    if "+" in re.sub(_PLAIN_LIT, "''", command):
+        parts = _cs_holes(command)
+        if parts is None:
+            return "major"
+    elif "+" in re.sub(_PLAIN_LIT, "''", command):
         parts = [p.strip() for p in re.sub(_PLAIN_LIT, "''", command).split("+")]
     else:
         parts = [command]
-    if all(p == "''" or _fixed_operand(sf, idx, p) for p in parts):
+    kinds = {_command_part_kind(sf, idx, p) for p in parts}
+    for kind in ("major", "callers", "values"):
+        if kind in kinds:
+            return kind
+    return "fixed"
+
+
+def _command_part_kind(sf: SourceFile, idx: int, part: str) -> str:
+    """One part of a command string (a hole of an interpolated string, an operand of +): "fixed" for a literal,
+    "values" for a number, a name assigned only fixed text in sight, or a C# name every declaration gives a number
+    type, "callers" for a parameter fixed by every caller (_csharp_param_fixed_by_callers), else "major"."""
+    if part == "''" or re.fullmatch(r"@?" + _PLAIN_LIT, part):
         return "fixed"
-    if all(p == "''" or _fixed_operand(sf, idx, p) or _csharp_param_fixed_by_callers(sf, idx, p) for p in parts):
-        return "callers"                # fixed only through what every caller in the file passes
-    return "major"
+    if re.fullmatch(r"\d{1,20}", part) or _fixed_operand(sf, idx, part) or _csharp_numeric_name(sf, part):
+        return "values"
+    return "callers" if _csharp_param_fixed_by_callers(sf, idx, part) else "major"
 
 
+def _cs_holes(command: str) -> Optional[List[str]]:
+    """The expressions in the holes of a C# interpolated string, alignment and format cut off ({n,5}, {d:yyyy});
+    None when a hole cannot be read this way (a brace inside it, an unbalanced brace)."""
+    q = command.index('"')
+    body = command[q + 1:-1] if command.endswith('"') else command[q + 1:]
+    body = body.replace("{{", "").replace("}}", "")
+    holes = []
+    for m in re.finditer(r"\{([^{}]*)\}", body):
+        expr, depth = m.group(1), 0
+        for k, ch in enumerate(expr):
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            elif ch in ":," and depth == 0:
+                expr = expr[:k]
+                break
+        holes.append(expr.strip())
+    if re.search(r"[{}]", re.sub(r"\{[^{}]*\}", "", body)):
+        return None
+    return holes
+
+
+_CS_NUMBER_TYPES = re.compile(r"(?:s?byte|u?short|u?int|u?long|nu?int|float|double|decimal|bool|U?Int(?:16|32|64)|"
+                              r"Double|Single|Decimal|Boolean)\??")
+_CS_DECL_SKIP = {"return", "new", "await", "throw", "yield", "else", "case", "is", "as", "out", "ref", "in", "goto",
+                 "using", "params", "this", "await", "not", "and", "or", "when"}
+
+
+def _csharp_numeric_name(sf: SourceFile, name: str) -> bool:
+    """True when every declaration of name in the C# file gives it a number or bool type (int seconds, long? id, const
+    double rate, out int n): in a command its text is digits, a sign and a point, or True/False, whatever it holds. A
+    name declared with any other type (string, var, object) or not declared in the file, or a name that is also a
+    lambda parameter (its type unwritten): False."""
+    if sf.lang != "csharp" or not re.fullmatch(r"[A-Za-z_]\w{0,63}", name):
+        return False
+    text = "\n".join(re.sub(_PLAIN_LIT, '""', line) for line in sf.nocomment)
+    if re.search(r"(?<![\w.])%s\s{0,4}=>|\(\s{0,4}(?:\w{1,64}\s{0,4},\s{0,4})*%s\s{0,4}(?:,[^()]{0,200})?\)\s{0,4}=>"
+                 % (name, name), text):
+        return False
+    decl = re.compile(r"(?<![\w.])([A-Za-z_][\w.]{0,80}(?:<[^<>;\n]{0,80}>)?(?:\[\])?\??)\s{1,8}%s"
+                      r"(?=\s{0,4}(?:[=;,)]|\bin\b))" % name)
+    types = [m.group(1) for m in decl.finditer(text) if m.group(1) not in _CS_DECL_SKIP]
+    return bool(types) and all(_CS_NUMBER_TYPES.fullmatch(t) for t in types)
+
+
+_VALUES_FIXED_NOTE = ("%s Each value put into the command is a number, or a name given only fixed text in sight; as "
+                      "the code stands nothing else reaches the shell.")
 _CALLERS_FIXED_NOTE = ("%s The command joins a parameter of this private method, and every call of the method in "
                        "this file passes fixed text there; a call added later that passes a value would make it a "
                        "shell injection.")
@@ -3544,6 +3611,45 @@ SHELL_HELD_FLAG = frozenset(("js", "ts", "vue", "svelte"))          # only a she
 SHELL_HELD_WHOLE = frozenset(("go", "dart", "swift"))               # every new shell reading held
 
 
+def _cs_value_end(text: str, start: int) -> int:
+    """Where the C# expression from start ends: at the first ',', ';', ')', ']' or '}' outside brackets and strings,
+    or the end of the text. A string is skipped whole, a comma or brace in it included: a regular or interpolated one
+    by its backslash escapes, a verbatim one (@"...", $@"...", @$"...") by its doubled quotes; and a character
+    literal."""
+    depth, k = 0, start
+    while k < len(text) and k - start < 4000:
+        ch = text[k]
+        opened = re.match(r'(\$?@\$?|\$)?"', text[k:k + 3]) if ch in '"@$' else None
+        if opened:
+            verbatim = "@" in (opened.group(1) or "")
+            j = k + opened.end()
+            while j < len(text):
+                if verbatim and text.startswith('""', j):
+                    j += 2
+                elif not verbatim and text[j] == "\\":
+                    j += 2
+                elif text[j] == '"':
+                    break
+                else:
+                    j += 1
+            k = j + 1
+            continue
+        char = re.match(r"'(?:[^'\\]|\\.){1,8}'", text[k:k + 12]) if ch == "'" else None
+        if char:
+            k += char.end()
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return k
+            depth -= 1
+        elif ch in ",;" and depth == 0:
+            return k
+        k += 1
+    return min(len(text), k)
+
+
 def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     """JH103 in C#. Process.Start and ProcessStartInfo run the program they name; no shell parses the arguments. None
     unless the program is a shell (cmd, sh, bash, powershell...) named by a literal and its arguments begin with a
@@ -3564,8 +3670,8 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     named = re.search(r"\bFileName\s{0,4}=\s{0,4}(%s)" % _PLAIN_LIT, text)
     if named:
         program = named.group(1)
-        given = re.search(r"\bArguments\s{0,4}=\s{0,4}([^,}\n]{1,400})", text)
-        arguments = given.group(1).strip() if given else None
+        given = re.search(r"\bArguments\s{0,4}=\s{0,4}", text)
+        arguments = text[given.end():_cs_value_end(text, given.end())].strip() if given else None
     if not program or not re.fullmatch(_PLAIN_LIT, program):
         return None
     name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1])[-1].lower())
