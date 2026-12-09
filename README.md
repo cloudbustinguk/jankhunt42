@@ -47,6 +47,8 @@ jankhunt42 map . --html > map.html # the blast radius explorer, offline
 
 Any folder works. Add the alias to your shell profile to keep it.
 
+Was a finding wrong, or did it miss a problem? [Tell us](https://github.com/cloudbustinguk/jankhunt42/issues/new?template=finding.yml): a few made-up lines with the same shape as your code are enough, so nothing private needs to leave your machine.
+
 Output adapts to where it goes:
 
 - **Interactive terminals** get the rich views, in the same colours as the HTML views. Colour is exact with `COLORTERM=truecolor`, and a light palette is used when `COLORFGBG` reports a light background.
@@ -465,7 +467,7 @@ Everything else is advisory.
 - **Tests.** `JH502` (a test without assertions) counts a call to an assertion helper by its name alone: a function defined in a test file, in a test-support folder (`test`, `tests`, `testing`, `helpers`, `harness`, `conftest.py`, `cypress`, page objects) or in a file named for testing (`testing_utils.py`), in Python, JavaScript, TypeScript or Rust, whose body holds `assert`, `expect(`, `should` or an assert macro (not `unwrap`), raises or throws something named for an assertion (`AssertionError`), or raises anything under a name that says it checks (`check_ok`). Names too common to stand for one helper (`run`, `get`, `click`...) do not count, and a function of the same name in the test's own file that does not assert does. Imports are not followed. C# tests are not read by `JH502`: too many C# tests check in ways one method's text does not show.
 - **Supply chain.** The passport records SBOM and provenance files it finds and verifies no cryptography; use `gh attestation verify` or `cosign`. SBOM quality counts fields; it does not judge their accuracy. Dependency advisories are out of scope: use Dependabot or osv-scanner.
 
-If a finding is wrong, confirm it in context, then suppress it with a reason or improve the rule. A scanner that cries wolf is worse than no scanner.
+If a finding is wrong, confirm it in context, then suppress it with a reason or improve the rule, and [tell us](https://github.com/cloudbustinguk/jankhunt42/issues/new?template=finding.yml). A scanner that cries wolf is worse than no scanner.
 
 ## Documentation
 | Reference | Covers |
@@ -490,7 +492,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
 | [`references/development.md`](references/development.md) | Architecture, development workflow, self-assurance, compatibility and migration notes |
-| [`CHANGELOG.md`](CHANGELOG.md) | Every release |
+| [`CHANGELOG.md`](CHANGELOG.md) | Every release, in short; [`references/releases/`](references/releases/) holds a release's entry in full where the changelog shortens it |
 
 ## License
 

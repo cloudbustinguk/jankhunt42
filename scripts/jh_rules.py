@@ -1504,8 +1504,8 @@ class _FindingAcceptor:
 
 
 # Rules withdrawn from a language before 4.24.0. Every finding each gave on the release measurement's 2,475
-# repositories was read against the code, and most were wrong, the rest at most minor (CHANGELOG, 4.24.0). They may
-# return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
+# repositories was read against the code, and most were wrong, the rest at most minor (references/releases/4.24.0.md).
+# They may return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
 WITHDRAWN_READINGS_ON = False
 WITHDRAWN_READINGS = frozenset((
     ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
@@ -2641,8 +2641,8 @@ def _constant_derived(expr: str) -> bool:
 # JH104 in C, C++ and Dart reports a value put into SQL text only where it stands as a value: inside the SQL's own
 # quotes, right after a comparison, LIKE, LIMIT or OFFSET, or inside IN (...) or VALUES (...). On the release
 # measurement every value these languages put in as a table or column name, or as a whole clause, was fixed in the
-# code (a schema constant, a generated table name, fragments with ? placeholders) or the program's own (CHANGELOG,
-# 4.24.0); every one put in as a value inside quotes was test data.
+# code (a schema constant, a generated table name, fragments with ? placeholders) or the program's own
+# (references/releases/4.24.0.md); every one put in as a value inside quotes was test data.
 SQL_VALUE_ONLY_LANGS = ("c", "cpp", "dart")
 SQL_EXPRESSION_LINES = 8        # at most this many lines of one expression are read together
 _SQL_TEXT_RE = re.compile(r"(?i)\b(?:select\b.{0,200}?\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b", re.S)
