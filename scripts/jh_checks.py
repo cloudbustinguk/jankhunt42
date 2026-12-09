@@ -4145,8 +4145,9 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
                     server = bool(_SERVER_TLS_FILE_RE.search("\n".join(sf.code)))
                 if server:
                     break                   # the same: a server's context, which asks no client for a certificate
-                if "VERIFY_NONE" in pat.pattern and re.search(r"[=!]=\s{0,4}$", line[:m.start()]):
-                    break                   # compared with, not set
+                if "VERIFY_NONE" in pat.pattern and re.search(
+                        r"(?:[=!]=|\b(?:eq|eql|equal|be)\b\s{0,4}\(?|\bassert_equal\s{0,4}\(?)\s{0,4}$", line[:m.start()]):
+                    break                   # compared with, or expected in a test (eq(VERIFY_NONE)), not set
             if pat.pattern.startswith((r"\bverify\s*=", r"\bverify\s{0,4}:")):
                 callee = _enclosing_callee(sf.code, i, m.start())
                 if callee is None:

@@ -6,8 +6,21 @@ Also: ProcessBuilder given a program that is not a shell keeps its own -c. Inven
 import unittest
 
 import _util  # noqa: F401  (puts scripts/ on the path)
+import jh_rules
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
+
+_SAVED = []
+
+
+def setUpModule():
+    # the readings themselves, the held ones too (as shipped, some languages hold them back: HeldBack)
+    _SAVED.append(jh_rules.SHELL_HELD_READINGS_ON)
+    jh_rules.SHELL_HELD_READINGS_ON = True
+
+
+def tearDownModule():
+    jh_rules.SHELL_HELD_READINGS_ON = _SAVED.pop()
 
 
 def found(name, text):
@@ -90,6 +103,34 @@ class Ruby(unittest.TestCase):
                                "spawn(**options) do |instance|\nend\n"), [])
         # a slash that divides opens no expression: a backtick after it still runs a command
         self.assertEqual(found("app/x.rb", "half = total / 2; out = `ls #{dir}`\n"), [(1, "major")])
+
+    def test_text_and_word_lists(self):
+        # backticks in %( ... ) text over lines, in %q(...), a ``` fence; the words system and exec in %w[] and %i[]
+        self.assertEqual(found("test/op_test.rb", "assert_equal out, %(\\e[30mOp\n`-- \\e[37mtask\n    `-- a\n)\n"
+                                                  "x = `ls #{d}`\n"), [(5, "major")])
+        self.assertEqual(found("lib/client.rb", "raise %q(You need `gem \"x\"` in your Gemfile)\n"
+                                                "FORBIDDEN = %w[system exec spawn popen].freeze\n"
+                                                "driver.public_send(%i[exec execute query].find { |n| n })\n"
+                                                "  ```\n"), [])
+        # a % that divides opens no text: a command after it is still read
+        self.assertEqual(found("lib/x.rb", "x = a % (b)\ny = `ls #{d}`\nratio = count % `#{tool}`.to_i\n"),
+                         [(2, "major"), (3, "major")])
+
+    def test_values_from_word_lists(self):
+        # every value a block takes from a list of words written in the code: the command is fixed
+        self.assertEqual(found("scripts/build.rb", "INTEGRATIONS = %w(sentry-rails sentry-sidekiq)\n"
+                                                   "GEMS = %w(sentry-ruby) + INTEGRATIONS\n\n"
+                                                   "ok = GEMS.map do |gem_name|\n  puts(`cd #{gem_name}; make build`)\nend\n"),
+                         [(5, "minor")])
+        self.assertEqual(found("spec/tools_spec.rb",
+                               "%w[git wc xargs].to_h { |t| [t, shim(`command -v #{t}`.strip)] }\n"
+                               "%w[a b].each do |n|\n  system(\"make #{n} && echo done\")\nend\n"),
+                         [(1, "minor"), (3, "minor")])
+        # a parameter, or a constant assigned anything else, is a value
+        self.assertEqual(found("lib/x.rb", "def run(names)\n  names.each do |n|\n    system(\"convert #{n} out.png\")\n"
+                                           "  end\nend\n"), [(3, "major")])
+        self.assertEqual(found("lib/x.rb", "TOOLS = ENV.fetch('TOOLS').split\nTOOLS.each { |t| `which #{t}` }\n"),
+                         [(2, "major")])
 
     def test_a_heredoc_run_as_a_command(self):
         # <<-`EXEC`: the heredoc's own lines are the command, run by a shell
@@ -260,6 +301,40 @@ class DartSwiftCSharp(unittest.TestCase):
         self.assertEqual(found("Services/Git.cs",
                                "var r = await Cli.Wrap(\"git\")\n"
                                "    .WithArguments(new[] { \"clone\", \"--\", repoUrl })\n    .ExecuteAsync();\n"), [])
+
+
+class HeldBack(unittest.TestCase):
+    """As shipped: in JavaScript and TypeScript a shell given a command flag is not reported, nor any of the new shell
+    readings in Go, C#, Dart and Swift (on the corpus, whether the value put in was safe hung on code out of sight).
+    Node's shell: true and shelljs stay, and C# keeps the reading 4.24.0 had."""
+
+    def setUp(self):
+        was = jh_rules.SHELL_HELD_READINGS_ON
+        jh_rules.SHELL_HELD_READINGS_ON = False
+        self.addCleanup(setattr, jh_rules, "SHELL_HELD_READINGS_ON", was)
+
+    def test_shipped_default(self):
+        self.assertIs(_SAVED[0], False)
+
+    def test_held(self):
+        self.assertEqual(found("src/run.js", "spawnSync('sh', ['-c', `ls ${dir}`]);\n"), [])
+        self.assertEqual(found("cmd/run/main.go", "c := exec.Command(\"sh\", \"-c\", \"ls \"+dir)\n"), [])
+        self.assertEqual(found("lib/run.dart", "await Process.run('sh', ['-c', 'ls $dir']);\n"
+                                               "await Process.run('open', [path], runInShell: true);\n"), [])
+        self.assertEqual(found("Sources/App/Run.swift", "let p = Process()\n"
+                                                        "p.executableURL = URL(fileURLWithPath: \"/bin/sh\")\n"
+                                                        "p.arguments = [\"-c\", \"ls \" + dir]\n"), [])
+        self.assertEqual(found("App/Run.cs", "Process.Start(new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\"));\n"
+                                             "var r = Cli.Wrap(\"sh\").WithArguments(new[] { \"-c\", cmd });\n"
+                                             "Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n"
+                                             "var p = new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\");\n"), [])
+
+    def test_kept(self):
+        self.assertEqual(found("src/run.js", "spawnSync(cmd, { shell: true });\n"
+                                             "const shell = require('shelljs');\nshell.exec(`git checkout ${b}`);\n"),
+                         [(1, "major"), (3, "major")])
+        self.assertEqual(found("App/Run.cs", "var p = new ProcessStartInfo(\"cmd.exe\", \"/c \" + command);\n"),
+                         [(1, "major")])
 
 
 class ProcessBuilderOwnFlag(unittest.TestCase):

@@ -67,6 +67,10 @@ class Ruby(unittest.TestCase):
 
     def test_compared_or_a_server(self):
         self.assertEqual(found("app/client.rb", "warn 'insecure' if http.verify_mode == OpenSSL::SSL::VERIFY_NONE\n"), [])
+        # the expected value in a test's assertion, not a setting
+        self.assertEqual(found("spec/ssl_spec.rb", "expect(http.verify_mode).to eq(OpenSSL::SSL::VERIFY_NONE)\n"
+                                                   "assert_equal OpenSSL::SSL::VERIFY_NONE, http.verify_mode\n"
+                                                   "http.verify_mode = OpenSSL::SSL::VERIFY_NONE\n"), [(3, "major")])
         self.assertEqual(found("app/server.rb", "server = WEBrick::HTTPServer.new(SSLEnable: true,\n"
                                                 "  SSLVerifyClient: OpenSSL::SSL::VERIFY_NONE)\n"), [])
 

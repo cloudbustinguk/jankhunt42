@@ -1703,6 +1703,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     _CPP_TEST_FILES.clear()
     _RUBY_HEREDOCS.clear()
+    _RUBY_PERCENT.clear()
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     # JH502: the project's assertion helpers, collected once, and only when the rule runs
     jh_checks.begin_test_helpers(sources if (not opts.rule_ids or "JH502" in opts.rule_ids)
@@ -3429,6 +3430,17 @@ _CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:(?i:-NoProfile|-NonInter
                             r'/[dqs])\s{1,4}){0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
 
 
+# On the 4.25.0 measurement, a shell given its command after -c, /c or -Command was too often wrong in JavaScript,
+# TypeScript, Go, C#, Dart and Swift (a quarter to a half of a fresh sample): whether the value put in was safe hung on
+# code one file does not show (a closed list elsewhere, a caller passing only literals, a quoting helper). There the
+# new readings are held back: Node's shell: true and shelljs stay, and C# keeps the reading 4.24.0 had. Tests switch
+# SHELL_HELD_READINGS_ON on, so the rest stays tested.
+SHELL_HELD_READINGS_ON = False
+SHELL_HELD_FLAG = frozenset(("js", "ts", "vue", "svelte"))          # only a shell given a command flag held
+SHELL_HELD_WHOLE = frozenset(("go", "csharp", "dart", "swift"))     # every new shell reading held
+_CS_SHELL_ARGS_424 = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
+
+
 def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     """JH103 in C#. Process.Start and ProcessStartInfo run the program they name; no shell parses the arguments. None
     unless the program is a shell (cmd, sh, bash, powershell...) named by a literal and its arguments begin with a
@@ -3440,7 +3452,7 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     text = text[:end.start()] if end else text
     program = arguments = None
     call = re.match(r"(?:Process\.Start|new\s{1,4}ProcessStartInfo)\s{0,4}\(", text)
-    if call and re.match(r"\s{0,4}new\s{1,4}ProcessStartInfo\b", text[call.end():]):
+    if call and SHELL_HELD_READINGS_ON and re.match(r"\s{0,4}new\s{1,4}ProcessStartInfo\b", text[call.end():]):
         text = text[call.end():].lstrip()           # Process.Start(new ProcessStartInfo(...)): the inner call
         call = re.match(r"new\s{1,4}ProcessStartInfo\s{0,4}\(", text)
     args = _call_args(text, call.end()) if call else None
@@ -3454,7 +3466,8 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     if not program or not re.fullmatch(_PLAIN_LIT, program):
         return None
     name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1])[-1].lower())
-    if name not in _COMMAND_SHELLS or not arguments or not _CS_SHELL_ARGS.match(arguments):
+    flags = _CS_SHELL_ARGS if SHELL_HELD_READINGS_ON else _CS_SHELL_ARGS_424    # options before the flag: held
+    if name not in _COMMAND_SHELLS or not arguments or not flags.match(arguments):
         return None
     return _command_string_kind(sf, idx, arguments)
 
@@ -3633,6 +3646,105 @@ def _ruby_heredoc_lines(sf: SourceFile) -> Set[int]:
     return inside
 
 
+_RUBY_PERCENT: Dict[int, Tuple[SourceFile, Dict[int, List[Tuple[int, int]]]]] = {}
+_RUBY_CLOSERS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+
+
+def _ruby_percent_spans(sf: SourceFile) -> Dict[int, List[Tuple[int, int]]]:
+    """Per line (1-based), the column spans of Ruby's percent literals (%q() %Q() %() %w[] %i[] %s()), which are text
+    or lists of words, never code; over several lines too. %x() runs a command and is left out."""
+    known = _RUBY_PERCENT.get(id(sf))
+    if known is not None and known[0] is sf:
+        return known[1]
+    spans: Dict[int, List[Tuple[int, int]]] = {}
+    heredoc = _ruby_heredoc_lines(sf)
+    open_ = close = ""
+    depth = 0
+    for n, line in enumerate(sf.nocomment, 1):
+        if n in heredoc:
+            continue
+        k, start = 0, 0
+        while k < len(line):
+            ch = line[k]
+            if open_:
+                if ch == "\\":
+                    k += 2
+                    continue
+                if ch == open_ and open_ != close:
+                    depth += 1
+                elif ch == close:
+                    depth -= 1
+                    if depth == 0:
+                        spans.setdefault(n, []).append((start, k + 1))
+                        open_ = close = ""
+                k += 1
+                continue
+            if ch in "'\"":                          # a string: a % in it opens nothing
+                end = k + 1
+                while end < len(line) and line[end] != ch:
+                    end += 2 if line[end] == "\\" else 1
+                k = end + 1
+                continue
+            if ch == "%" and (k == 0 or line[k - 1] in " \t(,=[{;|&!?:+"):
+                m = re.match(r"%([qQwWiIs]?)([^\w\s=])", line[k:])
+                if m:                                # %w( ... ), %q{ ... }, %( ... ); not %x(, a % b or %=
+                    open_ = m.group(2)
+                    close = _RUBY_CLOSERS.get(open_, open_)
+                    depth, start = 1, k
+                    k += m.end()
+                    continue
+            k += 1
+        if open_:
+            spans.setdefault(n, []).append((start, len(line) + 1))
+    _RUBY_PERCENT.clear()
+    _RUBY_PERCENT[id(sf)] = (sf, spans)
+    return spans
+
+
+def _ruby_in_percent_literal(sf: SourceFile, idx: int, col: int) -> bool:
+    """True when column col of line idx is inside a percent literal's text (see _ruby_percent_spans)."""
+    return any(a <= col < b for a, b in _ruby_percent_spans(sf).get(idx, ()))
+
+
+_RUBY_WORD_LIST = (r"%[wi]\s{0,4}(?:\([\w\s.:/@+-]{0,600}\)|\[[\w\s.:/@+-]{0,600}\]|\{[\w\s.:/@+-]{0,600}\}|"
+                   r"<[\w\s.:/@+-]{0,600}>)|\[\s{0,4}(?:(?:'[\w.:/@+-]{0,80}'|\"[\w.:/@+-]{0,80}\")\s{0,4},?\s{0,4})"
+                   r"{1,40}\]")
+_RUBY_LIST_TERM = r"(?:%s|[A-Z][A-Z0-9_]{0,60})(?:\s{0,4}\.\s{0,4}freeze)?" % _RUBY_WORD_LIST
+
+
+def _ruby_literal_words(sf: SourceFile, expr: str, depth: int = 0) -> bool:
+    """True when a Ruby expression is a list of plain words written in the code: %w[...], ['a', "b"], a constant
+    assigned once to such lists, or several of these joined with +."""
+    parts = [re.sub(r"\s{0,4}\.\s{0,4}freeze$", "", p.strip()) for p in re.split(r"\s\+\s", expr.strip())]
+    for p in parts:
+        if re.fullmatch(_RUBY_WORD_LIST, p):
+            continue
+        if depth < 3 and re.fullmatch(r"[A-Z][A-Z0-9_]{0,60}", p):
+            assigned = [m.group(1) for line in sf.nocomment
+                        for m in [re.match(r"\s{0,8}%s\s{0,4}=\s{0,4}(.+?)\s{0,4}$" % re.escape(p), line)] if m]
+            if len(assigned) == 1 and _ruby_literal_words(sf, assigned[0], depth + 1):
+                continue
+        return False
+    return bool(parts)
+
+
+def _ruby_values_from_word_lists(sf: SourceFile, idx: int, body: str) -> bool:
+    """True when every #{...} in a command is a plain name that a block on this line or just above takes from a list
+    of plain words written in the code: %w[git wc].each { |t| `command -v #{t}` }, GEMS.map do |name| ... end."""
+    names = {n.strip() for n in re.findall(r"#\{([^}]*)\}", body)}
+    if not names or not all(re.fullmatch(r"[a-z_]\w{0,40}", n) for n in names):
+        return False
+    for name in names:
+        opener = re.compile(r"(%s)\s{0,4}\.\s{0,4}(?:each|map|flat_map|to_h|each_with_object|select|filter_map|find|"
+                            r"any\?|all\?|each_with_index)\b[^|\n]{0,40}(?:\{|\bdo\b)\s{0,4}\|\s{0,4}%s\s{0,4}[|,]"
+                            % (_RUBY_LIST_TERM, re.escape(name)))
+        found = next((m for j in range(idx - 1, max(-1, idx - 16), -1) for m in [opener.search(sf.nocomment[j])] if m),
+                     None)
+        if not found or not _ruby_literal_words(sf, found.group(1)):
+            return False
+    return True
+
+
 _RUBY_OPTION_RE = re.compile(r"\s*(?::?\w{1,40}:\s|:\w{1,40}\s{0,4}=>)")
 
 
@@ -3744,7 +3856,12 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
     quotes = _STRING_QUOTES.get(lang, "'\"")
 
     def flag(argv: List[str]) -> Optional[str]:            # a name given as a shell's command, fixed in sight
+        if lang in SHELL_HELD_FLAG and not SHELL_HELD_READINGS_ON:
+            return None
         return _shell_flag_verdict(argv, lang, lambda name: _fixed_by_assignment(sf, idx, name, lang))
+
+    if lang in SHELL_HELD_WHOLE and not SHELL_HELD_READINGS_ON:
+        return None
     text = " ".join([sf.nocomment[idx - 1][start:]] + sf.nocomment[idx:idx + 6])
     raw_tail = text[end - start:]
     if lang == "php":
@@ -3762,8 +3879,8 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
             return None                             # proc_open(['ls', $dir]): an argument list, no shell
         return "fixed" if _plain_literal(args[0], lang) is not None else "major"
     if lang == "ruby":
-        if idx in _ruby_heredoc_lines(sf):
-            return None                             # backticks in a heredoc's text: Markdown, not a command
+        if idx in _ruby_heredoc_lines(sf) or _ruby_in_percent_literal(sf, idx, start):
+            return None                             # text: a heredoc's, %q( ... `x` ... ), %w[system exec]                             # backticks in a heredoc's text: Markdown, not a command
         if text.startswith("`"):
             prefix = sf.nocomment[idx - 1][:start]
             if re.search(r"<<[~-]?$", prefix):         # <<-`EXEC`: the heredoc's lines are the command, run by a shell
@@ -3779,18 +3896,19 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
                         break
                     body.append(later)
                 return "major" if any("#{" in b for b in body) else "fixed"
-            if _ruby_in_regex(prefix) or re.search(r"\bdef\s{1,4}(?:self\s{0,4}\.\s{0,4})?$", prefix):
-                return None                         # /missing `name'/, def `(cmd): not a command run
+            if _ruby_in_regex(prefix) or re.search(r"\bdef\s{1,4}(?:self\s{0,4}\.\s{0,4})?$", prefix) or \
+                    text.startswith("``"):
+                return None                         # /missing `name'/, def `(cmd), a ``` fence: not a command run
             body = text[1:text.index("`", 1)] if "`" in text[1:] else ""
             if "#{" in body:
-                return "major"
+                return "fixed" if _ruby_values_from_word_lists(sf, idx, body) else "major"
             return None if _ruby_runs_without_shell(body) else "fixed"
         if text.startswith("%x"):
             raw = sf.raw[idx - 1][start:] if idx - 1 < len(sf.raw) else ""
             close = {"(": ")", "[": "]", "{": "}", "<": ">"}.get(raw[2:3], raw[2:3])
             body = raw[3:raw.find(close, 3)] if close and raw.find(close, 3) > 0 else raw[3:]
             if "#{" in body:
-                return "major"
+                return "fixed" if _ruby_values_from_word_lists(sf, idx, body) else "major"
             return None if _ruby_runs_without_shell(body) else "fixed"
         args = _ruby_command_args(raw_tail, quotes)
         if not args:
@@ -3799,7 +3917,8 @@ def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, patter
             return None                             # system("tar", "-czf", ...), system(*argv), spawn(**opts)
         fixed = _plain_literal(args[0], lang)
         if fixed is None:
-            return "major"
+            quoted = re.fullmatch(r'"(.*)"', args[0].strip(), re.S)
+            return "fixed" if quoted and _ruby_values_from_word_lists(sf, idx, quoted.group(1)) else "major"
         return None if _ruby_runs_without_shell(fixed) else "fixed"
     if lang == "go":
         args = _split_call_args(text, end - start, quotes)

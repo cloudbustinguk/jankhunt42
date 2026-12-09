@@ -57,12 +57,13 @@ def reported(case):
     """Whether a default scan reports any of the case's rules in its file. The file is read as text, never run."""
     rel = "%s/%s" % (case["id"], case["file"])
     sf = jh_core.source_from_text(rel, os.path.join(os.sep, "nonexistent", rel), code_of(case).replace(MARK, ""))
-    saved = jh_rules.WITHDRAWN_READINGS_ON, jh_rules.SQL_BUILT_ANY_VALUE
-    jh_rules.WITHDRAWN_READINGS_ON = jh_rules.SQL_BUILT_ANY_VALUE = False   # as shipped, whatever a test left behind
+    saved = jh_rules.WITHDRAWN_READINGS_ON, jh_rules.SQL_BUILT_ANY_VALUE, jh_rules.SHELL_HELD_READINGS_ON
+    # as shipped, whatever a test left behind
+    jh_rules.WITHDRAWN_READINGS_ON = jh_rules.SQL_BUILT_ANY_VALUE = jh_rules.SHELL_HELD_READINGS_ON = False
     try:
         result = jh_rules.scan_sources([sf], jh_rules.ScanOptions(min_severity="info", rule_ids=set(rules_of(case))))
     finally:
-        jh_rules.WITHDRAWN_READINGS_ON, jh_rules.SQL_BUILT_ANY_VALUE = saved
+        jh_rules.WITHDRAWN_READINGS_ON, jh_rules.SQL_BUILT_ANY_VALUE, jh_rules.SHELL_HELD_READINGS_ON = saved
     return any(f.severity in SHOWN for f in result.findings)
 
 
