@@ -1506,7 +1506,6 @@ class _FindingAcceptor:
 # Rules withdrawn from a language before 4.24.0. Every finding each gave on the release measurement's 2,475
 # repositories was read against the code, and most were wrong, the rest at most minor (CHANGELOG, 4.24.0). They may
 # return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
-# C has no + on strings, so JH104 there matched little but pointer arithmetic, and a .h header read as C often holds C++.
 WITHDRAWN_READINGS_ON = False
 WITHDRAWN_READINGS = frozenset((
     ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
@@ -1515,9 +1514,6 @@ WITHDRAWN_READINGS = frozenset((
     ("JH306", "yaml"),
     ("JH502", "ruby"),         # `it("...") { ... }` with parentheses is not read, so its expectation is missed
     ("JH502", "go"),           # a call named test(...) (a helper, a closure, jq's test) taken for a test
-    ("JH104", "c"),            # integers, constant names and ? placeholders taken for spliced-in values
-    ("JH104", "cpp"),
-    ("JH104", "dart"),
 ))
 
 
@@ -1525,6 +1521,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     opts = options or ScanOptions()
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
+    _CPP_TEST_FILES.clear()
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     # JH502: the project's assertion helpers, collected once, and only when the rule runs
     jh_checks.begin_test_helpers(sources if (not opts.rule_ids or "JH502" in opts.rule_ids)
@@ -1833,7 +1830,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity, confidence = "minor", "low"
                             message = (rule.message + " The value passes through a sanitizer: check that it allows "
                                        "no script, event handlers or javascript: URLs.")
-                    if rule.id in _TEST_DATA_MINOR and ("test" in sf.kinds or is_test_path(sf.rel)):
+                    if rule.id in _TEST_DATA_MINOR and ("test" in sf.kinds or is_test_path(sf.rel) or
+                                                        _cpp_test_file(sf)):
                         severity, confidence = "minor", "low"
                         message = rule.message + " It is in test code, where it is usually test data."
                     if rule.id == "JH702":
@@ -2132,6 +2130,22 @@ _PRIVILEGED_JWT_ROLES = {"service_role", "supabase_admin"}
 
 # Pattern rules whose matches in test code are usually test data.
 _TEST_DATA_MINOR = {"JH104", "JH111", "JH115", "JH122", "JH702"}
+# a C or C++ file that defines test cases with a test framework's macros (Catch2, GoogleTest, doctest, Boost.Test,
+# Microsoft's C++ unit tests) is test code wherever it sits: C++ test folders are often named FooTests/
+_CPP_TEST_CASE_RE = re.compile(
+    r"[ \t]{0,8}(?:TEST_CASE(?:_METHOD)?|SCENARIO|TEST|TEST_F|TEST_P|TYPED_TEST(?:_P)?|BOOST_AUTO_TEST_CASE|"
+    r"BOOST_FIXTURE_TEST_CASE|TEST_METHOD|TEST_CLASS)[ \t]{0,4}\(")
+_CPP_TEST_FILES: Dict[int, Tuple[SourceFile, bool]] = {}         # this scan's answers by file, cleared by each scan
+
+
+def _cpp_test_file(sf: SourceFile) -> bool:
+    if sf.lang not in ("c", "cpp"):
+        return False
+    known = _CPP_TEST_FILES.get(id(sf))
+    if known is None or known[0] is not sf:
+        known = (sf, any(_CPP_TEST_CASE_RE.match(line) for line in sf.code))
+        _CPP_TEST_FILES[id(sf)] = known
+    return known[1]
 
 # Azure Storage SAS permissions that only read (read, list, find by tag); any other letter writes, deletes, creates,
 # tags, moves, executes or changes permissions, and keeps the link a critical secret.
@@ -2624,12 +2638,253 @@ def _constant_derived(expr: str) -> bool:
     return bool(_CONSTANT_EXPR_RE.fullmatch(re.sub(r"\"[^\"]*\"|'[^']*'", "''", expr)))
 
 
+# JH104 in C, C++ and Dart reports a value put into SQL text only where it stands as a value: inside the SQL's own
+# quotes, right after a comparison, LIKE, LIMIT or OFFSET, or inside IN (...) or VALUES (...). On the release
+# measurement every value these languages put in as a table or column name, or as a whole clause, was fixed in the
+# code (a schema constant, a generated table name, fragments with ? placeholders) or the program's own (CHANGELOG,
+# 4.24.0); every one put in as a value inside quotes was test data.
+SQL_VALUE_ONLY_LANGS = ("c", "cpp", "dart")
+SQL_EXPRESSION_LINES = 8        # at most this many lines of one expression are read together
+_SQL_TEXT_RE = re.compile(r"(?i)\b(?:select\b.{0,200}?\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b", re.S)
+# the SQL text just before a value, outside quotes, that makes it a value (an IN or VALUES list, not a subquery)
+_SQL_VALUE_BEFORE_RE = re.compile(
+    r"(?i)(?:[=<>]|\blike|\blimit|\boffset|\b(?:in|values)\s{0,8}\((?:(?!\bselect\b)[^()]){0,400})\s{0,8}\Z")
+# a number written as text by the standard library or Qt: only digits (a sign, a point) come out
+_NUMBER_TEXT_CALL_RE = re.compile(r"std\s{0,4}::\s{0,4}to_w?string\s{0,4}\(|QString\s{0,4}::\s{0,4}number\s{0,4}\(")
+# string text written as a call: std::string("..."), std::string{"..."}, QString("..."), QStringLiteral("...")
+_STRING_WRAPPER_RE = re.compile(
+    r"(?:std\s{0,4}::\s{0,4}(?:w?string|string_view)|QString|QStringLiteral|QLatin1String)\s{0,4}"
+    r"(?:\(\s{0,4}(%s)\s{0,4}\)|\{\s{0,4}(%s)\s{0,4}\})" % (_PLAIN_LIT, _PLAIN_LIT))
+
+
+def _joined_expression(sf: SourceFile, idx: int) -> Optional[str]:
+    """The flagged line with the lines it continues and that continue it, joined: a line ending in + or a quote
+    whose next line starts with + or a quote (adjacent literals are one text in C, C++ and Dart). None when the
+    expression runs over more than SQL_EXPRESSION_LINES lines."""
+    lines = sf.nocomment
+
+    def joined(a: str, b: str) -> bool:
+        a, b = a.rstrip(), b.lstrip()
+        return a.endswith("+") or b.startswith("+") or (a.endswith(("'", '"')) and b.startswith(("'", '"')))
+    lo = hi = idx - 1
+    while lo > 0 and joined(lines[lo - 1], lines[lo]):
+        lo -= 1
+        if hi - lo >= SQL_EXPRESSION_LINES:
+            return None
+    while hi + 1 < len(lines) and joined(lines[hi], lines[hi + 1]):
+        hi += 1
+        if hi - lo >= SQL_EXPRESSION_LINES:
+            return None
+    return " ".join(x.strip() for x in lines[lo:hi + 1])
+
+
+def _dart_interpolation_end(text: str, k: int) -> int:
+    """The index just past the } that closes the ${ opened at text[k - 2:k], skipping strings inside it; -1 when it
+    does not close."""
+    depth = 1
+    while k < len(text):
+        ch = text[k]
+        if ch in "'\"":
+            lit = re.match(_PLAIN_LIT, text[k:])
+            if not lit:
+                return -1
+            k += len(lit.group(0))
+            continue
+        depth += (ch == "{") - (ch == "}")
+        k += 1
+        if depth == 0:
+            return k
+    return -1
+
+
+def _string_literal(text: str, k: int, lang: str, raw: bool) -> Optional[Tuple[List[Tuple[str, str]], int]]:
+    """The string literal opening at text[k]: its parts, ("lit", text) and in Dart ("val", expression) for each
+    ${...} or $name, and the index just past it. None when it does not close on the text or is a triple-quoted
+    Dart string."""
+    quote = text[k]
+    if lang == "dart" and text.startswith(quote * 3, k):
+        return None
+    parts: List[Tuple[str, str]] = []
+    buf = ""
+    j = k + 1
+    while j < len(text):
+        ch = text[j]
+        if ch == quote:
+            parts.append(("lit", buf))
+            return parts, j + 1
+        if ch == "\\" and not raw:
+            if j + 1 >= len(text):
+                return None
+            nxt = text[j + 1]
+            buf += nxt if nxt in "\"'\\$" else "\\" + nxt
+            j += 2
+            continue
+        if ch == "$" and lang == "dart" and not raw:
+            if text.startswith("{", j + 1):
+                end = _dart_interpolation_end(text, j + 2)
+                if end < 0:
+                    return None
+                parts += [("lit", buf), ("val", text[j + 2:end - 1].strip())]
+                buf, j = "", end
+                continue
+            name = re.match(r"[A-Za-z_]\w{0,63}", text[j + 1:])
+            if name:
+                parts += [("lit", buf), ("val", name.group(0))]
+                buf, j = "", j + 1 + len(name.group(0))
+                continue
+        buf += ch
+        j += 1
+    return None
+
+
+def _string_chains(text: str, lang: str) -> Optional[List[List[Tuple[str, str]]]]:
+    """The + chains of a C, C++ or Dart expression that join string text and a value: each a list of parts in order,
+    ("lit", text) for string text (adjacent literals and std::string("...") are text too) and ("val", expression)
+    for each value put into it. None when a literal does not close, is a raw C++ string or a triple-quoted Dart
+    one."""
+    chains: List[List[Tuple[str, str]]] = []
+    # one frame per open bracket: the chain so far, where the current operand starts, its literal parts, and
+    # whether it holds anything else
+    stack: List[List[Any]] = [[[], 0, [], False]]
+
+    def end_operand(frame: List[Any], end: int) -> None:
+        raw = text[frame[1]:end].strip()
+        if raw:
+            wrapped = _STRING_WRAPPER_RE.fullmatch(raw)
+            if frame[2] and not frame[3]:
+                frame[0].extend(frame[2])
+            elif wrapped:
+                lit = wrapped.group(1) or wrapped.group(2)
+                frame[0].extend(_string_literal(lit, 0, lang, False)[0])      # a closed literal: always parts
+            else:
+                frame[0].append(("val", raw))
+        frame[2], frame[3] = [], False
+
+    def end_chain(frame: List[Any], end: int) -> None:
+        end_operand(frame, end)
+        merged: List[Tuple[str, str]] = []
+        for kind, part in frame[0]:
+            if kind == "lit" and merged and merged[-1][0] == "lit":
+                merged[-1] = ("lit", merged[-1][1] + part)
+            else:
+                merged.append((kind, part))
+        if any(kind == "lit" for kind, _ in merged) and any(kind == "val" for kind, _ in merged):
+            chains.append(merged)
+        frame[0] = []
+
+    k = 0
+    while k < len(text):
+        ch, top = text[k], stack[-1]
+        prefix = text[top[1]:k].strip()
+        if ch == '"' or (ch == "'" and lang == "dart"):
+            if lang != "dart" and prefix.endswith("R"):
+                return None                             # a raw C++ string: R"delim(...)delim"
+            raw = lang == "dart" and prefix == "r"
+            lit = _string_literal(text, k, lang, raw)
+            if lit is None:
+                return None
+            if prefix in (("r",) if lang == "dart" else ("L", "u8", "u", "U")):
+                top[3] = False                          # a literal's prefix, not code
+            top[2].extend(lit[0])
+            k = lit[1]
+            continue
+        if ch == "'":
+            char = re.match(r"'(?:[^'\\\n]|\\.){1,8}'", text[k:])
+            if not char:
+                return None
+            top[3] = True
+            k += len(char.group(0))
+            continue
+        two = text[k:k + 2]
+        if two in ("==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "=>", "+=", "-=", "??") or \
+                ch in ",;?=" or (ch == ":" and two != "::" and text[k - 1:k] != ":"):
+            end_chain(top, k)
+            k += 2 if two in ("==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "=>", "+=", "-=", "??") else 1
+            top[1] = k
+            continue
+        if ch == "+" and two != "++":
+            end_operand(top, k)
+            top[1] = k + 1
+        elif ch in "([{":
+            top[3] = True
+            stack.append([[], k + 1, [], False])
+        elif ch in ")]}":
+            end_chain(top, k)
+            if len(stack) > 1:
+                stack.pop()
+            else:
+                top[1] = k + 1                          # closes a bracket opened before the expression's first line
+        elif re.match(r"(?:return|co_return|yield|await|throw)\b", text[k:]) and prefix == "":
+            k += len(re.match(r"\w+", text[k:]).group(0))
+            top[1] = k
+            continue
+        elif not ch.isspace():
+            top[3] = True
+        k += 1
+    while stack:
+        end_chain(stack[-1], len(text))
+        stack.pop()
+    return chains
+
+
+def _sql_value_position(before: str) -> bool:
+    """True when the SQL text before a value (earlier values as \\0) leaves it standing as a value: inside quotes,
+    or after a comparison, LIKE, LIMIT, OFFSET, or in an open IN (...) or VALUES (...) list."""
+    if before.count("'") % 2 or before.count('"') % 2:
+        return True
+    return bool(_SQL_VALUE_BEFORE_RE.search(before))    # so not a quoted name: [name], `name`
+
+
+def _number_as_text(value: str) -> bool:
+    """std::to_string(...), std::to_wstring(...) or QString::number(...), the whole value."""
+    call = _NUMBER_TEXT_CALL_RE.match(value)
+    if not call:
+        return False
+    depth, k = 1, call.end()
+    while k < len(value) and depth:
+        depth += (value[k] == "(") - (value[k] == ")")
+        k += 1
+    return depth == 0 and k == len(value)
+
+
+def _value_only_sql(sf: SourceFile, idx: int) -> Optional[bool]:
+    """In SQL_VALUE_ONLY_LANGS: True when a value is put into SQL text where it stands as a value
+    (_sql_value_position) and is neither a number written as text, a literal, nor a name assigned only fixed text;
+    False when every value put into the SQL text stands elsewhere or is one of those. None when the expression is not
+    read here (too many lines, a raw or triple-quoted string) or joins no SQL text to a value: the general reading
+    decides."""
+    text = _joined_expression(sf, idx)
+    chains = _string_chains(text, sf.lang) if text is not None else None
+    if chains is None:
+        return None
+    found = False
+    for chain in chains:
+        sql = "".join(part if kind == "lit" else "\0" for kind, part in chain)
+        if not _SQL_TEXT_RE.search(sql.replace("\0", " ")):
+            continue
+        found = True
+        at = 0
+        for kind, part in chain:
+            if kind == "lit":
+                at += len(part)
+                continue
+            if _sql_value_position(sql[:at]) and not (_number_as_text(part) or _fixed_operand(sf, idx, part)):
+                return True
+            at += 1
+    return False if found else None
+
+
 def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", pattern: str) -> bool:
     """False for what looks like dynamic SQL but is not: a query()/exec()
     built by concatenation with nothing database- or SQL-shaped on the line
     (a regex exec(), a spatial index query()), a sql`...` tagged template
     (the tag binds every interpolation as a parameter), and interpolation of
-    CONSTANT_NAMES only."""
+    CONSTANT_NAMES only. In C, C++ and Dart a value counts only where it
+    stands as a value (_value_only_sql)."""
+    if sf.lang in SQL_VALUE_ONLY_LANGS:
+        verdict = _value_only_sql(sf, idx)
+        if verdict is not None:
+            return verdict
     if pattern.startswith(r"(?i)\b(?:select"):
         # SQL text in a "..." or '...' literal that closes before the ${...}: the interpolation is a later
         # argument (.run(`repo:${id}`)), a bound value, not part of the SQL

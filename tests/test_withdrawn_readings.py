@@ -30,14 +30,6 @@ SAMPLES = {
                                                "  it(\"returns the count\") { is_expected.to eq(0) }\nend\n"),
     ("JH502", "go"): ("engine_test.go", "package engine\n\nimport \"testing\"\n\nfunc TestEngines(t *testing.T) {\n"
                                         "\tfor _, engine := range engines {\n\t\ttest(t, engine)\n\t}\n}\n"),
-    ("JH104", "c"): ("src/store.h", "inline void remove(Db& db, int id) {\n"
-                                    "  std::string sql = \"DELETE FROM items WHERE id = \" + std::to_string(id);\n"
-                                    "  db.exec(sql);\n}\n"),
-    ("JH104", "cpp"): ("src/store.cpp", "void Store::remove(int id) {\n"
-                                        "  std::string sql = \"DELETE FROM items WHERE id = \" + std::to_string(id);\n"
-                                        "  db.exec(sql);\n}\n"),
-    ("JH104", "dart"): ("lib/store.dart", "Future<void> remove(int id) async {\n  await db.customStatement(\n"
-                                          "    'DELETE FROM ${table.actualTableName} WHERE id = ?', [id]);\n}\n"),
 }
 
 
@@ -63,7 +55,6 @@ class WithdrawnReadings(unittest.TestCase):
             "JH501": ("tests/test_upload.py", "import pytest\n\ndef test_upload():\n    pytest.skip('flaky')\n    assert send()\n"),
             "JH306": ("app/main.py", "import os  # noqa: F401\n"),
             "JH502": ("tests/cart.test.js", "test('adds an item', () => {\n  cart.add(item)\n})\n"),
-            "JH104": ("app/db.py", "def find(cur, name):\n    cur.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n"),
         }
         for rule, (name, text) in kept.items():
             with self.subTest(rule=rule):
