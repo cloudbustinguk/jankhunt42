@@ -18,6 +18,40 @@ def found(name, text):
     return sorted((f.line, f.severity) for f in scan_sources([sf], ScanOptions(rule_ids={"JH104"})).findings)
 
 
+class Robust(unittest.TestCase):
+    """Shapes that once stopped a whole scan with an exception."""
+
+    def test_a_join_with_nothing_readable_after_it(self):
+        # the text ends at the + (end of file, or only comments and blank lines follow)
+        for tail in ("", "\n", "\n    // the rest is added below\n\n\n\n\n\n\n"):
+            with self.subTest(tail=tail):
+                found("src/main/java/app/Users.java",
+                      "class Users {\n  String q(String name) {\n"
+                      "    String sql = \"SELECT id FROM users WHERE name = '\" +" + tail)
+        found("app/users.php", "<?php\n$sql = \"SELECT id FROM users WHERE name = '\" .")
+        found("src/users.cpp", "void f(std::ostream& out) {\n  out << \"SELECT id FROM users WHERE name = '\" <<")
+
+    def test_python_percent_with_a_mapping(self):
+        self.assertEqual(found("app/users.py",
+                               "def find(cur, name):\n    sql = \"\"\"\n"
+                               "        SELECT id FROM users WHERE name = '%(name)s'\n"
+                               "    \"\"\" % {\"name\": name}\n    cur.execute(sql)\n"),
+                         [(2, "major")])
+        self.assertEqual(found("app/users.py",
+                               "def find(cur):\n    sql = \"\"\"\n"
+                               "        SELECT id FROM users WHERE kind = '%(kind)s'\n"
+                               "    \"\"\" % {\"kind\": \"admin\"}\n    cur.execute(sql)\n"),
+                         [])
+        self.assertEqual(found("app/users.py",
+                               "def find(cur, name):\n"
+                               "    cur.execute(\"SELECT id FROM users WHERE name = '%(name)s'\" % {\"name\": name})\n"),
+                         [(2, "major")])
+        # fixed text through a mapping: reported by the older Python % reading too, which reads no values
+        found("app/users.py",
+              "def find(cur):\n    cur.execute(\"SELECT id FROM users WHERE kind = '%(k)s'\" % {\"k\": \"admin\"})\n")
+        found("app/users.py", "def find(cur, name):\n    cur.execute(\"SELECT id FROM users WHERE name = '%s'\" % -name)\n")
+
+
 class FormatCalls(unittest.TestCase):
 
     def test_go(self):

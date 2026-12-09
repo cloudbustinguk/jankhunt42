@@ -3589,7 +3589,7 @@ def _ruby_command_args(text: str, quotes: str) -> Optional[List[str]]:
     stripped = text.lstrip()
     if stripped.startswith("("):
         args = _split_call_args(stripped, 1, quotes)
-    elif stripped[:1] in quotes or stripped[:1].isalpha() or stripped[:1] in "@{[":
+    elif stripped and (stripped[0] in quotes or stripped[0].isalpha() or stripped[0] in "@{["):
         args = _split_call_args(stripped.split(" do ", 1)[0].split(" do|", 1)[0] + ")", 0, quotes)
     else:
         return None
@@ -3759,6 +3759,7 @@ _PHP_HEREDOC_OPEN_RE = re.compile(r"<<<\s{0,4}(['\"]?)([A-Za-z_]\w{0,40})\1")
 # what hands a string on as a value: a quote at the end of a line after one of these opens a string, it does not
 # close one
 _HANDS_ON_RE = re.compile(r"(?:[=(,:+?\[{]|=>|<<|\breturn|\bawait|\byield)\s{0,4}[A-Za-z@$]{0,3}\Z")
+_NAMED_PRINTF_RE = re.compile(r"%\((\w{1,40})\)[-+ #0]{0,4}(?:\d{1,3})?(?:\.\d{1,3})?([A-Za-z])")
 _PRINTF_VERB_RE = re.compile(r"%(?:(\d{1,2})\$)?[-+ #0']{0,4}(?:\d{1,3}|\*)?(?:\.(?:\d{1,3}|\*))?(?:hh|h|ll|l|j|z|t|L)?"
                              r"([A-Za-z%])")
 _STRING_VERBS = {"go": "svq", "php": "s", "c": "s", "cpp": "s"}       # Java, Kotlin: s and S
@@ -3963,6 +3964,19 @@ def _format_values(body: str, args: List[str], lang: str, call: str) -> List[Tup
                 out.append((f.start(), args[k]))
         return out
     verbs = "sS" if lang in JVM else ("sz" if call == "sqlite" else _STRING_VERBS.get(lang, "s"))
+    if lang == "python" and _NAMED_PRINTF_RE.search(body):
+        # %(name)s takes its value from a mapping: a literal one gives each value; any other (a variable, a call)
+        # is not read, so the operand itself stands for every value
+        named = {}
+        for a in args:
+            item = re.match(r"""\s*(['"])(\w{1,40})\1\s{0,4}:\s{0,4}(.+)\Z""", a, re.S)
+            if item:
+                named[item.group(2)] = item.group(3).strip()
+        for f in _NAMED_PRINTF_RE.finditer(body):
+            value = named.get(f.group(1)) if named else (args[0] if len(args) == 1 else None)
+            if f.group(2) in verbs and value is not None:
+                out.append((f.start(), value))
+        return out
     n = 0
     for f in _PRINTF_VERB_RE.finditer(body):
         if f.group(2) == "%":
@@ -4015,7 +4029,10 @@ def _after_literal(sf: SourceFile, line_no: int, col: int, lang: str) -> Tuple[L
         operand = text.split("%", 1)[1].strip()
         if operand.startswith("("):
             return [], ("printf-python", _split_call_args(operand, 1, quotes) or [])
-        return [], ("printf-python", [re.match(r"[\w.\[\]'\"]{1,80}", operand).group(0)])
+        if operand.startswith("{"):     # a mapping for %(name)s: its values are what goes in
+            return [], ("printf-python", _split_call_args(operand, 1, quotes) or [])
+        name = re.match(r"[\w.\[\]'\"]{1,80}", operand)
+        return [], ("printf-python", [name.group(0) if name else operand[:80]])
     join = {"php": r"\.(?!=)", "cpp": r"<<"}.get(lang, r"\+(?![+=])")
     values: List[str] = []
     k = 0
@@ -4024,7 +4041,9 @@ def _after_literal(sf: SourceFile, line_no: int, col: int, lang: str) -> Tuple[L
         if not j:
             break
         k += j.end()
-        if text[k:k + 1] in quotes:
+        if k >= len(text):              # the join ends the text read: nothing after it to tell
+            break
+        if text[k] in quotes:
             lit = re.match(_PLAIN_LIT if text[k] != "`" else r"`[^`]*`", text[k:])
             if not lit:
                 break

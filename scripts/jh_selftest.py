@@ -1957,6 +1957,9 @@ MUTANTS = [
     ('M1699-pb-list-shell', 'a list naming a shell first is taken for a program', 'jh_rules.py', '        if re.sub(r"\\.exe$", "", re.split(r"[\\\\/]", program[1:-1].strip())[-1].lower()) in _SHELL_PROGRAMS:\n            return False\n    return True', '    return True', 'test_shell_languages.py'),
     ('M1700-pb-list-next-line', 'a list whose elements start on the next line is not read', 'jh_rules.py', '            later = re.match(r"\\s{0,80}(\\"[^\\"\\n]{1,200}\\")", text[a.end():])', '            later = None', 'test_shell_languages.py'),
     ('M1701-prisma-typed-tag', 'a type argument between a SQL tag and its template hides the tag', 'jh_rules.py', '                         r"(?:\\s{0,4}<[^<>`\\n]{0,120}(?:<[^<>`\\n]{0,60}>[^<>`\\n]{0,60})?>)?\\s*$")', '                         r"\\s*$")', 'test_sql_languages.py'),
+    ('M1702-sql-join-at-end', 'a join that ends the text read is followed past the end', 'jh_rules.py', '        if k >= len(text):              # the join ends the text read: nothing after it to tell\n            break\n', '', 'test_sql_languages.py'),
+    ('M1703-sql-named-mapping', 'a literal mapping\'s values are not read for %(name)s', 'jh_rules.py', '            value = named.get(f.group(1)) if named else (args[0] if len(args) == 1 else None)', '            value = None', 'test_sql_languages.py'),
+    ('M1704-sql-mapping-operand', 'a % operand that is a mapping is read as one name', 'jh_rules.py', '        if operand.startswith("{"):     # a mapping for %(name)s: its values are what goes in', '        if False:', 'test_sql_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")
