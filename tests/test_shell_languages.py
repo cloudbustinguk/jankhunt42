@@ -1,0 +1,211 @@
+"""JH103 in the languages the recall benchmark found it did not read (references/recall.md): PHP's shell functions
+and backticks, Ruby's system, exec, spawn, Open3, backticks and %x(), Go's exec.Command with a shell, C and C++
+system(), popen() and an exec of a shell, Qt's QProcess and Boost.Process, Node's spawn and execFile with a shell or
+shell: true, and shelljs. A command with a value in it is major, a fixed one minor, an argument list not reported.
+Also: ProcessBuilder given a program that is not a shell keeps its own -c. Invented text only."""
+import unittest
+
+import _util  # noqa: F401  (puts scripts/ on the path)
+from jh_core import source_from_text
+from jh_rules import ScanOptions, scan_sources
+
+
+def found(name, text):
+    """(line, severity) of each JH103 finding on one invented file."""
+    sf = source_from_text(name, "/fixture/" + name, text)
+    return sorted((f.line, f.severity) for f in scan_sources([sf], ScanOptions(rule_ids={"JH103"})).findings)
+
+
+class PHP(unittest.TestCase):
+
+    def test_a_value_in_the_command(self):
+        self.assertEqual(found("app/tools.php", "<?php\n$out = shell_exec('ping -c 4 ' . $host);\n"
+                                                "system(\"tar -czf {$archive} .\", $code);\n"
+                                                "exec(sprintf('convert %s %s', $in, $out), $lines);\n"
+                                                "passthru($cmd);\n"
+                                                "$w = `whois $domain`;\n"),
+                         [(2, "major"), (3, "major"), (4, "major"), (5, "major"), (6, "major")])
+
+    def test_fixed_or_no_shell(self):
+        self.assertEqual(found("app/tools.php", "<?php\n$v = shell_exec('git rev-parse HEAD');\n"), [(2, "minor")])
+        self.assertEqual(found("app/tools.php", "<?php\n$p = proc_open(['tar', '-czf', $archive], $spec, $pipes);\n"
+                                                "$rows = $pdo->exec(\"DELETE FROM t WHERE id = $id\");\n"
+                                                "$q = $this->system($name);\n"), [])
+
+    def test_sql_names_in_backticks(self):
+        self.assertEqual(found("app/repo.php", "<?php\n$sql = $db->query(\"x\") . `users`;\n"), [])
+
+
+class Ruby(unittest.TestCase):
+
+    def test_a_value_in_the_command(self):
+        self.assertEqual(found("app/jobs/backup.rb", "@r = `dig +short #{domain} MX`\n"
+                                                     "ok = system(\"tar -czf #{archive} .\")\n"
+                                                     "log = %x(git -C #{repo} log)\n"
+                                                     "out, st = Open3.capture2e(\"git clone #{url} #{dest}\")\n"
+                                                     "system \"convert #{path} out.png\", exception: true\n"),
+                         [(1, "major"), (2, "major"), (3, "major"), (4, "major"), (5, "major")])
+
+    def test_fixed_or_no_shell(self):
+        self.assertEqual(found("app/jobs/backup.rb", "rev = `git rev-parse HEAD`\n"), [(1, "minor")])
+        self.assertEqual(found("app/jobs/backup.rb", "ok = system(\"tar\", \"-czf\", archive, \".\")\n"
+                                                     "out, st = Open3.capture2e(\"git\", \"clone\", \"--\", url, dest)\n"
+                                                     "conn.exec(\"SELECT 1\")\n"
+                                                     "result = record.system\n"), [])
+
+    def test_backticks_in_a_heredoc_are_text(self):
+        self.assertEqual(found("lib/help.rb", "HELP = <<~TEXT\n  Run `bin/setup #{env}` first.\nTEXT\n"), [])
+
+    def test_a_backtick_hides_nothing_after_it(self):
+        # backticks are strings: a # inside one is not a comment, so the rest of the line is still read
+        sf = source_from_text("app/x.rb", "/fixture/app/x.rb", "out = `ls #{dir}`; token = compute\n")
+        self.assertIn("token = compute", sf.code[0])
+
+
+class Go(unittest.TestCase):
+
+    def test_a_shell_given_a_value(self):
+        self.assertEqual(found("cmd/backup/main.go", "cmd := exec.Command(\"sh\", \"-c\", \"tar -czf \"+name)\n"
+                                                     "err := exec.Command(\"bash\", \"-c\", fmt.Sprintf(\"ffmpeg -i %s\", src)).Run()\n"
+                                                     "out, err := exec.CommandContext(ctx, \"/bin/sh\", \"-c\", cmdline).Output()\n"
+                                                     "c := exec.Command(\"cmd\", \"/c\", \"start\", url)\n"),
+                         [(1, "major"), (2, "major"), (3, "major"), (4, "major")])
+
+    def test_fixed_or_no_shell(self):
+        self.assertEqual(found("cmd/backup/main.go", "cmd := exec.Command(\"sh\", \"-c\", \"uname -a\")\n"),
+                         [(1, "minor")])
+        self.assertEqual(found("cmd/backup/main.go", "cmd := exec.Command(\"tar\", \"-czf\", name, \"-C\", dir)\n"
+                                                     "c := exec.Command(\"sh\", \"-c\", `echo \"$1\"`, \"sh\", value)\n"),
+                         [(2, "minor")])
+
+
+class CAndCpp(unittest.TestCase):
+
+    def test_a_built_command(self):
+        c = ("int run(const char *host) {\n"
+             "    char cmd[256];\n"
+             "    snprintf(cmd, sizeof cmd, \"ping -c 1 %s\", host);\n"
+             "    return system(cmd);\n"
+             "}\n")
+        self.assertEqual(found("src/net.c", c), [(4, "major")])
+        self.assertEqual(found("src/net.cpp", "std::string cmd = \"unzip \" + path;\nreturn std::system(cmd.c_str());\n"),
+                         [(2, "major")])
+        self.assertEqual(found("src/net.cpp", "FILE* p = popen(fmt::format(\"git log -n {}\", n).c_str(), \"r\");\n"),
+                         [(1, "major")])
+        self.assertEqual(found("src/net.c", "execl(\"/bin/sh\", \"sh\", \"-c\", cmd, (char *)NULL);\n"), [(1, "major")])
+
+    def test_unseen_fixed_or_no_shell(self):
+        self.assertEqual(found("src/net.c", "int run(const char *command) {\n    return system(command);\n}\n"),
+                         [(2, "minor")])
+        self.assertEqual(found("src/net.c", "system(\"clear\");\nsystem(CLEAR_SCREEN);\n"
+                                            "const char *cmd = \"uptime\";\nsystem(cmd);\n"
+                                            "execvp(\"ping\", args);\nexecl(\"/usr/bin/convert\", \"convert\", in, out, NULL);\n"),
+                         [])
+
+    def test_qt_and_boost(self):
+        self.assertEqual(found("src/job.cpp", "proc.start(\"/bin/sh\", {\"-c\", \"unzip \" + archive});\n"
+                                              "bp::child c(bp::search_path(\"sh\"), \"-c\", script);\n"
+                                              "p.start(\"sh\", QStringList() << \"-c\" << cmd);\n"),
+                         [(1, "major"), (2, "major"), (3, "major")])
+        self.assertEqual(found("src/job.cpp", "proc.start(\"unzip\", {\"-o\", archive});\n"
+                                              "bp::child c(bp::search_path(\"pandoc\"), in, \"-o\", out);\n"), [])
+
+
+class Node(unittest.TestCase):
+
+    def test_a_shell_given_a_value(self):
+        self.assertEqual(found("src/run.js", "const p = spawn('sh', ['-c', command]);\n"
+                                             "execFile('/bin/bash', ['-c', `grep ${pattern} app.log`], cb);\n"
+                                             "const c = spawn('ping', ['-c', '4', host], { shell: true });\n"
+                                             "const r = spawnSync(`git clone ${url}`, { shell: true });\n"),
+                         [(1, "major"), (2, "major"), (3, "major"), (4, "major")])
+
+    def test_no_shell(self):
+        self.assertEqual(found("src/run.js", "execFile('convert', [input, '-resize', size, output], cb);\n"
+                                             "const r = spawnSync('git', ['clone', '--', url, dir]);\n"
+                                             "const p = cp.spawn('ls', ['-la'], { stdio: 'inherit' });\n"
+                                             "const q = spawn('ping', ['-c', '4', host]);\n"), [])
+        self.assertEqual(found("src/run.js", "const c = spawn('npm', ['ci'], { shell: true });\n"), [(1, "minor")])
+
+    def test_shelljs(self):
+        self.assertEqual(found("src/deploy.js", "const shell = require('shelljs');\n"
+                                                "shell.exec(`git checkout ${branch}`);\nshell.exec('npm ci');\n"),
+                         [(2, "major"), (3, "minor")])
+        self.assertEqual(found("src/deploy.js", "shell.exec(`git checkout ${branch}`);\n"), [])
+
+
+class DartSwiftCSharp(unittest.TestCase):
+
+    def test_dart(self):
+        self.assertEqual(found("lib/thumbs.dart",
+                               "final r = await Process.run('sh', ['-c', 'convert uploads/$image thumbs/$image']);\n"
+                               "final p = await Process.start('/bin/sh', ['-c', command]);\n"
+                               "final q = await Process.run('git', ['clone', url], runInShell: true);\n"),
+                         [(1, "major"), (2, "major"), (3, "major")])
+        self.assertEqual(found("lib/thumbs.dart",
+                               "final r = await Process.run('convert', [input, '-thumbnail', size, output]);\n"
+                               "final s = await Process.run('sh', const ['-c', 'uname -a']);\n"), [(2, "minor")])
+
+    def test_swift(self):
+        self.assertEqual(found("Sources/App/Transcode.swift",
+                               "let process = Process()\n"
+                               "process.executableURL = URL(fileURLWithPath: \"/bin/sh\")\n"
+                               "process.arguments = [\"-c\", \"ffmpeg -i \\(inputPath) out.mp4\"]\n"
+                               "let t = Process.launchedProcess(launchPath: \"/bin/sh\", arguments: [\"-c\", command])\n"),
+                         [(3, "major"), (4, "major")])
+        self.assertEqual(found("Sources/App/Transcode.swift",
+                               "let process = Process()\n"
+                               "process.executableURL = URL(fileURLWithPath: \"/usr/bin/ffmpeg\")\n"
+                               "process.arguments = [\"-i\", inputPath, \"-c\", \"copy\", output]\n"), [])
+
+    def test_csharp(self):
+        self.assertEqual(found("Controllers/Ping.cs",
+                               "var p = Process.Start(new ProcessStartInfo(\"cmd.exe\", \"/c ping -n 2 \" + host)\n{\n});\n"),
+                         [(1, "major")])
+        self.assertEqual(found("Controllers/Svc.cs",
+                               "var psi = new ProcessStartInfo\n{\n    FileName = \"powershell.exe\",\n"
+                               "    Arguments = $\"-NoProfile -Command \\\"Restart-Service -Name '{name}'\\\"\",\n};\n"),
+                         [(1, "major")])
+        self.assertEqual(found("Services/Git.cs",
+                               "var r = await Cli.Wrap(\"/bin/bash\")\n"
+                               "    .WithArguments(new[] { \"-c\", $\"git clone {repoUrl}\" })\n    .ExecuteAsync();\n"),
+                         [(1, "major")])
+        self.assertEqual(found("Services/Git.cs",
+                               "var r = await Cli.Wrap(\"git\")\n"
+                               "    .WithArguments(new[] { \"clone\", \"--\", repoUrl })\n    .ExecuteAsync();\n"), [])
+
+
+class ProcessBuilderOwnFlag(unittest.TestCase):
+
+    def test_ping_counts_packets(self):
+        self.assertEqual(found("src/main/java/a/Net.java", "Process p = new ProcessBuilder(\"ping\", \"-c\", \"3\", host).start();\n"), [])
+        self.assertEqual(found("app/src/main/java/a/Net.kt", "val p = ProcessBuilder(\"ping\", \"-c\", \"3\", host).start()\n"), [])
+
+    def test_a_list_in_sight(self):
+        # ProcessBuilder(command), where command is a literal list naming a program that is not a shell
+        self.assertEqual(found("src/main/java/a/Backup.java",
+                               "List<String> command = List.of(\"tar\", \"-czf\", target, \"-C\", root, name);\n"
+                               "ProcessBuilder pb = new ProcessBuilder(command);\n"), [])
+        self.assertEqual(found("app/src/main/java/a/Video.kt",
+                               "val command = listOf(\n    \"ffmpeg\", \"-i\", input,\n    output\n)\n"
+                               "val p = ProcessBuilder(command).start()\n"), [])
+        # a shell named first, a list made elsewhere, or a first element replaced: the note stays
+        self.assertEqual(found("src/main/java/a/Backup.java",
+                               "List<String> command = List.of(\"sh\", \"-c\", script);\n"
+                               "ProcessBuilder pb = new ProcessBuilder(command);\n"), [(2, "minor")])
+        self.assertEqual(found("src/main/java/a/Backup.java",
+                               "void run(List<String> command) throws Exception {\n"
+                               "    ProcessBuilder pb = new ProcessBuilder(command);\n}\n"), [(2, "minor")])
+        self.assertEqual(found("src/main/java/a/Backup.java",
+                               "List<String> command = Arrays.asList(\"tar\", \"-czf\", target);\n"
+                               "command.set(0, shell);\nProcessBuilder pb = new ProcessBuilder(command);\n"), [(3, "minor")])
+
+    def test_a_shell_is_still_reported(self):
+        self.assertEqual(found("src/main/java/a/Net.java", "new ProcessBuilder(\"sh\", \"-c\", \"ping \" + host).start();\n"),
+                         [(1, "major")])
+        self.assertEqual(found("src/main/java/a/Net.java", "new ProcessBuilder(shell, \"-c\", command).start();\n"),
+                         [(1, "major")])
+
+
+if __name__ == "__main__":
+    unittest.main()

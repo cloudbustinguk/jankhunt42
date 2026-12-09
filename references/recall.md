@@ -6,11 +6,19 @@ names. This page measures that for eight security rules, and it is not a guarant
 
 ## Method
 
-For each of eight rules and each language the rule reads, five files were written with the flaw, the five most
-common ways real code writes it, as far as the writers could judge, and two with the safe form most developers
-would write instead. The files were written by frontier AI models from their own knowledge of each language and
-its usual libraries, without access to jankhunt42's rules or code, and without running any scanner. Each is a
+For each of eight rules and each language the rule reads, files were written with the flaw, in the most common
+ways real code writes it as far as the writers could judge, and others with the safe form most developers would
+write instead. The files were written by frontier AI models from their own knowledge of each language and its
+usual libraries, without access to jankhunt42's rules or code, and without running any scanner. Each is a
 complete, plausible file of 5 to 40 lines, under an application path, with no comment pointing at the flaw.
+
+There are two sets, written apart to the same brief:
+
+- **The first set** (`tests/recall/`): five flawed files and two safe ones per rule and language. It was measured
+  first, and the gaps it showed were then fixed with it in sight, so its table now flatters.
+- **The held-out set** (`tests/recall/heldout/`): three flawed files and one safe one per rule and language,
+  written by other model sessions that saw neither the code nor the first set. Nobody opened it until the fixes
+  were done; it was scored once with the code before the fixes and once after.
 
 | rule | what the flawed files do | the safe files |
 |---|---|---|
@@ -24,65 +32,101 @@ complete, plausible file of 5 to 40 lines, under an application path, with no co
 | `JH115` | a JWT read without checking its signature, or the `none` algorithm accepted | verified with a key and a fixed list of algorithms |
 
 A flawed file counts as reported when a default scan (severity minor and up) gives a finding of its rule anywhere
-in the file. A safe file counts as reported on the same terms. The cases are in `tests/recall/`, one file per
-language; `tests/test_recall.py` reads each case as text, never runs it, and fails when a change stops reporting a
-flawed file, starts reporting a safe one, or changes the table below without saying so.
+in the file. A safe file counts as reported on the same terms. `tests/test_recall.py` reads each case as text,
+never runs it, and fails when a change stops reporting a flawed file in either set, starts reporting a safe one, or
+changes a table below without saying so.
 
 ## Results
 
-Flawed files reported, of those written, per rule and language. "(1 safe)" means one of the two safe files was
-reported too. A dash: the rule has no such form in that language, or does not read it.
+Flawed files reported, of those written, per rule and language. "(1 safe)" means one safe file was reported too.
+A dash: the rule has no such form in that language, or does not read it.
+
+### The held-out set
+
+Scored once before the fixes and once after. Before them, 138 of 288 flawed files were reported (`JH103` 14 of
+42, `JH104` 19, `JH105` 16, `JH107` 15, `JH115` 9 of 41); no safe file was reported either time. Now:
+
+<!-- held-out recall table: written by tests/test_recall.py --write -->
+| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C | C++ | all |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `JH101` | 2/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 2/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 37/42 |
+| `JH102` | 3/3 | 2/3 | 2/3 | – | – | – | – | 3/3 | 2/3 | – | – | – | – | – | 12/15 |
+| `JH103` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 2/3 | 3/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 37/42 |
+| `JH104` | 3/3 | 3/3 | 2/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 0/3 | 3/3 | 3/3 | 3/3 | 2/3 | 36/42 |
+| `JH105` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
+| `JH106` | 3/3 | 1/2 | 1/2 | 2/3 | 2/3 | 3/3 | – | 3/3 | 1/3 | – | – | – | – | – | 16/22 |
+| `JH107` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
+| `JH115` | 3/3 | 3/3 | 2/3 | 2/3 | 2/3 | 3/3 | 2/3 | 1/3 | 2/3 | 2/3 | 2/3 | 2/3 | 1/2 | 1/3 | 28/41 |
+| all | 23/24 | 21/23 | 19/23 | 18/21 | 18/21 | 20/21 | 16/18 | 20/24 | 20/24 | 9/18 | 17/18 | 17/18 | 15/17 | 15/18 | 248/288 |
+
+Flawed files reported: 248 of 288. Safe files reported anyway: 0 of 97.
+<!-- end of held-out recall table -->
+
+### The first set
+
+Before the fixes, 205 of 479 flawed files and 6 of 194 safe files were reported. Now:
 
 <!-- recall table: written by tests/test_recall.py --write -->
 | rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C | C++ | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `JH101` | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 4/5 | 3/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 | 4/5 | 61/70 |
 | `JH102` | 5/5 | 4/5 | 2/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 16/24 |
-| `JH103` | 5/5 | 2/5 | 3/5 | 4/5 (2 safe) | 5/5 (2 safe) | 2/5 | 0/5 | 0/5 | 1/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 | 22/70 |
-| `JH104` | 4/5 | 4/5 | 2/5 (1 safe) | 2/5 | 1/5 | 3/5 | 1/5 | 0/5 | 2/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 24/70 |
-| `JH105` | 5/5 | 4/5 | 4/5 | 0/5 | 0/5 | 4/5 | 4/5 | 0/5 | 0/5 | 4/5 | 0/5 | 0/5 | 0/5 | 0/5 | 25/70 |
+| `JH103` | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 5/5 | 5/5 | 64/70 |
+| `JH104` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 5/5 | 5/5 | 64/70 |
+| `JH105` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 5/5 | 67/70 |
 | `JH106` | 4/5 | 2/4 | 1/4 | 3/5 | 2/5 | 2/5 | – | 4/5 (1 safe) | 2/5 | – | – | – | – | – | 20/38 |
-| `JH107` | 3/5 | 5/5 | 3/5 | 2/5 | 2/5 | 5/5 | 0/5 | 0/5 | 0/5 | 4/5 | 0/5 | 0/5 | 0/5 | 0/5 | 24/70 |
-| `JH115` | 2/5 | 3/5 | 3/5 | 0/5 | 0/5 | 2/5 | 0/5 | 0/4 | 0/5 | 3/5 | 0/5 | 0/5 | 0/3 | 0/5 | 13/67 |
-| all | 32/40 | 29/39 | 23/39 | 16/35 | 15/35 | 22/35 | 9/30 | 10/38 | 12/40 | 15/30 | 6/30 | 6/30 | 4/28 | 6/30 | 205/479 |
+| `JH107` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 66/70 |
+| `JH115` | 4/5 | 4/5 | 4/5 | 2/5 | 3/5 | 4/5 | 3/5 | 1/4 | 4/5 | 4/5 | 4/5 | 3/5 | 1/3 | 2/5 | 43/67 |
+| all | 37/40 | 35/39 | 32/39 | 29/35 | 30/35 | 28/35 | 26/30 | 31/38 | 33/40 | 16/30 | 28/30 | 26/30 | 24/28 | 26/30 | 401/479 |
 
-Flawed files reported: 205 of 479. Safe files reported anyway: 6 of 194.
+Flawed files reported: 401 of 479. Safe files reported anyway: 1 of 194.
 <!-- end of recall table -->
 
 ## What it shows
 
-- **Whole families are not read in some languages.** `JH103` reports no flawed file in PHP (`shell_exec`,
-  `system`, backticks), Go (`exec.Command("sh", "-c", ...)`), C and C++ (`system`, `popen`), Rust, Swift or Dart,
-  and one in Ruby. `JH105` reports none in Java and Kotlin (a trust manager that trusts everything, a host name
-  check that returns true), PHP, C and C++ (curl's `CURLOPT_SSL_VERIFYPEER` set to 0), Ruby (`VERIFY_NONE`), Swift
-  or Dart. `JH107` reports none in PHP, Ruby, Go, C, C++, Swift or Dart. `JH115` reports none in Java, Kotlin, Go,
-  PHP, Ruby, Swift, Dart, C or C++.
-- **SQL is reported only in its most common shapes.** `JH104` misses PHP's `.` concatenation and `"... $id"`,
-  Kotlin's and Dart's `"$id"`, Swift's `"\(id)"`, Go's `fmt.Sprintf`, and, in several languages, SQL built in one
-  statement and run in a later one.
+- **Before the fixes, whole families were not read in some languages.** `JH103` reported no shell command in PHP,
+  Go, C, C++, Swift or Dart; `JH105` no turned-off certificate check in Java, Kotlin, PHP, C, C++, Ruby, Swift or
+  Dart; `JH107` no weak algorithm in PHP, Ruby, Go, C, C++, Swift or Dart; `JH115` no unchecked token in nine of
+  fourteen languages. `JH104` read SQL only in its commonest shapes: not PHP's `.` or `"... $id"`, not Kotlin's
+  or Dart's `"$id"`, Swift's `"\(id)"`, Go's `fmt.Sprintf`, C's `snprintf`, a text block or heredoc, nor SQL
+  appended to a builder.
+- **The fixes read those forms, with the same care as before.** A command string that is one literal is minor;
+  a program given its arguments as a list, with no shell, is not reported. SQL is reported only when a value
+  goes in that is not fixed text or a constant (in C, C++ and Dart, only where it stands as a value), and not
+  through a tag that binds its values. A weak digest is major only where the code names a security use. A call
+  whose only job is to read a token's claims without checking them is minor, as JavaScript's `jwt.decode` was
+  already.
+- **What is still missed.** Rust's shell commands and SQL built with `format!` (both withdrawn earlier: most of the
+  findings sampled on real code were wrong). A JWT payload decoded by hand with base64, which nothing in the code
+  shows is trusted rather than shown. Decoding that is the first step of a check (jwt-cpp's `jwt::decode`,
+  Nimbus's `SignedJWT.parse`), jjwt's `parse`, and a key function whose error is thrown away. `JH106` and `JH102`
+  were not worked on: about half of `JH106`'s flawed files are missed.
 - **Secrets are reported most often.** `JH101` misses a password passed straight into a connect call, PHP's
   `define('DB_PASSWORD', ...)`, a signing secret written as a byte string, and a database URL whose scheme names a
   driver (`postgresql+psycopg2://`).
-- **Some safe code is reported.** In Java and Kotlin, a `ProcessBuilder` given a program and its arguments
-  separately is reported at major when one argument is `-c` (as in `ping -c 3`), and at minor when it is given one
-  list built elsewhere, by design, since the list hides what runs. Prisma's `$queryRaw` template, which binds its
-  values, is reported as SQL built from values. PHP's `unserialize` with `allowed_classes` set to false is
-  reported; PHP's own manual advises against giving it untrusted data whatever the option says, so that one is
-  arguable.
+- **One safe file is reported.** PHP's `unserialize` with `allowed_classes` set to false is reported; PHP's own
+  manual advises against giving it untrusted data whatever the option says, so that one is arguable. Three others
+  the first measurement found were fixed: a `ProcessBuilder` taking `ping`'s own `-c` for a shell's, one given a
+  list built just above from a program that is not a shell, and Prisma's `$queryRaw<Row[]>` template, which binds
+  its values.
 
 ## Limits
 
 - **Written, not collected.** The files are realistic but synthetic, written to a brief by AI models. How often
   each shape occurs in real code is not measured here, so the share reported says nothing about the share of real
   flaws a scan finds. A rule that misses a rare shape and one that misses the commonest count the same.
-- **Five shapes per rule and language.** Each cell is out of five (fewer where a language has fewer common
-  forms). A cell's number moves by 20 points with one file.
-- **Reported is not right.** A flawed file counts as reported whatever line the finding is on. Precision is
-  measured apart.
+- **Held out once.** The held-out set measures the fixes on code they were not made from, once. It now guards
+  later changes too, so later numbers on it are no longer held out.
+- **Few shapes per rule and language.** Each cell is out of five or three (fewer where a language has fewer common
+  forms). A cell's number moves by 20 or 33 points with one file.
+- **Reported is not right.** A flawed file counts as reported whatever line the finding is on, and a minor
+  finding counts. Precision is measured apart, on real code.
 - **Hosts.** The `JH101` files use hosts under `corp.internal`: a URL on a documentation domain such as
   `example.com` is taken as an example by design and not reported.
 - **Library versions.** A few flawed files are only flawed in older versions of their library (SnakeYAML before
-  2.0, Psych before 4, PyJWT 1, js-yaml 3, bson before 5).
-- **Two TypeScript files** were moved out of a `build` folder, which a scan leaves out as build output.
+  2.0, Psych before 4, PyJWT 1, js-yaml 3, bson before 5, jjwt before 0.12, jsonwebtoken 7 in Rust).
+- **Two TypeScript files** in the first set were moved out of a `build` folder, which a scan leaves out as build
+  output.
 - **The writers' judgement.** No human checked every file. HMAC with SHA-1 and an MD5 token count as weak
-  cryptography here; some reviewers would disagree.
+  cryptography here, and `Cipher.getInstance("AES")`, which is ECB by default, counts as ECB; some reviewers would
+  disagree.
