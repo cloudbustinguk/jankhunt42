@@ -229,14 +229,14 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
 
     cleanup = _cleanup_handlers(sf)
     def add(line: int, end: int, message: Optional[str] = None, explained: bool = False,
-            body: Optional[str] = None) -> None:
+            body: Optional[str] = None, raised: bool = True) -> None:
         if line in cleanup:
             out.append(make_finding(rule, sf, line + 1, severity="info",
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
             return
         if body is None:
             body = _try_body(sf, line, sf.lang == "python")
-        severity, why = _handler_severity(sf, body, end + 1)
+        severity, why = _handler_severity(sf, body, end + 1) if raised else ("minor", "")
         # Attribute a state change only to the immediate, unconditional continuation.
         following = next((ln for ln in sf.code[end + 1:end + 5] if ln.strip()), "")
         if (re.fullmatch(r"\s*(?:try:\s*)?(?:await\s+)?[\w.]+\.close\(\s*\)\s*;?\s*", body)
@@ -278,14 +278,11 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                 continue
             promise = _JS_EMPTY_CATCH_RE.search(line) if sf.lang in ("js", "ts", "vue", "svelte") else None
             if promise:
-                # promise.catch(() => {}): what failed is the chain before .catch, on this line and the ones above
-                chain = [line[:promise.start()]]
-                for k in range(i - 1, max(-1, i - 6), -1):
-                    if sf.code[k].rstrip().endswith((";", "{", "}")) or not sf.code[k].strip():
-                        break
-                    chain.insert(0, sf.code[k])
+                # promise.catch(() => {}): always minor. What the chain calls and what follows it do not say whether the
+                # failure matters here: of 30 such findings raised to major on those signs and judged, one deserved it
+                # (the rest: teardown in tests, best-effort notices, a fallback value the next lines check)
                 add(i, i, "The promise's error is caught and dropped.", explained=_explains(sf.raw[i], "//"),
-                    body="\n".join(chain))
+                    body="", raised=False)
                 continue
             # Comments can explain cleanup; a failed consequential operation still needs review.
             if re.search(r"\bcatch\b[^{]*\{\s*\}\s*;?\s*$", line):
@@ -3120,12 +3117,31 @@ _PY_ASSERT_RE = re.compile(r"\b(?:assert\w*|_{0,4}pytest\.(?:raises|warns|deprec
 # one of them by name, in its own file or another, asserts through it, unless its own file defines a function of
 # that name that does not assert.
 TEST_HELPERS: frozenset = frozenset()
+# JH502 in C# is withdrawn: judged samples found most of what it reported wrong (C# tests check in clean-up code,
+# base classes, test frameworks' own verifiers and helpers this reading cannot follow). Neither C# tests nor C#
+# helpers are read while this is False; the code stays for a later release, when a fresh judged sample shows that
+# most of what it reports is right
+CSHARP_JH502 = False
+# C#: asserting helpers whose name is an everyday one (Run, Test, Create). Such a name on some object says nothing
+# (client.Run()), so it counts only where the test calls it with no receiver (its own class's or a base class's), or
+# on a class declared in the file that defines it (SpecRunner.Run(...)): TEST_HELPERS_IN holds (class, name)
+TEST_HELPERS_BARE: frozenset = frozenset()
+TEST_HELPERS_IN: frozenset = frozenset()
+_CS_CLASS_RE = re.compile(r"\b(?:class|struct|record)\s{1,4}([A-Za-z_]\w{0,80})")
 HELPER_FILES, HELPER_FILE_LINES, HELPER_FILE_BYTES, HELPER_TOTAL_LINES = 5000, 5000, 512 * 1024, 2000000
 HELPER_BODY_LINES = 200
 _TEST_SUPPORT_RE = re.compile(r"(^|/)(?:helpers?|harness|cypress|page[-_]?objects?)(/|$)", re.IGNORECASE)
 # a file named for testing, wherever it lies: testing_utils.py, export_testing.py, TestHelpers.ts, testutils.go
 _SUPPORT_NAME_WORDS = frozenset(("testing", "testutil", "testutils", "testlib", "testhelper", "testhelpers", "testsupport"))
 _SUPPORT_AFTER_TEST = frozenset(("util", "utils", "helper", "helpers", "support", "lib", "common", "base", "harness"))
+# C#, beyond Assert, .Should(), Verify and Throws: Shouldly's static Should (Should.Throw<T>(...)); a substitute's
+# record of calls (NSubstitute: x.Received(1).Save(), x.DidNotReceive().Save(), Received.InOrder); a mock library's
+# verification behind a prefix (Mockery_VerifyAll...) and its Expect.Once; a Should with type arguments
+# (x.ShouldBeOfType<T>()); FakeItEasy's MustHaveHappened and MustNotHaveHappened; an HTTP call that must end in one status (GetAndEnsureNotFoundAsync, EnsureSuccessStatusCode)
+_CS_ASSERT_MORE = (r"\bShould\s{0,4}\.\s{0,4}\w|\.\s{0,4}Should\w{0,40}\s{0,4}<|\.\s{0,4}Must(?:Not)?HaveHappened\w{0,40}\s{0,4}\(|\.\s{0,4}assert\w{0,30}\s{0,4}\(|\.\s{0,4}(?:Received|DidNotReceive)(?:WithAnyArgs)?\s{0,4}\(|"
+                   r"\bReceived\s{0,4}\.\s{0,4}InOrder\b|"
+                   r"\b\w{1,40}_Verify\w{0,40}\s{0,4}\(|\bExpect\s{0,4}\.\s{0,4}\w|"
+                   r"\b(?:Get|Post|Put|Patch|Delete)AndEnsure\w{1,40}Async\s{0,4}\(|\bEnsureSuccessStatusCode\s{0,4}\(")
 # what makes a helper's body an assertion: assert, expect(, should, an assert macro (not unwrap)
 _HELPER_ASSERT = {
     "python": re.compile(r"\bassert\w*\b|\b_{0,4}pytest\.(?:raises|warns|fail)\b|\bself\.(?:assert|fail)\w*|"
@@ -3135,7 +3151,7 @@ _HELPER_ASSERT = {
     # C#: an Assert class or method (Assert.Equal, ClassicAssert.AreEqual, AssertValid(...)), Should, a mock's
     # Verify, Expect, Throws
     "csharp": re.compile(r"\b\w{0,20}Assert\w{0,20}\s{0,4}\.\s{0,4}\w|\.Should\w{0,30}\s{0,4}\(|\bVerify\w{0,30}\s{0,4}\(|"
-                         r"\bExpect\w{0,30}\s{0,4}\(|\bThrows\w{0,20}\b|\bAssert\w{0,30}\s{0,4}\("),
+                         r"\bExpect\w{0,30}\s{0,4}\(|\bThrows\w{0,20}\b|\bAssert\w{0,80}\s{0,4}\(|" + _CS_ASSERT_MORE),
 }
 # a raise or a throw is an assertion when what is raised is named for one (AssertionError, ExpectationFailed,
 # self.failureException, a Mismatch), or when the helper itself is named for checking (check_ok, verifyTotals). A
@@ -3153,6 +3169,10 @@ _CS_DEFINE_RE = re.compile(r"^\s{0,80}(?:(?:public|private|protected|internal|st
                            r"\s{0,4}(?:<[^<>\n]{0,80}>)?\s{0,4}\(")
 # a C# test project: a folder or file whose name has the word Test or Tests (MyApp.Tests/, UnitTests/, TestBase.cs)
 _CS_PATH_WORD_RE = re.compile(r"[A-Z]{2,}(?=[A-Z][a-z]|\b|\d|_|$)|[A-Z]?[a-z]+|[A-Z]+|\d+")
+# the same without a modifier (a class's method is private when it says nothing): only where the line begins with a
+# return type no statement begins with
+_CS_DEFINE_BARE_RE = re.compile(r"^\s{0,80}(?:void|Task|ValueTask)(?:<[^<>\n]{0,80}>)?\s{1,8}([A-Za-z_]\w{0,80})"
+                                r"\s{0,4}(?:<[^<>\n]{0,80}>)?\s{0,4}\(")
 HELPER_CLOSURE_ROUNDS = 5
 _CHECKING_NAME_RE = re.compile(r"(?i)assert|check|verif|expect|must|should")
 
@@ -3190,6 +3210,9 @@ _GENERIC_NAMES = frozenset((
     "debug", "toString", "default", "new", "resolve", "reject", "next", "done", "execute", "invoke", "handle"))
 
 
+_GENERIC_LOWER = frozenset(n.lower() for n in _GENERIC_NAMES)
+
+
 def _csharp_test_path(rel: str) -> bool:
     """A C# file in a test project: a folder or the file has the word Test or Tests in its name."""
     for segment in rel.replace("\\", "/").split("/")[-12:]:
@@ -3212,15 +3235,34 @@ def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
         return
     if sf.lang == "csharp":
         for k, line in enumerate(sf.code):
-            m = _CS_DEFINE_RE.match(line) if "(" in line else None
+            m = (_CS_DEFINE_RE.match(line) or _CS_DEFINE_BARE_RE.match(line)) if "(" in line else None
             if not m:
                 continue
-            ahead = " ".join(sf.code[k:k + 3])
-            if "{" in ahead and ("=>" not in ahead or ahead.index("{") < ahead.index("=>")):
-                end, _opened = _brace_blocks(sf, k, max_lines=HELPER_BODY_LINES)
+            # the parameter list may run over several lines; what follows its closing ) says what kind of body
+            depth, close = 0, None
+            for j in range(k, min(k + 30, len(sf.code))):
+                text = sf.code[j][m.end() - 1:] if j == k else sf.code[j]
+                for pos, ch in enumerate(text):
+                    depth += (ch == "(") - (ch == ")")
+                    if depth == 0 and ch == ")":
+                        close = (j, pos + (m.end() - 1 if j == k else 0) + 1)
+                        break
+                if close:
+                    break
+            if close is None:
+                continue
+            j, pos = close
+            ahead = " ".join([sf.code[j][pos:]] + sf.code[j + 1:j + 4])
+            marks = [x for x in (ahead.find("{"), ahead.find("=>"), ahead.find(";")) if x >= 0]
+            if not marks or min(marks) == ahead.find(";"):
+                continue                                # a declaration without a body (abstract, an interface's)
+            if min(marks) == ahead.find("{"):
+                start = next(x for x in range(j, min(j + 4, len(sf.code))) if "{" in (sf.code[x][pos:] if x == j else sf.code[x]))
+                end, _opened = _brace_blocks(sf, start, max_lines=HELPER_BODY_LINES) if start > j or "{" not in sf.code[j][:pos] \
+                    else (_cs_block_end(sf, j, pos), True)
                 yield m.group(1), "\n".join(sf.code[k:end + 1])
             else:                                       # an expression body: => ... ;
-                end = next((j for j in range(k, min(k + 6, len(sf.code))) if ";" in sf.code[j]), k)
+                end = next((x for x in range(j, min(j + 6, len(sf.code))) if ";" in (sf.code[x][pos:] if x == j else sf.code[x])), j)
                 yield m.group(1), "\n".join(sf.code[k:end + 1])
         return
     regex = _RUST_FN_RE if sf.lang == "rust" else _JS_FUNCTION_RE
@@ -3235,15 +3277,31 @@ def _defined_functions(sf: SourceFile) -> Iterator[Tuple[str, str]]:
         yield name, "\n".join(sf.code[k:end + 1])
 
 
+def _cs_block_end(sf: SourceFile, j: int, pos: int) -> int:
+    """The line that closes the block opened after column pos of line j (the line holds an earlier { too)."""
+    depth, opened = 0, False
+    for x in range(j, min(len(sf.code), j + HELPER_BODY_LINES)):
+        text = sf.code[x][pos:] if x == j else sf.code[x]
+        depth += text.count("{") - text.count("}")
+        opened = opened or "{" in text
+        if opened and depth <= 0:
+            return x
+    return min(len(sf.code) - 1, j + HELPER_BODY_LINES - 1)
+
+
 def _helper_lang(sf: SourceFile) -> Optional[str]:
-    return {"python": "python", "rust": "rust", "js": "js", "ts": "js", "csharp": "csharp"}.get(sf.lang)
+    if sf.lang == "csharp":
+        return "csharp" if CSHARP_JH502 else None
+    return {"python": "python", "rust": "rust", "js": "js", "ts": "js"}.get(sf.lang)
 
 
 def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
     """At the start of a scan that runs JH502: the names of the functions in test files and test-support folders
     whose body asserts (see TEST_HELPERS for the bounds)."""
-    global TEST_HELPERS
+    global TEST_HELPERS, TEST_HELPERS_BARE, TEST_HELPERS_IN
     names: Set[str] = set()
+    bare: Set[str] = set()
+    inside: Set[Tuple[str, str]] = set()
     pending: List[Tuple[str, str]] = []
     files = total = 0
     for sf in sources:
@@ -3257,6 +3315,11 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
         files += 1
         total += len(sf.code)
         for name, body in _defined_functions(sf):
+            if lang == "csharp" and name and name.lower() in _GENERIC_LOWER:    # written with a capital: Run, Create
+                if _helper_asserts(lang, name, body):
+                    bare.add(name)
+                    inside.update((c, name) for line in sf.code for c in _CS_CLASS_RE.findall(line))
+                continue
             if not name or name in _GENERIC_NAMES:
                 continue
             if _helper_asserts(lang, name, body):
@@ -3267,11 +3330,14 @@ def begin_test_helpers(sources: Sequence[SourceFile]) -> None:
     # through at most HELPER_CLOSURE_ROUNDS steps
     for _ in range(HELPER_CLOSURE_ROUNDS):
         more = {name for name, body in pending if name not in names
-                and any(c.group(1) in names and c.group(1) != name for c in _CALL_NAME_RE.finditer(body))}
+                and any((c.group(2) in names or (c.group(2) in bare and not c.group(1))) and c.group(2) != name
+                        for c in _CS_CALL_RE.finditer(body))}
         if not more:
             break
         names |= more
     TEST_HELPERS = frozenset(names)
+    TEST_HELPERS_BARE = frozenset(bare)
+    TEST_HELPERS_IN = frozenset(inside)
 
 
 def _calls_project_helper(body: str, shadowed: Set[str]) -> bool:
@@ -3343,7 +3409,7 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
     if sf.lang == "rust":
         return _rust_assertion_free(sf, rule)
     if sf.lang == "csharp":
-        return _csharp_assertion_free(sf, rule)
+        return _csharp_assertion_free(sf, rule) if CSHARP_JH502 else out
     if sf.lang in _NOT_CODE:
         return out
     lines = sf.code
@@ -3427,8 +3493,101 @@ _CS_TEST_ATTR_RE = re.compile(r"^\s{0,40}\[\s{0,4}(?:[\w.]{0,40}\.)?(?:Fact|Theo
 _CS_METHOD_RE = re.compile(r"\b(?:void|Task|ValueTask)\s{1,8}(\w{1,80})\s{0,4}\(")
 # what makes a C# test assert: an Assert or a Should, a mock's Verify, an expected exception
 _CS_ASSERT_RE = re.compile(r"\b\w{0,20}Assert\w{0,20}\s{0,4}\.\s{0,4}\w|\.Should\w{0,30}\s{0,4}\(|\bVerify\w{0,30}\s{0,4}\(|"
-                           r"\bExpect\w{0,30}\s{0,4}\(|\bthrow\b|\bThrows\w{0,20}\b|\bAssert\w{0,30}\s{0,4}\(|"
-                           r"\bExpectedException\b")
+                           r"\bExpect\w{0,30}\s{0,4}\(|\bthrow\b|\bThrows\w{0,20}\b|\bAssert\w{0,80}\s{0,4}\(|"
+                           r"\bExpectedException\b|" + _CS_ASSERT_MORE)
+# a call in C#: an optional receiver, the name, optional type arguments (RoundTrip<Order>(json)), then (
+_CS_CALL_RE = re.compile(r"(?:(?<![\w$])([A-Za-z_]\w{0,80})\s{0,4}\.\s{0,4})?(?<![\w$])([A-Za-z_]\w{2,80})\s{0,4}"
+                         r"(?:<(?:[^<>;(){}\n]|<[^<>;(){}\n]{0,80}>){0,120}>)?\s{0,4}\(")
+# a test whose check is that nothing is thrown says so in its name (Add_DoesNotThrowOnDuplicate, Publish_IsNoOp,
+# Send_MissingFile_DoesNothing) or in a comment in its body ("// must not throw", "// Act & Assert"). Saying so is
+# not enough: see _csharp_must_not_throw
+_CS_NO_THROW_NAME_RE = re.compile(r"(?i)(?:not|no|never|doesnt|wont|without)_?(?:throw|crash|rais|fail|exception)|"
+                                  r"no_?op(?![a-z])|does_?nothing")
+_CS_NO_THROW_COMMENT_RE = re.compile(r"(?i)\b(?:not|no|never|without)\s{1,4}(?:throw|crash|rais|exception)|n't\s{1,4}(?:throw|crash)|"
+                                     r"\bact\s{0,4}(?:/|&|and)\s{0,4}assert\b")
+# a test named for what the code lets through (Validate_AcceptsEmptyKeys, AllowsNestedCreate)
+_CS_ACCEPTS_WORDS = frozenset(("accept", "accepts", "accepted", "allow", "allows", "allowed", "permit", "permits",
+                               "permitted", "work", "works", "succeeds", "passes"))
+# a method handed over by its name: Run(Checks_Callback), Each(ParseBlockTest, x), nameof(Checks)
+_CS_HANDED_RE = re.compile(r"[(,]\s{0,4}(?:nameof\s{0,4}\(\s{0,4})?(?:this\s{0,4}\.\s{0,4})?([A-Za-z_]\w{2,80})\s{0,4}(?=[,)])")
+# a strict mock throws at any call nobody set up: with no Setup in the test, the test says it must never be called
+_CS_STRICT_MOCK_RE = re.compile(r"\bMockBehavior\s{0,4}\.\s{0,4}Strict\b")
+_CS_MOCK_SETUP_RE = re.compile(r"\.\s{0,4}Setup\w{0,20}\s{0,4}(?:<[^<>;(){}\n]{0,120}>)?\s{0,4}\(")
+_CS_THROWS_RE = re.compile(r"\bThrows\w{0,20}\b|\bShould\s{0,4}\.\s{0,4}Throw|\.\s{0,4}Throw(?:Exactly)?(?:Async)?\s{0,4}<")
+
+
+_CS_NEW_RE = re.compile(r"\bnew\s{1,4}$")
+
+
+def _csharp_calls_helper(body: str, shadowed: Set[str], own: str) -> bool:
+    """Whether a C# test body calls a project helper that asserts. The file's own method of the same name that does
+    not assert stands in the helper's place (and the test's own declaration is no call), unless the call names
+    another class as its receiver: StorageTests.DeleteExpires() inside a test called DeleteExpires."""
+    if not TEST_HELPERS and not TEST_HELPERS_BARE:
+        return False
+    for m in _CS_CALL_RE.finditer(body):
+        receiver, called = m.group(1), m.group(2)
+        if called in TEST_HELPERS_BARE and called != own and called not in shadowed and \
+                (not receiver or receiver in ("this", "base")) and not _CS_NEW_RE.search(body[:m.start(2)]):
+            return True
+        if receiver and (receiver, called) in TEST_HELPERS_IN:
+            return True
+        if called not in TEST_HELPERS:
+            continue
+        if receiver and receiver[0].isupper() and receiver not in ("This", "Base"):
+            return True
+        if called != own and called not in shadowed:
+            return True
+    return False
+
+
+def _csharp_test_span(sf: SourceFile, j: int) -> Tuple[int, bool]:
+    """(last line, whether a body was found) of the C# method declared on line j: a block, or an expression body
+    (=> ... ;), which ends at the first ; outside every bracket."""
+    ahead = " ".join(sf.code[j:j + 3])
+    if "=>" not in ahead or ("{" in ahead and ahead.index("{") < ahead.index("=>")):
+        return _brace_blocks(sf, j, max_lines=400)
+    depth = 0
+    for k in range(j, min(len(sf.code), j + 400)):
+        line = sf.code[k]
+        depth += sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+        if depth <= 0 and line.rstrip().endswith(";") and (k > j or "=>" in line):
+            return k, True
+    return j, False
+
+
+def _csharp_thrown_calls(sf: SourceFile) -> Set[str]:
+    """The names this file's tests call where they expect an exception: Assert.Throws<E>(() => guard.Check(x)) gives
+    Check. What the file itself shows can throw."""
+    names: Set[str] = set()
+    for k, line in enumerate(sf.code):
+        m = _CS_THROWS_RE.search(line)
+        if not m:
+            continue
+        text = line[m.end():]
+        for extra in sf.code[k + 1:k + 4]:
+            if ";" in text:
+                break
+            text += " " + extra
+        names.update(c.group(2) for c in _CS_CALL_RE.finditer(text.split(";", 1)[0]))
+    return names
+
+
+def _csharp_must_not_throw(sf: SourceFile, j: int, end: int, name: str, thrown: Set[str]) -> bool:
+    """Whether the test on lines j..end checks that nothing is thrown. Two things are needed, and the author's word
+    alone is not one of them: the test says so (its name, a comment in its body, or a name for what is let through),
+    and a call in it is one the same file's tests expect an exception from, so the file itself shows that the call
+    can throw."""
+    inner = [l for l in sf.code[j + 1:end + 1] if l.strip(" \t{};")]
+    if "=>" in sf.code[j]:                      # an expression body that begins on the declaration's line
+        inner.insert(0, sf.code[j].split("=>", 1)[1])
+    elif "{" in sf.code[j]:                     # a block written on the declaration's line
+        inner.insert(0, sf.code[j].split("{", 1)[1])
+    if not thrown or not any(c.group(2) in thrown for c in _CS_CALL_RE.finditer(" ".join(inner))):
+        return False
+    return bool(_CS_NO_THROW_NAME_RE.search(name)
+                or any(_CS_NO_THROW_COMMENT_RE.search(c) for c in sf.comments[j:end + 1])
+                or {w.lower() for w in _CS_PATH_WORD_RE.findall(name[:120])} & _CS_ACCEPTS_WORDS)
 
 
 def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
@@ -3437,10 +3596,20 @@ def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     lines = sf.code
     # a method of this file that neither asserts nor calls a project helper takes the place of a helper of its name
-    shadowed = {name for name, body in _defined_functions(sf)
-                if not _helper_asserts("csharp", name, body)
-                and not any(c.group(1) in TEST_HELPERS and c.group(1) != name for c in _CALL_NAME_RE.finditer(body))} \
-        if TEST_HELPERS else set()
+    # (with overloads: only when none of them does). A method of this file that does assert is a helper wherever the
+    # file lies and however long it is
+    shadowed: Set[str] = set()
+    asserting: Set[str] = set()
+    if True:
+        for name, body in _defined_functions(sf):
+            if _helper_asserts("csharp", name, body) or \
+                    any((c.group(2) in TEST_HELPERS or (c.group(2) in TEST_HELPERS_BARE and not c.group(1)))
+                        and c.group(2) != name for c in _CS_CALL_RE.finditer(body)):
+                asserting.add(name)
+            else:
+                shadowed.add(name)
+        shadowed -= asserting
+    thrown: Optional[Set[str]] = None
     for i, line in enumerate(lines):
         attr = _CS_TEST_ATTR_RE.match(line)
         if not attr:
@@ -3451,12 +3620,26 @@ def _csharp_assertion_free(sf: SourceFile, rule: Rule) -> List[Finding]:
         j = next((k for k in range(i, min(i + 8, len(lines))) if _CS_METHOD_RE.search(lines[k])), None)
         if j is None:
             continue
-        end, opened = _brace_blocks(sf, j, max_lines=400)
+        end, opened = _csharp_test_span(sf, j)
         body = "\n".join(lines[j:end + 1])
         name = _CS_METHOD_RE.search(lines[j]).group(1)
-        if opened and not _CS_ASSERT_RE.search(body) and not _calls_project_helper(body, shadowed | {name}):
-            out.append(make_finding(rule, sf, j + 1, end_line=end + 1,
-                                    message="Test '%s' contains no assertion." % name))
+        if not opened or _CS_ASSERT_RE.search(body) or _csharp_calls_helper(body, shadowed, name):
+            continue
+        inner = body.split("(", 1)[1] if "(" in body else ""           # past the declaration's own name
+        if any(c.group(2) in asserting and c.group(2) != name and (not c.group(1) or c.group(1) in ("this", "base"))
+               for c in _CS_CALL_RE.finditer(inner)):
+            continue
+        if any(h.group(1) != name and (h.group(1) in asserting or (h.group(1) in TEST_HELPERS and h.group(1) not in shadowed))
+               for h in _CS_HANDED_RE.finditer(inner)):
+            continue
+        if _CS_STRICT_MOCK_RE.search(body) and not _CS_MOCK_SETUP_RE.search(body):
+            continue
+        if thrown is None:
+            thrown = _csharp_thrown_calls(sf)
+        if _csharp_must_not_throw(sf, j, end, name, thrown):
+            continue
+        out.append(make_finding(rule, sf, j + 1, end_line=end + 1,
+                                message="Test '%s' contains no assertion." % name))
     return out
 
 
