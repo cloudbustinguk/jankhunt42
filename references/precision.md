@@ -2,7 +2,8 @@
 
 A scanner whose major findings are mostly noise teaches people to stop reading
 majors. This page records how jankhunt42's precision is measured and what the
-measurements say. It is not a guarantee about your repository.
+measurements say. It is not a guarantee about your repository. What a
+scan misses is measured in [recall.md](recall.md).
 
 ## Method
 

@@ -20,6 +20,8 @@ and what it moved on that corpus, is in [references/releases/4.24.0.md](referenc
 - `review --coverage FILE` and `--min-new-coverage N`: the share of a change's added lines that its tests ran, read
   from the tests' own Cobertura or LCOV report.
 - `JH435`: a Compose image on `latest`, or with no tag (info).
+- [references/recall.md](references/recall.md): what a scan misses. For eight security rules, files written with the
+  flaw and with the safe form in each language the rule reads; a test fails when a change reports fewer of them.
 
 ### Changed
 
