@@ -60,7 +60,7 @@ Each answer keeps its own evidence model:
 ## Quick start
 
 ```sh
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/jankhunt42 && git -C ~/jankhunt42 checkout -q v4.24.0
 alias jankhunt42="python3 ~/jankhunt42/scripts/jankhunt42"
 
 cd your-repo
@@ -71,6 +71,10 @@ jankhunt42 map . --html > map.html # the blast radius explorer, offline
 ```
 
 Any folder works. Add the alias to your shell profile to keep it.
+
+The `checkout` puts your copy on the latest release, 4.24.0. To move to a later one, run
+`git -C ~/jankhunt42 fetch --tags` and then `git -C ~/jankhunt42 checkout -q v<version>`. Leave the `checkout` out
+and you get `main`, which also holds changes not yet released.
 
 Was a finding wrong, or did it miss a problem? [Tell us](https://github.com/cloudbustinguk/jankhunt42/issues/new?template=finding.yml): a few made-up lines with the same shape as your code are enough, so nothing private needs to leave your machine.
 
@@ -90,9 +94,9 @@ To let your coding agent use jankhunt42 too, clone it into the folder the agent 
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.claude/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.claude/skills/jankhunt42 && git -C ~/.claude/skills/jankhunt42 checkout -q v4.24.0
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .claude/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git .claude/skills/jankhunt42 && git -C .claude/skills/jankhunt42 checkout -q v4.24.0
 ```
 
 </details>
@@ -102,9 +106,9 @@ git clone https://github.com/cloudbustinguk/jankhunt42.git .claude/skills/jankhu
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42 && git -C ~/.agents/skills/jankhunt42 checkout -q v4.24.0
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42 && git -C .agents/skills/jankhunt42 checkout -q v4.24.0
 ```
 
 </details>
@@ -114,9 +118,9 @@ git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhu
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.cursor/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.cursor/skills/jankhunt42 && git -C ~/.cursor/skills/jankhunt42 checkout -q v4.24.0
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .cursor/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git .cursor/skills/jankhunt42 && git -C .cursor/skills/jankhunt42 checkout -q v4.24.0
 ```
 
 </details>
@@ -126,9 +130,9 @@ git clone https://github.com/cloudbustinguk/jankhunt42.git .cursor/skills/jankhu
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.config/opencode/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.config/opencode/skills/jankhunt42 && git -C ~/.config/opencode/skills/jankhunt42 checkout -q v4.24.0
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .opencode/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git .opencode/skills/jankhunt42 && git -C .opencode/skills/jankhunt42 checkout -q v4.24.0
 ```
 
 </details>
@@ -140,9 +144,9 @@ Codex CLI, Cursor and OpenCode all read `.agents/skills/`, and other agents that
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42 && git -C ~/.agents/skills/jankhunt42 checkout -q v4.24.0
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42
+git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42 && git -C .agents/skills/jankhunt42 checkout -q v4.24.0
 ```
 
 </details>
@@ -430,8 +434,8 @@ jobs:
   assure:
     runs-on: ubuntu-latest
     env:
-      JH_VERSION: "4.21.1"
-      JH_SHA256: "8ecbc5318463daf4fe9616b758db49bee9f09dde32a260d76dfec653a137e9b0"
+      JH_VERSION: "4.24.0"
+      JH_SHA256: "c5352d6acc862ad242ee3e6864ad1ffaebce967d43b4dd3218d86a41912bf0ec"
     steps:
       - uses: actions/checkout@v7        # the candidate, as data (pin actions to a SHA in production)
         with:

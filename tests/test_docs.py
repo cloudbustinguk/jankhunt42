@@ -202,6 +202,15 @@ class SkillContract(unittest.TestCase):
         self.assertIn("**Version:** %s" % jh_core.VERSION, read("README.md"))
         self.assertIn("## [%s]" % jh_core.VERSION, read("CHANGELOG.md"))
 
+    def test_install_lines_fetch_the_release(self):
+        """Every clone in the README fetches the release tag, so people trying it get what was released and
+        judged, not whatever main holds since."""
+        import jh_core
+        clones = re.findall(r"git clone[^\n]*cloudbustinguk/jankhunt42\.git[^\n]*", read("README.md"))
+        self.assertTrue(clones)
+        for line in clones:
+            self.assertTrue(line.endswith(" checkout -q v%s" % jh_core.VERSION), line)
+
     def test_lowercase_product_name_everywhere(self):
         bad = "Jank" + "Hunt"
         for base, dirs, files in os.walk(_util.ROOT):
