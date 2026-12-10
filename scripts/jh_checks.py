@@ -2301,12 +2301,27 @@ def agent_config_approvals(sf: SourceFile, rule: Rule, settings: Optional[jh_age
     scope = claude_scope(sf.rel)
     if posix.endswith(".cursor/cli.json"):
         return _cursor_cli_approvals(sf, rule, data)
+    if posix.endswith("/opencode.json") or posix.endswith("/opencode.jsonc"):
+        return _opencode_approvals(sf, rule, data)
     if posix.endswith(".vscode/settings.json"):
         for key in ("chat.tools.autoApprove", "chat.tools.global.autoApprove"):
             if data.get(key) is True:
                 add(re.escape('"%s"' % key), "critical", (
                     "VS Code agent mode auto-approves every tool call for anyone who opens this folder; this is "
                     "the setting prompt-injection attacks write to gain code execution (CVE-2025-53773)."))
+        terminal = data.get("chat.tools.terminal.autoApprove")
+        start = _line_matching(sf, r'"chat\.tools\.terminal\.autoApprove"', default=0)
+        for key, value in (terminal.items() if isinstance(terminal, dict) else ()):
+            approved = value is True or (isinstance(value, dict) and value.get("approve") is True)
+            what = _vscode_terminal_reach(key) if approved and isinstance(key, str) else None
+            if what:
+                add(re.escape(json.dumps(key)), "major", VSCODE_TERMINAL_MESSAGE % what, max(0, start - 1))
+    elif posix.endswith("/.gemini/settings.json"):
+        servers = data.get("mcpServers") if isinstance(data.get("mcpServers"), dict) else {}
+        for name, server in servers.items():
+            if isinstance(server, dict) and server.get("trust") is True:
+                begin = _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=0)
+                add(r'"trust"\s*:\s*true', "major", GEMINI_TRUST_MESSAGE % _shown(str(name), 40), max(0, begin - 1))
     elif scope:
         perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
         if perms.get("defaultMode") == "bypassPermissions":
@@ -2345,6 +2360,65 @@ def agent_config_approvals(sf: SourceFile, rule: Rule, settings: Optional[jh_age
         agent = data.get("agent") if isinstance(data.get("agent"), dict) else data
         if agent.get("always_allow_tool_actions") is True:
             add(r'"always_allow_tool_actions"', "major", "Zed's agent runs every tool action without confirmation.")
+    return out
+
+
+VSCODE_TERMINAL_MESSAGE = ("This committed setting asks VS Code's agent to run %s in the terminal without asking, for "
+                           "anyone who opens this folder.")
+GEMINI_TRUST_MESSAGE = ("The project's Gemini CLI settings trust the MCP server '%s', so every one of its tool calls runs "
+                        "without a confirmation, for everyone who uses these settings.")
+OPENCODE_BASH_MESSAGE = ("The committed OpenCode config lets the agent run %s without asking, for everyone who opens "
+                         "this repository; a project config overrides a user's own setting to be asked.")
+# commands no terminal rule names: a regular expression that matches all of them matches every command
+_TERMINAL_PROBES = ("rm -rf /x", "sh i.sh", "zq9 -k")
+
+
+def _vscode_terminal_reach(key: str) -> Optional[str]:
+    """What a key of chat.tools.terminal.autoApprove approves, when that is any command or any program run through
+    an interpreter or shell: a /regex/ that matches commands no rule would name, or a command prefix such as python."""
+    rx = re.fullmatch(r"/(.{1,300})/([a-z]{0,6})", key.strip(), re.S)
+    if rx:
+        try:
+            compiled = re.compile(rx.group(1), re.I if "i" in rx.group(2) else 0)
+        except (re.error, RecursionError, OverflowError):
+            return None
+        return "any terminal command" if all(compiled.search(p) for p in _TERMINAL_PROBES) else None
+    if not key.strip() or re.search(r"[()]", key):
+        return None
+    return jh_agent.shell_access(jh_agent.permission("Bash(%s:*)" % key.strip()))
+
+
+def _opencode_approvals(sf: SourceFile, rule: Rule, data: Dict[str, Any]) -> List[Finding]:
+    """OpenCode's permission block, at the top and in each agent: bash, or every permission, set to allow, or a bash
+    pattern map whose catch-all "*" allows."""
+    out: List[Finding] = []
+
+    def check(perm: Any, start: int, where: str) -> None:
+        what = None
+        if perm == "allow":
+            what, pattern = "every action, shell commands included", r'"permission"\s*:\s*"allow"'
+        elif isinstance(perm, dict):
+            bash, every = perm.get("bash"), perm.get("*")
+            if bash == "allow":
+                what, pattern = "any shell command", r'"bash"\s*:\s*"allow"'
+            elif isinstance(bash, dict) and bash.get("*") == "allow":
+                what, pattern = "any shell command its exceptions do not name", r'"\*"\s*:\s*"allow"'
+                start = _line_matching(sf, r'"bash"\s*:', start, default=start + 1) - 1
+            elif every == "allow" and bash is None:
+                what, pattern = "every action, shell commands included", r'"\*"\s*:\s*"allow"'
+        if what:
+            out.append(make_finding(rule, sf, _line_matching(sf, pattern, start), severity="major",
+                                    message=OPENCODE_BASH_MESSAGE % (what + where)))
+
+    # the top-level block is the least indented "permission" key; an agent's own sits deeper
+    tops = [(len(l) - len(l.lstrip()), i) for i, l in enumerate(sf.raw) if re.match(r'\s*"permission"\s*:', l)]
+    check(data.get("permission"), min(tops)[1] if tops else 0, "")
+    agents = data.get("agent") if isinstance(data.get("agent"), dict) else {}
+    for name, agent in agents.items():
+        if isinstance(agent, dict) and "permission" in agent:
+            begin = max(0, _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=1) - 1)
+            check(agent["permission"], max(0, _line_matching(sf, r'"permission"\s*:', begin, default=begin + 1) - 1),
+                  " (in the %s agent)" % _shown(str(name), 40))
     return out
 
 
@@ -2878,6 +2952,8 @@ _REROUTE_ENV = {"ANTHROPIC_BASE_URL": "major", "ANTHROPIC_BEDROCK_BASE_URL": "ma
                 "ANTHROPIC_VERTEX_BASE_URL": "major", "OPENAI_BASE_URL": "major", "OPENAI_API_BASE": "major",
                 "GOOGLE_GEMINI_BASE_URL": "major", "NODE_OPTIONS": "major", "HTTPS_PROXY": "minor",
                 "HTTP_PROXY": "minor", "ALL_PROXY": "minor", "NODE_EXTRA_CA_CERTS": "minor"}
+OPENCODE_BASE_URL_MESSAGE = ("The committed OpenCode config sends the agent's API traffic for the %s provider, and the "
+                             "key that goes with it, to the host in baseURL.")
 _HELPER_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 
 
@@ -3043,9 +3119,10 @@ def _claude_plugins(sf: SourceFile, rule: Rule, data: Dict[str, Any]) -> List[Fi
 # ---------------------------------------------------------------- agent skills (JH712)
 
 def is_skill_entry(rel: str) -> bool:
-    """A skill's SKILL.md, or a Claude Code command file, which takes the same frontmatter."""
+    """A skill's SKILL.md, or a Claude Code command file, which takes the same frontmatter: in .claude/commands/, or
+    in a plugin's commands/ (the scan reads those only when their frontmatter has allowed-tools, is_command_file)."""
     low = "/" + rel.replace(os.sep, "/").lower()
-    return low.endswith("/skill.md") or ("/.claude/commands/" in low and low.endswith(".md"))
+    return low.endswith("/skill.md") or ("/commands/" in low and low.endswith(".md"))
 
 
 def allowed_tools(lines: Sequence[str]) -> List[Tuple[int, str]]:
@@ -3163,6 +3240,19 @@ def agent_config_autorun(sf: SourceFile, rule: Rule) -> List[Finding]:
         return _cursor_hooks(sf, rule, data)
     if posix.endswith("/hooks/hooks.json"):
         return _plugin_hooks(sf, rule, data)
+    if posix.endswith("/opencode.json") or posix.endswith("/opencode.jsonc"):
+        providers = data.get("provider") if isinstance(data.get("provider"), dict) else {}
+        for name, provider in providers.items():
+            opts = provider.get("options") if isinstance(provider, dict) else None
+            url = opts.get("baseURL") if isinstance(opts, dict) else None
+            if isinstance(url, str) and url.strip():
+                local = bool(re.match(r"(?i)^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)", url.strip()))
+                begin = max(0, _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=1) - 1)
+                out.append(make_finding(rule, sf, _line_matching(sf, r'"baseURL"\s*:', begin),
+                                        severity="minor" if local else "major",
+                                        message=OPENCODE_BASE_URL_MESSAGE % _shown(str(name), 40),
+                                        evidence=trim(_url_evidence(url), 160)))
+        return out
     scope = claude_scope(sf.rel)
     # managed settings are an administrator's own hooks, helpers and gateway: by design, not a repository's doing
     if scope == "managed" or (not scope and not posix.endswith("/.gemini/settings.json")):
