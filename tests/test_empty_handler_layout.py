@@ -200,5 +200,84 @@ class DartOnWithdrawn(unittest.TestCase):
         self.assertEqual(len(found("lib/sync.dart", dart)), 1)
 
 
+class CancellationAskedFor(unittest.TestCase):
+    """C#: a cancellation caught only when the token asked for it is the work stopping as told, not a failure."""
+
+    def test_caught_only_when_cancellation_was_requested(self):
+        for clause in ("catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)",
+                       "catch (TaskCanceledException ex) when (_cts.Token.IsCancellationRequested)",
+                       "catch (System.OperationCanceledException) when (ct.IsCancellationRequested)"):
+            self.assertEqual(found("src/Worker.cs", cs("        " + clause + "\n        {\n        }\n")), [], clause)
+
+    def test_any_other_cancellation_is_still_reported(self):
+        # an HttpClient timeout is a TaskCanceledException too: without the token's word it may be a failure
+        for clause in ("catch (OperationCanceledException)",
+                       "catch (TaskCanceledException) when (ex.CancellationToken == ct)",
+                       "catch (OperationCanceledException) when (!ct.IsCancellationRequested)",
+                       "catch (OperationCanceledException) when (ct.IsCancellationRequested || retrying)",
+                       "catch (Exception) when (ct.IsCancellationRequested)"):
+            self.assertEqual(found("src/Worker.cs", cs("        " + clause + "\n        {\n        }\n")), [(9, "minor")],
+                             clause)
+
+
+class FailureReturnedAfter(unittest.TestCase):
+    """C#: `try { ...; return true; } catch { } return false;` tells the caller, as `catch { return false; }` does."""
+
+    def probe(self, try_body, after="        return false;\n", handler="        catch\n        {\n        }\n"):
+        return ("public class Probe\n{\n    public bool Has()\n    {\n        try\n        {\n" + try_body +
+                "        }\n" + handler + after + "    }\n}\n")
+
+    def test_the_failure_is_the_methods_result(self):
+        for after in ("        return false;\n", "        return null;\n", "        return default;\n",
+                      "        return default(Guid);\n", "        return -1;\n", "        return string.Empty;\n"):
+            self.assertEqual(found("src/Probe.cs", self.probe("            Read();\n            return true;\n", after)), [],
+                             after)
+        same_line = ("public class Probe\n{\n    public bool Has()\n    {\n        try { Read(); return true; } catch { }\n"
+                     "        return false;\n    }\n}\n")
+        self.assertEqual(found("src/Probe.cs", same_line), [])
+
+    def test_still_reported_when_success_can_reach_the_same_return(self):
+        self.assertEqual(found("src/Probe.cs", self.probe("            Read();\n")), [(9, "minor")])
+        self.assertEqual(found("src/Probe.cs", self.probe("            if (Read()) return true;\n")), [(9, "minor")])
+        self.assertEqual(found("src/Probe.cs", self.probe("            if (Read())\n            {\n                return true;"
+                                                          "\n            }\n")), [(12, "minor")])
+
+    def test_still_reported_when_what_follows_is_not_a_failure_value(self):
+        body = "            Read();\n            return true;\n"
+        self.assertEqual(found("src/Probe.cs", self.probe(body, "        return cached;\n")), [(10, "minor")])
+        self.assertEqual(found("src/Probe.cs", self.probe(body, "        Log();\n        return false;\n")), [(10, "minor")])
+        self.assertEqual(found("src/Probe.cs", self.probe(body, "        finally\n        {\n            Close();\n        }\n"
+                                                                "        return false;\n")), [(10, "minor")])
+
+    def test_still_reported_after_another_catch(self):
+        handler = ("        catch (IOException)\n        {\n            return true;\n        }\n"
+                   "        catch\n        {\n        }\n")
+        self.assertEqual(found("src/Probe.cs", self.probe("            return Read();\n", handler=handler)), [(13, "minor")])
+
+    def test_other_languages_are_read_as_before(self):
+        java = ("class Probe {\n  boolean has() {\n    try {\n      read();\n      return true;\n    } catch (Exception e) {\n"
+                "    }\n    return false;\n  }\n}\n")
+        self.assertEqual(found("src/main/java/a/Probe.java", java), [(6, "minor")])
+
+
+class JsCatchAloneWithdrawn(unittest.TestCase):
+    allman = "function load() {\n  try {\n    read();\n  }\n  catch (e)\n  {\n  }\n}\n"
+
+    def test_not_read_as_shipped(self):
+        self.assertEqual(found("src/load.js", self.allman), [])
+        self.assertEqual(found("src/load.ts", self.allman), [])
+
+    def test_read_when_switched_on(self):
+        import jh_checks
+        was, jh_checks.JS_CATCH_ALONE_JH201 = jh_checks.JS_CATCH_ALONE_JH201, True
+        self.addCleanup(setattr, jh_checks, "JS_CATCH_ALONE_JH201", was)
+        self.assertEqual(found("src/load.js", self.allman), [(5, "minor")])
+
+    def test_the_brace_on_the_catch_line_is_read_as_before(self):
+        self.assertEqual(found("src/load.js", "function load() {\n  try {\n    read();\n  } catch (e) {\n  }\n}\n"),
+                         [(4, "minor")])
+        self.assertEqual(found("src/Load.cs", cs("        catch (Exception)\n        {\n        }\n")), [(9, "minor")])
+
+
 if __name__ == "__main__":
     unittest.main()

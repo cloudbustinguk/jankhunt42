@@ -236,6 +236,10 @@ RUST_JH201 = False
 # Dart's typed handler with nothing in it (`on FormatException {}`), withdrawn on 10 December before it shipped: on the
 # release measurement's corpus half of a judged sample was a narrow catch the code then handled by falling back
 DART_ON_JH201 = False
+# JavaScript and TypeScript's empty catch with its brace on the line below (`catch (e)`, `{`, `}`), withdrawn on
+# 10 December before it shipped: 4 of the 14 the release measurement found were judged wrong. C# keeps the reading
+# (.NET coverage ships above the old bar, with its rate reported); the brace on the catch line is read as before
+JS_CATCH_ALONE_JH201 = False
 
 
 @check("empty_handler")
@@ -248,6 +252,9 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         if line in cleanup:
             out.append(make_finding(rule, sf, line + 1, severity="info",
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
+            return
+        if sf.lang == "csharp" and (_CANCEL_REQUESTED_ONLY_RE.search(sf.code[line]) or
+                                    _failure_returned_after(sf, line, end)):
             return
         if body is None:
             body = _try_body(sf, line, sf.lang == "python")
@@ -334,7 +341,7 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             #     catch (Exception)
             #     {
             #     }
-            if _CATCH_ALONE_RE.match(line):
+            if _CATCH_ALONE_RE.match(line) and (JS_CATCH_ALONE_JH201 or sf.lang not in ("js", "ts", "vue", "svelte")):
                 j = _next_code_line(sf, i)
                 if j < len(sf.code) and re.match(r"^\s*\{\s*\}\s*;?\s*$", sf.code[j]):
                     end = j
@@ -346,6 +353,37 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     continue
                 add(i, end, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)))
     return out
+
+
+# C#: a cancellation caught only when its token asked for it, `catch (OperationCanceledException) when
+# (stoppingToken.IsCancellationRequested)`: the work was told to stop and stopped; nothing failed
+_CANCEL_REQUESTED_ONLY_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}(?:System\.)?(?:Threading\.(?:Tasks\.)?)?"
+                                       r"(?:Operation|Task)CanceledException\b(?:\s{1,4}\w{1,60})?\s{0,4}\)"
+                                       r"\s{0,4}when\s{0,4}\(\s{0,4}[\w.]{1,120}\.IsCancellationRequested\s{0,4}\)")
+# what a method returns to say it failed: false, null, default, -1, 0, an empty string
+_FAILURE_RETURN_RE = re.compile(r"^\s*return\s{1,4}(?:false|null|default(?:\s{0,4}\([\w.<>\[\], ?]{0,120}\))?|-1|0|"
+                                r"\"\"|[Ss]tring\.Empty)\s{0,4};\s*$")
+
+
+def _failure_returned_after(sf: SourceFile, i: int, end: int) -> bool:
+    """C#: the empty catch at line i (its block closing at end) is the first after a try block whose last statement
+    returns, and the next statement is `return false;` (null, default, -1, 0, ""). That statement runs only when the
+    try failed, so the caller is told, as with `catch { return false; }`."""
+    nxt = _next_code_line(sf, end)
+    if nxt >= len(sf.code) or not _FAILURE_RETURN_RE.match(sf.code[nxt]):
+        return False
+    text = "\n".join(sf.code[max(0, i - 300):i] + [sf.code[i]])
+    at = text.rfind("catch")
+    close = text.rfind("}", 0, at)
+    if close < 0 or text[close + 1:at].strip():
+        return False
+    depth = 0
+    for k in range(close, -1, -1):
+        depth += (text[k] == "}") - (text[k] == "{")
+        if depth == 0:
+            return bool(re.search(r"\btry\s*$", text[:k]) and
+                        re.search(r"(?:^|[;{}])\s*return\b[^;{}]*;\s*$", text[k + 1:close]))
+    return False
 
 
 # Dart's typed handler with no catch: `on SocketException {}`, `} on FormatException {` then `}`
