@@ -97,9 +97,9 @@ once before any change to the rules, and again after the fixes.
 
 The held-out set is the measure of what the fixes gained: 54 of 101 flawed files reported before them and 78 with
 the code as it ships, with no safe file either time. 78 is the number to quote. Scored straight after the fixes it
-was 86; three of the new readings were then withdrawn, when the release measurement on real code found half of what
-each reported wrong ([Withdrawn after the corpus measurement](#withdrawn-after-the-corpus-measurement)), and 8 of
-those files went with them. The table shows 79 because one miss the set found was fixed after it was scored, and
+was 86; four of the new readings were then withdrawn, when the release measurement on real code found too much of
+what they reported wrong ([Withdrawn after the corpus measurement](#withdrawn-after-the-corpus-measurement)), and 8
+of those files went with three of them. The table shows 79 because one miss the set found was fixed after it was scored, and
 that file no longer counts as unseen. The first set's own table after the fixes is shown below it, but those fixes
 were written against its misses, so it says the fixes work on those files and little more.
 
@@ -179,7 +179,7 @@ and the tables show the code as it ships:
 
 - One miss was a header set by index to `*` (`headers['Access-Control-Allow-Origin'] = '*'`), a form `JH109` did
   not read in Python, Ruby, JavaScript, PHP, C# or Go. It is read now, and that Ruby file no longer counts as unseen.
-- Three readings were withdrawn after the release measurement. Here they lose 8 files: five that send the request's
+- Four readings were withdrawn after the release measurement. Here three of them lose 8 files: five that send the request's
   own origin back, two Spring `@CrossOrigin("*")` controllers, and a Dart `on FormatException {}`.
 
 That leaves 79 in the table, 78 of them unseen. The 22 misses:
@@ -269,7 +269,7 @@ What the fixes changed:
 
 What is still not read, on purpose (the 24 flawed files still missed):
 
-- **The three readings withdrawn after the corpus measurement** (12 files): nine that send the request's own origin
+- **Three of the readings withdrawn after the corpus measurement** (12 files): nine that send the request's own origin
   back, two Spring `@CrossOrigin("*")` controllers, and Dart's `on SocketException {}`.
 - **Rust's empty `Err` arms and JavaScript's `.catch(() => {})`** (6 files). Both readings were withdrawn on
   8 December because most of what they reported on the corpus was wrong; they stay off until a fresh sample nobody
@@ -282,9 +282,9 @@ What is still not read, on purpose (the 24 flawed files still missed):
 ### Withdrawn after the corpus measurement
 
 Before release, the rules were run over 2,475 public repositories, and a sample of what they reported for the first
-time was judged against the code, per rule and per kind of file, counting projects as well as findings. Three of the
-new readings had half or more of their sample judged wrong, and were withdrawn before they shipped. Their code stays,
-switched off, until a fresh sample nobody has seen is mostly right:
+time was judged against the code, per rule and per kind of file, counting projects as well as findings. Four of the
+new readings were withdrawn before they shipped. Their code stays, switched off, until a fresh sample nobody has seen
+is mostly right:
 
 - **`JH109`, the request's own Origin sent back:** 5 of 10 wrong, from 5 projects. The code had checked the origin
   first in a way the rule did not follow: in a helper, in a loop over an allow-list, or with a flag set elsewhere.
@@ -292,6 +292,16 @@ switched off, until a fresh sample nobody has seen is mostly right:
   named origins ran before the annotation.
 - **`JH201`, Dart's typed handler with nothing in it (`on FormatException {}`):** 7 of 14 wrong, from 5 projects. A
   narrow catch that the code then handled by falling back, which nothing on the line tells apart from a dropped error.
+- **`JH201`, JavaScript and TypeScript's empty catch with its brace on the line below (`catch (e)`, `{`, `}`):** 4 of
+  14 wrong, from 4 projects. The brace on the catch line is read as before.
+
+The same layout in C# keeps its reading: 12 of a sample of 40 were judged wrong, from 12 projects, close to the 11 of
+29 judged wrong of the C# empty catches already reported before this change. Two kinds of wrong finding showed that
+nothing failed, and are no longer reported in C#, however the braces are laid out: a cancellation caught only
+`when (token.IsCancellationRequested)`, and an empty catch after a `try` that ends by returning, followed at once by
+`return false;` (or null, default, -1, 0, an empty string), which tells the caller just as `catch { return false; }`
+does. Most of the rest are narrow catches (`catch (UriFormatException)`) of an error the code expects, which nothing
+on the page tells apart from one it drops.
 
 Two other new forms were narrowed rather than withdrawn. `JH111`'s PowerShell download into `Invoke-Expression`, and a
 download from a bare host name, are read only in files whose lines are commands (scripts, Dockerfiles, CI files,
