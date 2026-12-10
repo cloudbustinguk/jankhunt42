@@ -9,7 +9,7 @@ and for `JH107`, and it is not a guarantee about your repository.
 `JH103`, `JH104` (with `JH139`), `JH105`, `JH106` (with `JH140`), `JH115`, and `JH107`, which is not in the core.
 The other eight core rules, `JH109`, `JH201`, `JH132`, `JH134`, `JH111`, `JH703`, `JH704` and `JH712`, were added on
 10 December and are measured under [The rest of the core](#the-rest-of-the-core), before and after the fixes for
-the gaps found.
+the gaps found: on the held-out set, 54 of 101 flawed files were reported before the fixes and 86 after.
 
 ## Method
 
@@ -94,6 +94,11 @@ Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 The other eight core rules were added on 10 December, written to the same kind of brief and measured the same way:
 once before any change to the rules, and again after the fixes.
 
+The held-out set is the measure of what the fixes gained: 54 of 101 flawed files reported before them, 86 after
+(87 once the one form it exposed was read), and no safe file either time. The first set's own table after the fixes
+is shown below it, but those fixes were written against its misses, so it says the fixes work on those files and
+little more.
+
 | rule | what the flawed files do | the safe files |
 |---|---|---|
 | `JH109` | a cross-origin policy that lets any website call the API from a visitor's browser: a wildcard, every origin allowed, or the request's own origin sent back | a fixed list of origins, or one read from configuration |
@@ -113,59 +118,13 @@ names. The writers left out forms they judged arguable or were unsure a tool acc
 open only until a date, agent settings kept in an editor's own state rather than in the repository, and an empty
 handler around cleanup.
 
-### The first set, before any fix
-
-| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `JH109` | 2/5 | 2/5 | 2/5 | 1/5 | 0/5 | 3/5 | 0/5 | 1/5 | 0/5 | 3/5 | 0/5 | 3/5 | – | 17/60 |
-| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 1/5 | 0/5 | 5/5 | – | 0/5 | 5/5 | 2/5 | 5/5 | 38/60 |
-| all | 7/10 | 5/10 | 5/10 | 6/10 | 4/10 | 4/10 | 0/10 | 6/10 | 0/5 | 3/10 | 5/10 | 5/10 | 5/5 | 55/120 |
-
-| rule | flawed files reported | safe files reported anyway |
-|---|---:|---:|
-| `JH111` | 4/8 | 0/3 |
-| `JH132` | 5/8 | 0/3 |
-| `JH134` | 7/10 | 0/3 |
-| `JH703` | 4/8 | 0/3 |
-| `JH704` | 7/8 | 0/3 |
-| `JH712` | 5/6 | 0/3 |
-| all | 32/48 | 0/18 |
-
-Flawed files reported: 87 of 168. Safe files reported anyway: 0 of 66.
-
-### The first set, after the fixes
-
-The fixes were written against these files, so these numbers show what was fixed, not how well the rules read
-files nobody has studied: the held-out set below measures that.
-
-<!-- core recall table: written by tests/test_recall.py --write -->
-| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `JH109` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | – | 60/60 |
-| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | – | 0/5 | 5/5 | 3/5 | 5/5 | 48/60 |
-| all | 10/10 | 8/10 | 8/10 | 10/10 | 9/10 | 10/10 | 10/10 | 10/10 | 5/5 | 5/10 | 10/10 | 8/10 | 5/5 | 108/120 |
-
-Flawed files reported: 108 of 120. Safe files reported anyway: 0 of 48.
-<!-- end of core recall table -->
-
-<!-- core files recall table: written by tests/test_recall.py --write -->
-| rule | flawed files reported | safe files reported anyway |
-|---|---:|---:|
-| `JH111` | 8/8 | 0/3 |
-| `JH132` | 8/8 | 0/3 |
-| `JH134` | 10/10 | 0/3 |
-| `JH703` | 8/8 | 0/3 |
-| `JH704` | 8/8 | 0/3 |
-| `JH712` | 6/6 | 0/3 |
-| all | 48/48 | 0/18 |
-<!-- end of core files recall table -->
-
 ### The held-out set
 
 Written by other model sessions that saw neither the code nor the first set, to the same brief: three flawed files
 and one safe one per rule and language, and five flawed and two safe per configuration rule (four and one for
 `JH712`). The writers' own short summaries of the forms they chose were read when they finished; the files were not
-opened until the fixes above were done. The set was then scored once with the code before the fixes and once after.
+opened until the fixes (listed under [What the first set shows](#what-the-first-set-shows)) were done. The set was
+then scored once with the code before the fixes and once after.
 
 Before the fixes:
 
@@ -222,6 +181,53 @@ unseen. The other 14 misses are left as they are:
   function, an empty OkHttp `onFailure`, a Combine `receiveCompletion: { _ in }`; 6); and two forms not read at
   all, Kotlin's `runCatching { }` whose result is thrown away and Swift's `case .failure: break`.
 - **`JH704`, 1 file:** aider's `.aider.conf.yml` setting another model host. aider's configuration is not read.
+
+### The first set, before any fix
+
+| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `JH109` | 2/5 | 2/5 | 2/5 | 1/5 | 0/5 | 3/5 | 0/5 | 1/5 | 0/5 | 3/5 | 0/5 | 3/5 | – | 17/60 |
+| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 1/5 | 0/5 | 5/5 | – | 0/5 | 5/5 | 2/5 | 5/5 | 38/60 |
+| all | 7/10 | 5/10 | 5/10 | 6/10 | 4/10 | 4/10 | 0/10 | 6/10 | 0/5 | 3/10 | 5/10 | 5/10 | 5/5 | 55/120 |
+
+| rule | flawed files reported | safe files reported anyway |
+|---|---:|---:|
+| `JH111` | 4/8 | 0/3 |
+| `JH132` | 5/8 | 0/3 |
+| `JH134` | 7/10 | 0/3 |
+| `JH703` | 4/8 | 0/3 |
+| `JH704` | 7/8 | 0/3 |
+| `JH712` | 5/6 | 0/3 |
+| all | 32/48 | 0/18 |
+
+Flawed files reported: 87 of 168. Safe files reported anyway: 0 of 66.
+
+### The first set, after the fixes
+
+The fixes were written against these files, so these numbers show what was fixed, not how well the rules read
+files nobody has studied: the held-out set below measures that.
+
+<!-- core recall table: written by tests/test_recall.py --write -->
+| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `JH109` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | – | 60/60 |
+| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | – | 0/5 | 5/5 | 3/5 | 5/5 | 48/60 |
+| all | 10/10 | 8/10 | 8/10 | 10/10 | 9/10 | 10/10 | 10/10 | 10/10 | 5/5 | 5/10 | 10/10 | 8/10 | 5/5 | 108/120 |
+
+Flawed files reported: 108 of 120. Safe files reported anyway: 0 of 48.
+<!-- end of core recall table -->
+
+<!-- core files recall table: written by tests/test_recall.py --write -->
+| rule | flawed files reported | safe files reported anyway |
+|---|---:|---:|
+| `JH111` | 8/8 | 0/3 |
+| `JH132` | 8/8 | 0/3 |
+| `JH134` | 10/10 | 0/3 |
+| `JH703` | 8/8 | 0/3 |
+| `JH704` | 8/8 | 0/3 |
+| `JH712` | 6/6 | 0/3 |
+| all | 48/48 | 0/18 |
+<!-- end of core files recall table -->
 
 ### What the first set shows
 
