@@ -17,6 +17,31 @@ Either way there are no packages, no service, no telemetry, and no network acces
 
 **Version:** 4.24.0 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only
 
+## What it looks for first
+
+Every rule runs on every scan. These fifteen are the core: ways an app or an agent built by a citizen developer can
+leak data or run someone else's code, and the empty error handler that hides the failure which would have shown it.
+They are the first to be measured for what a scan misses and for how often a finding is wrong, and the first to be
+fixed. A scan can still miss them: [recall.md](references/recall.md) says how often, rule by rule.
+
+| | rule | what it reports |
+|---|---|---|
+| **Secrets and data** | `JH101` | a secret written into the code |
+| | `JH132` | a secret shipped to the browser |
+| | `JH134` | a data store open to the public |
+| **Someone else's input run** | `JH104`, `JH139` | SQL built from values |
+| | `JH103` | a shell command built from values |
+| | `JH102` | data run as code (`eval` and its kin) |
+| | `JH106`, `JH140` | untrusted data turned back into objects (deserialization) |
+| **Checks turned off** | `JH105` | TLS certificate or host name checking turned off |
+| | `JH115` | a JWT accepted without checking its signature |
+| | `JH109` | any website allowed to call the app (CORS) |
+| | `JH111` | a script from the internet piped straight into a shell |
+| **AI agents** | `JH703` | an agent's approval prompts turned off in its workspace settings |
+| | `JH704` | workspace settings that run commands or reroute the agent |
+| | `JH712` | an agent skill that pre-approves any shell command |
+| **Hidden failures** | `JH201` | an empty error handler |
+
 ## Three questions
 
 | Question | Commands | What you get |
