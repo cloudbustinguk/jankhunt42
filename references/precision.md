@@ -5,6 +5,10 @@ majors. This page records how jankhunt42's precision is measured and what the
 measurements say. It is not a guarantee about your repository. What a
 scan misses is measured in [recall.md](recall.md).
 
+**The core.** The fifteen core rules in the [README](../README.md#what-it-looks-for-first) are measured first. The
+results below come from earlier versions and count findings by severity, not by rule; the next measurement gives
+each core rule on its own.
+
 ## Method
 
 Findings come from scans of public repositories, most of them written with AI

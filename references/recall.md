@@ -4,6 +4,11 @@
 flaws a rule claims to find, how many does a scan report? A scanner can be precise and still miss most of what it
 names. This page measures that for eight security rules, and it is not a guarantee about your repository.
 
+**The core.** Of the fifteen core rules in the [README](../README.md#what-it-looks-for-first), this benchmark covers
+seven: `JH101`, `JH102`, `JH103`, `JH104` (with `JH139`), `JH105`, `JH106` (with `JH140`) and `JH115`. The other
+eight, `JH132`, `JH134`, `JH109`, `JH111`, `JH703`, `JH704`, `JH712` and `JH201`, are not measured here yet, and are
+the next to be added. `JH107`, measured here, is not in the core.
+
 ## Method
 
 For each of eight rules and each language the rule reads, files were written with the flaw, in the most common
