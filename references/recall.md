@@ -296,8 +296,11 @@ switched off, until a fresh sample nobody has seen is mostly right:
 Two other new forms were narrowed rather than withdrawn. `JH111`'s PowerShell download into `Invoke-Expression`, and a
 download from a bare host name, are read only in files whose lines are commands (scripts, Dockerfiles, CI files,
 Makefiles, package.json scripts), and never in a PowerShell comment: in another language they were mostly a list of
-blocked commands or test data. An OpenCode provider pointed at this machine, or at the provider's own public API, is
-no longer reported as rerouting the agent.
+blocked commands or test data. A PowerShell install line that a script only prints, in a message of its own
+(`Write-Info "... irm ... | iex"`), is minor, with a note to confirm nothing runs it; text passed to `Write-Host` is
+not reported, as nothing can run it. A `$(...)` inside printed text runs the command first, so `echo "$(curl ... |
+sh)"` is reported, which it was not before. An OpenCode provider pointed at this machine, or at the provider's own
+public API, is no longer reported as rerouting the agent.
 
 ## What it shows
 
