@@ -2688,10 +2688,13 @@ def _pipe_to_shell_severity(line: str, match: str, lang: str = "shell") -> Optio
     vendor installer over https; otherwise the rule's critical. A bare host name counts as the address only in a file
     whose lines are commands (`curl get.example.sh | sh`); in another language's string it may be any text."""
     printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say|"""
-                       r"""Write-(?:Host|Output|Verbose|Information|Warning))\b""", line, re.I) or \
+                       r"""(?i:Write-(?:Host|Verbose|Information|Warning)))\b""", line) or \
         re.search(r"""(?:echo|printf)\s+["'][^"']*$""", line[:line.find(match)] if match in line else "")
+    # a $(...) (or a shell backtick) before the command makes the printed text's command run first
+    runs_inside = re.search(r"\$\(" if lang == "powershell" else r"\$\(|`", line[:line.find(match)] if match in line
+                            else line)
     # echo "curl ... | sh" | sh pipes the printed text into a shell: that runs it
-    if printed and not re.search(r"""(?i)["']\s*\|\s*(?:(?:sudo\s+)?(?:ba|z|k|da)?sh|iex|Invoke-Expression)\b""",
+    if printed and not runs_inside and not re.search(r"""(?i)["']\s*\|\s*(?:(?:sudo\s+)?(?:ba|z|k|da)?sh|iex|Invoke-Expression)\b""",
                                  line[line.find(match) + len(match):]
                                  if match in line else ""):
         return None
@@ -2930,6 +2933,8 @@ def _container_command(sf: SourceFile, idx: int) -> bool:
 # commands that print or report their argument; anything else may run it (retry, trap, alias, ansible -a)
 _HINT_WORDS = re.compile(r"(?i)^(?:echo|printf|print|say|msg|note|hint|tip|info|warn\w*|err(?:or)?|die|fail|abort|"
                          r"log(?:_\w+)?|need\w*|require\w*|missing\w*|suggest\w*|usage)$")
+# PowerShell's Write-Output, whose text may go on down the pipeline, and a script's own Write-Info or Write-Log
+_PS_HINT_WORD = re.compile(r"(?i)^Write-[A-Za-z]+$")
 
 
 def _python_docstring_spans(sf: SourceFile) -> List[Tuple[int, int, int, int]]:
@@ -2964,23 +2969,26 @@ def _in_python_docstring(sf: SourceFile, idx: int, match: "re.Match[str]",
 
 
 def _quoted_hint(sf: SourceFile, line: str, m: "re.Match[str]") -> Optional[str]:
-    """The command word when a shell script's curl|sh sits inside a quoted
-    argument of a command that prints or reports it (`echo "..."`,
-    `require_tool zz "... (curl ... | sh)"`). None when anything may run it:
-    another command word, a $(...) or backtick inside the quotes, or a pipe,
-    redirect or chain after them."""
-    if sf.lang != "shell":
+    """The command word when a shell or PowerShell script's download-and-run
+    sits inside a quoted argument of a command that prints or reports it
+    (`echo "..."`, `require_tool zz "... (curl ... | sh)"`, `Write-Host "..."`).
+    None when anything may run it: another command word, a $(...) inside the
+    quotes (or a shell backtick; in PowerShell a backtick only escapes), or a
+    pipe, redirect or chain before or after them."""
+    if sf.lang not in ("shell", "powershell"):
         return None
+    ps = sf.lang == "powershell"
     before = line[:m.start()]
     for q in ('"', "'"):
         if before.count(q) % 2 == 1 and q in line[m.end():]:
             start = before.rfind(q)
             end = line.index(q, m.end())
             head, inner, tail = before[:start], line[start + 1:end], line[end + 1:]
-            if re.search(r"\$\(|`|<\(", inner) or re.search(r"[|;&<>`]|\$\(", head + tail):
+            if re.search(r"\$\(" if ps else r"\$\(|`|<\(", inner) or \
+                    re.search(r"[|;&<>]|\$\(" if ps else r"[|;&<>`]|\$\(", head + tail):
                 return None
             words = head.split()
-            if not words or not _HINT_WORDS.match(words[0]):
+            if not words or not (_HINT_WORDS.match(words[0]) or ps and _PS_HINT_WORD.match(words[0])):
                 return None
             return words[0]
     return None

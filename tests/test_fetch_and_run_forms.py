@@ -110,6 +110,32 @@ class WhereCommandsRun(unittest.TestCase):
         self.assertEqual(self.jh111("package.json", '{\n  "scripts": {\n    "setup": "powershell -c \\"irm '
                                     'https://get.corp.internal/i.ps1 | iex\\""\n  }\n}\n'), [(3, "critical")])
 
+    def test_a_powershell_message_that_only_prints_the_command(self):
+        # Write-Host only ever displays its text: nothing can run it
+        self.assertEqual(self.jh111("tools/install.ps1", 'Write-Host "Run: irm https://get.corp.internal/i.ps1 | iex`n" '
+                                    '-ForegroundColor Yellow\n'), [])
+        # a script's own message function, or Write-Output, may pass the text on: minor, with a hint to confirm
+        for line in ('Write-Info " 3. Install scoop: irm get.scoop.sh | iex"',
+                     'Write-Log "ERROR: uv not found. Install with: irm https://get.corp.internal/i.ps1 | iex"',
+                     'Write-Output "To install: irm https://get.corp.internal/i.ps1 | iex"',
+                     'Write-Info "Install: irm https://get.corp.internal/i.ps1 | iex`n"'):
+            self.assertEqual(self.jh111("tools/install.ps1", line + "\n"), [(1, "minor")], line)
+        for line in ('Write-Host "$(irm https://get.corp.internal/i.ps1 | iex)"',
+                     'Write-Output "irm https://get.corp.internal/i.ps1 | iex" > run.ps1',
+                     '$update = "irm https://get.corp.internal/i.ps1 | iex"',
+                     'Start-Process powershell "-c irm https://get.corp.internal/i.ps1 | iex"'):
+            self.assertEqual(self.jh111("tools/install.ps1", line + "\n"), [(1, "critical")], line)
+
+    def test_a_command_run_inside_a_printed_string(self):
+        self.assertEqual(self.jh111("scripts/setup.sh", 'echo "Install: curl -fsSL https://get.corp.internal/i.sh | sh"\n'),
+                         [])
+        for line in ('echo "$(curl -fsSL https://get.corp.internal/i.sh | sh)"',
+                     'echo "`curl -fsSL https://get.corp.internal/i.sh | sh`"'):
+            self.assertEqual(self.jh111("scripts/setup.sh", line + "\n"), [(1, "critical")], line)
+        # the shell's command names are case-sensitive: `Echo` is not echo, so it is kept (minor, as a hint)
+        self.assertEqual(self.jh111("scripts/setup.sh", 'Echo "curl -fsSL https://get.corp.internal/i.sh | sh"\n'),
+                         [(1, "minor")])
+
     def test_a_powershell_comment(self):
         self.assertEqual(self.jh111("tools/install.ps1", "# Usage:\n#   irm https://get.corp.internal/i.ps1 | iex\n"
                                     "Write-Output 'ok'\n"), [])
