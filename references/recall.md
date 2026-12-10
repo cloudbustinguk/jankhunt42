@@ -94,8 +94,9 @@ Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 The other eight core rules were added on 10 December, written to the same kind of brief and measured the same way:
 once before any change to the rules, and again after the fixes.
 
-The held-out set is the measure of what the fixes gained: 54 of 101 flawed files reported before them, 86 after
-(87 once the one form it exposed was read), and no safe file either time. The first set's own table after the fixes
+The held-out set is the measure of what the fixes gained: 54 of 101 flawed files reported before them and 86
+after, with no safe file either time. 86 is the number to quote. The table shows 87 because one miss it found was
+fixed after it was scored, and that file no longer counts as unseen. The first set's own table after the fixes
 is shown below it, but those fixes were written against its misses, so it says the fixes work on those files and
 little more.
 
@@ -319,8 +320,15 @@ What is still not read, on purpose (the 12 flawed files still missed, all `JH201
 - **Written, not collected.** The files are realistic but synthetic, written to a brief by AI models. How often
   each shape occurs in real code is not measured here, so the share reported says nothing about the share of real
   flaws a scan finds. A rule that misses a rare shape and one that misses the commonest count the same.
-- **Held out once.** The held-out set measures the fixes on code they were not made from, once. It now guards
-  later changes too, so later numbers on it are no longer held out.
+- **Held out once.** The held-out set measures the fixes on code they were not made from, once. It is now in
+  the repository for anyone to read, including whoever makes the next fixes, so it guards later changes but later
+  numbers on it are no longer held out.
+- **A sealed set for the next claim.** A third set, 524 files for the same sixteen rules (392 flawed, 132 safe),
+  was written on 10 December by sessions that could not read the code, the rules or the sets above, and is kept
+  outside the repository, unopened. The next claim of a gain will be scored on it, once before the fixes and once
+  after. Its manifest of file hashes has the SHA-256
+  `cff85ecee0f367fb0411f8da079dbb67983b30cd4628332efb426f9dd985b716`, so the files scored can be shown to be the
+  files written on that day.
 - **Few shapes per rule and language.** Each cell is out of five or three (fewer where a language has fewer common
   forms), and each configuration rule out of four to ten. A cell's number moves by 20 or 33 points with one file.
 - **Reported is not right.** A flawed file counts as reported whatever line the finding is on, and a minor
