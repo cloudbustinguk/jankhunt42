@@ -9,7 +9,8 @@ and for `JH107`, and it is not a guarantee about your repository.
 `JH103`, `JH104` (with `JH139`), `JH105`, `JH106` (with `JH140`), `JH115`, and `JH107`, which is not in the core.
 The other eight core rules, `JH109`, `JH201`, `JH132`, `JH134`, `JH111`, `JH703`, `JH704` and `JH712`, were added on
 10 December and are measured under [The rest of the core](#the-rest-of-the-core), before and after the fixes for
-the gaps found: on the held-out set, 54 of 101 flawed files were reported before the fixes and 86 after.
+the gaps found: on the held-out set, 54 of 101 flawed files were reported before the fixes and 78 with the code as it
+ships.
 
 ## Method
 
@@ -94,11 +95,13 @@ Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 The other eight core rules were added on 10 December, written to the same kind of brief and measured the same way:
 once before any change to the rules, and again after the fixes.
 
-The held-out set is the measure of what the fixes gained: 54 of 101 flawed files reported before them and 86
-after, with no safe file either time. 86 is the number to quote. The table shows 87 because one miss it found was
-fixed after it was scored, and that file no longer counts as unseen. The first set's own table after the fixes
-is shown below it, but those fixes were written against its misses, so it says the fixes work on those files and
-little more.
+The held-out set is the measure of what the fixes gained: 54 of 101 flawed files reported before them and 78 with
+the code as it ships, with no safe file either time. 78 is the number to quote. Scored straight after the fixes it
+was 86; three of the new readings were then withdrawn, when the release measurement on real code found half of what
+each reported wrong ([Withdrawn after the corpus measurement](#withdrawn-after-the-corpus-measurement)), and 8 of
+those files went with them. The table shows 79 because one miss the set found was fixed after it was scored, and
+that file no longer counts as unseen. The first set's own table after the fixes is shown below it, but those fixes
+were written against its misses, so it says the fixes work on those files and little more.
 
 | rule | what the flawed files do | the safe files |
 |---|---|---|
@@ -152,11 +155,11 @@ After the fixes:
 <!-- held-out core recall table: written by tests/test_recall.py --write -->
 | rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `JH109` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | – | 36/36 |
-| `JH201` | 3/3 | 1/3 | 2/3 | 3/3 | 1/3 | 3/3 | 2/3 | 3/3 | – | 0/3 | 1/3 | 2/3 | 2/3 | 23/36 |
-| all | 6/6 | 4/6 | 5/6 | 6/6 | 4/6 | 6/6 | 5/6 | 6/6 | 3/3 | 3/6 | 4/6 | 5/6 | 2/3 | 59/72 |
+| `JH109` | 3/3 | 3/3 | 2/3 | 1/3 | 2/3 | 3/3 | 2/3 | 2/3 | 3/3 | 3/3 | 3/3 | 2/3 | – | 29/36 |
+| `JH201` | 3/3 | 1/3 | 2/3 | 3/3 | 1/3 | 3/3 | 2/3 | 3/3 | – | 0/3 | 1/3 | 1/3 | 2/3 | 22/36 |
+| all | 6/6 | 4/6 | 4/6 | 4/6 | 3/6 | 6/6 | 4/6 | 5/6 | 3/3 | 3/6 | 4/6 | 3/6 | 2/3 | 51/72 |
 
-Flawed files reported: 59 of 72. Safe files reported anyway: 0 of 24.
+Flawed files reported: 51 of 72. Safe files reported anyway: 0 of 24.
 <!-- end of held-out core recall table -->
 
 <!-- held-out core files recall table: written by tests/test_recall.py --write -->
@@ -171,16 +174,23 @@ Flawed files reported: 59 of 72. Safe files reported anyway: 0 of 24.
 | all | 28/29 | 0/11 |
 <!-- end of held-out core files recall table -->
 
-When it was first scored after the fixes, 86 of 101 flawed files were reported and no safe file. One miss was a
-header set by index to `*` (`headers['Access-Control-Allow-Origin'] = '*'`), a form `JH109` did not read in Python,
-Ruby, JavaScript, PHP, C# or Go. It is read now, so the table shows 87, and that Ruby file no longer counts as
-unseen. The other 14 misses are left as they are:
+Scored straight after the fixes, 86 of 101 flawed files were reported and no safe file. Two things changed since,
+and the tables show the code as it ships:
 
-- **`JH201`, 13 files:** the withdrawn readings (Rust's empty error arms, `Err(_) => {}` and `_ => {}`, 3 files;
-  `.catch(() => {})` in JavaScript and TypeScript, 2); errors handed to a callback that ignores them (Dart's
-  `onError`, Node's `(err) => {}`, a Boost.Asio completion handler, Go's `ReverseProxy.ErrorHandler` set to an empty
-  function, an empty OkHttp `onFailure`, a Combine `receiveCompletion: { _ in }`; 6); and two forms not read at
-  all, Kotlin's `runCatching { }` whose result is thrown away and Swift's `case .failure: break`.
+- One miss was a header set by index to `*` (`headers['Access-Control-Allow-Origin'] = '*'`), a form `JH109` did
+  not read in Python, Ruby, JavaScript, PHP, C# or Go. It is read now, and that Ruby file no longer counts as unseen.
+- Three readings were withdrawn after the release measurement. Here they lose 8 files: five that send the request's
+  own origin back, two Spring `@CrossOrigin("*")` controllers, and a Dart `on FormatException {}`.
+
+That leaves 79 in the table, 78 of them unseen. The 22 misses:
+
+- **`JH109`, 7 files:** the two `JH109` readings withdrawn after the corpus measurement.
+- **`JH201`, 14 files:** withdrawn readings (Rust's empty error arms, `Err(_) => {}` and `_ => {}`, 3 files;
+  `.catch(() => {})` in JavaScript and TypeScript, 2; Dart's typed handler, 1); errors handed to a callback that
+  ignores them (Dart's `onError`, Node's `(err) => {}`, a Boost.Asio completion handler, Go's
+  `ReverseProxy.ErrorHandler` set to an empty function, an empty OkHttp `onFailure`, a Combine
+  `receiveCompletion: { _ in }`; 6); and two forms not read at all, Kotlin's `runCatching { }` whose result is thrown
+  away and Swift's `case .failure: break`.
 - **`JH704`, 1 file:** aider's `.aider.conf.yml` setting another model host. aider's configuration is not read.
 
 ### The first set, before any fix
@@ -211,11 +221,11 @@ files nobody has studied: the held-out set below measures that.
 <!-- core recall table: written by tests/test_recall.py --write -->
 | rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `JH109` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | – | 60/60 |
-| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | – | 0/5 | 5/5 | 3/5 | 5/5 | 48/60 |
-| all | 10/10 | 8/10 | 8/10 | 10/10 | 9/10 | 10/10 | 10/10 | 10/10 | 5/5 | 5/10 | 10/10 | 8/10 | 5/5 | 108/120 |
+| `JH109` | 4/5 | 5/5 | 5/5 | 3/5 | 3/5 | 4/5 | 4/5 | 4/5 | 4/5 | 5/5 | 4/5 | 4/5 | – | 49/60 |
+| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | – | 0/5 | 5/5 | 2/5 | 5/5 | 47/60 |
+| all | 9/10 | 8/10 | 8/10 | 8/10 | 7/10 | 9/10 | 9/10 | 9/10 | 4/5 | 5/10 | 9/10 | 6/10 | 5/5 | 96/120 |
 
-Flawed files reported: 108 of 120. Safe files reported anyway: 0 of 48.
+Flawed files reported: 96 of 120. Safe files reported anyway: 0 of 48.
 <!-- end of core recall table -->
 
 <!-- core files recall table: written by tests/test_recall.py --write -->
@@ -248,18 +258,19 @@ Before the fixes:
 
 What the fixes changed:
 
-- **`JH109`** reads the settings above, library defaults that allow every origin, and a response that sends the
-  request's own origin back, unless the code between reading it and sending it checks it against a list, a map, a
-  pattern or a named origin. A test that the origin is empty is not a check. With credentials allowed the finding is
-  major, without them minor, and each says why.
-- **`JH201`** reads C#'s empty catch however its braces are laid out, Go's error checked and then dropped and its
-  recovered panic dropped, and Dart's typed handler with no catch (`on SocketException {}`).
+- **`JH109`** reads the settings above and library defaults that allow every origin, including a library set to
+  send every origin back (`origin: true`, `mirror_request()`). With credentials allowed the finding is major,
+  without them minor, and each says why.
+- **`JH201`** reads C#'s empty catch however its braces are laid out, and Go's error checked and then dropped and its
+  recovered panic dropped.
 - **`JH132`, `JH134`, `JH111`, `JH703`, `JH704` and `JH712`** read every configuration form listed above. A
   service name in a variable no longer hides a name that ends in a secret word (a Maps signing secret is still a
   secret).
 
-What is still not read, on purpose (the 12 flawed files still missed, all `JH201`):
+What is still not read, on purpose (the 24 flawed files still missed):
 
+- **The three readings withdrawn after the corpus measurement** (12 files): nine that send the request's own origin
+  back, two Spring `@CrossOrigin("*")` controllers, and Dart's `on SocketException {}`.
 - **Rust's empty `Err` arms and JavaScript's `.catch(() => {})`** (6 files). Both readings were withdrawn on
   8 December because most of what they reported on the corpus was wrong; they stay off until a fresh sample nobody
   has seen is mostly right.
@@ -267,6 +278,26 @@ What is still not read, on purpose (the 12 flawed files still missed, all `JH201
   Node's error-first `(err) => {}`, TypeScript's `.catch(noop)` and an empty RxJS `error` callback, Kotlin's
   `CoroutineExceptionHandler { _, _ -> }`. These are close to the withdrawn promise reading, and would need the
   same corpus measurement before they are read.
+
+### Withdrawn after the corpus measurement
+
+Before release, the rules were run over 2,475 public repositories, and a sample of what they reported for the first
+time was judged against the code, per rule and per kind of file, counting projects as well as findings. Three of the
+new readings had half or more of their sample judged wrong, and were withdrawn before they shipped. Their code stays,
+switched off, until a fresh sample nobody has seen is mostly right:
+
+- **`JH109`, the request's own Origin sent back:** 5 of 10 wrong, from 5 projects. The code had checked the origin
+  first in a way the rule did not follow: in a helper, in a loop over an allow-list, or with a flag set elsewhere.
+- **`JH109`, Spring's `@CrossOrigin("*")`:** 3 of 6 wrong, from 2 projects. A global CORS filter that allows only
+  named origins ran before the annotation.
+- **`JH201`, Dart's typed handler with nothing in it (`on FormatException {}`):** 7 of 14 wrong, from 5 projects. A
+  narrow catch that the code then handled by falling back, which nothing on the line tells apart from a dropped error.
+
+Two other new forms were narrowed rather than withdrawn. `JH111`'s PowerShell download into `Invoke-Expression`, and a
+download from a bare host name, are read only in files whose lines are commands (scripts, Dockerfiles, CI files,
+Makefiles, package.json scripts), and never in a PowerShell comment: in another language they were mostly a list of
+blocked commands or test data. An OpenCode provider pointed at this machine, or at the provider's own public API, is
+no longer reported as rerouting the agent.
 
 ## What it shows
 
