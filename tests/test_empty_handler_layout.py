@@ -27,7 +27,16 @@ def cs(handler, body="            Refresh();\n"):
             "        }\n" + handler + "    }\n}\n")
 
 
-class BracesOnTheirOwnLines(unittest.TestCase):
+class CsharpCatchAloneOn(unittest.TestCase):
+    """C#'s brace-below empty catch is withdrawn (CSHARP_CATCH_ALONE_JH201): switched on here, so the code stays tested."""
+
+    def setUp(self):
+        import jh_checks
+        was, jh_checks.CSHARP_CATCH_ALONE_JH201 = jh_checks.CSHARP_CATCH_ALONE_JH201, True
+        self.addCleanup(setattr, jh_checks, "CSHARP_CATCH_ALONE_JH201", was)
+
+
+class BracesOnTheirOwnLines(CsharpCatchAloneOn):
 
     def test_typed_catch(self):
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception)\n        {\n        }\n")), [(9, "minor")])
@@ -80,7 +89,7 @@ class BracesOnTheirOwnLines(unittest.TestCase):
         self.assertEqual(found("src/main/java/a/Loader.java", java), [(5, "minor")])
 
 
-class ExceptionFilters(unittest.TestCase):
+class ExceptionFilters(CsharpCatchAloneOn):
 
     def test_a_filter_that_only_tests_the_type_is_still_empty(self):
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception ex) when (ex is IOException)\n"
@@ -200,7 +209,7 @@ class DartOnWithdrawn(unittest.TestCase):
         self.assertEqual(len(found("lib/sync.dart", dart)), 1)
 
 
-class CancellationAskedFor(unittest.TestCase):
+class CancellationAskedFor(CsharpCatchAloneOn):
     """C#: a cancellation caught only when the token asked for it is the work stopping as told, not a failure."""
 
     def test_caught_only_when_cancellation_was_requested(self):
@@ -220,7 +229,7 @@ class CancellationAskedFor(unittest.TestCase):
                              clause)
 
 
-class FailureReturnedAfter(unittest.TestCase):
+class FailureReturnedAfter(CsharpCatchAloneOn):
     """`try { ...; return true; } catch { } return null;` is still reported: in a blind check of the corpus, three of
     three such handlers judged were hiding a failure, the caller taking the empty result for a real one."""
 
@@ -231,7 +240,7 @@ class FailureReturnedAfter(unittest.TestCase):
             self.assertEqual(found("src/Probe.cs", text), [(9, "minor")], after)
 
 
-class ChainedCatches(unittest.TestCase):
+class ChainedCatches(CsharpCatchAloneOn):
     """A catch after another catch belongs to the same try: its message and severity come from that try's code, never
     from what lies above the try."""
 
@@ -278,7 +287,32 @@ class JsCatchAloneWithdrawn(unittest.TestCase):
     def test_the_brace_on_the_catch_line_is_read_as_before(self):
         self.assertEqual(found("src/load.js", "function load() {\n  try {\n    read();\n  } catch (e) {\n  }\n}\n"),
                          [(4, "minor")])
-        self.assertEqual(found("src/Load.cs", cs("        catch (Exception)\n        {\n        }\n")), [(9, "minor")])
+        self.assertEqual(found("src/Load.cs", cs("        catch (Exception) {\n        }\n")), [(9, "minor")])
+
+
+class CsharpCatchAloneWithdrawn(unittest.TestCase):
+    """As shipped: C#'s brace-below empty catch is not read; the layouts read before still are, with the same care."""
+
+    def test_not_read_as_shipped(self):
+        self.assertEqual(found("src/Sync.cs", cs("        catch (Exception)\n        {\n        }\n")), [])
+        self.assertEqual(found("src/Sync.cs", cs("        catch\n        {\n            // ignored\n        }\n")), [])
+
+    def test_the_layouts_read_before(self):
+        self.assertEqual(found("src/Sync.cs", cs("        catch (Exception) {\n        }\n")), [(9, "minor")])
+        same_line = "public class Sync\n{\n    public void Run()\n    {\n        try { Refresh(); } catch { }\n    }\n}\n"
+        self.assertEqual(found("src/Sync.cs", same_line), [(5, "minor")])
+
+    def test_a_cancellation_asked_for_in_a_layout_read_before(self):
+        text = ("public class Worker\n{\n    public async Task Run(CancellationToken ct)\n    {\n"
+                "        try { await Task.Delay(-1, ct); } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }\n"
+                "        try { await Task.Delay(-1, ct); } catch (OperationCanceledException) { }\n    }\n}\n")
+        self.assertEqual(found("src/Worker.cs", text), [(6, "minor")])
+
+    def test_a_chained_catch_in_a_layout_read_before(self):
+        text = ("public class Launcher\n{\n    public void Start()\n    {\n        SaveSettings();\n        try {\n"
+                "            Attach();\n        } catch (JdwpException ex) {\n            Report(ex);\n"
+                "        } catch (OperationCanceledException) {\n        }\n    }\n}\n")
+        self.assertEqual(found("src/Launcher.cs", text), [(10, "minor")])
 
 
 if __name__ == "__main__":

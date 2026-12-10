@@ -253,10 +253,12 @@ RUST_JH201 = False
 # Dart's typed handler with nothing in it (`on FormatException {}`), withdrawn on 10 December before it shipped: on the
 # release measurement's corpus half of a judged sample was a narrow catch the code then handled by falling back
 DART_ON_JH201 = False
-# JavaScript and TypeScript's empty catch with its brace on the line below (`catch (e)`, `{`, `}`), withdrawn on
-# 10 December before it shipped: 4 of the 14 the release measurement found were judged wrong. C# keeps the reading
-# (.NET coverage ships above the old bar, with its rate reported); the brace on the catch line is read as before
+# The empty catch with its brace on the line below (`catch (e)`, `{`, `}`), withdrawn on 10 December before it
+# shipped, in JavaScript and TypeScript (4 of 14 judged wrong) and in C# (about 6,200 new findings on the release
+# measurement's corpus, one in four of a fresh judged sample wrong: too much noise to gate a build on). The brace on
+# the catch line is read as before; Java, PHP and C++ keep the reading
 JS_CATCH_ALONE_JH201 = False
+CSHARP_CATCH_ALONE_JH201 = False
 
 
 @check("empty_handler")
@@ -357,7 +359,8 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             #     catch (Exception)
             #     {
             #     }
-            if _CATCH_ALONE_RE.match(line) and (JS_CATCH_ALONE_JH201 or sf.lang not in ("js", "ts", "vue", "svelte")):
+            if _CATCH_ALONE_RE.match(line) and (JS_CATCH_ALONE_JH201 or sf.lang not in ("js", "ts", "vue", "svelte")) \
+                    and (CSHARP_CATCH_ALONE_JH201 or sf.lang != "csharp"):
                 j = _next_code_line(sf, i)
                 if j < len(sf.code) and re.match(r"^\s*\{\s*\}\s*;?\s*$", sf.code[j]):
                     end = j
