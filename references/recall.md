@@ -366,11 +366,11 @@ public API, is no longer reported as rerouting the agent.
 - **Held out once.** The held-out set measures the fixes on code they were not made from, once. It is now in
   the repository for anyone to read, including whoever makes the next fixes, so it guards later changes but later
   numbers on it are no longer held out.
-- **A sealed set for the next claim.** A third set, 524 files for the same sixteen rules (392 flawed, 132 safe),
-  was written on 10 December by sessions that could not read the code, the rules or the sets above, and is kept
-  outside the repository, unopened. The next claim of a gain will be scored on it, once before the fixes and once
-  after. Its manifest of file hashes has the SHA-256
-  `cff85ecee0f367fb0411f8da079dbb67983b30cd4628332efb426f9dd985b716`, so the files scored can be shown to be the
+- **A sealed set for the next claim.** A third set, 518 files for the same sixteen rules (386 flawed, 132 safe),
+  was written on 10 December from the same brief as the held-out sets above, word for word, by sessions that could
+  not read the code, the rules or those sets. It is kept outside the repository, unopened. The next claim of a gain
+  will be scored on it, once before the fixes and once after. Its manifest of file hashes has the SHA-256
+  `208439a250faa2dd6fbcdef35e1d9c6cfec7310ad5a71317f5cb50a9fd64c2c3`, so the files scored can be shown to be the
   files written on that day.
 - **Few shapes per rule and language.** Each cell is out of five or three (fewer where a language has fewer common
   forms), and each configuration rule out of four to ten. A cell's number moves by 20 or 33 points with one file.
