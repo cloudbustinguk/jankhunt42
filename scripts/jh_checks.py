@@ -305,18 +305,57 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                 add(i, i, "The promise's error is caught and dropped.", explained=_explains(sf.raw[i], "//"),
                     body="", raised=False)
                 continue
+            if _filter_hands_on(line):
+                continue
             # Comments can explain cleanup; a failed consequential operation still needs review.
             if re.search(r"\bcatch\b[^{]*\{\s*\}\s*;?\s*$", line):
                 add(i, i, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//"))
                 continue
             if re.search(r"\bcatch\b[^{]*\{\s*$", line):
-                j = i + 1
-                while j < len(sf.code) and not sf.code[j].strip():
-                    j += 1
+                j = _next_code_line(sf, i)
                 if j < len(sf.code) and re.match(r"^\s*\}\s*;?\s*$", sf.code[j]):
                     add(i, j, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//") or
                         any(_explains(sf.raw[k], "//") for k in range(i + 1, j)))
+                continue
+            # the brace on a line of its own, as C# and much Java, PHP and C++ lay it out:
+            #     catch (Exception)
+            #     {
+            #     }
+            if _CATCH_ALONE_RE.match(line):
+                j = _next_code_line(sf, i)
+                if j < len(sf.code) and re.match(r"^\s*\{\s*\}\s*;?\s*$", sf.code[j]):
+                    end = j
+                elif j < len(sf.code) and re.match(r"^\s*\{\s*$", sf.code[j]):
+                    end = _next_code_line(sf, j)
+                    if end >= len(sf.code) or not re.match(r"^\s*\}\s*;?\s*$", sf.code[end]):
+                        continue
+                else:
+                    continue
+                add(i, end, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)))
     return out
+
+
+# a catch clause alone on its line, its block starting on the next: `catch`, `} catch (IOException e)`,
+# `catch (Exception ex) when (ex is HttpRequestException)`
+_CATCH_ALONE_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?catch\b(?:\s{0,4}\([^(){};]{0,200}\))?"
+                             r"(?:\s{1,4}when\s{0,4}\(.{0,300}\))?\s{0,4}$")
+_CATCH_FILTER_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}[\w.<>,?\s]{1,120}?\s([A-Za-z_]\w{0,60})\s{0,4}\)\s{0,4}"
+                              r"when\s{0,4}\((.{0,300})\)")
+
+
+def _next_code_line(sf: SourceFile, i: int) -> int:
+    """The next line after i with code on it (comments and blank lines skipped); len(sf.code) if none."""
+    j = i + 1
+    while j < len(sf.code) and not sf.code[j].strip():
+        j += 1
+    return j
+
+
+def _filter_hands_on(line: str) -> bool:
+    """A C# exception filter that passes the caught exception into a call (`catch (Exception ex) when (Log(ex))`):
+    the error is handed to that code before the empty block, so the block does not swallow it."""
+    m = _CATCH_FILTER_RE.search(line)
+    return bool(m) and re.search(r"[\w>]\s{0,4}\([^()]{0,200}\b%s\b" % re.escape(m.group(1)), m.group(2)) is not None
 
 
 # JavaScript/TypeScript: .catch(() => {}), .catch(_ => undefined), .catch(function () {}), .catch(() => null)
