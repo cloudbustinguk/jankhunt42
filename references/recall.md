@@ -2,12 +2,13 @@
 
 [Precision](precision.md) asks how often a finding is worth a look. This page asks the other question: of the
 flaws a rule claims to find, how many does a scan report? A scanner can be precise and still miss most of what it
-names. This page measures that for eight security rules, and it is not a guarantee about your repository.
+names. This page measures that for the fifteen core rules in the [README](../README.md#what-it-looks-for-first)
+and for `JH107`, and it is not a guarantee about your repository.
 
-**The core.** Of the fifteen core rules in the [README](../README.md#what-it-looks-for-first), this benchmark covers
-seven: `JH101`, `JH102`, `JH103`, `JH104` (with `JH139`), `JH105`, `JH106` (with `JH140`) and `JH115`. The other
-eight, `JH132`, `JH134`, `JH109`, `JH111`, `JH703`, `JH704`, `JH712` and `JH201`, are not measured here yet, and are
-the next to be added. `JH107`, measured here, is not in the core.
+**The core.** Eight rules were measured first, on 9 December, and the gaps found were fixed: `JH101`, `JH102`,
+`JH103`, `JH104` (with `JH139`), `JH105`, `JH106` (with `JH140`), `JH115`, and `JH107`, which is not in the core.
+The other eight core rules, `JH109`, `JH201`, `JH132`, `JH134`, `JH111`, `JH703`, `JH704` and `JH712`, were added on
+10 December and are measured under [The rest of the core](#the-rest-of-the-core), so far before any fix.
 
 ## Method
 
@@ -87,6 +88,77 @@ Before the fixes, 205 of 479 flawed files and 6 of 194 safe files were reported.
 Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 <!-- end of recall table -->
 
+## The rest of the core
+
+The other eight core rules were added on 10 December, written to the same kind of brief and measured the same way,
+before any change to the rules.
+
+| rule | what the flawed files do | the safe files |
+|---|---|---|
+| `JH109` | a cross-origin policy that lets any website call the API from a visitor's browser: a wildcard, every origin allowed, or the request's own origin sent back | a fixed list of origins, or one read from configuration |
+| `JH201` | an error caught or received, then nothing done with it | the error logged, returned, rethrown or handled |
+| `JH132` | a secret in a variable the front-end build puts into the code every visitor downloads (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_` and the like, an Angular environment file, a public runtime config) | a key meant to be public, or the secret in a variable only server code reads |
+| `JH134` | Firebase or Supabase rules, storage, or a database firewall open to anyone (Terraform for AWS, Azure and Google Cloud, Bicep, ARM templates) | access for signed-in users or owners only, or for named networks |
+| `JH111` | a downloaded script run in one step (curl or wget into a shell, a PowerShell download into `Invoke-Expression`) in Dockerfiles, CI pipelines, setup scripts, Makefiles and package scripts | the file downloaded and its checksum checked before it runs |
+| `JH703` | a committed setting that lets a coding agent act without asking, for everyone who opens the repository | settings that keep the agent asking, or allow a few named read-only commands |
+| `JH704` | a committed setting that runs a command when the folder is opened (an editor task, an agent hook, a dev container command on the host), or sends the agent's model traffic to another host | settings that run nothing and send nothing elsewhere |
+| `JH712` | a skill or slash command whose `allowed-tools` lets it run any shell command | `allowed-tools` limited to named commands |
+
+`JH109` and `JH201` are written per language, five flawed and two safe files each: `JH109` in twelve languages (not
+C or C++), `JH201` in twelve (not Ruby, which it does not read, nor C, which has no error handlers). The other six
+read configuration, CI, infrastructure and agent files, and keep their cases together in `files.json` whatever the
+file's language: eight to ten flawed files and three safe ones per rule, spread across the platforms and tools each
+names. The writers left out forms they judged arguable or were unsure a tool accepts, among them a Firestore rule
+open only until a date, agent settings kept in an editor's own state rather than in the repository, and an empty
+handler around cleanup.
+
+### The first set, before any fix
+
+<!-- core recall table: written by tests/test_recall.py --write -->
+| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `JH109` | 2/5 | 2/5 | 2/5 | 1/5 | 0/5 | 3/5 | 0/5 | 1/5 | 0/5 | 3/5 | 0/5 | 3/5 | – | 17/60 |
+| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 1/5 | 0/5 | 5/5 | – | 0/5 | 5/5 | 2/5 | 5/5 | 38/60 |
+| all | 7/10 | 5/10 | 5/10 | 6/10 | 4/10 | 4/10 | 0/10 | 6/10 | 0/5 | 3/10 | 5/10 | 5/10 | 5/5 | 55/120 |
+
+Flawed files reported: 55 of 120. Safe files reported anyway: 0 of 48.
+<!-- end of core recall table -->
+
+<!-- core files recall table: written by tests/test_recall.py --write -->
+| rule | flawed files reported | safe files reported anyway |
+|---|---:|---:|
+| `JH111` | 4/8 | 0/3 |
+| `JH132` | 5/8 | 0/3 |
+| `JH134` | 7/10 | 0/3 |
+| `JH703` | 4/8 | 0/3 |
+| `JH704` | 7/8 | 0/3 |
+| `JH712` | 5/6 | 0/3 |
+| all | 32/48 | 0/18 |
+<!-- end of core files recall table -->
+
+### The held-out set
+
+Written by other model sessions that saw neither the code nor the first set, to the same brief: three flawed files
+and one safe one per rule and language, and five flawed and two safe per configuration rule (four and one for
+`JH712`). It is not in the repository yet and has not been scored: it will be scored once with the code before the
+fixes and once after. The writers' own short summaries of the forms they chose were read when they finished; the
+files were not.
+
+### What the first measurement shows
+
+- **Half the flaws are missed, and no safe file is reported.**
+- **Cross-origin policies are read in few of their forms.** Missed: framework settings written as data rather than
+  as a header (Django's `CORS_ALLOW_ALL_ORIGINS`, Laravel's `config/cors.php`, rack-cors, gin, rs/cors, Echo, chi,
+  Ktor's `anyHost()`, Vapor's `.all`), defaults that allow every origin (`cors()`, NestJS's `enableCors()`),
+  Spring's `@CrossOrigin(origins = "*")`, and every file that sends the request's own origin back.
+- **Empty error handlers in Go and Rust are not read at all, and in C# one file of five is reported.** Missed in
+  C#: an empty `catch (Exception)` in an async method, a bare `catch { }`, a catch holding only a comment.
+- **Configuration.** Missed: Bicep and ARM templates and an S3 bucket policy open to everyone; an Angular
+  environment file, the `env` block of `next.config.js` and a public runtime config; curl into a shell in a
+  Makefile or split over two lines, and a PowerShell download into `Invoke-Expression`; OpenCode's permissions and
+  model host, VS Code's terminal auto-approval, a Gemini CLI MCP server marked trusted; `Bash(*)` written as an
+  item of a YAML list.
+
 ## What it shows
 
 - **Before the fixes, whole families were not read in some languages.** `JH103` reported no shell command in PHP,
@@ -142,7 +214,7 @@ Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 - **Held out once.** The held-out set measures the fixes on code they were not made from, once. It now guards
   later changes too, so later numbers on it are no longer held out.
 - **Few shapes per rule and language.** Each cell is out of five or three (fewer where a language has fewer common
-  forms). A cell's number moves by 20 or 33 points with one file.
+  forms), and each configuration rule out of four to ten. A cell's number moves by 20 or 33 points with one file.
 - **Reported is not right.** A flawed file counts as reported whatever line the finding is on, and a minor
   finding counts. Precision is measured apart, on real code.
 - **Hosts.** The `JH101` files use hosts under `corp.internal`: a URL on a documentation domain such as
