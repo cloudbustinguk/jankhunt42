@@ -1,0 +1,88 @@
+"""JH111 reads a download run straight away however the command is written: continued over lines with \\ or a
+PowerShell backtick, in a Makefile recipe, and PowerShell's own forms (irm | iex, iex (irm ...), the WebClient
+DownloadString, a script block made from a download). Beside each, the nearest shape that does not run it: a
+download saved to a file and checked, a printed hint, a request whose answer is data. Invented text only."""
+import unittest
+
+import _util  # noqa: F401  (puts scripts/ on the path)
+from jh_core import source_from_text
+from jh_rules import POWERSHELL_FETCH_MESSAGE, ScanOptions, scan_sources
+
+
+def scan(name, text):
+    sf = source_from_text(name, "/fixture/" + name, text)
+    return scan_sources([sf], ScanOptions(rule_ids={"JH111"}, min_severity="info")).findings
+
+
+def found(name, text):
+    return sorted((f.line, f.severity) for f in scan(name, text))
+
+
+class Continued(unittest.TestCase):
+
+    def test_shell(self):
+        self.assertEqual(found("a.sh", "curl -fsSL https://t.corp.internal/i.sh \\\n  | sh -s -- -y\n"), [(1, "critical")])
+        self.assertEqual(found("a.sh", "curl -fsSL \\\n  https://t.corp.internal/i.sh \\\n  | bash\n"), [(1, "critical")])
+
+    def test_dockerfile(self):
+        self.assertEqual(found("Dockerfile", "RUN curl -fsSL https://t.corp.internal/i.sh \\\n    | bash\n"),
+                         [(1, "critical")])
+        self.assertEqual(found("Dockerfile", "RUN curl -fsSLo /tmp/h.tgz https://t.corp.internal/h.tgz \\\n"
+                               "    && echo \"${SUM}  /tmp/h.tgz\" | sha256sum -c - \\\n    && tar -xzf /tmp/h.tgz\n"), [])
+
+    def test_powershell_backtick(self):
+        self.assertEqual(found("a.ps1", "iwr -useb `\n  https://t.corp.internal/i.ps1 | iex\n"), [(1, "critical")])
+
+    def test_the_line_whose_download_is_run(self):
+        self.assertEqual(found("a.sh", "curl -fsSLo /tmp/x https://t.corp.internal/x \\\n  && echo ok\n"
+                               "wget -qO- https://t.corp.internal/y | sh\n"), [(3, "critical")])
+        self.assertEqual(found("a.sh", "curl -fsSLo /tmp/x https://t.corp.internal/x && \\\n"
+                               "  wget -qO- https://t.corp.internal/y \\\n  | sh\n"), [(2, "critical")])
+
+
+class Makefile(unittest.TestCase):
+
+    def test_recipe(self):
+        self.assertEqual(found("Makefile", "tools:\n\tcurl -sSfL https://t.corp.internal/i.sh | sh -s -- -b $(GOBIN)\n"),
+                         [(2, "critical")])
+        self.assertEqual(found("Makefile", "tools:\n\t# curl -sSfL https://t.corp.internal/i.sh | sh\n"), [])
+
+
+class PowerShell(unittest.TestCase):
+
+    def test_forms(self):
+        for line in ("irm https://t.corp.internal/i.ps1 | iex",
+                     "irm get.scoop.sh | iex",
+                     "iex (irm https://t.corp.internal/i.ps1)",
+                     "Invoke-Expression (Invoke-WebRequest -UseBasicParsing https://t.corp.internal/i.ps1).Content",
+                     "iex ((New-Object System.Net.WebClient).DownloadString('https://t.corp.internal/i.ps1'))",
+                     "(New-Object Net.WebClient).DownloadString('https://t.corp.internal/i.ps1') | iex",
+                     "& ([scriptblock]::Create((irm https://t.corp.internal/i.ps1))) -Force"):
+            self.assertEqual(found("scripts/bootstrap.ps1", line + "\n"), [(1, "critical")], line)
+            self.assertEqual([f.message for f in scan("scripts/bootstrap.ps1", line + "\n")], [POWERSHELL_FETCH_MESSAGE], line)
+
+    def test_in_a_pipeline_step(self):
+        text = ("steps:\n  - powershell: |\n      Set-ExecutionPolicy Bypass -Scope Process -Force\n"
+                "      iex ((New-Object System.Net.WebClient).DownloadString('https://pkg.corp.internal/i.ps1'))\n")
+        self.assertEqual(found("azure-pipelines.yml", text), [(4, "critical")])
+
+    def test_an_official_installer_keeps_both_sentences(self):
+        f, = scan("a.ps1", "irm https://astral.sh/uv/install.ps1 | iex\n")
+        self.assertEqual(f.severity, "major")
+        self.assertTrue(f.message.startswith(POWERSHELL_FETCH_MESSAGE))
+        self.assertIn("official installer", f.message)
+
+    def test_not_run(self):
+        for line in ("Write-Host 'Run: irm https://t.corp.internal/i.ps1 | iex'",
+                     "Invoke-WebRequest -Uri $u -OutFile $f",
+                     "$r = irm https://api.corp.internal/v1/items",
+                     "iex $localScript",
+                     "Invoke-RestMethod | Invoke-Expression"):
+            self.assertEqual(found("a.ps1", line + "\n"), [], line)
+
+    def test_prose_is_not_a_command(self):
+        self.assertEqual(found("a.sh", "curl | sh\n"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

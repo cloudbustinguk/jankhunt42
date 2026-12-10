@@ -517,8 +517,19 @@ RULES: List[Rule] = [
     R("JH111", "Remote script piped to shell", "critical", "security",
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
-      confidence="high", target="nocomment", langs=SCRIPT + ("yaml", "docker", "json"),
-      patterns=(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b",)),
+      confidence="high", target="nocomment", langs=SCRIPT + ("yaml", "docker", "json", "make"),
+      patterns=(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b",
+                # PowerShell: a download handed to Invoke-Expression, piped or as its argument, or made a script block
+                r"(?#powershell)(?i)\b(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)\b[^\n|]*\|\s*"
+                r"(?:iex|Invoke-Expression)\b",
+                r"(?#powershell)(?i)\b(?:iex|Invoke-Expression)\s{0,4}(?:-Command\s{1,4})?\(?\s{0,4}\(?\s{0,4}"
+                r"(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n)]{0,300}",
+                r"(?#powershell)(?i)\b(?:iex|Invoke-Expression)\b[^\n]{0,60}\bNew-Object\s{1,4}(?:System\.)?Net\.WebClient\b"
+                r"[^\n]{0,60}\.DownloadString\s{0,4}\([^\n)]{0,300}",
+                r"(?#powershell)(?i)\.DownloadString\s{0,4}\([^\n]{0,300}\)\s{0,4}\)?\s{0,4}\|\s{0,4}(?:iex|Invoke-Expression)\b",
+                r"(?#powershell)(?i)\[scriptblock\]::Create\s{0,4}\(\s{0,4}\(?\s{0,4}(?:irm|iwr|Invoke-RestMethod|"
+                r"Invoke-WebRequest|\(?\s{0,4}New-Object\s{1,4}(?:System\.)?Net\.WebClient)\b[^\n]{0,300}",
+                )),
     R("JH112", "Insecure RNG for secrets", "minor", "security",
       "random/Math.random are predictable and must not generate tokens, salts, keys, or nonces.",
       "Use the platform CSPRNG: secrets/os.urandom, crypto.randomBytes, crypto.getRandomValues.",
@@ -1892,6 +1903,12 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             for idx, line in enumerate(lines, 1):
                 if not line or not line.strip():
                     continue
+                first_len = None
+                if rule.id == "JH111" and sf.lang in _CONTINUED_LANGS and _CONTINUED_FETCH_RE.search(line) and \
+                        not any(p.search(line) for p in pats):
+                    # a download on a line continued with \ (or a PowerShell backtick): read the whole command, but
+                    # only when the download that is run is on this line, so a later line's is not reported twice
+                    first_len, line = len(line), _continued_command(lines, idx, sf.lang)
                 # on a long (minified) line, an ignore word elsewhere on it must not hide a match
                 if ignore and len(line) <= 400 and ignore.search(line):
                     continue
@@ -1908,6 +1925,11 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if m and rule.id in _CODE_START_RULES:
                         while m and not _starts_in_code(sf, idx, m.start()):
                             m = pat.search(line, m.start() + 1)
+                    if m and first_len is not None:
+                        # the download whose output is run is the last one before the pipe: it must be on this line
+                        words = list(_FETCH_WORD_RE.finditer(m.group(0)))
+                        if not words or m.start() + words[-1].start() >= first_len:
+                            m = None
                     if m and rule.id == "JH111" and sf.lang == "python":
                         if python_docstrings is None:
                             python_docstrings = _python_docstring_spans(sf)
@@ -1946,6 +1968,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity = sev
                             message = rule.message + " The script comes from an official installer over TLS: the " \
                                                      "publisher is known, but the content is still unpinned and unverified."
+                        if pat.pattern.startswith("(?#powershell)"):
+                            message = POWERSHELL_FETCH_MESSAGE + (message[len(rule.message):] if message else "")
                         hint = _quoted_hint(sf, line, m)
                         if hint:
                             severity, confidence = "minor", "low"
@@ -2598,18 +2622,43 @@ def _example_context(f: Finding) -> None:
         f.message = f.message + " It is in a deliberately vulnerable example."
 
 
+_CONTINUED_LANGS = ("shell", "docker", "yaml", "make", "powershell")
+_CONTINUED_FETCH_RE = re.compile(r"(?i)\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString)\b"
+                                 r".{0,2000}(?:\\|(?<=\s)`)\s{0,8}$")
+_FETCH_WORD_RE = re.compile(r"(?i)\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|WebClient)\b")
+POWERSHELL_FETCH_MESSAGE = ("A script downloaded with PowerShell is run straight away with Invoke-Expression, whatever "
+                            "the server returns, with no integrity check.")
+
+
+def _continued_command(lines: List[str], idx: int, lang: str) -> str:
+    """Line idx (1-based) joined with the lines it continues onto: a trailing \\, or a PowerShell backtick."""
+    end = r"`\s{0,8}$" if lang == "powershell" else r"\\\s{0,8}$"
+    parts, k = [], idx - 1
+    while k < len(lines) and len(parts) < 12:
+        text = lines[k]
+        cont = re.search(end, text)
+        parts.append(text[:cont.start()] if cont else text)
+        if not cont:
+            break
+        k += 1
+    return parts[0] + " " + " ".join(p.strip() for p in parts[1:]) if len(parts) > 1 else parts[0]
+
+
 def _pipe_to_shell_severity(line: str, match: str) -> Optional[str]:
     """None when the curl|sh text is printed, not run; major for an official
     vendor installer over https; otherwise the rule's critical."""
-    printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say)\b""", line) or \
+    printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say|"""
+                       r"""Write-(?:Host|Output|Verbose|Information|Warning))\b""", line, re.I) or \
         re.search(r"""(?:echo|printf)\s+["'][^"']*$""", line[:line.find(match)] if match in line else "")
     # echo "curl ... | sh" | sh pipes the printed text into a shell: that runs it
-    if printed and not re.search(r"""["']\s*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b""", line[line.find(match) + len(match):]
+    if printed and not re.search(r"""(?i)["']\s*\|\s*(?:(?:sudo\s+)?(?:ba|z|k|da)?sh|iex|Invoke-Expression)\b""",
+                                 line[line.find(match) + len(match):]
                                  if match in line else ""):
         return None
-    between = re.sub(r"^\W*(?:curl|wget)\b|\|.*$", "", match)
-    if not re.search(r"[-$/:]|http", between):
-        return None                     # no URL, variable, flag or path: a description of the pattern
+    between = re.sub(r"(?i)^\W*(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|iex|Invoke-Expression)\b|"
+                     r"\|.*$", "", match)
+    if not re.search(r"[-$/:]|http|\b[\w-]{1,63}\.[a-z]{2,24}\b", between):
+        return None                     # no URL, host, variable, flag or path: a description of the pattern
     url = re.search(r"https?://[^\s\"'|)]+", match)
     if url and url.group(0).startswith("https://"):
         target = url.group(0)[len("https://"):]
