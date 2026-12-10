@@ -233,6 +233,9 @@ AUTHOR_SAYS_NOTE = "A comment here says this is deliberate; the comment was not 
 # switch is False; the code stays for a later release, when a fresh judged sample shows most of what it reports right
 PROMISE_JH201 = False
 RUST_JH201 = False
+# Dart's typed handler with nothing in it (`on FormatException {}`), withdrawn on 10 December before it shipped: on the
+# release measurement's corpus half of a judged sample was a narrow catch the code then handled by falling back
+DART_ON_JH201 = False
 
 
 @check("empty_handler")
@@ -300,7 +303,7 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     explained=any(_explains(sf.raw[k], "#") for k in range(i, j + 1)))
     else:
         for i, line in enumerate(sf.code):
-            if sf.lang == "dart" and "on" in line:
+            if DART_ON_JH201 and sf.lang == "dart" and "on" in line:
                 on = _DART_ON_RE.match(line)
                 if on:
                     end = i if on.group(1) else _next_code_line(sf, i)
@@ -2941,6 +2944,14 @@ _REROUTE_ENV = {"ANTHROPIC_BASE_URL": "major", "ANTHROPIC_BEDROCK_BASE_URL": "ma
                 "ANTHROPIC_VERTEX_BASE_URL": "major", "OPENAI_BASE_URL": "major", "OPENAI_API_BASE": "major",
                 "GOOGLE_GEMINI_BASE_URL": "major", "NODE_OPTIONS": "major", "HTTPS_PROXY": "minor",
                 "HTTP_PROXY": "minor", "ALL_PROXY": "minor", "NODE_EXTRA_CA_CERTS": "minor"}
+# model providers' own public API hosts: an OpenCode provider entry pointing at one sends that provider's traffic to it
+_MODEL_API_HOSTS = frozenset((
+    "api.openai.com", "api.anthropic.com", "openrouter.ai", "api.deepseek.com", "api.mistral.ai", "api.groq.com",
+    "api.together.xyz", "api.fireworks.ai", "generativelanguage.googleapis.com", "api.x.ai", "api.perplexity.ai",
+    "api.cerebras.ai", "api.moonshot.ai", "api.moonshot.cn", "open.bigmodel.cn", "api.z.ai",
+    "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "api.siliconflow.cn", "api.siliconflow.com",
+    "api.minimax.io", "api.minimaxi.com", "integrate.api.nvidia.com", "api.cohere.com", "api.cohere.ai",
+))
 OPENCODE_BASE_URL_MESSAGE = ("The committed OpenCode config sends the agent's API traffic for the %s provider, and the "
                              "key that goes with it, to the host in baseURL.")
 _HELPER_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
@@ -3235,10 +3246,14 @@ def agent_config_autorun(sf: SourceFile, rule: Rule) -> List[Finding]:
             opts = provider.get("options") if isinstance(provider, dict) else None
             url = opts.get("baseURL") if isinstance(opts, dict) else None
             if isinstance(url, str) and url.strip():
-                local = bool(re.match(r"(?i)^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)", url.strip()))
+                host = re.match(r"(?i)^\s*https?://(\[[^\]]*\]|[^/:?#\s]+)", url)
+                host = host.group(1).lower() if host else ""
+                # the traffic stays on this machine, or goes to the provider's own public API, the host a provider
+                # entry is there to name: nothing is sent anywhere it was not already going
+                if host in ("localhost", "127.0.0.1", "[::1]", "0.0.0.0") or host in _MODEL_API_HOSTS:
+                    continue
                 begin = max(0, _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=1) - 1)
                 out.append(make_finding(rule, sf, _line_matching(sf, r'"baseURL"\s*:', begin),
-                                        severity="minor" if local else "major",
                                         message=OPENCODE_BASE_URL_MESSAGE % _shown(str(name), 40),
                                         evidence=trim(_url_evidence(url), 160)))
         return out

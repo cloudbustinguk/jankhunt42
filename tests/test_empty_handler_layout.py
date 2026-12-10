@@ -168,6 +168,12 @@ class GoPanicsDropped(unittest.TestCase):
 
 
 class DartOn(unittest.TestCase):
+    """Withdrawn on 10 December (DART_ON_JH201): switched on here, so the code stays tested."""
+
+    def setUp(self):
+        import jh_checks
+        self.was, jh_checks.DART_ON_JH201 = jh_checks.DART_ON_JH201, True
+        self.addCleanup(setattr, jh_checks, "DART_ON_JH201", self.was)
 
     def dart(self, handler):
         return ("Future<void> sync() async {\n  try {\n    await api.pull();\n  }" + handler + "\n}\n")
@@ -181,6 +187,17 @@ class DartOn(unittest.TestCase):
 
     def test_extensions_and_mixins_are_not_handlers(self):
         self.assertEqual(found("lib/x.dart", "extension Trim on String {\n}\nmixin Loud on Animal {}\n"), [])
+
+
+class DartOnWithdrawn(unittest.TestCase):
+
+    def test_not_read_as_shipped(self):
+        dart = "Future<void> sync() async {\n  try {\n    await api.pull();\n  } on SocketException {}\n}\n"
+        self.assertEqual(found("lib/sync.dart", dart), [])
+
+    def test_an_empty_catch_is_still_read(self):
+        dart = "Future<void> sync() async {\n  try {\n    await api.pull();\n  } catch (e) {}\n}\n"
+        self.assertEqual(len(found("lib/sync.dart", dart)), 1)
 
 
 if __name__ == "__main__":

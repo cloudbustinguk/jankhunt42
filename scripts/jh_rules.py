@@ -466,7 +466,7 @@ RULES: List[Rule] = [
           r"(?#cors_mirror)\borigin\s{0,4}:\s{0,4}(?:async\s{1,4})?\(?\s{0,4}(\w{1,40})\s{0,4}\)?\s{0,4}=>\s{0,4}\1\.(?:get\s{0,4}\("
           r"\s{0,4}['\"][Oo]rigin['\"]\s{0,4}\)|request\.header\.origin\b|headers\.origin\b)(?#L:js,ts)",
           # Java and Kotlin: Spring's annotation and builders, Ktor's plugin
-          r"@CrossOrigin\s{0,4}\(\s{0,4}(?:(?:origins|value|originPatterns)\s{0,4}=\s{0,4})?[\[{]?\s{0,4}\"\*\"(?#L:java,kotlin)",
+          r"(?#cross_origin)@CrossOrigin\s{0,4}\(\s{0,4}(?:(?:origins|value|originPatterns)\s{0,4}=\s{0,4})?[\[{]?\s{0,4}\"\*\"(?#L:java,kotlin)",
           r"\.allowedOrigin(?:Pattern)?s\s{0,4}\(\s{0,4}\"\*\"(?#L:java,kotlin)",
           r"\b(?:set)?[aA]llowedOrigin(?:Pattern)?s\s{0,4}(?:=|\()\s{0,4}(?:(?:java\.util\.)?(?:List\.of|Arrays\.asList|"
           r"Collections\.singletonList|Set\.of)|listOf|mutableListOf|setOf|arrayOf)\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:java,kotlin)",
@@ -1744,6 +1744,12 @@ class _FindingAcceptor:
 # repositories was read against the code, and most were wrong, the rest at most minor (references/releases/4.24.0.md).
 # They may return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
 WITHDRAWN_READINGS_ON = False
+# Two JH109 readings withdrawn on 10 December before they shipped: on the release measurement's corpus, half of a judged
+# sample of each was wrong. The request's own Origin sent back (the code checked it first, in a helper, a loop over an
+# allow-list or a flag set elsewhere), and Spring's @CrossOrigin("*") (a global CORS filter allowing only named
+# origins runs first). Library settings that mirror every origin are still read.
+CORS_REFLECT_JH109 = False
+CROSS_ORIGIN_JH109 = False
 WITHDRAWN_READINGS = frozenset((
     ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
     ("JH501", "text"),
@@ -1876,7 +1882,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         m = pat.search(script)
                         if not m:
                             continue
-                        severity = _pipe_to_shell_severity(script, m.group(0))
+                        severity = _pipe_to_shell_severity(script, m.group(0), "json")
                         if severity is None:
                             break
                         confidence = message = None
@@ -1932,6 +1938,13 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         words = list(_FETCH_WORD_RE.finditer(m.group(0)))
                         if not words or m.start() + words[-1].start() >= first_len:
                             m = None
+                    if m and rule.id == "JH111" and pat.pattern.startswith("(?#powershell)") and \
+                            sf.lang not in _COMMAND_LANGS:
+                        m = None                # PowerShell text in another language's string: a list, a test, a hint
+                    if m and rule.id == "JH111" and sf.lang == "powershell":
+                        hash_at = _powershell_comment_start(line)
+                        if hash_at is not None and m.start() >= hash_at:
+                            m = None            # a usage line in a comment: nothing runs it
                     if m and rule.id == "JH111" and sf.lang == "python":
                         if python_docstrings is None:
                             python_docstrings = _python_docstring_spans(sf)
@@ -1963,7 +1976,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     severity = confidence = message = None
                     ev = sf.raw[idx - 1].strip() if 0 < idx <= len(sf.raw) else line.strip()
                     if rule.id == "JH111":
-                        sev = _pipe_to_shell_severity(line, m.group(0))
+                        sev = _pipe_to_shell_severity(line, m.group(0), sf.lang)
                         if sev is None:
                             continue
                         if sev != rule.severity:
@@ -2101,7 +2114,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if rule.id == "JH109" and "(?#shelf_cors)" in pat.pattern and "shelf_cors_headers" not in sf.text:
                         continue
                     if rule.id == "JH109" and pat.pattern.startswith("(?#cors_reflect)") and \
-                            not _cors_reflects(sf, idx, m.group("value")):
+                            not (CORS_REFLECT_JH109 and _cors_reflects(sf, idx, m.group("value"))):
+                        continue
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#cross_origin)") and not CROSS_ORIGIN_JH109:
                         continue
                     if rule.id == "JH109" and (pat.pattern.startswith("(?#cors_reflect)") or
                                                pat.pattern.startswith("(?#cors_mirror)")):
@@ -2625,6 +2640,28 @@ def _example_context(f: Finding) -> None:
 
 
 _CONTINUED_LANGS = ("shell", "docker", "yaml", "make", "powershell")
+# files whose lines are commands a shell runs (package.json scripts included): JH111's PowerShell forms and a bare host
+# name are read only here
+_COMMAND_LANGS = ("shell", "docker", "yaml", "make", "powershell", "json")
+
+
+def _powershell_comment_start(line: str) -> Optional[int]:
+    """Where a PowerShell line comment starts: a # outside quotes at the start of a token (`a#b` and a URL's #fragment
+    are not comments); None if there is none. <# #> blocks are already blanked in the line JH111 reads."""
+    quote, i = None, 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "`" and quote == '"':
+                i += 1                  # a backtick escapes the next character inside double quotes
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t;"):
+            return i
+        i += 1
+    return None
 _CONTINUED_FETCH_RE = re.compile(r"(?i)\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString)\b"
                                  r".{0,2000}(?:\\|(?<=\s)`)\s{0,8}$")
 _FETCH_WORD_RE = re.compile(r"(?i)\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|WebClient)\b")
@@ -2646,9 +2683,10 @@ def _continued_command(lines: List[str], idx: int, lang: str) -> str:
     return parts[0] + " " + " ".join(p.strip() for p in parts[1:]) if len(parts) > 1 else parts[0]
 
 
-def _pipe_to_shell_severity(line: str, match: str) -> Optional[str]:
+def _pipe_to_shell_severity(line: str, match: str, lang: str = "shell") -> Optional[str]:
     """None when the curl|sh text is printed, not run; major for an official
-    vendor installer over https; otherwise the rule's critical."""
+    vendor installer over https; otherwise the rule's critical. A bare host name counts as the address only in a file
+    whose lines are commands (`curl get.example.sh | sh`); in another language's string it may be any text."""
     printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say|"""
                        r"""Write-(?:Host|Output|Verbose|Information|Warning))\b""", line, re.I) or \
         re.search(r"""(?:echo|printf)\s+["'][^"']*$""", line[:line.find(match)] if match in line else "")
@@ -2659,7 +2697,8 @@ def _pipe_to_shell_severity(line: str, match: str) -> Optional[str]:
         return None
     between = re.sub(r"(?i)^\W*(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|iex|Invoke-Expression)\b|"
                      r"\|.*$", "", match)
-    if not re.search(r"[-$/:]|http|\b[\w-]{1,63}\.[a-z]{2,24}\b", between):
+    if not re.search(r"[-$/:]|http", between) and \
+            not (lang in _COMMAND_LANGS and re.search(r"\b[\w-]{1,63}\.[a-z]{2,24}\b", between)):
         return None                     # no URL, host, variable, flag or path: a description of the pattern
     url = re.search(r"https?://[^\s\"'|)]+", match)
     if url and url.group(0).startswith("https://"):

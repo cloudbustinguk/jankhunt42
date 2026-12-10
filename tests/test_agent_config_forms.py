@@ -122,9 +122,18 @@ class OpenCodeBaseUrl(unittest.TestCase):
 
     def test_local_and_absent(self):
         local = '{\n  "provider": {\n    "ollama": {\n      "options": {\n        "baseURL": "http://localhost:11434/v1"\n      }\n    }\n  }\n}\n'
-        self.assertEqual(found(OC, local, "JH704"), [(5, "minor")])
+        self.assertEqual(found(OC, local, "JH704"), [])
         self.assertEqual(found(OC, '{\n  "provider": {\n    "anthropic": {\n      "options": {\n        "timeout": 600000\n'
                                '      }\n    }\n  }\n}\n', "JH704"), [])
+
+
+    def test_a_provider_at_its_own_api_is_not_rerouted(self):
+        own = ('{\n  "provider": {\n    "deepseek": {\n      "npm": "@ai-sdk/openai-compatible",\n      "options": {\n'
+               '        "baseURL": "https://api.deepseek.com/v1"\n      }\n    }\n  }\n}\n')
+        self.assertEqual(found(OC, own, "JH704"), [])
+        self.assertEqual(found(OC, own.replace("api.deepseek.com", "api.deepseek.com.relay.corp.internal"), "JH704"),
+                         [(6, "major")])
+        self.assertEqual(found(OC, own.replace("https://api.deepseek.com", "http://127.0.0.1:1234"), "JH704"), [])
 
 
 class PluginCommands(unittest.TestCase):

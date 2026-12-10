@@ -8,6 +8,23 @@ from jh_core import source_from_text
 from jh_rules import CORS_REFLECT_MESSAGE, CORS_REFLECT_MINOR, ScanOptions, scan_sources
 
 
+def switched_on(name, module="jh_rules"):
+    """A withdrawn reading (a False switch) turned on for one test, so its code stays tested."""
+    import contextlib
+    import importlib
+
+    @contextlib.contextmanager
+    def on():
+        mod = importlib.import_module(module)
+        was = getattr(mod, name)
+        setattr(mod, name, True)
+        try:
+            yield
+        finally:
+            setattr(mod, name, was)
+    return on()
+
+
 def scan(name, text):
     sf = source_from_text(name, "/fixture/" + name, text)
     return scan_sources([sf], ScanOptions(rule_ids={"JH109"})).findings
@@ -50,15 +67,22 @@ class SettingsAsData(unittest.TestCase):
         self.assertEqual(found("cmd/api/main.go", "AllowedOrigins: []string{\"https://*.corp.internal\"},\n"), [])
 
     def test_spring(self):
-        self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(origins = \"*\")\npublic class Api {}\n"),
-                         [(1, "minor")])
+        with switched_on("CROSS_ORIGIN_JH109"):
+            self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(origins = \"*\")\npublic class Api {}\n"),
+                             [(1, "minor")])
+            self.assertEqual(found("src/main/kotlin/a/Web.kt", "@CrossOrigin(origins = [\"*\"])\nclass Web\n"),
+                             [(1, "minor")])
         self.assertEqual(found("src/main/java/a/Web.java", "registry.addMapping(\"/**\").allowedOrigins(\"*\");\n"),
                          [(1, "minor")])
         self.assertEqual(found("src/main/java/a/Sec.java", "config.setAllowedOriginPatterns(List.of(\"*\"));\n"
                                "config.setAllowCredentials(true);\n"), [(1, "major")])
         self.assertEqual(found("src/main/kotlin/a/Cors.kt", "config.addAllowedOrigin(\"*\")\n"), [(1, "minor")])
-        self.assertEqual(found("src/main/kotlin/a/Web.kt", "@CrossOrigin(origins = [\"*\"])\nclass Web\n"), [(1, "minor")])
         self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(origins = \"https://app.corp.internal\")\n"), [])
+
+    def test_cross_origin_is_withdrawn(self):
+        """Withdrawn on 10 December: a global filter allowing only named origins often runs before the annotation."""
+        self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(origins = \"*\")\npublic class Api {}\n"), [])
+        self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(\"*\")\npublic class Api {}\n"), [])
 
     def test_ktor_vapor_aspnet(self):
         self.assertEqual(found("src/main/kotlin/a/Http.kt", "install(CORS) {\n    anyHost()\n}\n"), [(2, "minor")])
@@ -132,6 +156,12 @@ class LibraryDefaults(unittest.TestCase):
 
 
 class OriginSentBack(unittest.TestCase):
+    """Withdrawn on 10 December (CORS_REFLECT_JH109): these tests switch the reading on, so its code stays tested."""
+
+    def setUp(self):
+        self.reading = switched_on("CORS_REFLECT_JH109")
+        self.reading.__enter__()
+        self.addCleanup(self.reading.__exit__, None, None, None)
 
     def test_through_a_variable(self):
         go = ("origin := r.Header.Get(\"Origin\")\nif origin != \"\" {\n"
@@ -210,6 +240,23 @@ class OriginSentBack(unittest.TestCase):
     def test_read_and_checked_on_the_header_line_or_above(self):
         self.assertEqual(found("src/server.js", "if (allowed.includes(req.headers.origin)) {\n"
                                "  res.setHeader('Access-Control-Allow-Origin', req.headers.origin);\n}\n"), [])
+
+
+class OriginSentBackWithdrawn(unittest.TestCase):
+
+    def test_not_read_as_shipped(self):
+        go = ("origin := r.Header.Get(\"Origin\")\nif origin != \"\" {\n"
+              "\tw.Header().Set(\"Access-Control-Allow-Origin\", origin)\n"
+              "\tw.Header().Set(\"Access-Control-Allow-Credentials\", \"true\")\n}\n")
+        self.assertEqual(found("internal/cors.go", go), [])
+        self.assertEqual(found("api/cors.py", "response.headers['Access-Control-Allow-Origin'] = request.headers['Origin']\n"),
+                         [])
+
+    def test_library_settings_that_mirror_every_origin_are_still_read(self):
+        js = "import cors from 'cors'\napp.use(cors({ origin: true, credentials: true }))\n"
+        self.assertEqual(found("src/server.js", js), [(2, "major")])
+        self.assertEqual(found("src/main.rs", "let cors = CorsLayer::new().allow_origin(AllowOrigin::mirror_request());\n"),
+                         [(1, "minor")])
 
 
 class Credentials(unittest.TestCase):
