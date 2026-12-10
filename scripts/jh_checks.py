@@ -1676,6 +1676,135 @@ _TF_PUBLIC_RES = (
     (re.compile(r"""^\s*publicly_accessible\s*=\s*true\b"""), "major",
      "The database instance has a public endpoint."),
 )
+# Azure in Bicep and in ARM templates (JSON): the same three settings as in Terraform
+_AZURE_PUBLIC_RES = (
+    (re.compile(r"""(?:^|[\s{,])["']?allowBlobPublicAccess["']?\s{0,4}:\s{0,4}true\b"""), "major",
+     "The storage account allows public blob access."),
+    (re.compile(r"""(?:^|[\s{,])["']?publicAccess["']?\s{0,4}:\s{0,4}["'](?i:blob|container)["']"""), "major",
+     "The storage container is publicly readable."),
+    (re.compile(r"""(?:^|[\s{,])["']?endIpAddress["']?\s{0,4}:\s{0,4}["']255\.255\.255\.255["']"""), "major",
+     "The database firewall rule admits every IPv4 address on the internet."),
+)
+_ARM_TEMPLATE_RE = re.compile(r"""(?i)"type"\s{0,4}:\s{0,4}"Microsoft\.[A-Za-z]{2,40}/""")
+# S3 bucket policies in Terraform: a statement that allows every principal, as JSON (jsonencode or a heredoc) or as
+# an aws_iam_policy_document statement block
+_S3_PRINCIPAL_LINE_RE = re.compile(r"""(?i)(?:^|[\s{,])"?(?:principal|principals)"?\s{0,40}[=:{]""")
+_S3_ANY_PRINCIPAL_RE = re.compile(
+    r"""(?i)"?principal"?\s{0,40}[=:]\s{0,40}(?:"\*"|\{\s{0,40}"?aws"?\s{0,40}[=:]\s{0,40}(?:"\*"|\[\s{0,40}"\*"\s{0,40},?\s{0,40}\])\s{0,40},?\s{0,40}\})""")
+_S3_DOC_ANY_PRINCIPAL_RE = re.compile(
+    r"""(?i)principals\s{0,40}\{(?=[^{}]{0,400}\btype\s{0,40}=\s{0,40}"(?:aws|\*)")[^{}]{0,400}\bidentifiers\s{0,40}=\s{0,40}\[\s{0,40}"\*"\s{0,40},?\s{0,40}\]""")
+_S3_DENY_RE = re.compile(r'(?i)"?effect"?\s{0,40}[=:]\s{0,40}"deny"')
+# a condition on who or where the request comes from narrows "everyone"; aws:SecureTransport and aws:Referer do not
+_S3_NARROWING_RE = re.compile(r"""(?i)aws:(?:SourceIp|SourceVpce?|PrincipalOrgID|PrincipalOrgPaths|PrincipalAccount|"""
+                              r"""PrincipalArn|SourceArn|SourceAccount|userid|username|PrincipalServiceName|"""
+                              r"""CalledVia)\b|s3:DataAccessPointA(?:ccount|rn)\b""")
+_S3_ACTIONS_RE = re.compile(r"""(?i)"?actions?"?\s{0,40}[=:]\s{0,40}(\[[^\]]{0,2000}\]|"[^"]{0,200}")""")
+S3_PUBLIC_READ = ("The bucket policy lets anyone on the internet read objects: the statement allows every principal, "
+                  "with no condition on who or where the request comes from.")
+S3_PUBLIC_WRITE = ("The bucket policy lets anyone on the internet read and change objects: the statement allows every "
+                   "principal, with no condition on who or where the request comes from.")
+S3_PUBLIC_BLOCKED = ("The bucket policy allows every principal on the internet. A public access block in this file "
+                     "stops public bucket policies where it applies: check that it covers this bucket, or remove the "
+                     "grant.")
+
+
+def _enclosing_block(sf: SourceFile, i: int, col: int, limit: int = 120) -> Optional[Tuple[int, int, int, int]]:
+    """(start line, start column, end line, end column) of the innermost {...} around sf.code[i][col], counted in
+    sf.code, where strings and comments are blanked."""
+    depth = 0
+    start = None
+    for k in range(i, max(-1, i - limit), -1):
+        code = sf.code[k]
+        for j in range((col if k == i else len(code)) - 1, -1, -1):
+            if code[j] == "}":
+                depth += 1
+            elif code[j] == "{":
+                if depth == 0:
+                    start = (k, j)
+                    break
+                depth -= 1
+        if start:
+            break
+    if not start:
+        return None
+    depth = 0
+    for k in range(start[0], min(len(sf.code), start[0] + limit)):
+        code = sf.code[k]
+        for j in range(start[1] if k == start[0] else 0, len(code)):
+            if code[j] == "{":
+                depth += 1
+            elif code[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    return start[0], start[1], k, j
+    return None
+
+
+def _s3_public_statements(sf: SourceFile) -> List[Tuple[int, str, str]]:
+    """(line index, severity or "", message) for each S3 policy statement in a Terraform file that allows every
+    principal with no condition on who or where, on S3 actions; Deny statements are not grants."""
+    out: List[Tuple[int, str, str]] = []
+    seen: Set[Tuple[int, int]] = set()
+    blocked = re.search(r"(?m)^\s*(?:block_public_policy|restrict_public_buckets)\s*=\s*true\b", sf.text) and \
+        not re.search(r"(?m)^\s*(?:block_public_policy|restrict_public_buckets)\s*=\s*false\b", sf.text)
+    for i, line in enumerate(sf.nocomment):
+        m = _S3_PRINCIPAL_LINE_RE.search(line)
+        if not m:
+            continue
+        block = _enclosing_block(sf, i, m.start() + (len(m.group(0)) - len(m.group(0).lstrip(" \t{,"))))
+        if not block or block[:2] in seen:
+            continue
+        si, sc, ei, ec = block
+        text = "\n".join(sf.nocomment[si:ei + 1])
+        if si == ei:
+            text = sf.nocomment[si][sc:ec + 1]
+        if not (_S3_ANY_PRINCIPAL_RE.search(text) or _S3_DOC_ANY_PRINCIPAL_RE.search(text)):
+            continue
+        seen.add(block[:2])
+        if _S3_DENY_RE.search(text) or _S3_NARROWING_RE.search(text) or re.search(r"(?i)\bnot_?principals?\b", text):
+            continue
+        acts = _S3_ACTIONS_RE.search(text)
+        if not acts:
+            continue
+        actions = re.findall(r'"([^"]{1,200})"', acts.group(1))
+        if not any(a == "*" or a.lower().startswith("s3:") for a in actions):
+            continue
+        read_only = all(re.match(r"(?i)s3:(?:Get|List)\w{0,60}\*?$", a) for a in actions)
+        if blocked:
+            out.append((i, "minor", S3_PUBLIC_BLOCKED))
+        else:
+            out.append((i, "major" if read_only else "", S3_PUBLIC_READ if read_only else S3_PUBLIC_WRITE))
+    return out
+
+
+def _strip_bicep_comments(lines: List[str]) -> List[str]:
+    """Bicep lines with // and /* */ comments blanked; a // inside a 'string' (a URL) is kept."""
+    out, in_block = [], False
+    for line in lines:
+        res, j, quoted = [], 0, False
+        while j < len(line):
+            if in_block:
+                end = line.find("*/", j)
+                if end < 0:
+                    res.append(" " * (len(line) - j))
+                    j = len(line)
+                    break
+                res.append(" " * (end + 2 - j))
+                j, in_block = end + 2, False
+                continue
+            ch = line[j]
+            if ch == "'":
+                quoted = not quoted
+            elif not quoted and line.startswith("//", j):
+                res.append(" " * (len(line) - j))
+                break
+            elif not quoted and line.startswith("/*", j):
+                in_block = True
+                continue
+            res.append(ch)
+            j += 1
+        out.append("".join(res))
+    return out
 
 
 _RTDB_TEST_MODE_RE = re.compile(r"""["']\.(read|write)["']\s*:\s*["']\s*now\s*<\s*(\d{10,16})\s*["']""")
@@ -1782,6 +1911,16 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
     if sf.lang == "hcl":
         for i, line in enumerate(sf.nocomment):
             for rx, severity, message in _TF_PUBLIC_RES:
+                if rx.search(line):
+                    out.append(make_finding(rule, sf, i + 1, severity=severity, message=message))
+                    break
+        for i, severity, message in _s3_public_statements(sf):
+            out.append(make_finding(rule, sf, i + 1, severity=severity or None, message=message))
+        return sorted(out, key=lambda f: f.line)[:10]
+    bicep = base.endswith(".bicep")
+    if bicep or (sf.lang == "json" and _ARM_TEMPLATE_RE.search(sf.text)):
+        for i, line in enumerate(_strip_bicep_comments(sf.raw) if bicep else sf.nocomment):
+            for rx, severity, message in _AZURE_PUBLIC_RES:
                 if rx.search(line):
                     out.append(make_finding(rule, sf, i + 1, severity=severity, message=message))
                     break
