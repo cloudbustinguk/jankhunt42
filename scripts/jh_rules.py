@@ -1828,7 +1828,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                                      "publisher is known, but the content is still unpinned and unverified."
                         if "test" in sf.kinds or is_test_path(sf.rel):
                             severity, confidence = "minor", "low"
-                            message = rule.message + " It is in test code, where it is usually test data."
+                            message = (message or rule.message) + " It is in test code, where it is usually test data."
                         f = make_finding(rule, sf, line_no, severity=severity, confidence=confidence, message=message)
                         _example_context(f)
                         if acceptor.accept(f):
@@ -2048,15 +2048,16 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity, confidence = "minor", "low"
                             message = (rule.message + " The value passes through a sanitizer: check that it allows "
                                        "no script, event handlers or javascript: URLs.")
-                    if rule.id in _TEST_DATA_MINOR and ("test" in sf.kinds or is_test_path(sf.rel) or
-                                                        _cpp_test_file(sf)):
-                        severity, confidence = "minor", "low"
-                        # after what this finding says (a read of a token's claims is not a check turned off)
-                        message = (message or rule.message) + " It is in test code, where it is usually test data."
                     if rule.id == "JH702":
                         message = ("This agent invocation supplies an option that requests disabled approval checks."
                                    if role == "invocation" else
                                    "An approval-control option appears here. Its use in an invocation is unresolved.")
+                    if rule.id in _TEST_DATA_MINOR and ("test" in sf.kinds or is_test_path(sf.rel) or
+                                                        _cpp_test_file(sf)):
+                        severity, confidence = "minor", "low"
+                        # a note follows what this finding says, never takes its place (a read of a token's claims
+                        # is not a check turned off; an agent invocation keeps what it supplies)
+                        message = (message or rule.message) + " It is in test code, where it is usually test data."
                     if "secret" in rule.tags:
                         # the first match that is neither a placeholder nor the assignment pattern
                         # re-matching one (apiKey: "AIza<words>"); a real secret later on the line counts
@@ -2155,21 +2156,25 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                 continue
                             if len(line) > 400 and sf.rel.lower().endswith((".jsonl", ".ndjson", ".csv", ".tsv")):
                                 severity, confidence = "minor", "low"
-                                message = (rule.message + " It is inside a long data row (a dataset or export), which "
-                                           "usually holds sample text: confirm it is not a real credential.")
+                                message = ((message or rule.message) + " It is inside a long data row (a dataset or "
+                                           "export), which usually holds sample text: confirm it is not a real "
+                                           "credential.")
                             if ("test" in sf.kinds or is_test_path(sf.rel) or sf.lang == "markdown" or
                                     sf.rel.lower().endswith(".txt")) and not (message or "").startswith(HASH_MESSAGE[:30]):
                                 severity, confidence = "minor", "low"
-                                message = rule.message + " It is in test code or documentation: confirm it is an " \
-                                                         "example, not a real credential."
+                                message = (message or rule.message) + " It is in test code or documentation: confirm " \
+                                                                      "it is an example, not a real credential."
                         if rule.id == "JH101" and (not message or message.startswith(rule.message)):
                             role = _credential_role(line, m)
+                            # the role says what the literal is in place of the rule's words; a note after them stays
+                            note = message[len(rule.message):] if message else ""
                             if role == "name":
-                                message = "The field name suggests authentication. Check how its literal value is used."
+                                message = ("The field name suggests authentication. Check how its literal value is "
+                                           "used." + note)
                             elif role == "direct" or any(word in pat.pattern for word in (
                                     "NetworkCredential", "AuthenticationHeaderValue", "Authorization", "setHeader",
                                     "data\\s+source", "@(?:tcp|unix)", "{6,}@")):
-                                message = "This code supplies a literal as authentication material."
+                                message = "This code supplies a literal as authentication material." + note
                     f = make_finding(rule, sf, idx, evidence=ev, column=m.start() + 1, severity=severity,
                                      confidence=confidence, message=message)
                     if (message or "").startswith(HASH_MESSAGE[:30]):

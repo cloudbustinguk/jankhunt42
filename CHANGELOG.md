@@ -38,6 +38,10 @@ and what it moved on that corpus, is in [references/releases/4.24.0.md](referenc
 - `JH423` reads Bun's text lockfile; `JH204` leaves out console output in command-line programs; `JH101` leaves out
   fill-in text in n8n exports; `JH104` leaves out SQL built only from fixed text; `JH502` sees assertions made through
   a helper in another file; `JH103` in Ruby leaves out `IO.popen` given an argument array.
+- A finding lowered because it sits in test code, documentation or a long data row keeps what it says, with the
+  reason after it. Before, the reason took its place: `JH115` in test code said signature verification was turned
+  off where the code only reads a token with `jwt.decode`, and `JH101` and `JH702` dropped the reason, so a minor
+  finding gave none.
 
 ### Languages
 
