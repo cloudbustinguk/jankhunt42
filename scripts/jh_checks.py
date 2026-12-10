@@ -144,13 +144,30 @@ def _try_body(sf: SourceFile, i: int, python: bool) -> str:
         return "\n".join(sf.code[lo:i])
     text = "\n".join(sf.code[lo:i] + [sf.code[i]])
     at = text.rfind("catch")
-    close = text.rfind("}", 0, at)
-    depth = 0
-    for k in range(close, -1, -1):
-        depth += (text[k] == "}") - (text[k] == "{")
-        if depth == 0:
-            return text[k + 1:close] if re.search(r"\btry\s*$", text[:k]) else text[:close]
-    return text[:close]
+    close = first = text.rfind("}", 0, at)
+    for _ in range(20):
+        depth, k = 0, -1
+        for k in range(close, -1, -1):
+            depth += (text[k] == "}") - (text[k] == "{")
+            if depth == 0:
+                break
+        if depth != 0 or k < 0:
+            break
+        if re.search(r"\btry\s*$", text[:k]):
+            return text[k + 1:close]
+        # the block before is another catch of the same try, `catch (IOException) { ... }`: the try is above it
+        clause = _CATCH_CLAUSE_END_RE.search(text[:k])
+        if not clause:
+            break
+        close = text.rfind("}", 0, clause.start())
+        if close < 0:
+            break
+    return text[:first]
+
+
+# a catch clause ending the text, whose block follows: `catch`, `catch (IOException e)`, `catch (Exception ex) when (...)`
+_CATCH_CLAUSE_END_RE = re.compile(r"\bcatch\b(?:\s{0,40}\([^(){};]{0,200}\))?(?:\s{0,40}when\s{0,4}\((?:[^()]|\([^()]*\)){0,300}\))?"
+                                  r"\s*$")
 
 
 # an exception clause that names only import-time errors.
@@ -253,8 +270,7 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             out.append(make_finding(rule, sf, line + 1, severity="info",
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
             return
-        if sf.lang == "csharp" and (_CANCEL_REQUESTED_ONLY_RE.search(sf.code[line]) or
-                                    _failure_returned_after(sf, line, end)):
+        if sf.lang == "csharp" and _CANCEL_REQUESTED_ONLY_RE.search(sf.code[line]):
             return
         if body is None:
             body = _try_body(sf, line, sf.lang == "python")
@@ -360,32 +376,6 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
 _CANCEL_REQUESTED_ONLY_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}(?:System\.)?(?:Threading\.(?:Tasks\.)?)?"
                                        r"(?:Operation|Task)CanceledException\b(?:\s{1,4}\w{1,60})?\s{0,4}\)"
                                        r"\s{0,4}when\s{0,4}\(\s{0,4}[\w.]{1,120}\.IsCancellationRequested\s{0,4}\)")
-# what a method returns to say it failed: false, null, default, -1, 0, an empty string
-_FAILURE_RETURN_RE = re.compile(r"^\s*return\s{1,4}(?:false|null|default(?:\s{0,4}\([\w.<>\[\], ?]{0,120}\))?|-1|0|"
-                                r"\"\"|[Ss]tring\.Empty)\s{0,4};\s*$")
-
-
-def _failure_returned_after(sf: SourceFile, i: int, end: int) -> bool:
-    """C#: the empty catch at line i (its block closing at end) is the first after a try block whose last statement
-    returns, and the next statement is `return false;` (null, default, -1, 0, ""). That statement runs only when the
-    try failed, so the caller is told, as with `catch { return false; }`."""
-    nxt = _next_code_line(sf, end)
-    if nxt >= len(sf.code) or not _FAILURE_RETURN_RE.match(sf.code[nxt]):
-        return False
-    text = "\n".join(sf.code[max(0, i - 300):i] + [sf.code[i]])
-    at = text.rfind("catch")
-    close = text.rfind("}", 0, at)
-    if close < 0 or text[close + 1:at].strip():
-        return False
-    depth = 0
-    for k in range(close, -1, -1):
-        depth += (text[k] == "}") - (text[k] == "{")
-        if depth == 0:
-            return bool(re.search(r"\btry\s*$", text[:k]) and
-                        re.search(r"(?:^|[;{}])\s*return\b[^;{}]*;\s*$", text[k + 1:close]))
-    return False
-
-
 # Dart's typed handler with no catch: `on SocketException {}`, `} on FormatException {` then `}`
 _DART_ON_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?on\s{1,4}[\w.]{1,80}(?:<[\w.<>, ?]{1,80}>)?\s{0,4}\{\s{0,4}(\})?\s{0,4};?\s{0,4}$")
 # a catch clause alone on its line, its block starting on the next: `catch`, `} catch (IOException e)`,

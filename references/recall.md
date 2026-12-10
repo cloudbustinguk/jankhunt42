@@ -296,12 +296,11 @@ is mostly right:
   14 wrong, from 4 projects. The brace on the catch line is read as before.
 
 The same layout in C# keeps its reading: 12 of a sample of 40 were judged wrong, from 12 projects, close to the 11 of
-29 judged wrong of the C# empty catches already reported before this change. Two kinds of wrong finding showed that
-nothing failed, and are no longer reported in C#, however the braces are laid out: a cancellation caught only
-`when (token.IsCancellationRequested)`, and an empty catch after a `try` that ends by returning, followed at once by
-`return false;` (or null, default, -1, 0, an empty string), which tells the caller just as `catch { return false; }`
-does. Most of the rest are narrow catches (`catch (UriFormatException)`) of an error the code expects, which nothing
-on the page tells apart from one it drops.
+29 judged wrong of the C# empty catches already reported before this change. One kind of wrong finding showed that
+nothing failed, and is no longer reported in C#, however the braces are laid out: a cancellation caught only
+`when (token.IsCancellationRequested)`. Most of the rest are narrow catches (`catch (UriFormatException)`) of an error
+the code expects, or a cancellation caught without that filter, which nothing on the page tells apart from one it
+drops (an HttpClient timeout is a cancellation too).
 
 Two other new forms were narrowed rather than withdrawn. `JH111`'s PowerShell download into `Invoke-Expression`, and a
 download from a bare host name, are read only in files whose lines are commands (scripts, Dockerfiles, CI files,

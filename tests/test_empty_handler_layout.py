@@ -221,43 +221,45 @@ class CancellationAskedFor(unittest.TestCase):
 
 
 class FailureReturnedAfter(unittest.TestCase):
-    """C#: `try { ...; return true; } catch { } return false;` tells the caller, as `catch { return false; }` does."""
+    """`try { ...; return true; } catch { } return null;` is still reported: in a blind check of the corpus, three of
+    three such handlers judged were hiding a failure, the caller taking the empty result for a real one."""
 
-    def probe(self, try_body, after="        return false;\n", handler="        catch\n        {\n        }\n"):
-        return ("public class Probe\n{\n    public bool Has()\n    {\n        try\n        {\n" + try_body +
-                "        }\n" + handler + after + "    }\n}\n")
+    def test_reported_however_the_failure_value_is_returned(self):
+        for after in ("        return false;\n", "        return null;\n", "        return string.Empty;\n"):
+            text = ("public class Probe\n{\n    public string Path()\n    {\n        try\n        {\n"
+                    "            return Create();\n        }\n        catch\n        {\n        }\n" + after + "    }\n}\n")
+            self.assertEqual(found("src/Probe.cs", text), [(9, "minor")], after)
 
-    def test_the_failure_is_the_methods_result(self):
-        for after in ("        return false;\n", "        return null;\n", "        return default;\n",
-                      "        return default(Guid);\n", "        return -1;\n", "        return string.Empty;\n"):
-            self.assertEqual(found("src/Probe.cs", self.probe("            Read();\n            return true;\n", after)), [],
-                             after)
-        same_line = ("public class Probe\n{\n    public bool Has()\n    {\n        try { Read(); return true; } catch { }\n"
-                     "        return false;\n    }\n}\n")
-        self.assertEqual(found("src/Probe.cs", same_line), [])
 
-    def test_still_reported_when_success_can_reach_the_same_return(self):
-        self.assertEqual(found("src/Probe.cs", self.probe("            Read();\n")), [(9, "minor")])
-        self.assertEqual(found("src/Probe.cs", self.probe("            if (Read()) return true;\n")), [(9, "minor")])
-        self.assertEqual(found("src/Probe.cs", self.probe("            if (Read())\n            {\n                return true;"
-                                                          "\n            }\n")), [(12, "minor")])
+class ChainedCatches(unittest.TestCase):
+    """A catch after another catch belongs to the same try: its message and severity come from that try's code, never
+    from what lies above the try."""
 
-    def test_still_reported_when_what_follows_is_not_a_failure_value(self):
-        body = "            Read();\n            return true;\n"
-        self.assertEqual(found("src/Probe.cs", self.probe(body, "        return cached;\n")), [(10, "minor")])
-        self.assertEqual(found("src/Probe.cs", self.probe(body, "        Log();\n        return false;\n")), [(10, "minor")])
-        self.assertEqual(found("src/Probe.cs", self.probe(body, "        finally\n        {\n            Close();\n        }\n"
-                                                                "        return false;\n")), [(10, "minor")])
+    def text(self, second):
+        return ("public class Launcher\n{\n    public void Start()\n    {\n        VerifySdkVersion();\n"
+                "        SaveSettings();\n        try\n        {\n            Attach();\n        }\n"
+                "        catch (JdwpException ex)\n        {\n            Report(ex);\n        }\n" + second + "    }\n}\n")
 
-    def test_still_reported_after_another_catch(self):
-        handler = ("        catch (IOException)\n        {\n            return true;\n        }\n"
-                   "        catch\n        {\n        }\n")
-        self.assertEqual(found("src/Probe.cs", self.probe("            return Read();\n", handler=handler)), [(13, "minor")])
+    def test_the_try_above_the_first_catch(self):
+        second = "        catch (OperationCanceledException)\n        {\n        }\n"
+        self.assertEqual(found("src/Launcher.cs", self.text(second)), [(15, "minor")])
+        second = "        catch (OperationCanceledException) when (Retrying(ex, 3))\n        {\n        }\n"
+        self.assertEqual(found("src/Launcher.cs", self.text(second)), [(15, "minor")])
+        # the earlier catch has a filter of its own, with a call in it
+        filtered = self.text("        catch (OperationCanceledException)\n        {\n        }\n").replace(
+            "        catch (JdwpException ex)\n", "        catch (JdwpException ex) when (IsFatal(ex.Code))\n")
+        self.assertEqual(found("src/Launcher.cs", filtered), [(15, "minor")])
+        java = ("class Launcher {\n  void start() {\n    verifySdk();\n    try {\n      attach();\n    } catch (IOException e) {\n"
+                "      report(e);\n    } catch (InterruptedException e) {\n    }\n  }\n}\n")
+        self.assertEqual(found("src/main/java/a/Launcher.java", java), [(8, "minor")])
 
-    def test_other_languages_are_read_as_before(self):
-        java = ("class Probe {\n  boolean has() {\n    try {\n      read();\n      return true;\n    } catch (Exception e) {\n"
-                "    }\n    return false;\n  }\n}\n")
-        self.assertEqual(found("src/main/java/a/Probe.java", java), [(6, "minor")])
+    def test_the_try_itself_still_decides(self):
+        text = self.text("        catch (OperationCanceledException)\n        {\n        }\n").replace(
+            "            Attach();\n", "            Attach();\n            db.SaveChanges();\n")
+        self.assertEqual(found("src/Launcher.cs", text), [(16, "major")])
+        (message,) = messages("src/Launcher.cs", text)
+        self.assertIn("SaveChanges", message)
+        self.assertNotIn("SaveSettings", message)
 
 
 class JsCatchAloneWithdrawn(unittest.TestCase):
