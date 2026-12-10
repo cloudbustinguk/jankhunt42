@@ -465,7 +465,7 @@ _BLOCK_COMMENTS: Dict[str, Tuple[Tuple[str, str], ...]] = {
 
 _QUOTES: Dict[str, Tuple[str, ...]] = {
     "js": ("'", '"', "`"), "ts": ("'", '"', "`"), "vue": ("'", '"', "`"),
-    "svelte": ("'", '"', "`"), "python": ("'", '"'), "ruby": ("'", '"'),
+    "svelte": ("'", '"', "`"), "python": ("'", '"'), "ruby": ("'", '"', "`"),
     "shell": ("'", '"'), "sql": ("'", '"'), "sqlite": ("'", '"'),
     "yaml": ("'", '"'), "toml": ("'", '"'), "json": ('"',), "ini": ("'", '"'),
     "markdown": (), "text": (), "html": ("'", '"'), "xml": ("'", '"'),

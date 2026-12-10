@@ -10,7 +10,7 @@ import warnings
 from dataclasses import dataclass, field
 import html
 import urllib.parse
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import jh_core
 from jh_core import (
@@ -209,6 +209,35 @@ RULES: List[Rule] = [
           r"\bcommands\.getoutput\s*\(",
           r"\b(?:(?:std|tokio)::process::)?Command::new\s*\((?#L:rust)",             # Rust: reported only when it starts a shell
           r"\bProcess\.Start\s{0,4}\(|\bnew\s{1,4}ProcessStartInfo\b(?#L:csharp)",         # C#: reported only when it starts a shell
+          # (?#shell-string): decided by _shell_string_verdict, from the call's arguments: a command string with a
+          # value in it is major, a fixed one minor, an argument list (no shell) not reported
+          # PHP: the functions that hand their text to a shell, and the backtick operator
+          r"(?#shell-string)(?<![\w>:$\\])(?<!function )(?:shell_exec|system|passthru|exec|popen|proc_open)\s{0,4}\((?#L:php)",
+          r"(?#shell-string)`[^`\n]{1,400}`(?#L:php)",
+          # Ruby: system, exec and spawn given one string, Open3's helpers, backticks and %x()
+          r"(?#shell-string)(?<![\w.:$@])(?:system|exec|spawn)\b(?!\s{0,4}[=?!:])(?#L:ruby)",
+          r"(?#shell-string)\bOpen3\s{0,4}\.\s{0,4}(?:capture2e?|capture3|popen2e?|popen3|pipeline_r|pipeline_w|"
+          r"pipeline_rw|pipeline)\b(?#L:ruby)",
+          r"(?#shell-string)(?<![\w$:])`(?#L:ruby)",
+          r"(?#shell-string)(?<![\w$])%x[(\[{<|!](?#L:ruby)",
+          # Go: exec.Command starting a shell with -c
+          r"(?#shell-string)\bexec\s{0,4}\.\s{0,4}Command(?:Context)?\s{0,4}\((?#L:go)",
+          # C and C++: system() and popen(), an exec of a shell with -c, Qt's QProcess and Boost.Process
+          r"(?#shell-string)(?<![\w.>:])(?<!define )(?<!define\t)(?:std\s{0,4}::\s{0,4})?(?:system|popen|_popen|_wpopen|"
+          r"_wsystem)\s{0,4}\("
+          r"(?#L:c,cpp)",
+          r"(?#shell-string)(?<![\w.>:])execlp?\s{0,4}\((?#L:c,cpp)",
+          r"(?#shell-string)\.\s{0,4}start(?:Detached)?\s{0,4}\(\s{0,4}\"(?#L:cpp)",
+          r"(?#shell-string)\b(?:bp|boost\s{0,4}::\s{0,4}process)\s{0,4}::\s{0,4}(?:child|system|spawn)\b(?#L:cpp)",
+          # JS and TS: spawn and execFile starting a shell with -c, or given shell: true; shelljs's exec
+          r"(?#shell-string)(?<![\w$])(?:[\w$]{1,40}\s{0,4}\.\s{0,4})?(?:spawn|spawnSync|execFile|execFileSync)"
+          r"\s{0,4}\((?#L:js,ts,vue,svelte)",
+          r"(?#shell-string)\bshell\s{0,4}\.\s{0,4}exec\s{0,4}\((?#L:js,ts,vue,svelte)",
+          # Dart's Process.run and start, Swift's Process (launchPath or executableURL, then arguments), CliWrap
+          r"(?#shell-string)\bProcess\s{0,4}\.\s{0,4}(?:run|runSync|start)\s{0,4}\((?#L:dart)",
+          r"(?#shell-string)\b[A-Za-z_]\w{0,40}\s{0,4}\.\s{0,4}arguments\s{0,4}=\s{0,4}\[(?#L:swift)",
+          r"(?#shell-string)\bProcess\s{0,4}\.\s{0,4}(?:launchedProcess|run)\s{0,4}\((?#L:swift)",
+          r"(?#shell-string)\bCli\s{0,4}\.\s{0,4}Wrap\s{0,4}\((?#L:csharp)",
       )),
     R("JH104", "Dynamic SQL", "major", "security",
       "SQL built by concatenation or interpolation lets attacker-controlled values change the query structure.",
@@ -235,6 +264,41 @@ RULES: List[Rule] = [
           r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
           # (Rust SQL built with format! was withdrawn before release: most sampled findings were wrong)
           _SQL_CALL_PATTERN,
+          # SQL built in the ways the readings above do not see (_sql_built): a format call, a string that
+          # interpolates or runs over several lines, a value joined after the text, a fragment given to a query builder
+          r"(?#sql-built)(?#format)\bfmt\s{0,4}\.\s{0,4}Sprintf\s{0,4}\((?#L:go)",
+          r"(?#sql-built)(?#format)\bString\s{0,4}\.\s{0,4}format\s{0,4}\((?#L:java,kotlin)",
+          r"(?#sql-built)(?#format)(?<![\w>:$\\])v?sprintf\s{0,4}\((?#L:php)",
+          r"(?#sql-built)(?#format)\b(?:std\s{0,4}::\s{0,4})?(?:_?snprintf|swprintf|sprintf|asprintf|sqlite3_v?mprintf|"
+          r"sqlite3_snprintf|g_strdup_printf|StringC[bc]PrintfA?)\s{0,4}\((?#L:c,cpp)",
+          r"(?#sql-built)(?#format)\b(?:fmt|std)\s{0,4}::\s{0,4}format\s{0,4}\((?#L:cpp)",
+          r"(?#sql-built)(?:\"\"\"|'''|[\"'`])\s{0,4}(?i:select|insert|update|delete|with)\b"
+          r"(?#L:python,js,ts,vue,svelte,java,kotlin,c,cpp,csharp,go,swift,dart,php,ruby)",
+          r"(?#sql-built)(?#opens)(?:\"\"\"|'''|`)\s{0,4}$(?#L:python,js,ts,vue,svelte,java,kotlin,csharp,go,swift,dart)",
+          r"(?#sql-built)(?#heredoc)<<[~-]?['\"]?[A-Za-z_]\w{0,40}['\"]?(?#L:ruby)",
+          r"(?#sql-built)(?#heredoc)<<<\s{0,4}['\"]?[A-Za-z_]\w{0,40}['\"]?\s{0,4}$(?#L:php)",
+          r"(?#sql-built)(?#fragment)(?#any)(?<![\w:])(?:where|having|joins|find_by_sql|count_by_sql|exists\?|update_all|"
+          r"delete_all)\s{0,4}\(?\s{0,4}[\"'](?#L:ruby)",
+          r"(?#sql-built)(?#fragment)(?#any)(?:\.|\bArel\s{0,4}\.\s{0,4})(?:order|reorder|group|pluck|sql)\s{0,4}"
+          r"\(\s{0,4}[\"'](?#L:ruby)",
+          r"(?#sql-built)(?#fragment)(?#any)\.\s{0,4}(?:whereRaw|orWhereRaw|andWhereRaw|havingRaw|orHavingRaw|orderByRaw|"
+          r"groupByRaw|joinRaw|selectRaw)\s{0,4}\(\s{0,4}[`'\"](?#L:js,ts,vue,svelte)",
+          r"(?#sql-built)(?#fragment)\.\s{0,4}(?:where|andWhere|orWhere|having|andHaving|orHaving)\s{0,4}\(\s{0,4}`"
+          r"(?#L:js,ts,vue,svelte)",
+          r"(?#sql-built)(?#fragment)(?#any)\b[Ss]equelize\s{0,4}\.\s{0,4}literal\s{0,4}\(\s{0,4}[`'\"](?#L:js,ts)",
+          r"(?#sql-built)(?#fragment)(?#any)(?:->|::)\s{0,4}(?:whereRaw|orWhereRaw|havingRaw|orHavingRaw|orderByRaw|"
+          r"groupByRaw|selectRaw|raw)\s{0,4}\(\s{0,4}[\"'](?#L:php)",
+          # a builder that already holds SQL text given a value: sql += ..., $sql .= ..., sql.append(...), strcat(sql, ...)
+          r"(?#sql-built)(?#builder)\b([A-Za-z_]\w{0,40})\s{0,4}\+=\s{0,4}"
+          r"(?#L:python,js,ts,vue,svelte,java,kotlin,csharp,go,swift,dart,cpp,ruby)",
+          r"(?#sql-built)(?#builder)\$([A-Za-z_]\w{0,40})\s{0,4}\.=\s{0,4}(?#L:php)",
+          r"(?#sql-built)(?#builder)\b([a-z_]\w{0,40})\s{0,4}<<\s{0,4}(?=[\"'])(?#L:ruby)",
+          r"(?#sql-built)(?#builder)\b([A-Za-z_]\w{0,40})\s{0,4}\.\s{0,4}(?:[Aa]ppend|write|WriteString)\s{0,4}\("
+          r"(?#L:java,kotlin,csharp,go,python)",
+          r"(?#sql-built)(?#builder)\b(?:strn?cat|strlcat)\s{0,4}\(\s{0,4}([A-Za-z_]\w{0,40})\s{0,4},(?#L:c,cpp)",
+          r"(?#sql-built)(?#fragment)(?#format)(?:\.\s{0,4}|^\s{0,40})(?:Where|Or|Not|Having|Joins|Raw|Order|Group|Select)"
+          r"\s{0,4}\("
+          r"\s{0,4}fmt\s{0,4}\.\s{0,4}Sprintf\s{0,4}\((?#L:go)",
       )),
     R("JH105", "TLS verification disabled", "major", "security",
       "Certificate validation is turned off, so any network attacker can impersonate the peer.",
@@ -247,7 +311,7 @@ RULES: List[Rule] = [
           r"\bNODE_TLS_REJECT_UNAUTHORIZED\s*[=:]\s*['\"]?0",
           r"\binsecure\s*[:=]\s*true\b",
           r"\bssl\._create_unverified_context\b",
-          r"\bInsecureSkipVerify\s*:\s*true\b",
+          r"\bInsecureSkipVerify\s*[:=]\s*true\b",
           r"\bcurl\b[^\n]*(?:\s-k\b|\s--insecure\b)",
           r"\bverify_mode\s*=\s*(?:ssl\.)?CERT_NONE\b",
           r"\bcheck_hostname\s*=\s*False\b",
@@ -258,6 +322,42 @@ RULES: List[Rule] = [
           r"\bdanger_accept_invalid_(?:certs|hostnames)\s{0,4}\(\s{0,4}true\s{0,4}\)(?#L:rust)",
           r"\bset_verify\s{0,4}\(\s{0,4}(?:openssl::ssl::)?SslVerifyMode::NONE\s{0,4}\)(?#L:rust)",
           r"\.dangerous\s{0,4}\(\s{0,4}\)\s{0,4}\.\s{0,4}(?:set_certificate_verifier|with_custom_certificate_verifier)\s{0,4}\((?#L:rust)",
+          # curl in C, C++ and PHP, and pycurl: the peer's certificate or its host name not checked
+          r"\bCURLOPT_SSL_VERIFY(?:PEER|HOST)\s{0,4}(?:,|=>)\s{0,4}(?:0L?|false|FALSE)\b(?#L:c,cpp,php)",
+          r"\bpycurl\s{0,4}\.\s{0,4}SSL_VERIFY(?:PEER|HOST)\s{0,4},\s{0,4}(?:0|False)\b(?#L:python)",
+          # OpenSSL, Boost.Asio, Qt and cpr; a server's context is left out in tls_verify_disabled
+          r"\bSSL_(?:CTX_)?set_verify\s{0,4}\([^,()\n]{1,80},\s{0,4}SSL_VERIFY_NONE\b(?#L:c,cpp)",
+          r"\bset_verify_mode\s{0,4}\(\s{0,4}(?:boost::asio::)?(?:ssl::)?(?:context::)?verify_none\b(?#L:cpp)",
+          r"\bsetPeerVerifyMode\s{0,4}\(\s{0,4}QSslSocket::VerifyNone\b(?#L:cpp)",
+          r"\bignoreSslErrors\s{0,4}\(\s{0,4}\)(?#L:cpp)",
+          r"\bcpr::VerifySsl\s{0,4}[({]\s{0,4}false\b(?#L:cpp)",
+          # Ruby: OpenSSL's VERIFY_NONE, and the switches of Faraday, RestClient, Excon and HTTParty
+          r"\bOpenSSL::SSL::VERIFY_NONE\b(?#L:ruby)",
+          r"\bssl\s{0,4}(?::|=>)\s{0,4}\{[^}\n]{0,200}\bverify\s{0,4}(?::|=>)\s{0,4}false\b(?#L:ruby)",
+          r"\b(?:verify_ssl|ssl_verify_peer)\s{0,4}(?::|=>)\s{0,4}false\b(?#L:ruby)",
+          r"\bverify\s{0,4}:\s{0,4}false\b(?#L:ruby)",              # reported only as an HTTP call's option
+          # PHP: Laravel's HTTP client; 'verify' => false and the like are read with their strings in jh_checks
+          r"\bHttp::withoutVerifying\s{0,4}\((?#L:php)",
+          # Java and Kotlin: a trust manager or host name verifier that accepts anything
+          r"\b(?:TrustAllStrategy|NoopHostnameVerifier|InsecureTrustManagerFactory|AllowAllHostnameVerifier|"
+          r"ALLOW_ALL_HOSTNAME_VERIFIER)\b(?#L:java,kotlin,scala,groovy)",
+          r"\b(?:setHostnameVerifier|setDefaultHostnameVerifier|hostnameVerifier)\s{0,4}\(\s{0,4}\(?[\w\s,]{0,60}\)?"
+          r"\s{0,4}->\s{0,4}true\b(?#L:java,groovy)",
+          r"\b(?:setHostnameVerifier|setDefaultHostnameVerifier|hostnameVerifier|HostnameVerifier)\s{0,4}(?:\(\s{0,4})?"
+          r"\{\s{0,4}[\w\s,]{0,60}->\s{0,4}true\s{0,4}\}(?#L:kotlin)",
+          r"\bboolean\s{1,4}verify\s{0,4}\(\s{0,4}String\s{1,4}\w+\s{0,4},\s{0,4}SSLSession\s{1,4}\w+\s{0,4}\)\s{0,4}\{"
+          r"\s{0,4}return\s{1,4}true\b(?#L:java,groovy)",
+          r"\bcheckServerTrusted\s{0,4}\((?#L:java,kotlin,scala,groovy)",     # reported only where its body is empty
+          r"\bproceed\s{0,4}\(\s{0,4}\)(?#L:java,kotlin)",                   # reported only in onReceivedSslError
+          # Dart: a callback that accepts a certificate the platform's checks refused
+          r"\b(?:badCertificateCallback\s{0,4}=|onBadCertificate\s{0,4}:)(?#L:dart)",
+          # Swift: Alamofire's and AsyncHTTPClient's switches, and a delegate that trusts what the server presents
+          r"\bDisabledTrustEvaluator\s{0,4}\((?#L:swift)",
+          r"\bcertificateVerification\s{0,4}=\s{0,4}\.(?:none|noHostnameVerification)\b(?#L:swift)",
+          r"\bcompletionHandler\s{0,4}\(\s{0,4}\.useCredential\s{0,4},\s{0,4}URLCredential\s{0,4}\(\s{0,4}trust:(?#L:swift)",
+          # Node: a host name check that accepts any name
+          r"\bcheckServerIdentity\s{0,4}:\s{0,4}\(\s{0,4}[\w\s,]{0,40}\)\s{0,4}=>\s{0,4}(?:undefined|null|\{\s{0,4}\})"
+          r"(?#L:js,ts)",
       )),
     R("JH106", "Unsafe deserialization", "critical", "security",
       "Native deserializers can execute code or construct arbitrary objects when fed hostile data.",
@@ -290,6 +390,47 @@ RULES: List[Rule] = [
           r"\bnew\s{1,4}(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)\s{0,4}\((?#L:csharp)",
           r"\bHashAlgorithmName\.(?:MD5|SHA1)\b(?#L:csharp)",
           r"\bDES\.Create\s{0,4}\(|\bnew\s{1,4}DESCryptoServiceProvider\b|\bCipherMode\.ECB\b(?#L:csharp)",
+          # PHP: md5(), sha1() and hash('md5'); openssl_encrypt with DES, RC4 or an ECB mode
+          r"(?<![\w>:$\\])(?:md5|sha1)\s{0,4}\((?#L:php)",
+          r"(?<![\w>:$\\])hash\s{0,4}\(\s{0,4}['\"](?:md5|sha1)['\"](?#L:php)",
+          r"\bopenssl_(?:en|de)crypt\s{0,4}\([^,()\n]{1,120},\s{0,4}['\"](?i:des[\w-]{0,20}|rc4[\w-]{0,10}|[\w-]{1,30}-ecb)['\"]"
+          r"(?#L:php)",
+          # Ruby: Digest and OpenSSL::Digest's MD5 and SHA-1; OpenSSL::Cipher with DES, RC4 or ECB
+          r"\b(?:OpenSSL\s{0,4}::\s{0,4})?Digest\s{0,4}::\s{0,4}(?:MD5|SHA1)\b(?#L:ruby)",
+          r"\bOpenSSL\s{0,4}::\s{0,4}Digest\s{0,4}\.\s{0,4}(?:new|digest|hexdigest)\s{0,4}\(\s{0,4}['\"](?i:md5|sha1)['\"]"
+          r"(?#L:ruby)",
+          r"\bOpenSSL\s{0,4}::\s{0,4}Cipher\s{0,4}\.\s{0,4}new\s{0,4}\(\s{0,4}['\"](?i:des[\w-]{0,20}|rc4[\w-]{0,10}|"
+          r"[\w-]{1,30}-ecb)['\"](?#L:ruby)",
+          # Go: crypto/md5 and crypto/sha1; crypto/des and crypto/rc4
+          r"\b(?:md5|sha1)\s{0,4}\.\s{0,4}(?:Sum|New)\s{0,4}\((?#L:go)",
+          r"\bdes\s{0,4}\.\s{0,4}New(?:TripleDES)?Cipher\s{0,4}\(|\brc4\s{0,4}\.\s{0,4}NewCipher\s{0,4}\((?#L:go)",
+          # C and C++: OpenSSL's MD5 and SHA-1 calls and EVP digests, Qt's; DES, RC4 and ECB ciphers. Not a macro of
+          # that name being defined, nor one given only a digest written out in hex (an emulator's ROM table records
+          # each image's expected SHA-1 that way): neither hashes anything
+          r"(?<![\w.>:])(?<!define )(?<!define\t)(?:MD5|SHA1)(?:_Init|_Update|_Final)?\s{0,4}\("
+          r"(?!\s{0,4}(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{40})\s{0,4}\))|\bEVP_(?:md5|sha1)\s{0,4}\(\s{0,4}\)|"
+          r"\bQCryptographicHash\s{0,4}::\s{0,4}(?:Md5|Sha1)\b(?#L:c,cpp)",
+          r"\bEVP_(?:des_\w{1,20}|\w{1,20}_ecb|rc4)\s{0,4}\(\s{0,4}\)|\bDES_(?:ecb|ncbc|ede3_cbc)_encrypt\s{0,4}\(|"
+          r"\bECB_Mode\s{0,4}<(?#L:c,cpp)",
+          # Java and Kotlin: commons-codec's and Spring's DigestUtils, Guava's Hashing; a DES, RC4 or ECB Cipher, and
+          # AES with no mode, which is ECB
+          r"\bDigestUtils\s{0,4}\.\s{0,4}(?:md5|sha1|sha)(?:Hex|DigestAsHex|Digest)?\s{0,4}\(|"
+          r"\bHashing\s{0,4}\.\s{0,4}(?:md5|sha1)\s{0,4}\(\s{0,4}\)(?#L:java,kotlin,scala,groovy)",
+          r"\bCipher\s{0,4}\.\s{0,4}getInstance\s{0,4}\(\s{0,4}['\"](?:(?:DES|DESede|TripleDES|RC4|ARCFOUR)['\"/]|AES['\"]|"
+          r"[\w-]{1,20}/ECB/)(?#L:java,kotlin,scala,groovy)",
+          # JavaScript and TypeScript: CryptoJS's MD5 and SHA-1, DES, TripleDES, RC4 and ECB
+          r"\bCryptoJS\s{0,4}\.\s{0,4}(?:MD5|SHA1)\s{0,4}\(|\bCryptoJS\s{0,4}\.\s{0,4}mode\s{0,4}\.\s{0,4}ECB\b|"
+          r"\bCryptoJS\s{0,4}\.\s{0,4}(?:DES|TripleDES|RC4)\s{0,4}\.\s{0,4}(?:en|de)crypt\s{0,4}\((?#L:js,ts,vue,svelte)",
+          # Python: an ECB mode in PyCryptodome or cryptography, PyCryptodome's DES, 3DES and RC4, and cryptography's
+          r"\b(?:AES|DES3?|Blowfish|CAST|ARC2)\s{0,4}\.\s{0,4}MODE_ECB\b|\bmodes\s{0,4}\.\s{0,4}ECB\s{0,4}\(|"
+          r"\b(?:DES3?|ARC4)\s{0,4}\.\s{0,4}new\s{0,4}\(|\balgorithms\s{0,4}\.\s{0,4}(?:TripleDES|ARC4|Blowfish)\s{0,4}\("
+          r"(?#L:python)",
+          # Swift: CryptoKit's Insecure digests, CommonCrypto's MD5 and SHA-1, DES, 3DES, RC4 and ECB
+          r"\bInsecure\s{0,4}\.\s{0,4}(?:MD5|SHA1)\b|\bCC_(?:MD5|SHA1)\s{0,4}\((?#L:swift)",
+          r"\bkCCAlgorithm(?:DES|3DES|RC4)\b|\bkCCOptionECBMode\b(?#L:swift)",
+          # Dart: package:crypto's md5 and sha1; an ECB mode in encrypt or PointyCastle
+          r"(?<![\w.$])(?:md5|sha1)\s{0,4}\.\s{0,4}convert\s{0,4}\((?#L:dart)",
+          r"\bAESMode\s{0,4}\.\s{0,4}ecb\b|\bECBBlockCipher\s{0,4}\(|\bDESedeEngine\s{0,4}\((?#L:dart)",
       )),
     R("JH108", "Debug mode enabled", "major", "security",
       "Debug mode often exposes stack traces, interactive consoles, and code execution.",
@@ -363,6 +504,45 @@ RULES: List[Rule] = [
           r"\bRequireSignedTokens\s{0,4}=\s{0,4}false\b(?#L:csharp)",
           r"\bSignatureValidator\s{0,4}=\s{0,4}(?:delegate\s{0,4}\([^)\n]{0,160}\)|\(?[\w\s,]{0,60}\)?\s{0,4}=>)\s{0,4}(?:\{\s{0,4}return\s{1,4})?"
           r"new\s{1,4}(?:JwtSecurityToken|JsonWebToken)\s{0,4}\((?#L:csharp)",
+          # every language: "none" anywhere in an algorithms list
+          r"\balgorithms\s{0,4}=\s{0,4}\[[^\]\n]{0,100}['\"]none['\"]",
+          # Ruby: ruby-jwt with verify false or "none" allowed, json-jwt skipping verification
+          r"\bJWT\s{0,4}\.\s{0,4}decode\s{0,4}\(?\s{0,4}[^,\n]{1,120},\s{0,4}[^,\n]{1,120},\s{0,4}false\b(?#L:ruby)",
+          r"\balgorithms?\s{0,4}(?::|=>)\s{0,4}(?:%[wi][\[(][^\])\n]{0,100}\bnone\b|\[[^\]\n]{0,100}['\"]none['\"]|"
+          r"['\"]none['\"])(?#L:ruby)",
+          r":skip_verification\b(?#L:ruby)",
+          # Java and Kotlin: java-jwt's none algorithm; jjwt parsing tokens that carry no signature
+          r"\bAlgorithm\s{0,4}\.\s{0,4}none\s{0,4}\(\s{0,4}\)(?#L:java,kotlin)",
+          r"\.\s{0,4}(?:parseClaimsJwt|parsePlaintextJwt|parseUnsecuredClaims|parseUnsecuredContent|unsecured)\s{0,4}\("
+          r"(?#L:java,kotlin)",
+          # JavaScript and TypeScript: jose's decoder for tokens with no signature
+          r"\bUnsecuredJWT\s{0,4}\.\s{0,4}decode\s{0,4}\((?#L:js,ts,vue,svelte)",
+          # C#: JWT.Net told not to verify (verify: false given to its Decode call, never another call's option)
+          r"\.\s{0,4}DoNotVerifySignature\s{0,4}\(\s{0,4}\)|"
+          r"\bDecode(?:ToObject)?\s{0,4}(?:<[^<>\n]{0,80}>\s{0,4})?\([^;\n]{0,200}\bverify\s{0,4}:\s{0,4}false\b(?#L:csharp)",
+          # Go: golang-jwt's sentinel that allows "none"
+          r"\bjwt\s{0,4}\.\s{0,4}(?:UnsafeAllowNoneSignatureType|SigningMethodNone)\b(?#L:go)",
+          # Swift: JWTKit's signer for unsigned tokens
+          r"\.\s{0,4}unsecuredNone\b(?#L:swift)",
+          # C and C++: libjwt given no key, jwt-cpp allowing "none", cpp-jwt told not to verify
+          r"\bjwt_decode\s{0,4}\(\s{0,4}[^,\n]{1,80},\s{0,4}[^,\n]{1,200},\s{0,4}NULL\s{0,4},\s{0,4}0\s{0,4}\)(?#L:c,cpp)",
+          r"\ballow_algorithm\s{0,4}\(\s{0,4}jwt\s{0,4}::\s{0,4}algorithm\s{0,4}::\s{0,4}none\b|"
+          r"\bjwt\s{0,4}::\s{0,4}decode\s{0,4}\([^;\n]{0,300}\bverify\s{0,4}\(\s{0,4}false\s{0,4}\)(?#L:cpp)",
+          # (?#reads): calls whose only job is to read a token's claims without checking it (minor, as jwt.decode in
+          # JavaScript): python-jose, jwt-decode, java-jwt, System.IdentityModel, golang-jwt and go-jose, JWTDecode
+          # and JWTKit and Swift-JWT, dart_jsonwebtoken and jwt_decoder, the jwt crate, php-jwt's helpers.
+          # (jwt-cpp's jwt::decode and Nimbus's SignedJWT.parse are the first step of checking one: not reported.)
+          r"(?#reads)\bget_unverified_claims\s{0,4}\((?#L:python)",
+          r"(?#reads)\bjwt_?[dD]ecode\s{0,4}(?:<[^>\n]{0,80}>\s{0,4})?\((?#L:js,ts,vue,svelte)",
+          r"(?#reads)\bJWT\s{0,4}\.\s{0,4}decode\s{0,4}\((?#L:java,kotlin,dart)",
+          r"(?#reads)\.\s{0,4}Read(?:Jwt|JsonWeb)Token\s{0,4}\((?#L:csharp)",
+          r"(?#reads)\.\s{0,4}(?:ParseUnverified|UnsafeClaimsWithoutVerification)\s{0,4}\((?#L:go)",
+          r"(?#reads)\bdecode\s{0,4}\(\s{0,4}jwt\s{0,4}:|\b\w{1,40}\s{0,4}\.\s{0,4}unverified\s{0,4}\([^()\n]{1,200}\bas\s{0,4}:|"
+          r"\bJWT\s{0,4}<\s{0,4}\w{1,40}\s{0,4}>\s{0,4}\(\s{0,4}jwtString\s{0,4}:\s{0,4}[^,)\n]{1,120}\)(?#L:swift)",
+          r"(?#reads)\bJwtDecoder\s{0,4}\.\s{0,4}(?:decode|tryDecode|isExpired|getExpirationDate|getRemainingTime)\s{0,4}\("
+          r"(?#L:dart)",
+          r"(?#reads)\bparse_unverified\s{0,4}\((?#L:rust)",
+          r"(?#reads)\bJWT\s{0,4}::\s{0,4}urlsafeB64Decode\s{0,4}\((?#L:php)",
       )),
     R("JH116", "Binds all network interfaces", "info", "security",
       "Listening on 0.0.0.0 exposes the service to every reachable network, not just localhost.",
@@ -1522,6 +1702,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     _CPP_TEST_FILES.clear()
+    _RUBY_HEREDOCS.clear()
+    _RUBY_DOCS.clear()
+    _RUBY_PERCENT.clear()
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     # JH502: the project's assertion helpers, collected once, and only when the rule runs
     jh_checks.begin_test_helpers(sources if (not opts.rule_ids or "JH502" in opts.rule_ids)
@@ -1726,7 +1909,11 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                        "like an install hint; confirm that command does not run it." % hint)
                     if rule.id == "JH122" and "docker" not in pat.pattern and not _container_command(sf, idx):
                         continue            # a flag in a list of strings, not in a container command
-                    if rule.id == "JH104" and not _dynamic_sql(sf, idx, line, m, pat.pattern):
+                    if rule.id == "JH104" and pat.pattern.startswith(_SQL_BUILT_TAG):
+                        if not _sql_built(sf, idx, m, pat.pattern,
+                                          [q for q in pats if not q.pattern.startswith(_SQL_BUILT_TAG)]):
+                            continue
+                    elif rule.id == "JH104" and not _dynamic_sql(sf, idx, line, m, pat.pattern):
                         continue
                     if rule.id == "JH101" and sf.basename.lower() == ".secrets.baseline" and \
                             re.match(r'hashed_secret"?\s{0,8}:', m.group(0)):
@@ -1757,6 +1944,10 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         severity, confidence = "minor", "medium"
                         message = ("jwt.decode reads a token without checking its signature: enough to show what it "
                                    "says, not to trust it. Use jwt.verify where the token decides access.")
+                    elif rule.id == "JH115" and pat.pattern.startswith("(?#reads)"):
+                        severity, confidence = "minor", "medium"
+                        message = ("This reads a token's claims without checking its signature: enough to show what "
+                                   "it says, not to trust it. Where the token decides access, verify it first.")
                     if rule.id == "JH103" and (
                             pat.pattern == r"\bshell\s*=\s*True\b" and _shell_true_constant(sf, idx, m.start())
                             or (pat.pattern in _SHELL_STRING_CALLS or pat.pattern.startswith(_CHILD_PROCESS_TAG))
@@ -1771,6 +1962,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         if rule.id == "JH103" and "ProcessBuilder" in pat.pattern else "major"
                     if shell is None:
                         continue                # separate arguments naming a program: no shell runs
+                    if shell == "minor" and _argv_list_names_program(sf, idx, m.start()):
+                        continue                # ProcessBuilder(command), command = List.of("tar", ...) above
                     if shell == "minor":
                         severity, confidence = "minor", "low"
                         message = (rule.message + " ProcessBuilder runs no shell itself; its single argument hides "
@@ -1790,6 +1983,25 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity, confidence = "minor", "low"
                             message = (rule.message + " A shell is started with -c, but the command string is not "
                                        "on this statement; check where it comes from.")
+                    if rule.id == "JH103" and pat.pattern.startswith(_SHELL_STRING_TAG):
+                        verdict = _shell_string_verdict(sf, idx, m.start(), m.end(), pat.pattern)
+                        if verdict is None:
+                            continue            # no shell runs, or this is not a command
+                        if verdict == "fixed":
+                            severity, confidence = "minor", "medium"
+                            message = (rule.message + " The command is a fixed literal with no interpolated or "
+                                       "concatenated value, so nothing attacker-controlled reaches the shell; a "
+                                       "minor hygiene note, not a shell-injection.")
+                        elif verdict == "values":
+                            severity, confidence = "minor", "medium"
+                            message = _VALUES_FIXED_NOTE % rule.message
+                        elif verdict == "callers":
+                            severity, confidence = "minor", "medium"
+                            message = _CALLERS_FIXED_NOTE % rule.message
+                        elif verdict == "unseen":
+                            severity, confidence = "minor", "low"
+                            message = (rule.message + " The command string comes from a variable made out of sight "
+                                       "(a parameter, another function); check what goes into it.")
                     if rule.id == "JH103" and "ProcessStartInfo" in pat.pattern:
                         cs_shell = _csharp_process_shell(sf, idx, m.start())
                         if cs_shell is None:
@@ -1799,6 +2011,12 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             message = (rule.message + " The command is a fixed literal with no interpolated or "
                                        "concatenated value, so nothing attacker-controlled reaches the shell; a "
                                        "minor hygiene note, not a shell-injection.")
+                        elif cs_shell == "values":
+                            severity, confidence = "minor", "medium"
+                            message = _VALUES_FIXED_NOTE % rule.message
+                        elif cs_shell == "callers":
+                            severity, confidence = "minor", "medium"
+                            message = _CALLERS_FIXED_NOTE % rule.message
                         elif cs_shell == "unseen":
                             severity, confidence = "minor", "low"
                             message = (rule.message + " A shell is started with a command flag, but the command "
@@ -2368,11 +2586,18 @@ _SQL_CONTEXT_RE = re.compile(r"(?i)\b(?:select|insert|update|delete|where|from|j
                              r"grant|truncate|merge|upsert|cursor|cur|conn\w*|db|database|client|pool|knex|sequelize|"
                              r"session|tx|trx|stmt|statement|jdbc\w*|engine|dbh|pg|mysql|sqlite3?|sql\w*|\w*query|"
                              r"\w*clause)\b")
-_SQL_TAG_RE = re.compile(r"(?:\b(?:sql|SQL|Prisma\.sql|db\.sql|tx\.sql)|\$(?:queryRaw|executeRaw))\s*$")
+# (a TypeScript type argument may stand between the tag and its template: prisma.$queryRaw<Row[]>`...`)
+_SQL_TAG_RE = re.compile(r"(?:\b(?:sql|SQL|Prisma\.sql|db\.sql|tx\.sql)|\$(?:queryRaw|executeRaw))"
+                         r"(?:\s{0,4}<[^<>`\n]{0,120}(?:<[^<>`\n]{0,60}>[^<>`\n]{0,60})?>)?\s*$")
 # JH107 matches that are a digest (MD5 or SHA-1), not a cipher: what is hashed and what the result is called decide
 # whether it guards anything (Python's hashlib, JavaScript's createHash, Java's MessageDigest, the Rust crates, .NET)
 _DIGEST_MATCH_RE = re.compile(r"(?:hashlib|createHash|MessageDigest|md5::compute|Md5::|Sha1::|sha1_smol::|"
-                              r"SHA1_FOR_LEGACY|(?:new\s{1,4})?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)?\b)")
+                              r"SHA1_FOR_LEGACY|(?:new\s{1,4})?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed|Cng)?\b|"
+                              # the digests other languages name: PHP, Ruby, Go, C and C++, Java, CryptoJS, Swift, Dart
+                              r"(?:md5|sha1)\s{0,4}[(.]|hash\s{0,4}\(|(?:OpenSSL\s{0,4}::\s{0,4})?Digest\b|"
+                              r"(?:MD5|SHA1)(?:_Init|_Update|_Final)?\s{0,4}\(|EVP_(?:md5|sha1)\b|QCryptographicHash|"
+                              r"DigestUtils|Hashing\s{0,4}\.|CryptoJS\s{0,4}\.\s{0,4}(?:MD5|SHA1)|Insecure\s{0,4}\.|"
+                              r"CC_(?:MD5|SHA1))")
 
 _DIGEST_MINOR_MESSAGE = ("MD5/SHA-1 is not fit for passwords or signatures, and nothing here says this digest is used "
                          "for one; as an identifier, cache key or checksum it is fine.")
@@ -3204,22 +3429,230 @@ def _rust_command_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
 
 
 def _command_string_kind(sf: SourceFile, idx: int, command: Optional[str]) -> str:
-    """How fixed a command string is: "fixed" for a literal or a name assigned only fixed text, "major" for one that
-    holds a value (an interpolation, a +, any other name), "unseen" when it is not there."""
+    """How fixed a command string is: "fixed" for a literal or a name assigned only fixed text, "callers" (C#) when a
+    part is a parameter of a private method that every caller in the file gives fixed text (_csharp_param_fixed_by_
+    callers), "major" for one that holds any other value (an interpolation, a +, any other name), "unseen" when it is
+    not there."""
     if command is None:
         return "unseen"
     command = command.strip()
-    if re.fullmatch(r"@?" + _PLAIN_LIT, command):
-        return "fixed"
+    if re.fullmatch(r"@?" + _PLAIN_LIT, command) or re.fullmatch(r'@"(?:[^"]|"")*"', command):
+        return "fixed"                  # a literal: regular, or verbatim (doubled quotes, a backslash as itself)
     if re.match(r"(?:\$@?|@\$)\"", command):
-        return "major" if re.search(r"(?<!\{)\{(?!\{)", command) else "fixed"
-    if "+" in re.sub(_PLAIN_LIT, "''", command):
+        parts = _cs_holes(command)
+        if parts is None:
+            return "major"
+    elif "+" in re.sub(_PLAIN_LIT, "''", command):
         parts = [p.strip() for p in re.sub(_PLAIN_LIT, "''", command).split("+")]
-        return "fixed" if all(p == "''" or _fixed_operand(sf, idx, p) for p in parts) else "major"
-    return "fixed" if _fixed_operand(sf, idx, command) else "major"
+    else:
+        parts = [command]
+    kinds = {_command_part_kind(sf, idx, p) for p in parts}
+    for kind in ("major", "callers", "values"):
+        if kind in kinds:
+            return kind
+    return "fixed"
 
 
-_CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
+def _command_part_kind(sf: SourceFile, idx: int, part: str) -> str:
+    """One part of a command string (a hole of an interpolated string, an operand of +): "fixed" for a literal,
+    "values" for a number, a name assigned only fixed text in sight, or a C# name every declaration gives a number
+    type, "callers" for a parameter fixed by every caller (_csharp_param_fixed_by_callers), else "major"."""
+    if part == "''" or re.fullmatch(r"@?" + _PLAIN_LIT, part):
+        return "fixed"
+    if re.fullmatch(r"\d{1,20}", part) or _fixed_operand(sf, idx, part) or _csharp_numeric_name(sf, part):
+        return "values"
+    return "callers" if _csharp_param_fixed_by_callers(sf, idx, part) else "major"
+
+
+def _cs_holes(command: str) -> Optional[List[str]]:
+    """The expressions in the holes of a C# interpolated string, alignment and format cut off ({n,5}, {d:yyyy});
+    None when a hole cannot be read this way (a brace inside it, an unbalanced brace)."""
+    q = command.index('"')
+    body = command[q + 1:-1] if command.endswith('"') else command[q + 1:]
+    body = body.replace("{{", "").replace("}}", "")
+    holes = []
+    for m in re.finditer(r"\{([^{}]*)\}", body):
+        expr, depth = m.group(1), 0
+        for k, ch in enumerate(expr):
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            elif ch in ":," and depth == 0:
+                expr = expr[:k]
+                break
+        holes.append(expr.strip())
+    if re.search(r"[{}]", re.sub(r"\{[^{}]*\}", "", body)):
+        return None
+    return holes
+
+
+_CS_NUMBER_TYPES = re.compile(r"(?:s?byte|u?short|u?int|u?long|nu?int|float|double|decimal|bool|U?Int(?:16|32|64)|"
+                              r"Double|Single|Decimal|Boolean)\??")
+_CS_DECL_SKIP = {"return", "new", "await", "throw", "yield", "else", "case", "is", "as", "out", "ref", "in", "goto",
+                 "using", "params", "this", "await", "not", "and", "or", "when"}
+
+
+def _csharp_numeric_name(sf: SourceFile, name: str) -> bool:
+    """True when every declaration of name in the C# file gives it a number or bool type (int seconds, long? id, const
+    double rate, out int n): in a command its text is digits, a sign and a point, or True/False, whatever it holds. A
+    name declared with any other type (string, var, object) or not declared in the file, or a name that is also a
+    lambda parameter (its type unwritten): False."""
+    if sf.lang != "csharp" or not re.fullmatch(r"[A-Za-z_]\w{0,63}", name):
+        return False
+    text = "\n".join(re.sub(_PLAIN_LIT, '""', line) for line in sf.nocomment)
+    if re.search(r"(?<![\w.])%s\s{0,4}=>|\(\s{0,4}(?:\w{1,64}\s{0,4},\s{0,4})*%s\s{0,4}(?:,[^()]{0,200})?\)\s{0,4}=>"
+                 % (name, name), text):
+        return False
+    decl = re.compile(r"(?<![\w.])([A-Za-z_][\w.]{0,80}(?:<[^<>;\n]{0,80}>)?(?:\[\])?\??)\s{1,8}%s"
+                      r"(?=\s{0,4}(?:[=;,)]|\bin\b))" % name)
+    types = [m.group(1) for m in decl.finditer(text) if m.group(1) not in _CS_DECL_SKIP]
+    return bool(types) and all(_CS_NUMBER_TYPES.fullmatch(t) for t in types)
+
+
+_VALUES_FIXED_NOTE = ("%s Each value put into the command is a number, or a name given only fixed text in sight; as "
+                      "the code stands nothing else reaches the shell.")
+_CALLERS_FIXED_NOTE = ("%s The command joins a parameter of this private method, and every call of the method in "
+                       "this file passes fixed text there; a call added later that passes a value would make it a "
+                       "shell injection.")
+_CS_HEAD_RE = re.compile(r"^\s{0,80}((?:(?:public|private|protected|internal|static|async|virtual|override|sealed|"
+                         r"unsafe|extern|new|abstract|partial)\s{1,8})*)(?!(?:return|new|await|var|if|else|while|"
+                         r"for|foreach|switch|using|lock|catch|throw|yield)\b)[\w.<>\[\],?]{1,80}\s{1,8}"
+                         r"([A-Za-z_]\w{0,63})\s{0,4}\(([^()]{0,400})\)\s{0,4}(\{.{0,400}|=>.{0,400})?$")
+_CS_FIXED_ARG_RE = re.compile(r"@?%s|(?:\$@?|@\$)\"[^{}\"]*\"|(?:string|String)\.Format\s{0,4}\(\s{0,4}@?%s\s{0,4}\)"
+                              % (_PLAIN_LIT, _PLAIN_LIT))
+
+
+def _csharp_param_fixed_by_callers(sf: SourceFile, idx: int, name: str) -> bool:
+    """True when name is a string parameter of the explicitly private C# method around line idx, never assigned in it
+    before that line, the file declares no partial type, and every mention of the method elsewhere in the file (at
+    least one) is a call passing fixed text in that place: a literal, an interpolated string with no holes, or
+    string.Format of a literal with no format items. A private member of a whole type can be called only from that
+    type, so every caller is in this file. A private protected method, a parameter with a default or a modifier
+    (ref, out, params), a method passed or named without a call, or any other argument: False."""
+    if sf.lang != "csharp" or not re.fullmatch(r"[A-Za-z_]\w{0,63}", name):
+        return False
+    lines = sf.nocomment
+    if any(re.search(r"\bpartial\b", line) for line in lines):
+        return False
+    head = None
+    for j in range(idx - 1, max(-1, idx - 1 - 300), -1):
+        head = _CS_HEAD_RE.match(lines[j])
+        if head:
+            break
+    if not head:
+        return False
+    mods = head.group(1).split()
+    if "private" not in mods or "protected" in mods:
+        return False
+    # the method's body must still be open at line idx (a head above whose body closed is another method)
+    if (head.group(4) or "").startswith("=>"):
+        if j != idx - 1:
+            return False
+    else:
+        depth, opened = 0, False
+        for k in range(j, idx - 1):
+            for ch in re.sub(_PLAIN_LIT, "''", lines[k]) if k != j else re.sub(_PLAIN_LIT, "''", lines[k][head.end(3):]):
+                if ch == "{":
+                    depth, opened = depth + 1, True
+                elif ch == "}":
+                    depth -= 1
+                    if opened and depth == 0:
+                        return False
+        if not opened and not re.match(r"\s{0,80}\{", lines[idx - 1] if j == idx - 1 else ""):
+            if depth == 0 and j != idx - 1:
+                return False
+    params, buf, angle = [], "", 0
+    for ch in head.group(3):
+        angle += (ch == "<") - (ch == ">")
+        if ch == "," and angle == 0:
+            params.append(buf); buf = ""
+        else:
+            buf += ch
+    params.append(buf)
+    pos = None
+    for k, p in enumerate(params):
+        p = re.sub(r"^\s{0,8}(?:\[[^\]]{0,200}\]\s{0,8})*", "", p).strip()
+        words = p.split()
+        if words and words[-1] == name:
+            if len(words) != 2 or words[0] not in ("string", "String", "string?") or "=" in p:
+                return False
+            pos = k
+    if pos is None:
+        return False
+    assign = re.compile(r"(?<![\w.])%s\s{0,4}(?:[+\-*/?]{0,2}=)(?!=)|\b(?:ref|out)\s{1,4}%s\b" % (name, name))
+    if any(assign.search(re.sub(_PLAIN_LIT, "''", lines[k])) for k in range(j + 1, idx - 1)):
+        return False
+    method, calls = head.group(2), 0
+    mention = re.compile(r"(?<![\w$@])%s\b" % re.escape(method))
+    for i, line in enumerate(lines):
+        if i == j:
+            continue
+        bare = re.sub(_PLAIN_LIT, lambda m: " " * len(m.group(0)), line)
+        for m in mention.finditer(bare):
+            after = re.match(r"\s{0,4}\(", bare[m.end():])
+            if not after:
+                return False                    # passed as a delegate, named by nameof, or a field of that name
+            text = " ".join([line[m.end() + after.end():]] + lines[i + 1:i + 8])
+            args = _call_args("(" + text, 1)
+            if not args or len(args) <= pos or not _CS_FIXED_ARG_RE.fullmatch(args[pos].strip()):
+                return False
+            calls += 1
+    return calls > 0
+
+
+_CS_SHELL_ARGS = re.compile(r'(?:\$@?|@\$|@)?"\s{0,4}(?:(?i:-NoProfile|-NonInteractive|-NoLogo|-ExecutionPolicy\s{1,4}\w{1,20}|'
+                            r'/[dqs])\s{1,4}){0,4}(?:-c|-lc|/c|/C|/k|/K|-Command|-command)\b')
+
+
+# On the 4.25.0 measurement, a shell given its command after -c, /c or -Command was too often wrong in JavaScript,
+# TypeScript, Go, C#, Dart and Swift (a quarter to a half of a fresh sample): whether the value put in was safe hung on
+# code one file does not show (a closed list elsewhere, a caller passing only literals, a quoting helper). The new
+# readings are held back in all but C#: Node's shell: true and shelljs stay. C# keeps its new readings, because .NET
+# coverage comes first; the release notes give how often they were wrong. Tests switch SHELL_HELD_READINGS_ON on, so
+# the rest stays tested.
+SHELL_HELD_READINGS_ON = False
+SHELL_HELD_FLAG = frozenset(("js", "ts", "vue", "svelte"))          # only a shell given a command flag held
+SHELL_HELD_WHOLE = frozenset(("go", "dart", "swift"))               # every new shell reading held
+
+
+def _cs_value_end(text: str, start: int) -> int:
+    """Where the C# expression from start ends: at the first ',', ';', ')', ']' or '}' outside brackets and strings,
+    or the end of the text. A string is skipped whole, a comma or brace in it included: a regular or interpolated one
+    by its backslash escapes, a verbatim one (@"...", $@"...", @$"...") by its doubled quotes; and a character
+    literal."""
+    depth, k = 0, start
+    while k < len(text) and k - start < 4000:
+        ch = text[k]
+        opened = re.match(r'(\$?@\$?|\$)?"', text[k:k + 3]) if ch in '"@$' else None
+        if opened:
+            verbatim = "@" in (opened.group(1) or "")
+            j = k + opened.end()
+            while j < len(text):
+                if verbatim and text.startswith('""', j):
+                    j += 2
+                elif not verbatim and text[j] == "\\":
+                    j += 2
+                elif text[j] == '"':
+                    break
+                else:
+                    j += 1
+            k = j + 1
+            continue
+        char = re.match(r"'(?:[^'\\]|\\.){1,8}'", text[k:k + 12]) if ch == "'" else None
+        if char:
+            k += char.end()
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return k
+            depth -= 1
+        elif ch in ",;" and depth == 0:
+            return k
+        k += 1
+    return min(len(text), k)
 
 
 def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
@@ -3233,20 +3666,1155 @@ def _csharp_process_shell(sf: SourceFile, idx: int, col: int) -> Optional[str]:
     text = text[:end.start()] if end else text
     program = arguments = None
     call = re.match(r"(?:Process\.Start|new\s{1,4}ProcessStartInfo)\s{0,4}\(", text)
+    if call and re.match(r"\s{0,4}new\s{1,4}ProcessStartInfo\b", text[call.end():]):
+        text = text[call.end():].lstrip()           # Process.Start(new ProcessStartInfo(...)): the inner call
+        call = re.match(r"new\s{1,4}ProcessStartInfo\s{0,4}\(", text)
     args = _call_args(text, call.end()) if call else None
     if args:
         program, arguments = args[0], (", ".join(args[1:]) if len(args) > 1 else None)
     named = re.search(r"\bFileName\s{0,4}=\s{0,4}(%s)" % _PLAIN_LIT, text)
     if named:
         program = named.group(1)
-        given = re.search(r"\bArguments\s{0,4}=\s{0,4}([^,}\n]{1,400})", text)
-        arguments = given.group(1).strip() if given else None
+        given = re.search(r"\bArguments\s{0,4}=\s{0,4}", text)
+        arguments = text[given.end():_cs_value_end(text, given.end())].strip() if given else None
     if not program or not re.fullmatch(_PLAIN_LIT, program):
         return None
     name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1])[-1].lower())
     if name not in _COMMAND_SHELLS or not arguments or not _CS_SHELL_ARGS.match(arguments):
         return None
     return _command_string_kind(sf, idx, arguments)
+
+
+# JH103 in PHP, Ruby, Go, C, C++, JavaScript, TypeScript, Dart, Swift and C#'s CliWrap, for the patterns marked
+# (?#shell-string)
+_SHELL_STRING_TAG = "(?#shell-string)"
+_STRING_QUOTES = {"php": "'\"", "ruby": "'\"`", "go": "\"`", "c": "\"", "cpp": "\"", "js": "'\"`", "ts": "'\"`",
+                  "vue": "'\"`", "svelte": "'\"`", "dart": "'\"", "swift": "\"", "csharp": "\"", "kotlin": "\""}
+_SHELL_FLAGS = {"-c", "-lc", "-ic", "-ec", "/c", "/C", "/k", "/K", "-Command", "-command"}
+_JOINING_SHELLS = {"cmd", "powershell", "pwsh"}          # every argument after the flag is part of the command line
+
+
+def _split_call_args(text: str, start: int, quotes: str) -> Optional[List[str]]:
+    """The top-level comma-separated arguments from start up to the ) that closes the call (start is just after its
+    "("); None when it does not close in the text. Strings in any of the quotes are skipped whole."""
+    depth, buf, out, k = 0, "", [], start
+    while k < len(text) and k - start < 3000:
+        ch = text[k]
+        if ch in quotes:
+            end = k + 1
+            while end < len(text) and text[end] != ch:
+                end += 2 if text[end] == "\\" else 1
+            buf += text[k:end + 1]
+            k = end + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                out.append(buf)
+                return [a.strip() for a in out if a.strip()]
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(buf)
+            buf = ""
+            k += 1
+            continue
+        buf += ch
+        k += 1
+    return None
+
+
+def _plain_literal(arg: str, lang: str) -> Optional[str]:
+    """The text of an argument that is one fixed string (C's adjacent literals joined), with nothing interpolated:
+    no $name or {$...} in PHP's double quotes, no #{...} in Ruby, no ${...} in a JS template literal. None for a
+    variable, a call, concatenation or interpolation."""
+    arg = arg.strip()
+    if lang in ("c", "cpp"):
+        parts = re.fullmatch(r'(?:L|u8|u|U)?"((?:[^"\\]|\\.)*)"(?:\s*"((?:[^"\\]|\\.)*)")*', arg)
+        return "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', arg)) if parts else None
+    m = re.fullmatch(r"""(['"`])((?:(?!\1)[^\\]|\\.)*)\1""", arg, re.S)
+    if not m or m.group(1) not in _STRING_QUOTES.get(lang, "'\""):
+        return None
+    body, quote = m.group(2), m.group(1)
+    return None if _literal_interpolates(body, quote, lang) else body
+
+
+def _literal_interpolates(body: str, quote: str, lang: str) -> bool:
+    """Whether the text of a string literal written with this quote puts a value in: $name or {$...} in PHP's double
+    quotes, #{...} in Ruby, ${...} in a JS template literal, $name in Dart, Kotlin and Groovy, a backslash and (...) in Swift."""
+    return bool(lang == "php" and quote == '"' and re.search(r"\$[\w{]|\{\$", body) or
+                lang == "ruby" and quote in '"`' and "#{" in body or
+                lang in ("js", "ts", "vue", "svelte") and quote == "`" and "${" in body or
+                lang in ("dart", "kotlin", "groovy") and re.search(r"(?<!\\)\$[A-Za-z_{]", body) or
+                lang == "swift" and "\\(" in body)
+
+
+_TRIPLE_QUOTE_LANGS = ("dart", "swift", "kotlin", "groovy", "python")
+
+
+def _fixed_by_assignment(sf: SourceFile, idx: int, name: str, lang: str) -> bool:
+    """True when a plain name given to a shell as its command is assigned once above, in sight and in the same
+    function, one fixed literal (over several lines too: a template, Go's raw string, triple quotes) with nothing
+    put in, joined on or added later. Then the shell runs fixed text, as if the literal were written in place."""
+    name = name.strip()
+    if not re.fullmatch(r"[A-Za-z_]\w{0,60}", name):
+        return False
+    assign = re.compile(r"(?<![\w.$])%s\s{0,4}(?::[^=\n]{0,40})?(?::=|=(?![=>~]))\s{0,4}" % re.escape(name))
+    changed = re.compile(r"(?<![\w.$])%s\s{0,4}(?:[-+.|&]=|<<)" % re.escape(name))
+    found = []
+    for j in range(idx - 2, max(-1, idx - 2 - SQL_RESOLVE_LINES), -1):
+        line = sf.nocomment[j]
+        if changed.search(line):
+            return False                                    # script += ...: added to after
+        m = assign.search(line)
+        if m:
+            found.append((j, m.end()))
+        elif _FUNCTION_HEAD_RE.search(line):
+            break
+    if len(found) != 1:
+        return False
+    j, col = found[0]
+    text = "\n".join(sf.raw[j:idx - 1])[col:].lstrip()     # the raw text (a literal's own), from the next line too
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+    opener = next((q for q in ("'''", '"""', "`", "'", '"') if text.startswith(q)), "")
+    if not opener or opener[0] not in quotes or len(opener) == 3 and lang not in _TRIPLE_QUOTE_LANGS:
+        return False
+    if len(opener) == 3:
+        end = text.find(opener, 3)
+        body = text[3:end] if end > 0 else None
+    else:
+        q = re.escape(opener)
+        close = re.match(r"%s((?:(?!%s)[^\\]|\\.)*)%s" % (q, q, q), text, re.S)
+        body, end = (close.group(1), close.end() - 1) if close else (None, -1)
+        if body is not None and "\n" in body and opener != "`":
+            return False                                    # a one-line quote that runs on: not read
+    if body is None or _literal_interpolates(body, opener[0], lang):
+        return False
+    after, _, following = text[end + len(opener):].partition("\n")
+    nxt = next((x.strip() for x in following.split("\n") if x.strip()), "")
+    return after.strip() in ("", ";") and not re.match(r"[-+.*/%|&?:]", nxt)
+
+
+def _flatten_argv(args: List[str]) -> List[str]:
+    """The arguments with one array literal ([...], {...}) or Qt list (QStringList() << a << b) opened in place."""
+    out: List[str] = []
+    for a in args:
+        a = re.sub(r"\A\s{0,4}const\s{1,4}", "", a)          # Dart's const [...]
+        inner = re.fullmatch(r"(?:new\s{0,4}\w{0,40}\s{0,4}\[\s{0,4}\]\s{0,4})?[\[{](.*)[\]}]", a.strip(), re.S)
+        if inner:
+            out.extend(p for p in (_split_call_args(inner.group(1) + ")", 0, "'\"`") or []))
+        elif "<<" in a and re.match(r"\s*QStringList\s{0,4}\(\s{0,4}\)", a):
+            out.extend(p.strip() for p in a.split("<<")[1:])
+        else:
+            out.append(a)
+    return out
+
+
+def _shell_flag_verdict(argv: List[str], lang: str, fixed: Optional[Callable[[str], bool]] = None) -> Optional[str]:
+    """argv: a program and its arguments, as written. None unless the program is a shell named by a literal and given
+    a command flag (-c, /c, -Command); then "major" when the command holds a value (for cmd and PowerShell, any
+    argument after the flag, which joins them into one command line), "fixed" when it is one literal, "unseen" when
+    no argument follows the flag. Arguments after a POSIX shell's command string are its $1, $2, not commands."""
+    if not argv:
+        return None
+    program = argv[0]
+    found = re.fullmatch(r"(?:bp|boost\s{0,4}::\s{0,4}process)\s{0,4}::\s{0,4}search_path\s{0,4}\(\s{0,4}(.*?)\s{0,4}\)",
+                         program, re.S)
+    name = _plain_literal(found.group(1) if found else program, lang)
+    if name is None:
+        return None
+    name = re.sub(r"\.exe$", "", re.split(r"[\\/]", name.strip())[-1].lower())
+    if name not in _COMMAND_SHELLS:
+        return None
+    rest = argv[1:]
+    for k, a in enumerate(rest):
+        if _plain_literal(a, lang) in _SHELL_FLAGS:
+            after = rest[k + 1:] if name in _JOINING_SHELLS else rest[k + 1:k + 2]
+            if not after:
+                return "unseen"
+            return "fixed" if all(_plain_literal(x, lang) is not None or fixed is not None and fixed(x)
+                                  for x in after) else "major"
+    return None
+
+
+_RUBY_HEREDOC_RE = re.compile(r"<<[~-]?(['\"`]?)([A-Z_][A-Z0-9_]{0,40})\1")
+_RUBY_HEREDOCS: Dict[int, Tuple[SourceFile, Set[int]]] = {}       # this scan's heredoc lines by file
+
+
+def _ruby_heredoc_lines(sf: SourceFile) -> Set[int]:
+    """1-based numbers of the lines inside Ruby heredocs (their text, not the line that opens one)."""
+    known = _RUBY_HEREDOCS.get(id(sf))
+    if known is not None and known[0] is sf:
+        return known[1]
+    inside: Set[int] = set()
+    waiting: List[str] = []
+    for n, line in enumerate(sf.raw, 1):
+        if waiting:
+            inside.add(n)
+            if line.strip() == waiting[0]:
+                waiting.pop(0)
+            continue
+        waiting = [m.group(2) for m in _RUBY_HEREDOC_RE.finditer(sf.code[n - 1] if n <= len(sf.code) else line)]
+    _RUBY_HEREDOCS[id(sf)] = (sf, inside)
+    return inside
+
+
+_RUBY_DOCS: Dict[int, Tuple[SourceFile, Set[int]]] = {}           # this scan's =begin ... =end lines by file
+
+
+def _ruby_doc_lines(sf: SourceFile) -> Set[int]:
+    """1-based numbers of the lines of Ruby's embedded documentation: from a line that starts with =begin to the line
+    that starts with =end, both included, which Ruby does not run. Only at the start of a line, as Ruby requires: a
+    `start=begin_time` in code opens nothing. An =begin never closed runs to the end of the file, as in Ruby. Lines
+    inside a heredoc are its text, so an =begin there opens nothing."""
+    known = _RUBY_DOCS.get(id(sf))
+    if known is not None and known[0] is sf:
+        return known[1]
+    inside: Set[int] = set()
+    heredoc = _ruby_heredoc_lines(sf)
+    open_ = False
+    for n, line in enumerate(sf.raw, 1):
+        if open_:
+            inside.add(n)
+            if re.match(r"=end(?:\s|$)", line):
+                open_ = False
+        elif n not in heredoc and re.match(r"=begin(?:\s|$)", line):
+            inside.add(n)
+            open_ = True
+    _RUBY_DOCS[id(sf)] = (sf, inside)
+    return inside
+
+
+_RUBY_PERCENT: Dict[int, Tuple[SourceFile, Dict[int, List[Tuple[int, int]]]]] = {}
+_RUBY_CLOSERS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+
+
+def _ruby_percent_spans(sf: SourceFile) -> Dict[int, List[Tuple[int, int]]]:
+    """Per line (1-based), the column spans of Ruby's percent literals (%q() %Q() %() %w[] %i[] %s()), which are text
+    or lists of words, never code; over several lines too. %x() runs a command and is left out."""
+    known = _RUBY_PERCENT.get(id(sf))
+    if known is not None and known[0] is sf:
+        return known[1]
+    spans: Dict[int, List[Tuple[int, int]]] = {}
+    heredoc = _ruby_heredoc_lines(sf)
+    open_ = close = ""
+    depth = 0
+    for n, line in enumerate(sf.nocomment, 1):
+        if n in heredoc:
+            continue
+        k, start = 0, 0
+        while k < len(line):
+            ch = line[k]
+            if open_:
+                if ch == "\\":
+                    k += 2
+                    continue
+                if ch == open_ and open_ != close:
+                    depth += 1
+                elif ch == close:
+                    depth -= 1
+                    if depth == 0:
+                        spans.setdefault(n, []).append((start, k + 1))
+                        open_ = close = ""
+                k += 1
+                continue
+            if ch in "'\"":                          # a string: a % in it opens nothing
+                end = k + 1
+                while end < len(line) and line[end] != ch:
+                    end += 2 if line[end] == "\\" else 1
+                k = end + 1
+                continue
+            if ch == "%" and (k == 0 or line[k - 1] in " \t(,=[{;|&!?:+"):
+                m = re.match(r"%([qQwWiIs]?)([^\w\s=])", line[k:])
+                if m:                                # %w( ... ), %q{ ... }, %( ... ); not %x(, a % b or %=
+                    open_ = m.group(2)
+                    close = _RUBY_CLOSERS.get(open_, open_)
+                    depth, start = 1, k
+                    k += m.end()
+                    continue
+            k += 1
+        if open_:
+            spans.setdefault(n, []).append((start, len(line) + 1))
+    _RUBY_PERCENT.clear()
+    _RUBY_PERCENT[id(sf)] = (sf, spans)
+    return spans
+
+
+def _ruby_in_percent_literal(sf: SourceFile, idx: int, col: int) -> bool:
+    """True when column col of line idx is inside a percent literal's text (see _ruby_percent_spans)."""
+    return any(a <= col < b for a, b in _ruby_percent_spans(sf).get(idx, ()))
+
+
+_RUBY_WORD_LIST = (r"%[wi]\s{0,4}(?:\([\w\s.:/@+-]{0,600}\)|\[[\w\s.:/@+-]{0,600}\]|\{[\w\s.:/@+-]{0,600}\}|"
+                   r"<[\w\s.:/@+-]{0,600}>)|\[\s{0,4}(?:(?:'[\w.:/@+-]{0,80}'|\"[\w.:/@+-]{0,80}\")\s{0,4},?\s{0,4})"
+                   r"{1,40}\]")
+_RUBY_LIST_TERM = r"(?:%s|[A-Z][A-Z0-9_]{0,60})(?:\s{0,4}\.\s{0,4}freeze)?" % _RUBY_WORD_LIST
+
+
+def _ruby_literal_words(sf: SourceFile, expr: str, depth: int = 0) -> bool:
+    """True when a Ruby expression is a list of plain words written in the code: %w[...], ['a', "b"], a constant
+    assigned once to such lists, or several of these joined with +."""
+    parts = [re.sub(r"\s{0,4}\.\s{0,4}freeze$", "", p.strip()) for p in re.split(r"\s\+\s", expr.strip())]
+    for p in parts:
+        if re.fullmatch(_RUBY_WORD_LIST, p):
+            continue
+        if depth < 3 and re.fullmatch(r"[A-Z][A-Z0-9_]{0,60}", p):
+            assigned = [m.group(1) for line in sf.nocomment
+                        for m in [re.match(r"\s{0,8}%s\s{0,4}=\s{0,4}(.+?)\s{0,4}$" % re.escape(p), line)] if m]
+            if len(assigned) == 1 and _ruby_literal_words(sf, assigned[0], depth + 1):
+                continue
+        return False
+    return bool(parts)
+
+
+def _ruby_values_from_word_lists(sf: SourceFile, idx: int, body: str) -> bool:
+    """True when every #{...} in a command is a plain name that a block on this line or just above takes from a list
+    of plain words written in the code: %w[git wc].each { |t| `command -v #{t}` }, GEMS.map do |name| ... end."""
+    names = {n.strip() for n in re.findall(r"#\{([^}]*)\}", body)}
+    if not names or not all(re.fullmatch(r"[a-z_]\w{0,40}", n) for n in names):
+        return False
+    for name in names:
+        opener = re.compile(r"(%s)\s{0,4}\.\s{0,4}(?:each|map|flat_map|to_h|each_with_object|select|filter_map|find|"
+                            r"any\?|all\?|each_with_index)\b[^|\n]{0,40}(?:\{|\bdo\b)\s{0,4}\|\s{0,4}%s\s{0,4}[|,]"
+                            % (_RUBY_LIST_TERM, re.escape(name)))
+        found = next((m for j in range(idx - 1, max(-1, idx - 16), -1) for m in [opener.search(sf.nocomment[j])] if m),
+                     None)
+        if not found or not _ruby_literal_words(sf, found.group(1)):
+            return False
+    return True
+
+
+_RUBY_OPTION_RE = re.compile(r"\s*(?::?\w{1,40}:\s|:\w{1,40}\s{0,4}=>)")
+
+
+def _ruby_command_args(text: str, quotes: str) -> Optional[List[str]]:
+    """The arguments of a Ruby call written with or without parentheses (text starts just after the method name),
+    without a leading environment hash or trailing options (chdir:, exception: true)."""
+    stripped = text.lstrip()
+    if stripped.startswith("("):
+        args = _split_call_args(stripped, 1, quotes)
+    elif stripped and (stripped[0] in quotes or stripped[0].isalpha() or stripped[0] in "@{["):
+        args = _split_call_args(stripped.split(" do ", 1)[0].split(" do|", 1)[0] + ")", 0, quotes)
+    else:
+        return None
+    if not args:
+        return args
+    if args[0].startswith("{") or re.match(r"ENV\b", args[0]):
+        args = args[1:]
+    while args and _RUBY_OPTION_RE.match(args[-1]):
+        args = args[:-1]
+    return args
+
+
+def _swift_receiver(text: str) -> str:
+    """The name a Swift statement such as task.arguments = [...] starts with."""
+    return re.match(r"\s{0,8}([A-Za-z_]\w{0,40})", text).group(1)
+
+
+_PHP_MODES: Dict[int, Tuple[SourceFile, List[bool]]] = {}
+
+
+def _php_code_at(sf: SourceFile, idx: int, col: int) -> bool:
+    """True when column col of line idx is PHP code, between <?php (or <?=) and ?>, not the HTML or JavaScript
+    around it. A file with no opening tag at all is taken as code; a Blade template (.blade.php) is not, outside its
+    @php blocks, echoes and directives."""
+    blade = sf.rel.lower().endswith(".blade.php")
+    tags = _BLADE_TAGS_RE if blade else _PHP_TAGS_RE
+    cached = _PHP_MODES.get(id(sf))
+    if cached is None or cached[0] is not sf:
+        starts, inside = [], not blade and not any("<?" in line for line in sf.raw)
+        for line in sf.raw:
+            starts.append(inside)
+            for m in tags.finditer(line):
+                inside = m.group(0) not in _PHP_CLOSE_TAGS
+        _PHP_MODES.clear()
+        cached = _PHP_MODES[id(sf)] = (sf, starts)
+    if idx - 1 >= len(cached[1]):
+        return True
+    inside = cached[1][idx - 1]
+    line = sf.raw[idx - 1]
+    for m in tags.finditer(line[:col]):
+        inside = m.group(0) not in _PHP_CLOSE_TAGS
+    if blade and not inside:
+        # an echo ({{ }}, {!! !!}) or a directive's own arguments (@if(...), @php(...)) is PHP on its line
+        for m in re.finditer(r"\{\{.*?(?:\}\}|$)|\{!!.*?(?:!!\}|$)|@\w{1,30}\s{0,4}\(.*$", line):
+            if m.start() <= col < m.end():
+                return True
+    return inside
+
+
+_PHP_TAGS_RE = re.compile(r"<\?(?:php\b|=)?|\?>")
+# Blade adds @php ... @endphp (an @php followed by "(" is one line, read as a directive's arguments)
+_BLADE_TAGS_RE = re.compile(r"<\?(?:php\b|=)?|\?>|@php\b(?!\s{0,4}\()|@endphp\b")
+
+_PHP_CLOSE_TAGS = ("?>", "@endphp")         # the template follows these; code follows the rest
+
+
+# what makes Ruby hand a command string to a shell rather than run the program itself (process.c): one of these
+# characters, or an assignment or a shell's own word first
+_RUBY_SHELL_META_RE = re.compile(r"[*?{}\[\]<>()~&|\\$;'`\"\n#]")
+_RUBY_SHELL_WORDS = frozenset(("case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if", "in",
+                               "select", "then", "until", "while", "!", ".", ":", "break", "continue", "eval", "exec",
+                               "exit", "export", "readonly", "return", "set", "shift", "times", "trap", "unset", "cd"))
+
+
+def _ruby_runs_without_shell(command: str) -> bool:
+    """True when Ruby runs this fixed command string itself, with no shell: no shell metacharacter, no assignment
+    in its first word, and not a shell's own word first."""
+    words = command.split()
+    return bool(words) and not _RUBY_SHELL_META_RE.search(command) and "=" not in words[0] and \
+        words[0] not in _RUBY_SHELL_WORDS
+
+
+def _ruby_in_regex(prefix: str) -> bool:
+    """True when the end of prefix (a Ruby line up to some column) lies inside a /.../ regex literal: a slash opens
+    one after an operator, a comma, a bracket, a keyword or the start of the line; a slash after a value divides."""
+    inside, k = False, 0
+    while k < len(prefix):
+        ch = prefix[k]
+        if ch == "\\":
+            k += 2
+            continue
+        if ch == "/":
+            if inside:
+                inside = False
+            else:
+                before = prefix[:k].rstrip()
+                if not before or before[-1] in "(,=~!|&[{;:?" or re.search(r"\b(?:when|if|unless|and|or|not|return|"
+                                                                          r"match\??|scan|sub|gsub|split|index)$", before):
+                    inside = True
+        k += 1
+    return inside
+
+
+def _shell_string_verdict(sf: SourceFile, idx: int, start: int, end: int, pattern: str) -> Optional[str]:
+    """JH103 for a pattern marked (?#shell-string): "major" when the command a shell runs holds a value, "fixed" when
+    it is one literal, "unseen" when it comes from a variable whose making is not in sight (C and C++), None when no
+    shell runs (an argument list, a program that is not a shell) or this is not a command at all."""
+    lang = sf.lang
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+
+    def flag(argv: List[str]) -> Optional[str]:            # a name given as a shell's command, fixed in sight
+        if lang in SHELL_HELD_FLAG and not SHELL_HELD_READINGS_ON:
+            return None
+        return _shell_flag_verdict(argv, lang, lambda name: _fixed_by_assignment(sf, idx, name, lang))
+
+    if lang in SHELL_HELD_WHOLE and not SHELL_HELD_READINGS_ON:
+        return None
+    text = " ".join([sf.nocomment[idx - 1][start:]] + sf.nocomment[idx:idx + 6])
+    raw_tail = text[end - start:]
+    if lang == "php":
+        if not _php_code_at(sf, idx, start):
+            return None                             # the HTML or JavaScript around the PHP: a template literal
+        if text.startswith("`"):
+            body = text[1:text.index("`", 1)] if "`" in text[1:] else ""
+            if not re.search(r"\s", body):
+                return None                         # `users`: an SQL name in backticks, not a command
+            if re.fullmatch(r"([\"']).*\1", body.strip(), re.S):
+                return None                         # `" . $column . "`: backticks inside the text of strings
+            return "major" if "$" in body else "fixed"
+        args = _split_call_args(text, end - start, quotes)
+        if not args or re.match(r"\[|array\s{0,4}\(", args[0]):
+            return None                             # proc_open(['ls', $dir]): an argument list, no shell
+        return "fixed" if _plain_literal(args[0], lang) is not None else "major"
+    if lang == "ruby":
+        if idx in _ruby_heredoc_lines(sf) or idx in _ruby_doc_lines(sf) or _ruby_in_percent_literal(sf, idx, start):
+            return None                             # text: a heredoc's, =begin documentation, %q( `x` ), %w[exec]
+        if re.search(r"\bdef\s{1,4}(?:self\s{0,4}\.\s{0,4})?$", sf.nocomment[idx - 1][:start]):
+            return None                             # def exec(cmd), def self.system(name): a method defined by that name
+        if text.startswith("`"):
+            prefix = sf.nocomment[idx - 1][:start]
+            if re.search(r"<<[~-]?$", prefix):         # <<-`EXEC`: the heredoc's lines are the command, run by a shell
+                name = text[1:text.find("`", 1)] if "`" in text[1:] else ""
+                waiting = [h.group(2) for h in _RUBY_HEREDOC_RE.finditer(sf.code[idx - 1]) if h.end() <= start]
+                body = []
+                for later in sf.raw[idx:idx + 400]:     # heredocs opened earlier on the line come first
+                    if waiting:
+                        if later.strip() == waiting[0]:
+                            waiting.pop(0)
+                        continue
+                    if later.strip() == name:
+                        break
+                    body.append(later)
+                return "major" if any("#{" in b for b in body) else "fixed"
+            if _ruby_in_regex(prefix) or re.search(r"\bdef\s{1,4}(?:self\s{0,4}\.\s{0,4})?$", prefix) or \
+                    text.startswith("``"):
+                return None                         # /missing `name'/, def `(cmd), a ``` fence: not a command run
+            body = text[1:text.index("`", 1)] if "`" in text[1:] else ""
+            if "#{" in body:
+                return "fixed" if _ruby_values_from_word_lists(sf, idx, body) else "major"
+            return None if _ruby_runs_without_shell(body) else "fixed"
+        if text.startswith("%x"):
+            raw = sf.raw[idx - 1][start:] if idx - 1 < len(sf.raw) else ""
+            close = {"(": ")", "[": "]", "{": "}", "<": ">"}.get(raw[2:3], raw[2:3])
+            body = raw[3:raw.find(close, 3)] if close and raw.find(close, 3) > 0 else raw[3:]
+            if "#{" in body:
+                return "fixed" if _ruby_values_from_word_lists(sf, idx, body) else "major"
+            return None if _ruby_runs_without_shell(body) else "fixed"
+        args = _ruby_command_args(raw_tail, quotes)
+        if not args:
+            return None                             # a method named exec, or system with nothing given
+        if len(args) > 1 or re.match(r"\[|\*", args[0]):
+            return None                             # system("tar", "-czf", ...), system(*argv), spawn(**opts)
+        fixed = _plain_literal(args[0], lang)
+        if fixed is None:
+            quoted = re.fullmatch(r'"(.*)"', args[0].strip(), re.S)
+            return "fixed" if quoted and _ruby_values_from_word_lists(sf, idx, quoted.group(1)) else "major"
+        return None if _ruby_runs_without_shell(fixed) else "fixed"
+    if lang == "go":
+        args = _split_call_args(text, end - start, quotes)
+        if args and "Context" in text[:end - start]:
+            args = args[1:]                         # exec.CommandContext(ctx, ...)
+        return flag(args or [])
+    if lang in ("c", "cpp"):
+        if pattern.startswith(_SHELL_STRING_TAG + r"\.\s{0,4}start"):
+            args = _split_call_args(text, text.index("(") + 1, quotes)     # QProcess::start(program, {arguments})
+            return flag(_flatten_argv(args or []))
+        if "process" in pattern:
+            call = re.match(r"[^({;]{0,80}[({]", raw_tail)               # bp::child c(...), bp::child{...}
+            args = _split_call_args(raw_tail, call.end(), quotes) if call else None
+            return flag(_flatten_argv(args or []))
+        if "execl" in pattern:
+            return flag(_split_call_args(text, end - start, quotes) or [])
+        args = _split_call_args(text, end - start, quotes)
+        if not args:
+            return None
+        command = args[0]
+        if _plain_literal(command, lang) is not None or re.fullmatch(r"[A-Z][A-Z0-9_]{1,40}", command):
+            return None                             # system("clear"), system(CLEAR_SCREEN): nothing comes in
+        if re.search(r"\+|<<|\bformat\b|\bsprintf\b|\barg\s{0,4}\(", command):
+            return "major"                          # built on the call itself
+        name = re.match(r"([A-Za-z_]\w{0,40})", command)
+        if not name:
+            return "unseen"
+        made = re.compile(r"\b(?:s?n?printf|strn?cat|strn?cpy|asprintf|vsnprintf|format)\s{0,4}\(\s{0,4}&?%s\b|"
+                          r"\b%s\s{0,4}(?:\+=|<<|=\s{0,4}[^;=\n]*\+)|\b%s\s{0,4}\.\s{0,4}(?:append|arg)\s{0,4}\("
+                          % ((re.escape(name.group(1)),) * 3))
+        fixed = re.compile(r"\b%s(?:\s{0,4}\[\s{0,4}\])?\s{0,4}=\s{0,4}(?:L|u8)?\"(?:[^\"\\]|\\.)*\"\s{0,4};"
+                           % re.escape(name.group(1)))
+        before = sf.nocomment[max(0, idx - 30):idx]
+        if any(made.search(line) for line in before):
+            return "major"
+        if any(fixed.search(line) for line in before):
+            return None
+        return "unseen"
+    if lang == "dart":
+        args = _split_call_args(text, end - start, quotes)
+        if not args:
+            return None
+        argv = _flatten_argv([a for a in args if not re.match(r"\w{1,40}\s{0,4}:", a)])
+        if any(re.match(r"runInShell\s{0,4}:\s{0,4}true\b", a) for a in args):
+            return "fixed" if all(_plain_literal(w, lang) is not None for w in argv) else "major"
+        return flag(argv)
+    if lang == "swift":
+        given = re.search(r"\b(?:launchPath\s{0,4}:\s{0,4}|URL\s{0,4}\(\s{0,4}fileURLWithPath\s{0,4}:\s{0,4})(\"(?:[^\"\\\n]|\\.)*\")",
+                          text)
+        listed = re.search(r"\barguments\s{0,4}[:=]\s{0,4}\[", text)
+        if "arguments" in pattern:
+            recv = re.escape(_swift_receiver(text))
+            above = "\n".join(sf.nocomment[max(0, idx - 13):idx - 1])
+            given = None
+            for g in re.finditer(r"\b%s\s{0,4}\.\s{0,4}(?:launchPath\s{0,4}=\s{0,4}|executableURL\s{0,4}=\s{0,4}URL\s{0,4}\("
+                                 r"\s{0,4}fileURLWithPath\s{0,4}:\s{0,4})(\"(?:[^\"\\\n]|\\.)*\")" % recv, above):
+                given = g
+        if not given or not listed:
+            return None
+        elements = _split_call_args(text, listed.end(), quotes)
+        return flag([given.group(1)] + (elements or []))
+    if lang == "csharp":
+        args = _split_call_args(text, end - start, quotes)
+        listed = re.search(r"\.\s{0,4}WithArguments\s{0,4}\(", text)
+        if not args or not listed:
+            return None
+        given = _split_call_args(text, listed.end(), quotes) or []
+        if given and given[0].startswith(("new", "[", "{")):
+            return flag(_flatten_argv([args[0], given[0]]))
+        if given and _plain_literal(args[0], lang) is not None and _CS_SHELL_ARGS.match(given[0]) and \
+                re.sub(r"\.exe$", "", re.split(r"[\\/]", _plain_literal(args[0], lang))[-1].lower()) in _COMMAND_SHELLS:
+            return _command_string_kind(sf, idx, given[0])
+        return None
+    if lang in ("js", "ts", "vue", "svelte"):
+        if "shell" in pattern and re.match(r"shell\s{0,4}\.", text):
+            if "shelljs" not in sf.text:
+                return None
+            args = _split_call_args(text, end - start, quotes)
+            return None if not args else ("fixed" if _plain_literal(args[0], lang) is not None else "major")
+        args = _split_call_args(text, end - start, quotes)
+        if not args:
+            return None
+        options = next((a for a in args[1:] if a.startswith("{")), "")
+        if re.search(r"\bshell\s{0,4}:\s{0,4}(?:true\b|['\"])", options):
+            words = [args[0]] + [w for w in _flatten_argv([a for a in args[1:] if a.startswith("[")])]
+            return "fixed" if all(_plain_literal(w, lang) is not None for w in words) else "major"
+        return flag(_flatten_argv([a for a in args if not a.startswith("{")]))
+    return None
+
+
+# JH104 for the patterns marked (?#sql-built): SQL text with a value put into it in the ways the general reading
+# does not see: a format call (Sprintf, String.format, sprintf, snprintf, sqlite3_mprintf, fmt::format, Qt's arg), a
+# string that interpolates ($name and ${...} in Kotlin and Dart, \(...) in Swift, $name and {$...} in PHP, #{...} in
+# Ruby, ${...} in a template literal, {...} in an f-string or C#'s $"..."), one over several lines (a text block, a
+# template literal, a heredoc), a value joined after the text (PHP's ., C++'s <<, + after a text block), and a
+# fragment given to a query builder (where, whereRaw, andWhere, Arel.sql, gorm's Where). Every value must be one the
+# general reading would report: not fixed text, a constant, a number written as text; in C, C++ and Dart only one
+# that stands as a value. A line an earlier JH104 pattern matches is that reading's to decide.
+_SQL_BUILT_TAG = "(?#sql-built)"
+SQL_LITERAL_LINES = 40          # a string read over at most this many lines
+_SQL_STATEMENT_RE = re.compile(
+    r"(?i)\b(?:select\s+(?:distinct\s+|top\s+\d+\s+)?(?=\*|\w+\s*\(|[\w.*\"`\[\]]+\s*(?:,|\bas\b|\bfrom\b))"
+    r"[\s\S]{0,400}?\bfrom\b|insert\s+(?:or\s+\w+\s+)?into\b|update\s+[\w.\"`\[\]]+\s+set\b|delete\s+from\b)|"
+    # HQL and JPQL may start at FROM: FROM Entity e WHERE ...
+    r"\A\s*(?-i:FROM|from)\s+(?-i:[A-Z])\w{0,60}\b[\s\S]{0,200}?\bwhere\b")
+# WordPress sets these properties to its own table names, from the configured prefix
+_WP_TABLE_RE = re.compile(r"\$wpdb\s{0,4}->\s{0,4}(?:prefix|base_prefix|posts|postmeta|users|usermeta|options|comments|"
+                          r"commentmeta|terms|termmeta|term_taxonomy|term_relationships|links|blogs|blogmeta|site|"
+                          r"sitemeta|signups|registration_log)")
+# a WHERE-style fragment: a comparison, LIKE, IN, IS, BETWEEN
+_SQL_FRAGMENT_RE = re.compile(r"(?i)[\w.\"`\]]\s*(?:=|<>|!=|<=|>=|<|>)|\b(?:like|ilike|in|is|between)\b")
+_TRIPLE_QUOTE_LANGS = ("python", "kotlin", "java", "swift", "dart", "scala", "groovy", "csharp")
+_MULTILINE_QUOTES = {"php": "'\"", "ruby": "'\"", "js": "`", "ts": "`", "vue": "`", "svelte": "`", "go": "`"}
+_RUBY_HEREDOC_OPEN_RE = re.compile(r"<<([~-]?)(['\"`]?)([A-Za-z_]\w{0,40})\2")
+_PHP_HEREDOC_OPEN_RE = re.compile(r"<<<\s{0,4}(['\"]?)([A-Za-z_]\w{0,40})\1")
+# what hands a string on as a value: a quote at the end of a line after one of these opens a string, it does not
+# close one
+_HANDS_ON_RE = re.compile(r"(?:[=(,:+?\[{]|=>|<<|\breturn|\bawait|\byield)\s{0,4}[A-Za-z@$]{0,3}\Z")
+_NAMED_PRINTF_RE = re.compile(r"%\((\w{1,40})\)[-+ #0]{0,4}(?:\d{1,3})?(?:\.\d{1,3})?([A-Za-z])")
+_PRINTF_VERB_RE = re.compile(r"%(?:(\d{1,2})\$)?[-+ #0']{0,4}(?:\d{1,3}|\*)?(?:\.(?:\d{1,3}|\*))?(?:hh|h|ll|l|j|z|t|L)?"
+                             r"([A-Za-z%])")
+_STRING_VERBS = {"go": "svq", "php": "s", "c": "s", "cpp": "s"}       # Java, Kotlin: s and S
+_BRACE_FIELD_RE = re.compile(r"(?<!\{)\{(\d{0,2}|[A-Za-z_]\w{0,40})(?:![rsa])?(?::[^{}\n]{0,30})?\}(?!\})")
+_QT_MARKER_RE = re.compile(r"%(\d{1,2})")
+_STRING_TIDY_RE = re.compile(r"\s{0,8}\.\s{0,4}(?:trimIndent|trimMargin|stripIndent|strip|dedent|trim)\s{0,4}\(\s{0,4}"
+                             r"(?:\"[^\"\n]{0,4}\")?\s{0,4}\)")
+
+
+def _balanced_end(text: str, k: int, opener: str, closer: str) -> int:
+    """The index of the closer that matches an opener just before k, skipping quoted strings; -1 when none."""
+    depth = 1
+    while k < len(text):
+        ch = text[k]
+        if ch in "\"'":
+            end = text.find(ch, k + 1)
+            if end < 0:
+                return -1
+            k = end + 1
+            continue
+        if ch == opener:
+            depth += 1
+        elif ch == closer:
+            depth -= 1
+            if depth == 0:
+                return k
+        k += 1
+    return -1
+
+
+def _literal_at(sf: SourceFile, idx: int, col: int) -> Optional[Tuple[str, str, str, int, int]]:
+    """The string literal that opens at column col of line idx (1-based): (prefix, quote, body, end line, end column
+    just past it). The body is read from the raw text, so a heredoc's #{...} is not taken for a comment. None when it
+    does not close within SQL_LITERAL_LINES lines, or a one-line string meets the end of its line."""
+    lang, raw = sf.lang, sf.raw
+    line = raw[idx - 1] if idx - 1 < len(raw) else ""
+    prefix = re.search(r"[A-Za-z@$]{0,3}\Z", line[:col]).group(0)
+    rest = line[col:]
+    if lang == "ruby" and rest.startswith("<<"):
+        h = _RUBY_HEREDOC_OPEN_RE.match(rest)
+        if not h:
+            return None
+        for k in range(idx, min(len(raw), idx + SQL_LITERAL_LINES)):
+            if raw[k].strip() == h.group(3) and (h.group(1) or raw[k] == h.group(3)):
+                return prefix, "<<" + h.group(2), "\n".join(raw[idx:k]), k + 1, len(raw[k])
+        return None
+    if lang == "php" and rest.startswith("<<<"):
+        h = _PHP_HEREDOC_OPEN_RE.match(rest)
+        if not h:
+            return None
+        for k in range(idx, min(len(raw), idx + SQL_LITERAL_LINES)):
+            close = re.match(r"\s*%s\b" % re.escape(h.group(2)), raw[k])
+            if close:
+                return prefix, "<<<" + h.group(1), "\n".join(raw[idx:k]), k + 1, close.end()
+        return None
+    text = "\n".join(raw[idx - 1:idx - 1 + SQL_LITERAL_LINES])
+    if lang in _TRIPLE_QUOTE_LANGS and rest[:3] in ('"""', "'''"):
+        quote = rest[:3]
+        end = text.find(quote, col + 3)
+        if end < 0:
+            return None
+        body, stop = text[col + 3:end], end + 3
+    elif rest[:1] in ("\"'`" if lang not in ("c", "cpp", "java", "csharp", "go", "rust", "swift", "kotlin", "scala")
+                      else "\"`" if lang == "go" else "\""):
+        quote = rest[0]
+        multi = quote in _MULTILINE_QUOTES.get(lang, "") or (lang == "csharp" and "@" in prefix)
+        plain = (lang == "go" and quote == "`") or (lang in ("python", "dart") and "r" in prefix.lower()) or \
+            (lang == "csharp" and "@" in prefix) or (lang in ("php", "ruby") and quote == "'")
+        k = col + 1
+        while k < len(text):
+            ch = text[k]
+            if ch == "\\" and not plain:
+                k += 2
+                continue
+            if ch == quote:
+                if lang == "csharp" and "@" in prefix and text.startswith(quote * 2, k):
+                    k += 2
+                    continue
+                break
+            if ch == "\n" and not multi:
+                return None
+            if quote == "`" and lang in JS and text.startswith("${", k):
+                end = _balanced_end(text, k + 2, "{", "}")
+                if end < 0:
+                    return None
+                k = end + 1
+                continue
+            k += 1
+        else:
+            return None
+        body, stop = text[col + 1:k], k + 1
+    else:
+        return None
+    return prefix, quote, body, idx + text.count("\n", 0, stop), stop - (text.rfind("\n", 0, stop) + 1)
+
+
+def _interpolated(body: str, lang: str, quote: str, prefix: str) -> List[Tuple[int, str]]:
+    """(offset in the body, expression) of each value a string interpolates into its text."""
+    out: List[Tuple[int, str]] = []
+    p = prefix.lower()
+    dollar = (lang in JS and quote == "`") or (lang in ("kotlin", "groovy") and quote in ('"', '"""')) or \
+        (lang == "dart" and "r" not in p)
+    names = lang in ("kotlin", "groovy", "dart")
+    k = 0
+    while k < len(body):
+        ch = body[k]
+        if ch == "\\" and lang != "swift" and not (lang == "php" and quote.startswith("<<<'")):
+            k += 2
+            continue
+        if dollar and ch == "$":
+            if body.startswith("{", k + 1):
+                end = _balanced_end(body, k + 2, "{", "}")
+                if end > 0:
+                    out.append((k, body[k + 2:end].strip()))
+                    k = end + 1
+                    continue
+            elif names:
+                name = re.match(r"[A-Za-z_]\w{0,63}", body[k + 1:])
+                if name:
+                    out.append((k, name.group(0)))
+                    k += 1 + len(name.group(0))
+                    continue
+        elif lang == "swift" and quote in ('"', '"""') and body.startswith("\\(", k):
+            end = _balanced_end(body, k + 2, "(", ")")
+            if end > 0:
+                out.append((k, body[k + 2:end].strip()))
+                k = end + 1
+                continue
+        elif lang == "php" and quote in ('"', "<<<", '<<<"') and ch in "{$":
+            if body.startswith("{$", k) or body.startswith("${", k):
+                end = _balanced_end(body, k + 2, "{", "}")
+                if end > 0:
+                    out.append((k, ("$" if body[k] == "{" else "") + body[k + 2:end].strip()))
+                    k = end + 1
+                    continue
+            elif ch == "$":
+                name = re.match(r"\$[A-Za-z_]\w{0,63}(?:->\w{1,63}|\[[^\]\n]{0,40}\])*", body[k:])
+                if name:
+                    out.append((k, name.group(0)))
+                    k += len(name.group(0))
+                    continue
+        elif lang == "ruby" and quote in ('"', "<<", '<<"') and body.startswith("#{", k):
+            end = _balanced_end(body, k + 2, "{", "}")
+            if end > 0:
+                out.append((k, body[k + 2:end].strip()))
+                k = end + 1
+                continue
+        elif ch == "{" and ((lang == "python" and "f" in p) or (lang == "csharp" and "$" in p)):
+            if body.startswith("{{", k):
+                k += 2
+                continue
+            end = _balanced_end(body, k + 1, "{", "}")
+            if end > 0:
+                out.append((k, re.split(r"[!:]", body[k + 1:end], maxsplit=1)[0].strip()))
+                k = end + 1
+                continue
+        k += 1
+    return out
+
+
+def _literal_body(arg: str, lang: str) -> Optional[str]:
+    """The text of an argument that is one string literal (C's adjacent literals joined, a text block, a raw Go
+    string), or None."""
+    arg = re.sub(r"\A(?:L|u8|u|U|@|r)(?=[\"'`])", "", arg.strip())
+    for quote in ('"""', "'''"):
+        if arg.startswith(quote) and arg.endswith(quote) and len(arg) >= 6:
+            return arg[3:-3]
+    if lang in ("c", "cpp"):
+        parts = re.findall(r'"((?:[^"\\]|\\.)*)"', arg)
+        return "".join(parts) if parts and re.fullmatch(r'(?:\s*"(?:[^"\\]|\\.)*")+\s*', arg) else None
+    m = re.fullmatch(r"""(['"`])((?:(?!\1)[^\\]|\\.)*)\1""", arg, re.S)
+    return m.group(2) if m else None
+
+
+def _format_values(body: str, args: List[str], lang: str, call: str) -> List[Tuple[int, str]]:
+    """(offset in the format text, argument) of each argument a format call puts into its text as text: %s (Go's
+    %v and %q too; sqlite3_mprintf's %q, %Q and %w escape), {} fields, Qt's %1. A number verb (%d) is not text."""
+    out: List[Tuple[int, str]] = []
+    if call in ("brace", "python-format"):
+        n = 0
+        named = {a.split("=", 1)[0].strip(): a.split("=", 1)[1].strip() for a in args
+                 if re.match(r"[A-Za-z_]\w{0,40}\s{0,4}=(?!=)", a)}
+        positional = [a for a in args if not re.match(r"[A-Za-z_]\w{0,40}\s{0,4}=(?!=)", a)]
+        for f in _BRACE_FIELD_RE.finditer(body):
+            key = f.group(1)
+            if key.isdigit():
+                value = positional[int(key)] if int(key) < len(positional) else None
+            elif key:
+                value = named.get(key)
+                if value is None and call == "brace":
+                    value = key             # fmt's named argument, or C++20 with a name in scope
+            else:
+                value = positional[n] if n < len(positional) else None
+                n += 1
+            if value is not None:
+                out.append((f.start(), value))
+        return out
+    if call == "qt":
+        for f in _QT_MARKER_RE.finditer(body):
+            k = int(f.group(1)) - 1
+            if 0 <= k < len(args):
+                out.append((f.start(), args[k]))
+        return out
+    verbs = "sS" if lang in JVM else ("sz" if call == "sqlite" else _STRING_VERBS.get(lang, "s"))
+    if lang == "python" and _NAMED_PRINTF_RE.search(body):
+        # %(name)s takes its value from a mapping: a literal one gives each value; any other (a variable, a call)
+        # is not read, so the operand itself stands for every value
+        named = {}
+        for a in args:
+            item = re.match(r"""\s*(['"])(\w{1,40})\1\s{0,4}:\s{0,4}(.+)\Z""", a, re.S)
+            if item:
+                named[item.group(2)] = item.group(3).strip()
+        for f in _NAMED_PRINTF_RE.finditer(body):
+            value = named.get(f.group(1)) if named else (args[0] if len(args) == 1 else None)
+            if f.group(2) in verbs and value is not None:
+                out.append((f.start(), value))
+        return out
+    n = 0
+    for f in _PRINTF_VERB_RE.finditer(body):
+        if f.group(2) == "%":
+            continue
+        k = int(f.group(1)) - 1 if f.group(1) else n
+        n = k + 1
+        if "*" in f.group(0):
+            n += f.group(0).count("*")
+        if f.group(2) in verbs and 0 <= k < len(args):
+            out.append((f.start(), args[k]))
+    return out
+
+
+# a format call, the languages it is read in, and which argument is its format text
+_SQL_FORMAT_CALLS = (
+    (re.compile(r"\bfmt\s{0,4}\.\s{0,4}Sprintf\s{0,4}\($"), ("go",), 0, "printf"),
+    (re.compile(r"\bString\s{0,4}\.\s{0,4}format\s{0,4}\($"), JVM, 0, "printf"),
+    (re.compile(r"(?<![\w>:$\\])v?sprintf\s{0,4}\($"), ("php",), 0, "printf"),
+    (re.compile(r"\bsqlite3_v?mprintf\s{0,4}\($"), ("c", "cpp"), 0, "sqlite"),
+    (re.compile(r"\bsqlite3_snprintf\s{0,4}\($"), ("c", "cpp"), 2, "sqlite"),
+    (re.compile(r"\b(?:std\s{0,4}::\s{0,4})?(?:_?snprintf|swprintf|StringCbPrintfA?|StringCchPrintfA?)\s{0,4}\($"),
+     ("c", "cpp"), 2, "printf"),
+    (re.compile(r"\b(?:std\s{0,4}::\s{0,4})?(?:sprintf|asprintf)\s{0,4}\($"), ("c", "cpp"), 1, "printf"),
+    (re.compile(r"\bg_strdup_printf\s{0,4}\($"), ("c", "cpp"), 0, "printf"),
+    (re.compile(r"\b(?:fmt|std)\s{0,4}::\s{0,4}format\s{0,4}\($"), ("cpp",), 0, "brace"),
+)
+
+
+def _after_literal(sf: SourceFile, line_no: int, col: int, lang: str) -> Tuple[List[str], Optional[Tuple[str, List[str]]]]:
+    """What follows a string literal that ends at column col of line line_no: the values joined after it (PHP's .,
+    C++'s <<, +) and a format applied to it (.format(...), .formatted(...), % in Python, Qt's .arg(...)) as (kind,
+    arguments)."""
+    text = " ".join([sf.nocomment[line_no - 1][col:]] + sf.nocomment[line_no:line_no + 6])
+    tidy = _STRING_TIDY_RE.match(text)
+    if tidy:
+        text = text[tidy.end():]
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+    fmt = re.match(r"\s{0,8}\.\s{0,4}(format|formatted)\s{0,4}\(", text)
+    if fmt and (lang in JVM or lang == "python"):
+        return [], ("python-format" if lang == "python" else "printf", _split_call_args(text, fmt.end(), quotes) or [])
+    if lang == "cpp" and re.match(r"\s{0,8}\)?\s{0,4}\.\s{0,4}arg\s{0,4}\(", text):
+        args: List[str] = []
+        for a in re.finditer(r"\.\s{0,4}arg\s{0,4}\(", text):
+            got = _split_call_args(text, a.end(), quotes)
+            if got is None:
+                break
+            args += got
+        return [], ("qt", args)
+    if lang == "python" and re.match(r"\s{0,8}%\s{0,4}[\w(\[{]", text):
+        operand = text.split("%", 1)[1].strip()
+        if operand.startswith("("):
+            return [], ("printf-python", _split_call_args(operand, 1, quotes) or [])
+        if operand.startswith("{"):     # a mapping for %(name)s: its values are what goes in
+            return [], ("printf-python", _split_call_args(operand, 1, quotes) or [])
+        name = re.match(r"[\w.\[\]'\"]{1,80}", operand)
+        return [], ("printf-python", [name.group(0) if name else operand[:80]])
+    join = {"php": r"\.(?!=)", "cpp": r"<<"}.get(lang, r"\+(?![+=])")
+    values: List[str] = []
+    k = 0
+    while True:
+        j = re.match(r"\s{0,8}(?:%s)\s{0,8}" % join, text[k:])
+        if not j:
+            break
+        k += j.end()
+        if k >= len(text):              # the join ends the text read: nothing after it to tell
+            break
+        if text[k] in quotes:
+            lit = re.match(_PLAIN_LIT if text[k] != "`" else r"`[^`]*`", text[k:])
+            if not lit:
+                break
+            k += len(lit.group(0))
+            continue
+        depth, start = 0, k
+        while k < len(text):
+            ch = text[k]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and (ch in ",;" or re.match(r"\s{0,8}(?:%s)" % join, text[k:]) and
+                                 (lang != "php" or not re.match(r"\.\d", text[k:]))):
+                break
+            elif ch in quotes and depth:
+                lit = re.match(_PLAIN_LIT, text[k:])
+                if lit:
+                    k += len(lit.group(0))
+                    continue
+            k += 1
+        values.append(text[start:k].strip())
+        if len(values) >= SQL_RESOLVE_NAMES:
+            break
+    return [v for v in values if v], None
+
+
+def _literal_parts(arg: str, lang: str) -> Optional[Tuple[str, str, str]]:
+    """(prefix, quote, body) of an argument that is one string literal on one line, or None."""
+    m = re.fullmatch(r"""([A-Za-z@$]{0,3})(\"\"\"|'''|["'`])(.*)\2""", arg.strip(), re.S)
+    if not m or (m.group(2) == "'" and lang in ("c", "cpp", "java", "csharp", "go", "rust", "swift", "kotlin")):
+        return None
+    return m.group(1), m.group(2), m.group(3)
+
+
+def _split_joined(expr: str, lang: str) -> List[str]:
+    """The top-level operands of a + chain (PHP's ., C++'s and Ruby's <<), strings skipped whole."""
+    join = {"php": r"\.(?![=\d])", "cpp": r"<<", "ruby": r"<<|\+(?!=)"}.get(lang, r"\+(?![+=])")
+    out, depth, start, k = [], 0, 0, 0
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+    while k < len(expr):
+        ch = expr[k]
+        if ch in quotes:
+            end = k + 1
+            while end < len(expr) and expr[end] != ch:
+                end += 2 if expr[end] == "\\" else 1
+            k = end + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0:
+            j = re.match(join, expr[k:])
+            if j:
+                out.append(expr[start:k])
+                k += j.end()
+                start = k
+                continue
+        k += 1
+    out.append(expr[start:])
+    return [o.strip() for o in out if o.strip()]
+
+
+def _builder_text(sf: SourceFile, idx: int, name: str) -> str:
+    """The string text given to the builder variable name on the lines above, in this function, in order: assigned,
+    appended (+=, .=, <<, append), copied or printed into it (strcpy, strcat, sprintf)."""
+    n = re.escape(name)
+    stmt = re.compile(r"(?:\$?\b%s\b\s{0,4}(?::[^=\n]{0,60})?(?:\[[^\]\n]{0,20}\])?\s{0,4}(?:=(?!=)|\+=|\.=|<<)|"
+                      r"\b%s\s{0,4}\.\s{0,4}(?:[Aa]ppend|push_str|write|WriteString)\s{0,4}\(|"
+                      r"\b(?:strn?cpy|strn?cat|strlcpy|strlcat|s?n?printf)\s{0,4}\(\s{0,4}&?%s\b)" % (n, n, n))
+    pieces: List[str] = []
+    for k in range(idx - 2, max(-1, idx - 2 - SQL_RESOLVE_LINES), -1):
+        line = sf.nocomment[k]
+        found = stmt.search(line)
+        if found:
+            pieces.insert(0, "".join(lit[1:-1] for lit in re.findall(_PLAIN_LIT + r"|`[^`\n]*`", line[found.start():])))
+        if _FUNCTION_HEAD_RE.search(line):
+            break
+    return "".join(pieces)
+
+
+def _sql_builder(sf: SourceFile, idx: int, m: "re.Match[str]") -> Tuple[str, List[Tuple[str, bool]]]:
+    """For a builder line (sql += ..., sql.append(...), strcat(sql, ...)): the SQL text before it, and each value
+    appended with the text that stands before it ([(text before, value)] as one list of strings and values)."""
+    lang, line = sf.lang, sf.nocomment[idx - 1]
+    name = m.group(1)
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+    rest = line[m.end():]
+    if re.search(r"\.\s{0,4}(?:[Aa]ppend|push_str|write|WriteString)\s{0,4}\($", m.group(0)):
+        parts: List[str] = []
+        text = line[m.end() - 1:]
+        for a in re.finditer(r"(?:^|\)\s{0,4}\.\s{0,4}(?:[Aa]ppend|push_str|write|WriteString)\s{0,4})\(", text):
+            got = _split_call_args(text, a.end(), quotes)
+            if not got:
+                break
+            parts.append(got[0])
+    elif re.search(r"\bstrn?cat|\bstrlcat", m.group(0)):
+        got = _split_call_args(line, m.end(), quotes)
+        parts = got[:1] if got else []
+    else:
+        parts = _split_joined(rest.split(";")[0], lang)
+    return name, parts
+
+
+def _sql_builder_verdict(sf: SourceFile, idx: int, m: "re.Match[str]") -> bool:
+    """JH104 for a builder line: True when the builder already holds SQL text and this line appends a value the
+    general reading would report (in C, C++ and Dart one that stands as a value)."""
+    lang = sf.lang
+    name, parts = _sql_builder(sf, idx, m)
+    history = _builder_text(sf, idx, name)
+    text_so_far = history
+    found = False
+    for part in parts:
+        lit = _literal_parts(part, lang)
+        fmt = None
+        if lit is None:
+            tail = re.fullmatch(r"""(.*?(?:\"|'|`))\s{0,4}\.\s{0,4}(?:format|formatted)\s{0,4}\((.*)\)""", part, re.S)
+            if tail and _literal_parts(tail.group(1), lang):
+                lit, fmt = _literal_parts(tail.group(1), lang), _split_call_args(tail.group(2) + ")", 0, "'\"`")
+        if lit is not None:
+            prefix, quote, body = lit
+            values = [(at, v) for at, v in _interpolated(body, lang, quote, prefix)]
+            if fmt:
+                values += _format_values(body, fmt, lang, "python-format" if lang == "python" else "printf")
+            for at, value in values:
+                if _sql_value_reported(sf, idx, value, text_so_far + body[:at]):
+                    found = True
+            text_so_far += body
+            continue
+        if _sql_value_reported(sf, idx, part, text_so_far):
+            found = True
+    return found and bool(_SQL_STATEMENT_RE.search(history))
+
+
+# where a web request's own input is read: Rails params, Flask/Django/FastAPI request, Express req, PHP's
+# superglobals and Laravel's $request, Gin and Echo contexts, net/http, ASP.NET's Request
+_REQUEST_INPUT_RE = re.compile(
+    r"(?<![\w.$])(?:params\s{0,4}(?:\[|\.\s{0,4}(?:fetch|require|permit|dig)\b)|"
+    r"request\s{0,4}\.\s{0,4}(?:args|form|values|GET|POST|query_params|path_params|json|data|cookies|headers|query|body|"
+    r"params)\b|req\s{0,4}\.\s{0,4}(?:query|body|params|cookies|headers)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|"
+    r"\$request\s{0,4}->\s{0,4}(?:input|query|get|post)\b|(?:c|ctx)\s{0,4}\.\s{0,4}(?:Query|DefaultQuery|Param|PostForm|"
+    r"FormValue|QueryParam)\s{0,4}\(|r\s{0,4}\.\s{0,4}(?:URL\s{0,4}\.\s{0,4}Query\s{0,4}\(|(?:Post)?FormValue\s{0,4}\()|"
+    r"Request\s{0,4}\.\s{0,4}(?:Query|Form|Cookies|Headers|RouteValues)\b)")
+
+
+def _assigned_above(sf: SourceFile, idx: int, name: str) -> List[str]:
+    """What a plain name is assigned in the SQL_RESOLVE_LINES lines above line idx, up to the start of the function,
+    nearest first: the text right of each `name =` (`:=`, `$name =`, a typed `name: T =`)."""
+    if not _SQL_NAME_RE.match(name):
+        return []
+    assign = re.compile(r"(?<![\w.$])\$?%s\s{0,4}(?::[^=\n]{0,40})?(?::=|=(?![=>~]))\s{0,4}(.+)" % re.escape(name))
+    out = []
+    for j in range(idx - 2, max(-1, idx - 2 - SQL_RESOLVE_LINES), -1):
+        line = sf.nocomment[j]
+        m = assign.search(line)
+        if m:
+            out.append(m.group(1).strip().rstrip(";").strip())
+        elif _FUNCTION_HEAD_RE.search(line):
+            break
+    return out
+
+
+# On the 4.25.0 measurement, most of what the newer SQL readings (format calls, interpolation, text over several
+# lines, builders, fragments) reported for a value put into SQL text was wrong, even where the value stood as a value:
+# it was fixed in ways one file does not show (a helper only ever called with literal names, a placeholder list built
+# by a helper, escaped text, a test's own data). They report a value only when it is a web request's own input, read
+# on the spot or assigned in sight from one. Tests switch SQL_BUILT_ANY_VALUE on, so the rest stays tested.
+SQL_BUILT_ANY_VALUE = False
+
+
+def _sql_value_reported(sf: SourceFile, idx: int, value: str, before: str) -> bool:
+    """Whether the newer SQL readings report a value put into SQL text. Never fixed text, a constant, a number written
+    as text, a placeholder list (or a name assigned only one) or a number. As shipped, only a web request's own input,
+    read here or assigned in sight from one (see SQL_BUILT_ANY_VALUE). Switched on, any other value too (in C, C++ and
+    Dart only where it stands as a value: there, names and clauses put in were almost all fixed in the code)."""
+    value = value.strip().lstrip("&*").strip()
+    if not value or _fixed_operand(sf, idx, value) or _constant_derived(value) or _number_as_text(value) or \
+            _PLACEHOLDER_JOIN_RE.fullmatch(value) or re.fullmatch(r"-?\d[\d_.]{0,20}[LlUuFf]{0,2}", value) or \
+            (sf.lang == "php" and _WP_TABLE_RE.fullmatch(value)):
+        return False
+    assigned = _assigned_above(sf, idx, value)
+    if assigned and all(_PLACEHOLDER_JOIN_RE.fullmatch(a) for a in assigned):
+        return False
+    from_request = bool(_REQUEST_INPUT_RE.search(value)) or any(_REQUEST_INPUT_RE.search(a) for a in assigned)
+    return from_request or (SQL_BUILT_ANY_VALUE and (sf.lang not in SQL_VALUE_ONLY_LANGS or _sql_value_position(before)))
+
+
+def _sql_built(sf: SourceFile, idx: int, m: "re.Match[str]", pattern: str, earlier: List["re.Pattern[str]"]) -> bool:
+    """JH104 for a pattern marked (?#sql-built): True when SQL text gets a value the general reading would report."""
+    lang = sf.lang
+    quotes = _STRING_QUOTES.get(lang, "'\"")
+    line = sf.nocomment[idx - 1]
+    if "(?#builder)" in pattern:
+        return _sql_builder_verdict(sf, idx, m) and not any(q.search(line) for q in earlier)
+    fragment = "(?#fragment)" in pattern
+    values: List[Tuple[int, str]] = []          # (offset in the SQL text, value); -1 when after all of it
+    body: Optional[str] = None
+    end_line = idx
+    if "(?#format)" in pattern:
+        text = "\n".join([line] + sf.nocomment[idx:idx + 12])
+        call = next(((pos, kind) for rx, langs, pos, kind in _SQL_FORMAT_CALLS
+                     if lang in langs and rx.search(text[:m.end()])), None)
+        if call is None:
+            return False
+        args = _split_call_args(text, m.end(), quotes)
+        if args is None:
+            return False
+        pos = call[0] + (1 if call[0] == 0 and args and re.match(r"Locale\b|java\.util\.Locale", args[0]) else 0)
+        if len(args) <= pos:
+            return False
+        body = _literal_body(args[pos], lang)
+        if body is None:
+            return False
+        values = _format_values(body, args[pos + 1:], lang, call[1])
+        end_line = idx + text.count("\n", 0, m.end() + len(",".join(args)))
+    else:
+        if "(?#heredoc)" in pattern:
+            quote_at = m.start()
+        else:
+            found = re.search(r"\"\"\"|'''|[\"'`]", line[m.start():m.end() + 8])
+            if not found:
+                return False
+            quote_at = m.start() + found.start()
+            if "(?#opens)" in pattern:
+                before = line[:quote_at].rstrip()
+                prev = sf.nocomment[idx - 2].rstrip() if idx >= 2 else ""
+                if not (_HANDS_ON_RE.search(before) or
+                        (not before.strip() and re.search(r"(?:[=(,:+?\[{]|=>|<<|\breturn)\s{0,4}\Z", prev))):
+                    return False                # a quote at the end of a line that closes a string
+        if lang in JS and _SQL_TAG_RE.search(line[:quote_at]):
+            return False                        # sql`...`: the tag binds every value
+        lit = _literal_at(sf, idx, quote_at)
+        if lit is None:
+            return False
+        prefix, quote, body, end_line, end_col = lit
+        values = _interpolated(body, lang, quote, prefix)
+        joined, fmt = _after_literal(sf, end_line, end_col, lang)
+        values += [(-1, v) for v in joined]
+        if fmt:
+            kind = "printf" if fmt[0] == "printf-python" else fmt[0]
+            values += _format_values(body, fmt[1], lang, kind)
+    if body is None or not (_SQL_STATEMENT_RE.search(body) or
+                            (fragment and ("(?#any)" in pattern or _SQL_FRAGMENT_RE.search(body)))):
+        return False
+    if not any(_sql_value_reported(sf, idx, value, body if at < 0 else body[:at]) for at, value in values):
+        return False
+    # a line an earlier JH104 pattern matches is that reading's to decide, reported or not
+    return not any(q.search(sf.nocomment[k - 1]) for k in range(idx, min(end_line, len(sf.nocomment)) + 1)
+                   for q in earlier)
 
 
 # a pattern written for one language's syntax carries (?#L:lang,...) and runs only on files of those languages
@@ -3367,7 +4935,12 @@ def _processbuilder_shell(tail: str) -> Optional[str]:
     args = rest[:end] if end is not None else rest
     first = re.search(r"[\"']([^\"'\n]+)[\"']", args)
     program = re.sub(r"\.exe$", "", re.split(r"[\\/]", first.group(1).strip())[-1].lower()) if first else ""
-    if _SHELL_ARGV_RE.search(args) or re.search(r"[\"']-c[\"']", args) or program in _SHELL_PROGRAMS:
+    # a literal program named first that is not a shell takes its own -c (ping -c 3 counts packets)
+    named = re.match(r"\s*(?:(?:List\.of|Arrays\.asList|listOf|mutableListOf)\s*\(\s*)?[\"']([^\"'\n]+)[\"']", args)
+    other_program = bool(named) and re.sub(r"\.exe$", "", re.split(r"[\\/]", named.group(1).strip())[-1].lower()) \
+        not in _SHELL_PROGRAMS
+    if not other_program and (_SHELL_ARGV_RE.search(args) or re.search(r"[\"']-c[\"']", args)) \
+            or program in _SHELL_PROGRAMS:
         return "major"
     depth, buf, parts = 0, "", []
     for ch in args:
@@ -3387,6 +4960,40 @@ def _processbuilder_shell(tail: str) -> Optional[str]:
                                                      parts[0]):
         return "minor"
     return None
+
+
+def _argv_list_names_program(sf: SourceFile, idx: int, col: int) -> bool:
+    """ProcessBuilder(name): True when every assignment of name above, in this function, is a literal list whose
+    first element is a literal program that is not a shell or command runner (List.of("tar", ...), listOf("ffmpeg",
+    ...)) and nothing replaces that first element; then the list's program is in sight and runs with no shell."""
+    one = re.match(r"ProcessBuilder\s{0,4}\(\s{0,4}([A-Za-z_]\w{0,40})\s{0,4}\)", sf.nocomment[idx - 1][col:])
+    if not one:
+        return False
+    name = re.escape(one.group(1))
+    start = idx - 1
+    while start > 0 and idx - start < SQL_RESOLVE_LINES and not _FUNCTION_HEAD_RE.search(sf.nocomment[start - 1]):
+        start -= 1
+    text = "\n".join(sf.nocomment[max(0, start - 1):idx - 1])
+    if re.search(r"\b%s\s{0,4}(?:\[\s{0,4}0\s{0,4}\]\s{0,4}=(?!=)|\.\s{0,4}(?:add|set)\s{0,4}\(\s{0,4}0\s{0,4},|"
+                 r"\.\s{0,4}addFirst\b)" % name, text):
+        return False                    # the first element replaced: the program is not the one in sight
+    assigned = list(re.finditer(r"\b%s\s{0,4}(?::\s{0,4}[\w<>?, ]{1,60})?=(?!=)\s{0,4}([^\n;]{0,200})" % name, text))
+    if not assigned:
+        return False
+    for a in assigned:
+        first = re.match(r"(?:List\s{0,4}\.\s{0,4}of|Arrays\s{0,4}\.\s{0,4}asList|(?:mutable)?listOf|arrayListOf|arrayOf)"
+                         r"\s{0,4}\(\s{0,4}(\"[^\"\n]{1,200}\")?", a.group(1))
+        if not first:
+            return False
+        program = first.group(1)
+        if program is None:             # listOf( with its elements on the next line
+            later = re.match(r"\s{0,80}(\"[^\"\n]{1,200}\")", text[a.end():])
+            program = later.group(1) if later else None
+        if program is None or "$" in program:
+            return False
+        if re.sub(r"\.exe$", "", re.split(r"[\\/]", program[1:-1].strip())[-1].lower()) in _SHELL_PROGRAMS:
+            return False
+    return True
 
 
 def _argv_without_shell(sf: SourceFile, idx: int, col: int, pattern: str) -> bool:

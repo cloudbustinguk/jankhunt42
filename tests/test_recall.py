@@ -1,8 +1,9 @@
 """The recall benchmark (references/recall.md): for eight security rules and the languages each reads, a few files
-with the flaw written the way common code writes it, and a few with the safe form. tests/recall/baseline.json records
-which flawed files a default scan reports and which safe files it reports anyway. A change that stops reporting one,
-or starts reporting a safe one, fails here; one that reports more fails too, until the baseline and the table in
-references/recall.md say so:
+with the flaw written the way common code writes it, and a few with the safe form, in two sets: tests/recall/ (the
+cases the gaps were found and fixed with) and tests/recall/heldout/ (written apart, without sight of the code, and
+first scored after the fixes). Each set's baseline.json records which flawed files a default scan reports and which
+safe files it reports anyway. A change that stops reporting one, or starts reporting a safe one, fails here; one that
+reports more fails too, until the baselines and the tables in references/recall.md say so:
 
     python3 tests/test_recall.py --write
 """
@@ -21,19 +22,24 @@ import jh_core   # noqa: E402
 import jh_rules  # noqa: E402
 
 CASES = os.path.join(HERE, "recall")
-BASELINE = os.path.join(CASES, "baseline.json")
+HELDOUT = os.path.join(CASES, "heldout")
 DOC = os.path.join(ROOT, "references", "recall.md")
 MARK = "~~JOIN~~"          # inside every invented token, so no complete token is stored; removed before scanning
 SHOWN = {"minor", "major", "critical", "blocker"}       # what a default scan shows
 KEYS = ["id", "lang", "file", "rule", "expect", "idiom", "framework", "line", "code"]
 LANGS = ["python", "js", "ts", "java", "kotlin", "csharp", "go", "php", "ruby", "rust", "swift", "dart", "c", "cpp"]
-TABLE_START, TABLE_END = "<!-- recall table: written by tests/test_recall.py --write -->", "<!-- end of recall table -->"
+# each set: its folder, and the markers around its table in references/recall.md
+SETS = {
+    CASES: ("<!-- recall table: written by tests/test_recall.py --write -->", "<!-- end of recall table -->"),
+    HELDOUT: ("<!-- held-out recall table: written by tests/test_recall.py --write -->",
+              "<!-- end of held-out recall table -->"),
+}
 
 
-def load_cases():
+def load_cases(folder=CASES):
     cases = []
     for lang in LANGS:
-        with open(os.path.join(CASES, lang + ".json"), encoding="utf-8") as fh:
+        with open(os.path.join(folder, lang + ".json"), encoding="utf-8") as fh:
             cases.extend(json.load(fh))
     return cases
 
@@ -51,12 +57,13 @@ def reported(case):
     """Whether a default scan reports any of the case's rules in its file. The file is read as text, never run."""
     rel = "%s/%s" % (case["id"], case["file"])
     sf = jh_core.source_from_text(rel, os.path.join(os.sep, "nonexistent", rel), code_of(case).replace(MARK, ""))
-    saved = jh_rules.WITHDRAWN_READINGS_ON
-    jh_rules.WITHDRAWN_READINGS_ON = False          # as shipped, whatever another test left behind
+    saved = jh_rules.WITHDRAWN_READINGS_ON, jh_rules.SQL_BUILT_ANY_VALUE, jh_rules.SHELL_HELD_READINGS_ON
+    # as shipped, whatever a test left behind
+    jh_rules.WITHDRAWN_READINGS_ON = jh_rules.SQL_BUILT_ANY_VALUE = jh_rules.SHELL_HELD_READINGS_ON = False
     try:
         result = jh_rules.scan_sources([sf], jh_rules.ScanOptions(min_severity="info", rule_ids=set(rules_of(case))))
     finally:
-        jh_rules.WITHDRAWN_READINGS_ON = saved
+        jh_rules.WITHDRAWN_READINGS_ON, jh_rules.SQL_BUILT_ANY_VALUE, jh_rules.SHELL_HELD_READINGS_ON = saved
     return any(f.severity in SHOWN for f in result.findings)
 
 
@@ -113,32 +120,34 @@ def baseline_of(cases, got):
             "safe_reported": sorted(c["id"] for c in cases if c["expect"] == "quiet" and got[c["id"]])}
 
 
-def doc_table(text):
-    m = re.search(re.escape(TABLE_START) + r"\n(.*?)\n" + re.escape(TABLE_END), text, re.S)
+def doc_table(text, folder=CASES):
+    start, end = SETS[folder]
+    m = re.search(re.escape(start) + r"\n(.*?)\n" + re.escape(end), text, re.S)
     return m.group(1) if m else None
 
 
 def write():
-    cases = load_cases()
-    got = measure(cases)
-    with open(BASELINE, "w", encoding="utf-8") as fh:
-        json.dump(baseline_of(cases, got), fh, indent=1)
-        fh.write("\n")
-    with open(DOC, encoding="utf-8") as fh:
-        text = fh.read()
-    old = doc_table(text)
-    if old is None:
-        raise SystemExit("references/recall.md has no recall table markers")
-    with open(DOC, "w", encoding="utf-8") as fh:
-        fh.write(text.replace(old, table(cases, got)))
-    print(table(cases, got))
+    for folder in SETS:
+        cases = load_cases(folder)
+        got = measure(cases)
+        with open(os.path.join(folder, "baseline.json"), "w", encoding="utf-8") as fh:
+            json.dump(baseline_of(cases, got), fh, indent=1)
+            fh.write("\n")
+        with open(DOC, encoding="utf-8") as fh:
+            text = fh.read()
+        old = doc_table(text, folder)
+        if old is None:
+            raise SystemExit("references/recall.md has no table markers for %s" % os.path.relpath(folder, ROOT))
+        with open(DOC, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, table(cases, got)))
+        print(table(cases, got))
 
 
 class Cases(unittest.TestCase):
     """Each case is well formed and reads as application code."""
 
     def test_shape(self):
-        cases = load_cases()
+        cases = load_cases() + load_cases(HELDOUT)
         ids = [c["id"] for c in cases]
         self.assertEqual(len(ids), len(set(ids)))
         known = {r.id for r in jh_rules.RULES}
@@ -154,19 +163,20 @@ class Cases(unittest.TestCase):
             self.assertEqual(sf.lang, case["lang"], case["id"])
 
     def test_no_complete_token_is_stored(self):
-        for case in load_cases():
+        for case in load_cases() + load_cases(HELDOUT):
             if case["rule"] == "JH101" and case["expect"] == "report":
                 self.assertIn(MARK, code_of(case), case["id"])
 
 
 class Recall(unittest.TestCase):
-    """What a default scan reports is what the baseline and the table say."""
+    """What a default scan reports is what the baseline and the table say, for the cases the gaps were fixed with."""
+    folder = CASES
 
     @classmethod
     def setUpClass(cls):
-        cls.cases = load_cases()
+        cls.cases = load_cases(cls.folder)
         cls.got = measure(cls.cases)
-        with open(BASELINE, encoding="utf-8") as fh:
+        with open(os.path.join(cls.folder, "baseline.json"), encoding="utf-8") as fh:
             cls.baseline = json.load(fh)
 
     def test_no_flawed_file_lost(self):
@@ -183,7 +193,12 @@ class Recall(unittest.TestCase):
 
     def test_the_documented_table_is_measured(self):
         with open(DOC, encoding="utf-8") as fh:
-            self.assertEqual(doc_table(fh.read()), table(self.cases, self.got))
+            self.assertEqual(doc_table(fh.read(), self.folder), table(self.cases, self.got))
+
+
+class HeldOutRecall(Recall):
+    """The same, for the held-out cases."""
+    folder = HELDOUT
 
 
 if __name__ == "__main__":

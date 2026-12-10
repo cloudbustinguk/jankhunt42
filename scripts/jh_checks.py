@@ -4070,6 +4070,56 @@ def _server_tls_context(code: Sequence[str], i: int) -> bool:
     return False
 
 
+# Settings whose key or value is a string, so the code view (strings blanked) cannot see them. Each is read in the
+# comment-free text and kept only where everything outside its `key` and `value` groups is code, so the same words
+# inside a message or a comment are not taken for the setting. (pattern, languages)
+_TLS_TEXT_PATTERNS = (
+    # PHP: Guzzle's and Symfony's 'verify', WordPress's 'sslverify', a stream context's 'verify_peer' and
+    # 'verify_peer_name'
+    (re.compile(r"""(['"])(?P<key>verify|sslverify|verify_peer|verify_peer_name)\1\s{0,4}=>\s{0,4}"""
+                r"""(?P<value>false|FALSE|0)\b"""), ("php",)),
+    # Node: the variable that turns certificate checks off for the whole process, set to the text '0'
+    (re.compile(r"""(?<![\w$])(['"]?)(?P<key>NODE_TLS_REJECT_UNAUTHORIZED)\1\s{0,4}[=:]\s{0,4}(['"])"""
+                r"""(?P<value>0)\3"""), ("js", "ts", "vue", "svelte")),
+)
+
+# A TLS context that belongs to a server, which does not ask clients for a certificate by default: C and C++
+# (OpenSSL, Boost.Asio, Qt) and Ruby (an SSLServer, WEBrick's SSLVerifyClient)
+_SERVER_TLS_FILE_RE = re.compile(r"\b(?:TLS|SSLv23|DTLS|TLSv1(?:_[12])?)_server_method\s{0,4}\(|\bSSL_accept\s{0,4}\(|"
+                                 r"\bssl::context::(?:tls|sslv23|tlsv1\d?|tlsv1[123])_server\b|"
+                                 r"\bstream_base::server\b|\bstartServerEncryption\s{0,4}\(|"
+                                 r"\bOpenSSL::SSL::SSLServer\b|\bSSLVerifyClient\b")
+# a Swift delegate that evaluates the server's trust, or compares its certificate or key with one it pins
+_SWIFT_TRUST_CHECKED_RE = re.compile(r"\bSec(?:TrustEvaluate\w*|CertificateCopyData|TrustCopyKey|TrustCopyPublicKey|"
+                                     r"TrustGetCertificateAtIndex|TrustCopyCertificateChain)\s{0,4}\(")
+
+
+def _text_setting_is_code(code: str, text: str, m: "re.Match[str]") -> bool:
+    """True when the match, read in the comment-free text, is code outside its `key` and `value` groups (a string's
+    contents are blanked in the code view; its quotes are kept)."""
+    inside = set(range(*m.span("key"))) | set(range(*m.span("value")))
+    return all(k < len(code) and code[k] == text[k] for k in range(m.start(), m.end()) if k not in inside)
+
+
+def _empty_method_body(code: Sequence[str], i: int, start: int) -> bool:
+    """A Java or Kotlin method declared at line i, column start (a trust manager's checkServerTrusted), whose body
+    does nothing: `{}`, `{ }` over lines, `{ return; }`, or Kotlin's `= Unit`. A body that checks anything is not
+    empty, and a call has no body."""
+    rest = " ".join([code[i][start:]] + list(code[i + 1:i + 8]))
+    m = re.match(r"checkServerTrusted\s{0,4}\(", rest)
+    if not m:
+        return False
+    depth, k = 1, m.end()
+    while k < len(rest) and depth:                  # past the parameter list
+        depth += {"(": 1, ")": -1}.get(rest[k], 0)
+        k += 1
+    tail = rest[k:]
+    if re.match(r"\s{0,8}(?::\s{0,8}Unit\s{0,8})?=\s{0,8}Unit\b", tail):
+        return True
+    body = re.match(r"\s{0,8}(?::\s{0,8}Unit\s{0,8})?(?:throws\s[\w.,\s]{1,200}?)?\{(.*?)\}", tail, re.S)
+    return bool(body) and re.sub(r"\s+", "", body.group(1)) in ("", "return", "return;")
+
+
 @check("tls_verify_disabled")
 def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH105. `verify=False` is a TLS setting only for HTTP clients; on any
@@ -4078,6 +4128,8 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     # a pattern written for one language's syntax carries (?#L:lang,...) and runs only on that language's files
     pats = [p for p in pats if "(?#L:" not in p.pattern
             or sf.lang in re.search(r"\(\?#L:([\w,]{1,80})\)", p.pattern).group(1).split(",")]
+    texts = [p for p, langs in _TLS_TEXT_PATTERNS if sf.lang in langs]
+    server: Optional[bool] = None                   # whether the file sets up a server's TLS, read once if needed
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
         for pat in pats:
@@ -4088,13 +4140,41 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
                 break                       # an expected value in a test (toMatchObject({insecure: true}))
             if ("CERT_NONE" in pat.pattern or "check_hostname" in pat.pattern) and _server_tls_context(sf.code, i):
                 break                       # a server not asking clients for certificates: the default, not a hole
-            if pat.pattern.startswith(r"\bverify\s*="):
+            if any(s in pat.pattern for s in ("SSL_VERIFY_NONE", "verify_none", "VerifyNone", "VERIFY_NONE")):
+                if server is None:
+                    server = bool(_SERVER_TLS_FILE_RE.search("\n".join(sf.code)))
+                if server:
+                    break                   # the same: a server's context, which asks no client for a certificate
+                if "VERIFY_NONE" in pat.pattern and re.search(
+                        r"(?:[=!]=|\b(?:eq|eql|equal|be)\b\s{0,4}\(?|\bassert_equal\s{0,4}\(?)\s{0,4}$", line[:m.start()]):
+                    break                   # compared with, or expected in a test (eq(VERIFY_NONE)), not set
+            if pat.pattern.startswith((r"\bverify\s*=", r"\bverify\s{0,4}:")):
                 callee = _enclosing_callee(sf.code, i, m.start())
                 if callee is None:
                     # `session.verify = False` is the TLS switch of a client object
                     if not re.search(r"(?i)\b\w*(?:session|sess|client|http)\w*\.verify\s*=\s*False", line):
                         break
                 elif not _HTTP_CALLEE_RE.search(callee):
+                    break
+            if "checkServerTrusted" in pat.pattern and not _empty_method_body(sf.code, i, m.start()):
+                break                       # a trust manager that checks, or a call to one
+            if "proceed" in pat.pattern and not any("onReceivedSslError" in sf.code[j]
+                                                    for j in range(max(0, i - 12), i + 1)):
+                break                       # Android's SslErrorHandler.proceed() only, in the error handler
+            if "useCredential" in pat.pattern and _SWIFT_TRUST_CHECKED_RE.search("\n".join(sf.code)):
+                break                       # the delegate evaluates the trust, or pins a certificate, first
+            if "badCertificateCallback" in pat.pattern:
+                tail = " ".join([line[m.end():]] + list(sf.code[i + 1:i + 3]))
+                if re.match(r"\s{0,8}(?:null\b|\([^()]{0,160}\)\s{0,8}=>\s{0,8}false\b)", tail):
+                    break                   # a callback that refuses, or none
+                if not re.match(r"\s{0,8}\([^()]{0,160}\)\s{0,8}=>\s{0,8}true\b", tail):
+                    # Dart calls it only for a certificate its checks refused: one that accepts some (a pinned
+                    # fingerprint, one host) decides for itself what to trust
+                    out.append(make_finding(rule, sf, i + 1, column=m.start() + 1, severity="minor",
+                                            confidence="medium",
+                                            message="A callback of the program's own decides which certificates the "
+                                                    "platform's checks refused are accepted anyway. Check what it "
+                                                    "accepts."))
                     break
             if "custom_certificate_verifier" in pat.pattern:
                 # rustls: a verifier of the program's own replaces the platform's checks; it may pin a certificate
@@ -4105,6 +4185,13 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
                 break
             out.append(make_finding(rule, sf, i + 1, column=m.start() + 1))
             break
+        else:
+            text = sf.nocomment[i] if i < len(sf.nocomment) else ""
+            for tpat in texts:
+                tm = tpat.search(text)
+                if tm and _text_setting_is_code(line, text, tm):
+                    out.append(make_finding(rule, sf, i + 1, column=tm.start() + 1))
+                    break
     return out
 
 
