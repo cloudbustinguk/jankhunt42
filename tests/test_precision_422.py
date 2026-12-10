@@ -3,7 +3,7 @@ import unittest
 
 import _util
 from jh_core import source_from_text
-from jh_rules import ScanOptions, scan_sources
+from jh_rules import HASH_MESSAGE, ScanOptions, scan_sources
 
 
 def scan(rule, text, path):
@@ -303,5 +303,6 @@ class HashMessageSurvivesDocumentation(unittest.TestCase):
         for path in ("record.txt", "docs/setup.md", "tests/fixture.yml"):
             with self.subTest(path=path):
                 found = scan("JH101", line, path)
-                self.assertTrue(found and found[0].message.startswith("The value is shaped like a password hash"))
+                # the explanation alone: a hash is not checked as "an example, not a real credential"
+                self.assertEqual([f.message for f in found], [HASH_MESSAGE])
 
