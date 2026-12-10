@@ -317,8 +317,6 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                 add(i, i, "The promise's error is caught and dropped.", explained=_explains(sf.raw[i], "//"),
                     body="", raised=False)
                 continue
-            if _filter_hands_on(line):
-                continue
             # Comments can explain cleanup; a failed consequential operation still needs review.
             if re.search(r"\bcatch\b[^{]*\{\s*\}\s*;?\s*$", line):
                 add(i, i, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//"))
@@ -353,8 +351,6 @@ _DART_ON_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?on\s{1,4}[\w.]{1,80}(?:<[\w.<>
 # `catch (Exception ex) when (ex is HttpRequestException)`
 _CATCH_ALONE_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?catch\b(?:\s{0,4}\([^(){};]{0,200}\))?"
                              r"(?:\s{1,4}when\s{0,4}\(.{0,300}\))?\s{0,4}$")
-_CATCH_FILTER_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}[\w.<>,?\s]{1,120}?\s([A-Za-z_]\w{0,60})\s{0,4}\)\s{0,4}"
-                              r"when\s{0,4}\((.{0,300})\)")
 
 
 # Go: `if err != nil {` (with or without an init statement) and `if r := recover(); r != nil {`, the block closed on
@@ -415,13 +411,6 @@ def _next_code_line(sf: SourceFile, i: int) -> int:
     while j < len(sf.code) and not sf.code[j].strip():
         j += 1
     return j
-
-
-def _filter_hands_on(line: str) -> bool:
-    """A C# exception filter that passes the caught exception into a call (`catch (Exception ex) when (Log(ex))`):
-    the error is handed to that code before the empty block, so the block does not swallow it."""
-    m = _CATCH_FILTER_RE.search(line)
-    return bool(m) and re.search(r"[\w>]\s{0,4}\([^()]{0,200}\b%s\b" % re.escape(m.group(1)), m.group(2)) is not None
 
 
 # JavaScript/TypeScript: .catch(() => {}), .catch(_ => undefined), .catch(function () {}), .catch(() => null)

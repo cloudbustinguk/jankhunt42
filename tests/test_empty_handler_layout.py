@@ -86,11 +86,15 @@ class ExceptionFilters(unittest.TestCase):
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception ex) when (ex is IOException)\n"
                                                  "        {\n        }\n")), [(9, "minor")])
 
-    def test_a_filter_that_passes_the_exception_on(self):
+    def test_a_filter_that_passes_the_exception_to_a_call_is_still_empty(self):
+        """A call in a filter decides whether to catch (`when (IsTransient(ex))` is the common form). Nothing shows it
+        handled the error, and a name is no evidence that it did, so the empty block is still reported."""
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception ex) when (LogAndContinue(ex))\n"
-                                                 "        {\n        }\n")), [])
+                                                 "        {\n        }\n")), [(9, "minor")])
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception ex) when (_log.Record(\"sync\", ex))"
-                                                 " { }\n")), [])
+                                                 " { }\n")), [(9, "minor")])
+        self.assertEqual(found("src/Sync.cs", cs("        catch (COMException ex) when (Com.IsUnavailable(ex)) { }\n")),
+                         [(9, "minor")])
 
     def test_a_call_that_does_not_take_the_exception_hands_nothing_on(self):
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception ex) when (IsRetryable(attempt))\n"
