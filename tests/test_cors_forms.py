@@ -74,6 +74,13 @@ class SettingsAsData(unittest.TestCase):
 
     def test_header_strings(self):
         self.assertEqual(found("public/api.php", "<?php\nheader('Access-Control-Allow-Origin: *');\n"), [(2, "minor")])
+        for name, line in (("app.py", 'response.headers["Access-Control-Allow-Origin"] = "*"'),
+                           ("app.rb", "headers['Access-Control-Allow-Origin'] = '*'"),
+                           ("app.js", "res.headers['Access-Control-Allow-Origin'] = '*';"),
+                           ("Cors.cs", 'context.Response.Headers["Access-Control-Allow-Origin"] = "*";'),
+                           ("cors.go", 'w.Header()["Access-Control-Allow-Origin"] = []string{"*"}')):
+            self.assertEqual(found(name, line + "\n"), [(1, "minor")], line)
+        self.assertEqual(found("check.py", 'if response.headers["Access-Control-Allow-Origin"] == "*":\n    pass\n'), [])
         self.assertEqual(found("app.rb", "headers \"Access-Control-Allow-Origin\" => \"*\"\n"), [(1, "minor")])
         self.assertEqual(found("next.config.js", "{ key: \"Access-Control-Allow-Origin\", value: \"*\" },\n"), [(1, "minor")])
         self.assertEqual(found("Sources/App/M.swift", "response.headers[.accessControlAllowOrigin] = \"*\"\n"),

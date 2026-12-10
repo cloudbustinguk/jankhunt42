@@ -2139,6 +2139,8 @@ MUTANTS = [
     ('M1924-command-body-key', 'allowed-tools in the body is taken for frontmatter', 'jh_core.py', 'text[3:3 + end.start()] if end else ""))', 'text))', 'test_agent_config_forms.py'),
     ('M1925-command-any-folder', 'any markdown with allowed-tools frontmatter is a command file', 'jh_core.py', '    if "/commands/" not in low or not low.endswith(".md") or not text.startswith("---"):', '    if not low.endswith(".md") or not text.startswith("---"):', 'test_agent_config_forms.py'),
     ('M1926-skill-entry-claude-only', "a plugin's commands are not skill entries", 'jh_checks.py', '    return low.endswith("/skill.md") or ("/commands/" in low and low.endswith(".md"))', '    return low.endswith("/skill.md") or ("/.claude/commands/" in low and low.endswith(".md"))', 'test_agent_config_forms.py'),
+    ('M1827-cors-index-unread', 'a header set by index to "*" is not read', 'jh_rules.py', 'r"(?i)Access-Control-Allow-Origin[\'\\"]\\s{0,4}\\]\\s{0,4}=(?!=)', 'r"(?i)Access-Control-Allow-Originx[\'\\"]\\s{0,4}\\]\\s{0,4}=(?!=)', 'test_cors_forms.py'),
+    ('M1828-cors-index-comparison', 'comparing the header with == is read as setting it', 'jh_rules.py', 'r"(?i)Access-Control-Allow-Origin[\'\\"]\\s{0,4}\\]\\s{0,4}=(?!=)', 'r"(?i)Access-Control-Allow-Origin[\'\\"]\\s{0,4}\\]\\s{0,4}==?', 'test_cors_forms.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

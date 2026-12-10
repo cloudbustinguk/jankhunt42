@@ -446,6 +446,8 @@ RULES: List[Rule] = [
           r"(?i)Access-Control-Allow-Origin['\"]?\s*(?:=>|[:=])\s*['\"]\*",
           r"(?i)Access-Control-Allow-Origin['\"]\s*,\s*(?:value\s{0,4}:\s{0,4})?['\"]\*['\"]",        # setHeader("...", "*")
           r"(?i)Access-Control-Allow-Origin\s{0,4}:\s{0,4}\*\s{0,4}['\"]",          # header('Access-Control-Allow-Origin: *')
+          # headers["Access-Control-Allow-Origin"] = "*" (Go: = []string{"*"}); == compares, it does not set
+          r"(?i)Access-Control-Allow-Origin['\"]\s{0,4}\]\s{0,4}=(?!=)\s{0,4}(?:\[\]string\s{0,4}\{\s{0,4})?['\"]\*['\"]",
           # the header by its constant: Ktor, Vapor, Hummingbird
           r"(?:\bHttpHeaders\.AccessControlAllowOrigin|\.accessControlAllowOrigin)\s{0,4}(?:\]\s{0,4}=|,\s{0,4}(?:value\s{0,4}:"
           r"\s{0,4})?)\s{0,4}\"\*\"",
