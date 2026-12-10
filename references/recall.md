@@ -8,7 +8,8 @@ and for `JH107`, and it is not a guarantee about your repository.
 **The core.** Eight rules were measured first, on 9 December, and the gaps found were fixed: `JH101`, `JH102`,
 `JH103`, `JH104` (with `JH139`), `JH105`, `JH106` (with `JH140`), `JH115`, and `JH107`, which is not in the core.
 The other eight core rules, `JH109`, `JH201`, `JH132`, `JH134`, `JH111`, `JH703`, `JH704` and `JH712`, were added on
-10 December and are measured under [The rest of the core](#the-rest-of-the-core), so far before any fix.
+10 December and are measured under [The rest of the core](#the-rest-of-the-core), before and after the fixes for
+the gaps found.
 
 ## Method
 
@@ -90,8 +91,8 @@ Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
 
 ## The rest of the core
 
-The other eight core rules were added on 10 December, written to the same kind of brief and measured the same way,
-before any change to the rules.
+The other eight core rules were added on 10 December, written to the same kind of brief and measured the same way:
+once before any change to the rules, and again after the fixes.
 
 | rule | what the flawed files do | the safe files |
 |---|---|---|
@@ -114,17 +115,12 @@ handler around cleanup.
 
 ### The first set, before any fix
 
-<!-- core recall table: written by tests/test_recall.py --write -->
 | rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `JH109` | 2/5 | 2/5 | 2/5 | 1/5 | 0/5 | 3/5 | 0/5 | 1/5 | 0/5 | 3/5 | 0/5 | 3/5 | – | 17/60 |
 | `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 1/5 | 0/5 | 5/5 | – | 0/5 | 5/5 | 2/5 | 5/5 | 38/60 |
 | all | 7/10 | 5/10 | 5/10 | 6/10 | 4/10 | 4/10 | 0/10 | 6/10 | 0/5 | 3/10 | 5/10 | 5/10 | 5/5 | 55/120 |
 
-Flawed files reported: 55 of 120. Safe files reported anyway: 0 of 48.
-<!-- end of core recall table -->
-
-<!-- core files recall table: written by tests/test_recall.py --write -->
 | rule | flawed files reported | safe files reported anyway |
 |---|---:|---:|
 | `JH111` | 4/8 | 0/3 |
@@ -134,6 +130,34 @@ Flawed files reported: 55 of 120. Safe files reported anyway: 0 of 48.
 | `JH704` | 7/8 | 0/3 |
 | `JH712` | 5/6 | 0/3 |
 | all | 32/48 | 0/18 |
+
+Flawed files reported: 87 of 168. Safe files reported anyway: 0 of 66.
+
+### The first set, after the fixes
+
+The fixes were written against these files, so these numbers show what was fixed, not how well the rules read
+files nobody has studied: the held-out set below measures that.
+
+<!-- core recall table: written by tests/test_recall.py --write -->
+| rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C++ | all |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `JH109` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | – | 60/60 |
+| `JH201` | 5/5 | 3/5 | 3/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | – | 0/5 | 5/5 | 3/5 | 5/5 | 48/60 |
+| all | 10/10 | 8/10 | 8/10 | 10/10 | 9/10 | 10/10 | 10/10 | 10/10 | 5/5 | 5/10 | 10/10 | 8/10 | 5/5 | 108/120 |
+
+Flawed files reported: 108 of 120. Safe files reported anyway: 0 of 48.
+<!-- end of core recall table -->
+
+<!-- core files recall table: written by tests/test_recall.py --write -->
+| rule | flawed files reported | safe files reported anyway |
+|---|---:|---:|
+| `JH111` | 8/8 | 0/3 |
+| `JH132` | 8/8 | 0/3 |
+| `JH134` | 10/10 | 0/3 |
+| `JH703` | 8/8 | 0/3 |
+| `JH704` | 8/8 | 0/3 |
+| `JH712` | 6/6 | 0/3 |
+| all | 48/48 | 0/18 |
 <!-- end of core files recall table -->
 
 ### The held-out set
@@ -144,20 +168,43 @@ and one safe one per rule and language, and five flawed and two safe per configu
 fixes and once after. The writers' own short summaries of the forms they chose were read when they finished; the
 files were not.
 
-### What the first measurement shows
+### What the first set shows
 
-- **Half the flaws are missed, and no safe file is reported.**
-- **Cross-origin policies are read in few of their forms.** Missed: framework settings written as data rather than
+Before the fixes:
+
+- **Half the flaws were missed, and no safe file was reported.**
+- **Cross-origin policies were read in few of their forms.** Missed: framework settings written as data rather than
   as a header (Django's `CORS_ALLOW_ALL_ORIGINS`, Laravel's `config/cors.php`, rack-cors, gin, rs/cors, Echo, chi,
   Ktor's `anyHost()`, Vapor's `.all`), defaults that allow every origin (`cors()`, NestJS's `enableCors()`),
   Spring's `@CrossOrigin(origins = "*")`, and every file that sends the request's own origin back.
-- **Empty error handlers in Go and Rust are not read at all, and in C# one file of five is reported.** Missed in
-  C#: an empty `catch (Exception)` in an async method, a bare `catch { }`, a catch holding only a comment.
+- **Empty error handlers in Go and Rust were not read at all, and in C# one file of five was reported.** Missed in
+  C#: an empty catch with its braces on lines of their own, as C# is usually written.
 - **Configuration.** Missed: Bicep and ARM templates and an S3 bucket policy open to everyone; an Angular
   environment file, the `env` block of `next.config.js` and a public runtime config; curl into a shell in a
   Makefile or split over two lines, and a PowerShell download into `Invoke-Expression`; OpenCode's permissions and
-  model host, VS Code's terminal auto-approval, a Gemini CLI MCP server marked trusted; `Bash(*)` written as an
-  item of a YAML list.
+  model host, VS Code's terminal auto-approval, a Gemini CLI MCP server marked trusted; a plugin's slash command.
+
+What the fixes changed:
+
+- **`JH109`** reads the settings above, library defaults that allow every origin, and a response that sends the
+  request's own origin back, unless the code between reading it and sending it checks it against a list, a map, a
+  pattern or a named origin. A test that the origin is empty is not a check. With credentials allowed the finding is
+  major, without them minor, and each says why.
+- **`JH201`** reads C#'s empty catch however its braces are laid out, Go's error checked and then dropped and its
+  recovered panic dropped, and Dart's typed handler with no catch (`on SocketException {}`).
+- **`JH132`, `JH134`, `JH111`, `JH703`, `JH704` and `JH712`** read every configuration form listed above. A
+  service name in a variable no longer hides a name that ends in a secret word (a Maps signing secret is still a
+  secret).
+
+What is still not read, on purpose (the 12 flawed files still missed, all `JH201`):
+
+- **Rust's empty `Err` arms and JavaScript's `.catch(() => {})`** (6 files). Both readings were withdrawn on
+  8 December because most of what they reported on the corpus was wrong; they stay off until a fresh sample nobody
+  has seen is mostly right.
+- **Errors passed to a callback that ignores them** (6 files): Dart's `catchError((_) {})` and `onError: (_) {}`,
+  Node's error-first `(err) => {}`, TypeScript's `.catch(noop)` and an empty RxJS `error` callback, Kotlin's
+  `CoroutineExceptionHandler { _, _ -> }`. These are close to the withdrawn promise reading, and would need the
+  same corpus measurement before they are read.
 
 ## What it shows
 
