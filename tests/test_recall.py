@@ -42,6 +42,10 @@ TABLES = [
      "<!-- end of core recall table -->"),
     (CASES, CORE_FILES, "<!-- core files recall table: written by tests/test_recall.py --write -->",
      "<!-- end of core files recall table -->"),
+    (HELDOUT, CORE_CODE, "<!-- held-out core recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of held-out core recall table -->"),
+    (HELDOUT, CORE_FILES, "<!-- held-out core files recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of held-out core files recall table -->"),
 ]
 
 
