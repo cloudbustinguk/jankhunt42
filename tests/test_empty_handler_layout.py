@@ -163,5 +163,21 @@ class GoPanicsDropped(unittest.TestCase):
         self.assertEqual(found("store/run.go", go("\tdefer f.Close()\n")), [])
 
 
+class DartOn(unittest.TestCase):
+
+    def dart(self, handler):
+        return ("Future<void> sync() async {\n  try {\n    await api.pull();\n  }" + handler + "\n}\n")
+
+    def test_typed_handler_without_catch(self):
+        self.assertEqual(found("lib/sync.dart", self.dart(" on SocketException {}")), [(4, "minor")])
+        self.assertEqual(found("lib/sync.dart", self.dart(" on SocketException {\n  }")), [(4, "minor")])
+
+    def test_a_handler_that_does_something_is_not_reported(self):
+        self.assertEqual(found("lib/sync.dart", self.dart(" on SocketException {\n    retry();\n  }")), [])
+
+    def test_extensions_and_mixins_are_not_handlers(self):
+        self.assertEqual(found("lib/x.dart", "extension Trim on String {\n}\nmixin Loud on Animal {}\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -300,6 +300,13 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     explained=any(_explains(sf.raw[k], "#") for k in range(i, j + 1)))
     else:
         for i, line in enumerate(sf.code):
+            if sf.lang == "dart" and "on" in line:
+                on = _DART_ON_RE.match(line)
+                if on:
+                    end = i if on.group(1) else _next_code_line(sf, i)
+                    if end < len(sf.code) and (end == i or re.match(r"^\s*\}\s*;?\s*$", sf.code[end])):
+                        add(i, end, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)))
+                    continue
             if not re.search(r"\bcatch\b", line):
                 continue
             promise = _JS_EMPTY_CATCH_RE.search(line) if PROMISE_JH201 and sf.lang in ("js", "ts", "vue", "svelte") else None
@@ -340,6 +347,8 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
     return out
 
 
+# Dart's typed handler with no catch: `on SocketException {}`, `} on FormatException {` then `}`
+_DART_ON_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?on\s{1,4}[\w.]{1,80}(?:<[\w.<>, ?]{1,80}>)?\s{0,4}\{\s{0,4}(\})?\s{0,4};?\s{0,4}$")
 # a catch clause alone on its line, its block starting on the next: `catch`, `} catch (IOException e)`,
 # `catch (Exception ex) when (ex is HttpRequestException)`
 _CATCH_ALONE_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?catch\b(?:\s{0,4}\([^(){};]{0,200}\))?"
