@@ -443,11 +443,47 @@ RULES: List[Rule] = [
       "Allowlist exact origins and do not combine wildcard origins with credentials.",
       confidence="medium", target="nocomment", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
       patterns=(
-          r"(?i)Access-Control-Allow-Origin['\"]?\s*[:=]\s*['\"]\*",
-          r"(?i)Access-Control-Allow-Origin['\"]\s*,\s*['\"]\*['\"]",        # setHeader("...", "*")
+          r"(?i)Access-Control-Allow-Origin['\"]?\s*(?:=>|[:=])\s*['\"]\*",
+          r"(?i)Access-Control-Allow-Origin['\"]\s*,\s*(?:value\s{0,4}:\s{0,4})?['\"]\*['\"]",        # setHeader("...", "*")
+          r"(?i)Access-Control-Allow-Origin\s{0,4}:\s{0,4}\*\s{0,4}['\"]",          # header('Access-Control-Allow-Origin: *')
+          # the header by its constant: Ktor, Vapor, Hummingbird
+          r"(?:\bHttpHeaders\.AccessControlAllowOrigin|\.accessControlAllowOrigin)\s{0,4}(?:\]\s{0,4}=|,\s{0,4}(?:value\s{0,4}:"
+          r"\s{0,4})?)\s{0,4}\"\*\"",
           r"(?i)origin\s*:\s*['\"]\*['\"]",
           r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]",
           r"(?i)CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
+          r"\bCORS_ALLOW_ALL_ORIGINS\s{0,4}=\s{0,4}True\b(?#L:python)",
+          r"['\"]\*['\"]\s{0,4}:\s{0,4}aiohttp_cors\.ResourceOptions\s{0,4}\((?#L:python)",
+          # JavaScript/TypeScript: the cors, @koa/cors and hono packages and NestJS allow every origin by default
+          r"(?#cors_import)\bcors\s{0,4}\(\s{0,4}\)(?#L:js,ts)",
+          r"\.enableCors\s{0,4}\(\s{0,4}\)(?#L:js,ts)",
+          r"(?#cors_mirror)(?#mentions_cors)\borigin\s{0,4}:\s{0,4}true\b(?#L:js,ts)",
+          r"(?#cors_mirror)\borigin\s{0,4}:\s{0,4}(?:async\s{1,4})?(?:function\s{0,4})?\(\s{0,4}\w{1,40}\s{0,4},\s{0,4}(\w{1,40})"
+          r"\s{0,4}(?::\s{0,4}\w{1,40}\s{0,4})?\)\s{0,4}(?:=>)?\s{0,4}\{?\s{0,4}(?:return\s{1,4})?\1\s{0,4}\(\s{0,4}null\s{0,4},\s{0,4}"
+          r"true\s{0,4}\)(?#L:js,ts)",
+          r"(?#cors_mirror)\borigin\s{0,4}:\s{0,4}(?:async\s{1,4})?\(?\s{0,4}(\w{1,40})\s{0,4}\)?\s{0,4}=>\s{0,4}\1\.(?:get\s{0,4}\("
+          r"\s{0,4}['\"][Oo]rigin['\"]\s{0,4}\)|request\.header\.origin\b|headers\.origin\b)(?#L:js,ts)",
+          # Java and Kotlin: Spring's annotation and builders, Ktor's plugin
+          r"@CrossOrigin\s{0,4}\(\s{0,4}(?:(?:origins|value|originPatterns)\s{0,4}=\s{0,4})?[\[{]?\s{0,4}\"\*\"(?#L:java,kotlin)",
+          r"\.allowedOrigin(?:Pattern)?s\s{0,4}\(\s{0,4}\"\*\"(?#L:java,kotlin)",
+          r"\b(?:set)?[aA]llowedOrigin(?:Pattern)?s\s{0,4}(?:=|\()\s{0,4}(?:(?:java\.util\.)?(?:List\.of|Arrays\.asList|"
+          r"Collections\.singletonList|Set\.of)|listOf|mutableListOf|setOf|arrayOf)\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:java,kotlin)",
+          r"\baddAllowedOrigin(?:Pattern)?\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:java,kotlin)",
+          r"\banyHost\s{0,4}\(\s{0,4}\)(?#L:kotlin)",
+          # Go: gin-contrib/cors, rs/cors, go-chi/cors, Echo
+          r"\bAllowAllOrigins\s{0,4}(?::|=)\s{0,4}true\b(?#L:go)",
+          r"\bAllow(?:ed)?Origins\s{0,4}(?::|=)\s{0,4}\[\]string\s{0,4}\{\s{0,4}\"(?:https?://)?\*\"(?#L:go)",
+          r"\bcors\.(?:AllowAll|Default)\s{0,4}\(\s{0,4}\)(?#L:go)",
+          r"\bmiddleware\.CORS\s{0,4}\(\s{0,4}\)(?#L:go)",
+          r"\bAllowOriginFunc\s{0,4}:\s{0,4}func\s{0,4}\(\s{0,4}\w{1,40}\s{1,4}string\s{0,4}\)\s{0,4}bool\s{0,4}\{\s{0,4}return"
+          r"\s{1,4}true\s{0,4}\}(?#L:go)",
+          # PHP: Laravel's config/cors.php; Ruby: rack-cors
+          r"['\"]allowed_origins['\"]\s{0,4}=>\s{0,4}\[\s{0,4}['\"]\*['\"](?#L:php)",
+          r"^\s{0,80}origins\s{0,4}\(?\s{0,4}(?:['\"]\*['\"]|/\.[*+]/)(?#L:ruby)",
+          # Swift: Vapor's CORSMiddleware; Dart: shelf_cors_headers, whose defaults send any origin back
+          r"(?#cors_mirror)\ballowedOrigin\s{0,4}:\s{0,4}\.originBased\b(?#L:swift)",
+          r"\ballowedOrigin\s{0,4}:\s{0,4}\.all\b(?#L:swift)",
+          r"(?#cors_mirror)(?#shelf_cors)\bcorsHeaders\s{0,4}\(\s{0,4}\)(?#L:dart)",
           # Python: Flask-CORS, by origins="*", a resources map with "origins": "*", or CORS(app) alone (every origin)
           r"\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4},[^)\n]{0,300}\borigins\s{0,4}=\s{0,4}['\"]\*['\"](?#L:python)",
           r"\bCORS\s{0,4}\([^)\n]{0,300}['\"]origins['\"]\s{0,4}:\s{0,4}['\"]\*['\"](?#L:python)",
@@ -457,9 +493,17 @@ RULES: List[Rule] = [
           r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)(?#L:rust)",
           r"\bCors::permissive\s{0,4}\(\s{0,4}\)(?#L:rust)",
           r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"(?#cors_mirror)\bAllowOrigin::mirror_request\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\bAllowedOrigins::all\s{0,4}\(\s{0,4}\)(?#L:rust)",
           # C#: ASP.NET Core's policy builder
           r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)(?#L:csharp)",
           r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)(?#L:csharp)",
+          r"\.WithOrigins\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:csharp)",
+          r"\bEnableCors(?:Attribute)?\s{0,4}\(\s{0,4}(?:origins\s{0,4}:\s{0,4})?\"\*\"(?#L:csharp)",
+          # any language: the request's own Origin sent back as the allowed origin, unless the code between the read
+          # and the header checks it against a list (_cors_reflects)
+          r"(?#cors_reflect)(?i:access-control-allow-origin['\"]?|accesscontrolalloworigin|access_control_allow_origin)"
+          r"\s{0,4}(?:\]\s{0,4}=(?!=)|=>|:\s{0,4}['\"]\s{0,4}\.|[:=,])\s{0,4}(?:value\s{0,4}:\s{0,4})?(?P<value>[^\s'\"`*][^\n]{0,160})",
       )),
     R("JH110", "World-writable permissions", "major", "security",
       "chmod 777 makes files or executables writable by every local user.",
@@ -1919,7 +1963,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             re.match(r'hashed_secret"?\s{0,8}:', m.group(0)):
                         continue            # a hash a secret scanner wrote into its baseline, not a secret
                     if rule.id == "JH109" and "CORS_ORIGIN_ALLOW_ALL" not in pat.pattern and \
-                            not _CORS_CREDENTIALS_RE.search(sf.text):
+                            "CORS_ALLOW_ALL_ORIGINS" not in pat.pattern and not _CORS_CREDENTIALS_RE.search(sf.text):
                         severity, confidence = "minor", "medium"
                         message = ("A wildcard origin lets any site call this endpoint, but browsers send no cookies or "
                                    "credentials to a wildcard origin; it matters when the endpoint trusts network "
@@ -2023,6 +2067,22 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                        "string is not on this statement; check where it comes from.")
                     if rule.id == "JH109" and pat.pattern.startswith("(?#flask_cors)") and "flask_cors" not in sf.text:
                         continue                # CORS(app) means every origin only for Flask-CORS
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#cors_import)") and \
+                            not _JS_CORS_IMPORT_RE.search(sf.text):
+                        continue                # cors() means every origin only for the cors, @koa/cors and hono packages
+                    if rule.id == "JH109" and "(?#mentions_cors)" in pat.pattern and "cors" not in sf.text.lower():
+                        continue                # origin: true is a cors package option only where cors is in sight
+                    if rule.id == "JH109" and "(?#shelf_cors)" in pat.pattern and "shelf_cors_headers" not in sf.text:
+                        continue
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#cors_reflect)") and \
+                            not _cors_reflects(sf, idx, m.group("value")):
+                        continue
+                    if rule.id == "JH109" and (pat.pattern.startswith("(?#cors_reflect)") or
+                                               pat.pattern.startswith("(?#cors_mirror)")):
+                        if _CORS_CREDENTIALS_RE.search(sf.text):
+                            severity, confidence, message = rule.severity, None, CORS_REFLECT_MESSAGE
+                        else:
+                            severity, confidence, message = "minor", "medium", CORS_REFLECT_MINOR
                     if rule.id == "JH109" and _inside_prose_string(sf.nocomment[idx - 1], m.start()):
                         continue                # advice text ("origin: '*' lets any website ..."), not a setting
                     if rule.id in ("JH124", "JH125") and _inside_regex_literal(sf.nocomment[idx - 1], m.start()):
@@ -2564,12 +2624,77 @@ _WEB_FRAMEWORK_RE = re.compile(r"^\s*(?:from|import)\s+(?:flask\w*|quart|django|
 
 
 # a wildcard CORS origin is dangerous with credentials (some frameworks then reflect the origin)
-_CORS_CREDENTIALS_RE = re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*[:=,]\s*['\"]?true|"
+_JS_CORS_IMPORT_RE = re.compile(r"""(?:require\s{0,4}\(\s{0,4}|from\s{1,4}|import\s{1,4})['"](?:cors|@koa/cors|hono/cors)['"]""")
+_CORS_CREDENTIALS_RE = re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*(?:=>|[:=,])\s*(?:value\s{0,4}:\s{0,4})?['\"]?true|"
+                                  r"AccessControlAllowCredentials\s{0,4}(?:\]\s{0,4}=|,)\s{0,4}(?:value\s{0,4}:\s{0,4})?\"true\"|"
+                                  r"['\"]supports_credentials['\"]\s{0,4}=>\s{0,4}true\b|\ballow_credentials\s{0,4}:\s{0,4}true\b|"
+                                  r"\bSupportsCredentials\s{0,4}=\s{0,4}true\b|"
                                   r"\bcredentials\s*:\s*true\b|\b(?:supports|allow)_credentials\s*=\s*True\b|"
                                   r"\bCORS_ALLOW_CREDENTIALS\s*=\s*True\b|\bAllowCredentials\s*\(\s*\)|"
                                   r"allowCredentials\s*[:=(]\s*['\"]?true\b|\bAllowAnyOrigin\(\)\.AllowCredentials|"
                                   r"\.allow_credentials\s{0,4}\(\s{0,4}true\s{0,4}\)|\.supports_credentials\s{0,4}\(\s{0,4}\)|"
                                   r"\bCorsLayer::very_permissive\b|\bCors::permissive\b")
+# JH109: where a value sent back as the allowed origin came from, and whether the code checked it first
+_ORIGIN_READ_RE = re.compile(
+    r"(?i)(?:\b(?:headers?|META|environ|env|request|req|ctx)\b(?:\(\s{0,4}\))?\s{0,4}(?:(?:\.|->)\s{0,4}(?:get|getHeader|header|"
+    r"getFirst|first|get_header)\s{0,4}\(\s{0,4}(?:name\s{0,4}:\s{0,4})?|\[\s{0,4})(?:['\"](?:http_)?origin['\"]|\.origin\b|"
+    r"HttpHeaders\.Origin\b|HeaderNames\.Origin\b|(?:header::)?ORIGIN\b)|\$_SERVER\s{0,4}\[\s{0,4}['\"]HTTP_ORIGIN['\"]|"
+    r"\bheaders?\.origin\b|\brequest\.origin\b)")
+_ORIGIN_EMPTINESS = ("isnullorempty", "isnullorwhitespace", "isempty", "isnotempty", "isblank", "isnotblank", "empty",
+                     "isset", "strlen", "len", "count", "blank", "present", "string")
+CORS_REFLECT_MESSAGE = ("The response sends the request's own Origin back as the allowed origin, with credentials "
+                        "allowed, so any website can call this API from a visitor's browser as the signed-in user.")
+CORS_REFLECT_MINOR = ("The response sends the request's own Origin back as the allowed origin, so any website can call "
+                      "this endpoint from a visitor's browser. No credentials are allowed, so browsers send no cookies; "
+                      "it matters when the endpoint trusts network position (an intranet or localhost service) rather "
+                      "than a token.")
+
+
+def _origin_checked(lines: List[str], var: str) -> bool:
+    """Whether any of these lines tests `var` against a list, a map, a pattern or a literal origin. A test that it
+    is empty is not a check."""
+    v = r"(?<![\w$])%s(?!\w)" % re.escape(var)
+    for line in lines:
+        if re.search(r"\.(?:contains|containskey|includes|has|haskey|include\?|indexof|test|match|matches|ismatch|exec|"
+                     r"member\?)\s{0,4}\([^()\n]{0,80}%s" % v, line, re.I) or \
+                re.search(r"%s\s{0,4}\.\s{0,4}(?:startswith|endswith|hasprefix|hassuffix|starts_with|ends_with|matches|"
+                          r"match\??|in\?)\s{0,4}\(" % v, line, re.I) or \
+                re.search(r"%s\s{0,4}=~|\bin_array\s{0,4}\(\s{0,4}%s|%s\s{1,4}(?:not\s{1,4})?in\s{1,4}[\w(\[{]" % (v, v, v), line) or \
+                re.search(r"\[\s{0,4}%s\s{0,4}\]" % v, line) or \
+                re.search(r"%s\s{0,4}(?:===?|!==?)\s{0,4}['\"]https?:|['\"]https?:[^'\"\n]{0,200}['\"]\s{0,4}(?:===?|!==?)\s{0,4}%s" % (v, v),
+                          line) or \
+                re.search(r"%s\s{0,4}===?\s{0,4}[A-Za-z_][\w.]{0,60}(?![\w(])" % v, line) and \
+                not re.search(r"%s\s{0,4}===?\s{0,4}(?:null|nil|None|undefined|true|false)\b" % v, line):
+            return True
+        for call in re.finditer(r"([A-Za-z_][\w.]{0,80})\s{0,4}\(\s{0,4}%s\s{0,4}[,)]" % v, line):
+            name = call.group(1).rsplit(".", 1)[-1].lower()
+            if name not in _ORIGIN_EMPTINESS and re.search(r"\b(?:if|elif|elsif|unless|when|guard|case)\b|&&|\|\||\?", line):
+                return True
+    return False
+
+
+def _cors_reflects(sf: SourceFile, idx: int, value: str) -> bool:
+    """A JH109 header set to a value on line idx: True when that value is the request's own Origin, read on the line or
+    assigned from it in the 20 lines above, and nothing between the read and the header checks it against a list."""
+    lines = sf.nocomment
+    if _ORIGIN_READ_RE.search(value):
+        return not _origin_checked(lines[max(0, idx - 7):idx], "origin") and \
+            not _origin_checked(lines[max(0, idx - 7):idx], "Origin")
+    m = re.match(r"\s{0,4}(\$?[A-Za-z_]\w{0,60})\s{0,4}(?:[),;\]}]|\?\?|\|\||$)", value)
+    if not m or m.group(1).lower() in ("null", "nil", "none", "undefined", "true", "false"):
+        return False
+    var = m.group(1)
+    assign = re.compile(r"(?<![\w$.])%s\s{0,4}(?::\s{0,4}[\w?<>\[\]]{1,40}\s{0,4})?(?::=|=(?![=>~]))" % re.escape(var))
+    for k in range(idx - 1, max(-1, idx - 21), -1):
+        a = assign.search(lines[k])
+        if a and _ORIGIN_READ_RE.search(lines[k], a.end()):
+            # checked under its own name, or as the request's origin before it was copied (`x = ok(origin) ? origin : y`)
+            return not any(_origin_checked(lines[k:idx], name) for name in (var, "origin", "Origin"))
+        if a:
+            return False                # assigned from something else nearer the header
+    return False
+
+
 # a key inside a code sample that is itself a string: 'API_KEY = "sk-..."', '{"key":"sk-..."}'
 _CODE_SAMPLE_SECRET_RE = re.compile(r"""(?<![\w\\])(["'])(?:(?!\1)[^\n])*?\b[A-Za-z_][\w.]*(?:(?!\1)["'])?\s*[:=]\s*"""
                                     r"""(?:(?!\1)["'])?(?:Bearer\s+)?[\w\-]+$""")
