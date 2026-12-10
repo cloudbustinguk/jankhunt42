@@ -1490,6 +1490,119 @@ def _service_role_jwt(value: str) -> bool:
     return _jwt_role(value) == "service_role"
 
 
+# configuration a framework compiles into the browser bundle: Angular's environment files, the env block of the
+# Next.js config, and runtimeConfig.public in the Nuxt config
+_ANGULAR_ENV_PATH_RE = re.compile(r"(?:^|/)src/environments?/environment(?:\.[\w-]{1,40})?\.ts$")
+_NEXT_CONFIG_RE = re.compile(r"(?:^|/)next\.config\.(?:js|mjs|cjs|ts|mts)$")
+_NUXT_CONFIG_RE = re.compile(r"(?:^|/)nuxt\.config\.(?:js|mjs|ts|mts)$")
+_SECRET_NAME_END_RE = re.compile(r"(?:^|_)" + _SECRET_WORDS + _SECRET_QUALIFIER + r"$")
+_OBJECT_KEY_RE = re.compile(r"""(?:(['"])([A-Za-z_$][\w$-]{0,80})\1|([A-Za-z_$][\w$]{0,80}))\s{0,4}:(?!:)""")
+_LITERAL_PAIR_RE = re.compile(r"""(?:^|[{,])\s{0,80}(?:(['"])([A-Za-z_$][\w$-]{0,80})\1|([A-Za-z_$][\w$]{0,80}))\s{0,4}:"""
+                              r"""\s{0,4}(['"`])([^'"`\n]{0,400})\4""")
+_ENV_READ_NAME_RE = re.compile(r"""process\.env(?:\.([A-Za-z_]\w{0,80})|\[\s{0,4}['"]([A-Za-z_]\w{0,80})['"])""")
+_VALUE_REFERENCE_RE = re.compile(r"\$\{|\{\{|^\$|^%|<")
+_VALUE_PLACEHOLDER_RE = re.compile(r"(?i)your[_-]|xxx|changeme|change[_-]me|replace[_-]?me|placeholder|example|redacted")
+ANGULAR_ENV_MESSAGE = ("%s %s in an Angular environment file, which is compiled into the browser bundle for every "
+                       "visitor.")
+NEXT_ENV_MESSAGE = ("%s %s and is listed under env in the Next.js config, which inlines its value into the "
+                    "JavaScript bundle at build time; any client code that reads it sends the secret to every visitor.")
+NUXT_PUBLIC_MESSAGE = ("%s %s and sits under runtimeConfig.public in the Nuxt config, which Nuxt sends to the browser "
+                       "for every visitor.")
+
+
+def _browser_secret_name(name: str) -> bool:
+    """A camelCase, snake_case or SCREAMING_CASE name that ends in a secret word (secretKey, serviceRoleKey,
+    OPENAI_API_KEY). A name that ends in a secret word is read as one even when it also names a service whose other
+    keys are public (a Maps signing secret is still a secret)."""
+    n = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).replace("-", "_").upper()
+    return bool(_SECRET_NAME_END_RE.search(n))
+
+
+def _object_keys(sf: SourceFile, line_idx: int, col: int) -> List[Tuple[int, str, int]]:
+    """(line index, key, column after its colon) for each key of the object literal whose `{` is at
+    sf.code[line_idx][col], at its own level only. Braces and commas are counted in sf.code, where strings and
+    comments are blanked; keys are read from sf.nocomment, which keeps the strings in the same columns."""
+    out: List[Tuple[int, str, int]] = []
+    depth, expect_key = 0, False
+    for i in range(line_idx, min(len(sf.code), line_idx + 400)):
+        code, text = sf.code[i], sf.nocomment[i] if i < len(sf.nocomment) else sf.code[i]
+        j = col if i == line_idx else 0
+        while j < len(code):
+            ch = code[j]
+            if ch in "{[(":
+                depth += 1
+                expect_key = depth == 1
+            elif ch in "}])":
+                depth -= 1
+                if depth <= 0:
+                    return out
+                expect_key = False
+            elif ch == "," and depth == 1:
+                expect_key = True
+            elif expect_key and not ch.isspace():
+                expect_key = False
+                m = _OBJECT_KEY_RE.match(text, j)
+                if m:
+                    out.append((i, m.group(2) or m.group(3), m.end()))
+                    j = m.end()
+                    continue
+            j += 1
+    return out
+
+
+def _secret_hit(name: str, value: str) -> Optional[Tuple[str, str]]:
+    """Why a config key and the text of its value hold a secret, or None."""
+    lit = re.match(r"""\s{0,4}(['"`])([^'"`\n]{0,400})\1""", value)
+    if lit and (_SECRET_VALUE_RE.match(lit.group(2)) or _service_role_jwt(lit.group(2))):
+        return name, "holds a secret value"
+    if _browser_secret_name(name):
+        return name, "is named as a secret"
+    for m in _ENV_READ_NAME_RE.finditer(value):
+        if _browser_secret_name(m.group(1) or m.group(2)):
+            return name, "holds %s, which is named as a secret," % (m.group(1) or m.group(2))
+    return None
+
+
+def _browser_config_secrets(sf: SourceFile, rule: Rule) -> List[Finding]:
+    out: List[Finding] = []
+
+    def add(i: int, hit: Tuple[str, str], template: str) -> None:
+        out.append(make_finding(rule, sf, i + 1, evidence=redact_secrets(sf.raw[i].strip()),
+                                message=template % hit, extra={"variable": hit[0]}))
+
+    if _ANGULAR_ENV_PATH_RE.search(sf.rel):
+        for i, line in enumerate(sf.nocomment):
+            for m in _LITERAL_PAIR_RE.finditer(line):
+                name, value = m.group(2) or m.group(3), m.group(5)
+                if _SECRET_VALUE_RE.match(value) or _service_role_jwt(value):
+                    add(i, (name, "holds a secret value"), ANGULAR_ENV_MESSAGE)
+                    break
+                if _browser_secret_name(name) and len(value) >= 8 and not re.search(r"\s", value) and \
+                        not _FAKE_VALUES.match(value) and not _VALUE_PLACEHOLDER_RE.search(value) and \
+                        not _VALUE_REFERENCE_RE.search(value):
+                    add(i, (name, "is named as a secret and holds a literal value"), ANGULAR_ENV_MESSAGE)
+                    break
+        return out
+    blocks: List[Tuple[int, int, str]] = []
+    if _NEXT_CONFIG_RE.search(sf.rel):
+        for i, code in enumerate(sf.code):
+            for m in re.finditer(r"(?<![\w.$])env\s{0,4}:\s{0,4}\{", code):
+                blocks.append((i, m.end() - 1, NEXT_ENV_MESSAGE))
+    elif _NUXT_CONFIG_RE.search(sf.rel):
+        for i, code in enumerate(sf.code):
+            for m in re.finditer(r"(?<![\w.$])runtimeConfig\s{0,4}:\s{0,4}\{", code):
+                for k, key, after in _object_keys(sf, i, m.end() - 1):
+                    b = re.match(r"\s{0,4}\{", sf.code[k][after:]) if key == "public" else None
+                    if b:
+                        blocks.append((k, after + b.end() - 1, NUXT_PUBLIC_MESSAGE))
+    for i, col, template in blocks:
+        for k, key, after in _object_keys(sf, i, col):
+            hit = _secret_hit(key, sf.nocomment[k][after:])
+            if hit:
+                add(k, hit, template)
+    return out
+
+
 @check("public_env_secret")
 def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
@@ -1504,7 +1617,7 @@ def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
                 name, value = m.group(1), m.group(2)
                 if _SECRET_VALUE_RE.match(value) or _service_role_jwt(value):
                     hit = (name, "holds a secret value")
-                elif _PUBLIC_SECRET_NAME.search(name) and not _PUBLIC_BY_DESIGN.search(name):
+                elif _PUBLIC_SECRET_NAME.search(name):
                     hit = (name, "is named as a secret")
         else:
             code = sf.code[i] if i < len(sf.code) else line
@@ -1526,13 +1639,15 @@ def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
                     continue                # "...process.env.NEXT_PUBLIC_X..." inside a string is an example
                 if not (read or key or (in_code and (env_line or sf.lang in ("html", "docker")))):
                     continue
-                if not _PUBLIC_BY_DESIGN.search(m.group(1)):
-                    hit = (m.group(1), "is named as a secret")
-                    break
+                hit = (m.group(1), "is named as a secret")
+                break
         if hit:
             out.append(make_finding(rule, sf, i + 1, evidence=redact_secrets(_redact_env_value(sf.raw[i].strip())),
                                     message="%s %s, and its public prefix inlines it into the browser bundle for "
                                             "every visitor." % hit, extra={"variable": hit[0]}))
+    if sf.lang in ("js", "ts"):
+        seen = {f.line for f in out}
+        out.extend(f for f in _browser_config_secrets(sf, rule) if f.line not in seen)
     return out
 
 
