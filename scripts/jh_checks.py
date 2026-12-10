@@ -275,6 +275,11 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             add(i, end, "The error arm does nothing with the error.", explained=_explains(sf.raw[i], "//"),
                 body=scrutinee)
         return out
+    if sf.lang == "go":
+        # Go has no catch: an error checked and dropped, or a recovered panic dropped. The catch reading below still
+        # runs, as before, for what a Go string holds
+        for i, end, body, what in _go_empty_handlers(sf):
+            add(i, end, what, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)), body=body)
     if sf.lang == "python":
         for i, line in enumerate(sf.code):
             m = re.match(r"^(\s*)except\b([^:]*?):\s*(pass|\.\.\.)?\s*$", line)
@@ -341,6 +346,58 @@ _CATCH_ALONE_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?catch\b(?:\s{0,4}\([^(){};
                              r"(?:\s{1,4}when\s{0,4}\(.{0,300}\))?\s{0,4}$")
 _CATCH_FILTER_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}[\w.<>,?\s]{1,120}?\s([A-Za-z_]\w{0,60})\s{0,4}\)\s{0,4}"
                               r"when\s{0,4}\((.{0,300})\)")
+
+
+# Go: `if err != nil {` (with or without an init statement) and `if r := recover(); r != nil {`, the block closed on
+# the same line or the next line with code; `defer func() { recover() }()` on one line or three
+_GO_ERR_NAME = r"(?:err\w{0,20}|\w{1,40}(?:Err|Error)\w{0,10})"
+_GO_ERR_IF_RE = re.compile(r"^\s{0,80}if\s{1,4}(?:(?P<init>[^;{}\n]{1,300});\s{0,4})?(?P<var>%s)\s{0,4}!=\s{0,4}nil"
+                           r"\s{0,4}\{\s{0,4}(?P<close>\})?\s{0,4}$" % _GO_ERR_NAME)
+_GO_RECOVER_IF_RE = re.compile(r"^\s{0,80}if\s{1,4}(?P<var>\w{1,40})\s{0,4}:?=\s{0,4}recover\(\s{0,4}\)\s{0,4};\s{0,4}"
+                               r"(?P=var)\s{0,4}!=\s{0,4}nil\s{0,4}\{\s{0,4}(?P<close>\})?\s{0,4}$")
+_GO_DEFER_RE = re.compile(r"^\s{0,80}defer\s{1,4}func\s{0,4}\(\s{0,4}\)\s{0,4}\{\s{0,4}(?P<rest>.{0,80}?)\s{0,4}$")
+_GO_RECOVER_ONLY = r"(?:_\s{0,4}=\s{0,4})?recover\(\s{0,4}\)\s{0,4};?"
+GO_ERR_DROPPED = "The error is checked and then dropped: the block does nothing with it."
+GO_PANIC_DROPPED = "The recovered panic is dropped: nothing logs, returns or reports it."
+
+
+def _go_empty_handlers(sf: SourceFile) -> Iterator[Tuple[int, int, str, str]]:
+    """(line, last line, what failed, message) for each Go error check or recover that does nothing."""
+    code = sf.code
+    for i, line in enumerate(code):
+        if "nil" in line and "if" in line:
+            m = _GO_ERR_IF_RE.match(line) or _GO_RECOVER_IF_RE.match(line)
+            if not m:
+                continue
+            if m.group("close"):
+                end = i
+            else:
+                end = _next_code_line(sf, i)
+                if end >= len(code) or not re.match(r"^\s*\}\s*$", code[end]):
+                    continue
+            if "recover" in line:
+                yield i, end, "", GO_PANIC_DROPPED
+                continue
+            body = m.groupdict().get("init") or ""
+            if not body:
+                # the statement that set the error, a few lines up
+                var = re.escape(m.group("var"))
+                body = next((code[k] for k in range(i - 1, max(-1, i - 6), -1)
+                             if re.search(r"\b%s\s{0,4}(?:,\s{0,4}\w{1,40}\s{0,4}){0,4}:?=(?!=)" % var, code[k])), "")
+            yield i, end, body, GO_ERR_DROPPED
+        elif "defer" in line and "func" in line:
+            m = _GO_DEFER_RE.match(line)
+            if not m:
+                continue
+            rest = m.group("rest")
+            if re.fullmatch(_GO_RECOVER_ONLY + r"\s{0,4}\}\s{0,4}\(\s{0,4}\)", rest):
+                yield i, i, "", GO_PANIC_DROPPED
+            elif not rest:
+                j = _next_code_line(sf, i)
+                if j < len(code) and re.fullmatch(r"\s{0,80}" + _GO_RECOVER_ONLY + r"\s{0,4}", code[j]):
+                    k = _next_code_line(sf, j)
+                    if k < len(code) and re.fullmatch(r"\s{0,80}\}\s{0,4}\(\s{0,4}\)\s{0,4}", code[k]):
+                        yield i, k, "", GO_PANIC_DROPPED
 
 
 def _next_code_line(sf: SourceFile, i: int) -> int:

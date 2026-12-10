@@ -1,10 +1,11 @@
 """JH201 reads an empty catch block however its braces are laid out: on the catch line (`catch (X) {` then `}`), or
 on lines of their own, as C# and much Java, PHP and C++ write it. A C# exception filter that passes the caught
-exception into a call has handed the error on, in either layout. Invented text only."""
+exception into a call has handed the error on, in either layout. Go, which has no catch, is read for an error
+checked and then dropped, and a recovered panic dropped. Invented text only."""
 import unittest
 
 import _util  # noqa: F401  (puts scripts/ on the path)
-from jh_checks import AUTHOR_SAYS_NOTE
+from jh_checks import AUTHOR_SAYS_NOTE, GO_ERR_DROPPED, GO_PANIC_DROPPED
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
 
@@ -98,6 +99,68 @@ class ExceptionFilters(unittest.TestCase):
     def test_a_filter_naming_another_variable(self):
         self.assertEqual(found("src/Sync.cs", cs("        catch (Exception ex) when (Check(exit))\n"
                                                  "        {\n        }\n")), [(9, "minor")])
+
+
+def go(body):
+    return "package store\n\nfunc run() error {\n" + body + "\treturn nil\n}\n"
+
+
+class GoErrorsDropped(unittest.TestCase):
+
+    def test_checked_then_dropped_over_two_lines(self):
+        text = go("\t_, err := db.Exec(q)\n\tif err != nil {\n\t}\n")
+        self.assertEqual(found("store/run.go", text), [(5, "minor")])
+        self.assertEqual(messages("store/run.go", text), [GO_ERR_DROPPED])
+
+    def test_init_statement_and_braces_on_one_line(self):
+        self.assertEqual(found("store/run.go", go("\tif err := json.Unmarshal(b, &v); err != nil {}\n")), [(4, "minor")])
+
+    def test_what_failed_decides_the_level(self):
+        self.assertEqual(found("store/run.go", go("\tif err := store.Save(order); err != nil {\n\t}\n")),
+                         [(4, "major")])
+        self.assertEqual(found("store/run.go", go("\terr = svc.Charge(card)\n\tlog.Print(\"x\")\n"
+                                                  "\tif err != nil {\n\t}\n")), [(6, "major")])
+
+    def test_a_comment_alone_is_kept_and_labelled(self):
+        text = go("\tif err := cache.Warm(); err != nil {\n\t\t// warmed again on the next request\n\t}\n")
+        self.assertEqual(found("store/run.go", text), [(4, "minor")])
+        self.assertIn(AUTHOR_SAYS_NOTE, messages("store/run.go", text)[0])
+
+    def test_other_error_names(self):
+        self.assertEqual(found("store/run.go", go("\tif writeErr != nil {\n\t}\n")), [(4, "minor")])
+        self.assertEqual(found("store/run.go", go("\tif saveError != nil {}\n")), [(4, "minor")])
+
+    def test_a_block_that_handles_it_is_not_reported(self):
+        self.assertEqual(found("store/run.go", go("\tif err != nil {\n\t\treturn err\n\t}\n")), [])
+
+    def test_a_value_that_is_not_an_error_is_not_read(self):
+        self.assertEqual(found("store/run.go", go("\tif cfg != nil {\n\t}\n")), [])
+
+
+class GoPanicsDropped(unittest.TestCase):
+
+    def test_deferred_recover_on_one_line(self):
+        text = go("\tdefer func() { recover() }()\n")
+        self.assertEqual(found("store/run.go", text), [(4, "minor")])
+        self.assertEqual(messages("store/run.go", text), [GO_PANIC_DROPPED])
+        self.assertEqual(found("store/run.go", go("\tdefer func() { _ = recover() }()\n")), [(4, "minor")])
+
+    def test_deferred_recover_over_three_lines(self):
+        self.assertEqual(found("store/run.go", go("\tdefer func() {\n\t\trecover()\n\t}()\n")), [(4, "minor")])
+
+    def test_recover_checked_and_dropped(self):
+        text = go("\tdefer func() {\n\t\tif r := recover(); r != nil {\n\t\t}\n\t}()\n")
+        self.assertEqual(found("store/run.go", text), [(5, "minor")])
+        self.assertEqual(messages("store/run.go", text), [GO_PANIC_DROPPED])
+
+    def test_a_recover_that_is_used_is_not_reported(self):
+        self.assertEqual(found("store/run.go", go("\tdefer func() {\n\t\tif r := recover(); r != nil {\n"
+                                                  "\t\t\tlog.Print(r)\n\t\t}\n\t}()\n")), [])
+        self.assertEqual(found("store/run.go", go("\tdefer func() { recover(); unlock() }()\n")), [])
+
+    def test_a_deferred_func_doing_something_else_is_not_reported(self):
+        self.assertEqual(found("store/run.go", go("\tdefer func() {\n\t\tunlock()\n\t}()\n")), [])
+        self.assertEqual(found("store/run.go", go("\tdefer f.Close()\n")), [])
 
 
 if __name__ == "__main__":
