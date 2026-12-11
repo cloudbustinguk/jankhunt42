@@ -72,12 +72,14 @@ class SettingsAsData(unittest.TestCase):
                              [(1, "minor")])
             self.assertEqual(found("src/main/kotlin/a/Web.kt", "@CrossOrigin(origins = [\"*\"])\nclass Web\n"),
                              [(1, "minor")])
+            # a named origin is not every origin (with the reading on, so the check is tested)
+            self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(origins = \"https://app.corp.internal\")\n"),
+                             [])
         self.assertEqual(found("src/main/java/a/Web.java", "registry.addMapping(\"/**\").allowedOrigins(\"*\");\n"),
                          [(1, "minor")])
         self.assertEqual(found("src/main/java/a/Sec.java", "config.setAllowedOriginPatterns(List.of(\"*\"));\n"
                                "config.setAllowCredentials(true);\n"), [(1, "major")])
         self.assertEqual(found("src/main/kotlin/a/Cors.kt", "config.addAllowedOrigin(\"*\")\n"), [(1, "minor")])
-        self.assertEqual(found("src/main/java/a/Api.java", "@CrossOrigin(origins = \"https://app.corp.internal\")\n"), [])
 
     def test_cross_origin_is_withdrawn(self):
         """Withdrawn on 10 December: a global filter allowing only named origins often runs before the annotation."""
