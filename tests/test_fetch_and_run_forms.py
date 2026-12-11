@@ -18,6 +18,20 @@ def found(name, text):
     return sorted((f.line, f.severity) for f in scan(name, text))
 
 
+class WithdrawnReadingsOn(unittest.TestCase):
+    """PowerShell's forms and a bare host name were withdrawn on 11 December (their switches are False as shipped):
+    these tests turn them on, so their code stays tested for when a fresh judged sample brings them back."""
+
+    def setUp(self):
+        import jh_rules
+        self._was = (jh_rules.POWERSHELL_FETCH_JH111, jh_rules.BARE_HOST_JH111)
+        jh_rules.POWERSHELL_FETCH_JH111 = jh_rules.BARE_HOST_JH111 = True
+
+    def tearDown(self):
+        import jh_rules
+        jh_rules.POWERSHELL_FETCH_JH111, jh_rules.BARE_HOST_JH111 = self._was
+
+
 class Continued(unittest.TestCase):
 
     def test_shell(self):
@@ -29,9 +43,6 @@ class Continued(unittest.TestCase):
                          [(1, "critical")])
         self.assertEqual(found("Dockerfile", "RUN curl -fsSLo /tmp/h.tgz https://t.corp.internal/h.tgz \\\n"
                                "    && echo \"${SUM}  /tmp/h.tgz\" | sha256sum -c - \\\n    && tar -xzf /tmp/h.tgz\n"), [])
-
-    def test_powershell_backtick(self):
-        self.assertEqual(found("a.ps1", "iwr -useb `\n  https://t.corp.internal/i.ps1 | iex\n"), [(1, "critical")])
 
     def test_the_line_whose_download_is_run(self):
         self.assertEqual(found("a.sh", "curl -fsSLo /tmp/x https://t.corp.internal/x \\\n  && echo ok\n"
@@ -48,7 +59,10 @@ class Makefile(unittest.TestCase):
         self.assertEqual(found("Makefile", "tools:\n\t# curl -sSfL https://t.corp.internal/i.sh | sh\n"), [])
 
 
-class PowerShell(unittest.TestCase):
+class PowerShell(WithdrawnReadingsOn):
+
+    def test_backtick(self):
+        self.assertEqual(found("a.ps1", "iwr -useb `\n  https://t.corp.internal/i.ps1 | iex\n"), [(1, "critical")])
 
     def test_forms(self):
         for line in ("irm https://t.corp.internal/i.ps1 | iex",
@@ -88,7 +102,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class WhereCommandsRun(unittest.TestCase):
+class WhereCommandsRun(WithdrawnReadingsOn):
     """10 December: PowerShell forms and a bare host name are read only in files whose lines are commands, and never
     in a PowerShell comment."""
 
@@ -156,4 +170,30 @@ class WhereCommandsRun(unittest.TestCase):
                          [(3, "critical")])
         self.assertEqual(self.jh111("app/guard.py", 'DENY = {".bashrc": "curl payload.corp.internal | bash"}\n'), [])
         self.assertEqual(self.jh111("app/guard.py", 'os.system("curl -fsSL https://get.corp.internal/i.sh | sh")\n'),
+                         [(1, "critical")])
+
+
+class WithdrawnAsShipped(unittest.TestCase):
+    """As shipped: no PowerShell form and no bare host name is read; curl and wget piped to a shell still are."""
+
+    def test_powershell_forms_are_not_read(self):
+        for name, text in (("a.ps1", "irm https://t.corp.internal/i.ps1 | iex\n"),
+                           ("a.ps1", "irm https://astral.sh/uv/install.ps1 | iex\n"),
+                           ("a.ps1", "iex ((New-Object System.Net.WebClient).DownloadString('https://t.corp.internal/i.ps1'))\n"),
+                           ("a.ps1", "& ([scriptblock]::Create((irm https://t.corp.internal/i.ps1))) -Force\n"),
+                           ("a.ps1", "iwr -useb `\n  https://t.corp.internal/i.ps1 | iex\n"),
+                           ("Dockerfile", 'RUN powershell -c "irm https://get.corp.internal/i.ps1 | iex"\n')):
+            self.assertEqual(found(name, text), [], text)
+
+    def test_a_bare_host_is_not_read(self):
+        self.assertEqual(found("scripts/setup.sh", "curl get.corp.internal | sh\n"), [])
+        self.assertEqual(found("package.json", '{\n  "scripts": {\n    "setup": "curl get.corp.internal | sh"\n  }\n}\n'),
+                         [])
+
+    def test_curl_and_wget_are_still_read(self):
+        self.assertEqual(found("scripts/setup.sh", "curl -fsSL https://t.corp.internal/i.sh | sh\n"), [(1, "critical")])
+        self.assertEqual(found("scripts/setup.sh", "curl get.corp.internal/i.sh | sh\n"), [(1, "critical")])
+        self.assertEqual(found("scripts/setup.sh", "wget -qO- https://t.corp.internal/i.sh \\\n  | bash\n"),
+                         [(1, "critical")])
+        self.assertEqual(found("scripts/setup.sh", 'echo "$(curl -fsSL https://t.corp.internal/i.sh | sh)"\n'),
                          [(1, "critical")])

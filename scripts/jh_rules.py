@@ -445,7 +445,7 @@ RULES: List[Rule] = [
       patterns=(
           r"(?i)Access-Control-Allow-Origin['\"]?\s*(?:=>|[:=])\s*['\"]\*",
           r"(?i)Access-Control-Allow-Origin['\"]\s*,\s*(?:value\s{0,4}:\s{0,4})?['\"]\*['\"]",        # setHeader("...", "*")
-          r"(?i)Access-Control-Allow-Origin\s{0,4}:\s{0,4}\*\s{0,4}['\"]",          # header('Access-Control-Allow-Origin: *')
+          r"(?#one_string)(?i)Access-Control-Allow-Origin\s{0,4}:\s{0,4}\*\s{0,4}['\"]",          # header('Access-Control-Allow-Origin: *')
           # headers["Access-Control-Allow-Origin"] = "*" (Go: = []string{"*"}); == compares, it does not set
           r"(?i)Access-Control-Allow-Origin['\"]\s{0,4}\]\s{0,4}=(?!=)\s{0,4}(?:\[\]string\s{0,4}\{\s{0,4})?['\"]\*['\"]",
           # the header by its constant: Ktor, Vapor, Hummingbird
@@ -501,7 +501,7 @@ RULES: List[Rule] = [
           r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)(?#L:csharp)",
           r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)(?#L:csharp)",
           r"\.WithOrigins\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:csharp)",
-          r"\bEnableCors(?:Attribute)?\s{0,4}\(\s{0,4}(?:origins\s{0,4}:\s{0,4})?\"\*\"(?#L:csharp)",
+          r"(?#enable_cors)\bEnableCors(?:Attribute)?\s{0,4}\(\s{0,4}(?:origins\s{0,4}:\s{0,4})?\"\*\"(?#L:csharp)",
           # any language: the request's own Origin sent back as the allowed origin, unless the code between the read
           # and the header checks it against a list (_cors_reflects)
           r"(?#cors_reflect)(?i:access-control-allow-origin['\"]?|accesscontrolalloworigin|access_control_allow_origin)"
@@ -1750,6 +1750,19 @@ WITHDRAWN_READINGS_ON = False
 # origins runs first). Library settings that mirror every origin are still read.
 CORS_REFLECT_JH109 = False
 CROSS_ORIGIN_JH109 = False
+# Two JH111 readings withdrawn on 11 December, before release, because their judged sample on the corpus was well over
+# one in ten wrong. A PowerShell download handed to Invoke-Expression (10 of 23 judged wrong: install hints a script
+# only prints through a message function of its own, strings in tests and generated files), and a download from a
+# bare host name with no scheme, flag or path (`curl get.example.sh | sh`; both it added judged wrong: text describing
+# an attack, a printed hint). curl and wget piped to a shell are read as before.
+POWERSHELL_FETCH_JH111 = False
+BARE_HOST_JH111 = False
+# Two JH109 readings withdrawn from a language on 11 December, before release, on the same bar. Go's new forms: the
+# settings of gin, rs/cors, chi and Echo, and the header written as one string (3 of 19 judged wrong: a wildcard a
+# test passes to check it is refused, a hostile header in a test's input). C#'s EnableCors attribute with "*" (3 of 16
+# judged wrong: the attribute built in a unit test and applied to nothing). Other languages keep both forms.
+GO_SETTINGS_JH109 = False
+CSHARP_ENABLE_CORS_JH109 = False
 WITHDRAWN_READINGS = frozenset((
     ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
     ("JH501", "text"),
@@ -1939,7 +1952,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         if not words or m.start() + words[-1].start() >= first_len:
                             m = None
                     if m and rule.id == "JH111" and pat.pattern.startswith("(?#powershell)") and \
-                            sf.lang not in _COMMAND_LANGS:
+                            (not POWERSHELL_FETCH_JH111 or sf.lang not in _COMMAND_LANGS):
                         m = None                # PowerShell text in another language's string: a list, a test, a hint
                     if m and rule.id == "JH111" and sf.lang == "powershell":
                         hash_at = _powershell_comment_start(line)
@@ -2116,6 +2129,11 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if rule.id == "JH109" and pat.pattern.startswith("(?#cors_reflect)") and \
                             not (CORS_REFLECT_JH109 and _cors_reflects(sf, idx, m.group("value"))):
                         continue
+                    if rule.id == "JH109" and sf.lang == "go" and not GO_SETTINGS_JH109 and \
+                            ("(?#L:go)" in pat.pattern or pat.pattern.startswith("(?#one_string)")):
+                        continue                # withdrawn in Go on 11 December
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#enable_cors)") and not CSHARP_ENABLE_CORS_JH109:
+                        continue                # withdrawn on 11 December
                     if rule.id == "JH109" and pat.pattern.startswith("(?#cross_origin)") and not CROSS_ORIGIN_JH109:
                         continue
                     if rule.id == "JH109" and (pat.pattern.startswith("(?#cors_reflect)") or
@@ -2701,7 +2719,7 @@ def _pipe_to_shell_severity(line: str, match: str, lang: str = "shell") -> Optio
     between = re.sub(r"(?i)^\W*(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|iex|Invoke-Expression)\b|"
                      r"\|.*$", "", match)
     if not re.search(r"[-$/:]|http", between) and \
-            not (lang in _COMMAND_LANGS and re.search(r"\b[\w-]{1,63}\.[a-z]{2,24}\b", between)):
+            not (BARE_HOST_JH111 and lang in _COMMAND_LANGS and re.search(r"\b[\w-]{1,63}\.[a-z]{2,24}\b", between)):
         return None                     # no URL, host, variable, flag or path: a description of the pattern
     url = re.search(r"https?://[^\s\"'|)]+", match)
     if url and url.group(0).startswith("https://"):

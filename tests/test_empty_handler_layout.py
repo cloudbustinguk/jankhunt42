@@ -151,6 +151,15 @@ class GoErrorsDropped(unittest.TestCase):
 
 
 class GoPanicsDropped(unittest.TestCase):
+    """Withdrawn on 11 December (GO_RECOVER_JH201 is False as shipped): switched on here so the code stays tested."""
+
+    def setUp(self):
+        import jh_checks
+        self._was, jh_checks.GO_RECOVER_JH201 = jh_checks.GO_RECOVER_JH201, True
+
+    def tearDown(self):
+        import jh_checks
+        jh_checks.GO_RECOVER_JH201 = self._was
 
     def test_deferred_recover_on_one_line(self):
         text = go("\tdefer func() { recover() }()\n")
@@ -174,6 +183,17 @@ class GoPanicsDropped(unittest.TestCase):
     def test_a_deferred_func_doing_something_else_is_not_reported(self):
         self.assertEqual(found("store/run.go", go("\tdefer func() {\n\t\tunlock()\n\t}()\n")), [])
         self.assertEqual(found("store/run.go", go("\tdefer f.Close()\n")), [])
+
+
+class GoPanicsWithdrawn(unittest.TestCase):
+
+    def test_a_dropped_recover_is_not_read_as_shipped(self):
+        for body in ("\tdefer func() { recover() }()\n", "\tdefer func() { _ = recover() }()\n",
+                     "\tdefer func() {\n\t\tif r := recover(); r != nil {\n\t\t}\n\t}()\n"):
+            self.assertEqual(found("store/run.go", go(body)), [], body)
+
+    def test_an_error_checked_and_dropped_is_still_read(self):
+        self.assertEqual(found("store/run.go", go("\tif err != nil {\n\t}\n")), [(4, "minor")])
 
 
 class DartOn(unittest.TestCase):

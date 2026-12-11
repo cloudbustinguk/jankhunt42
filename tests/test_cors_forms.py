@@ -57,14 +57,15 @@ class SettingsAsData(unittest.TestCase):
         self.assertEqual(found("config/initializers/cors.rb", "allow do\n  origins 'https://app.corp.internal'\nend\n"), [])
 
     def test_go_packages(self):
-        self.assertEqual(found("cmd/api/main.go", "c := cors.New(cors.Options{\n\tAllowedOrigins: []string{\"*\"},\n})\n"),
-                         [(2, "minor")])
-        self.assertEqual(found("cmd/api/main.go", "config.AllowAllOrigins = true\n"), [(1, "minor")])
-        self.assertEqual(found("cmd/api/main.go", "r.Use(cors.Default())\n"), [(1, "minor")])
-        self.assertEqual(found("cmd/api/main.go", "e.Use(middleware.CORS())\n"), [(1, "minor")])
-        self.assertEqual(found("cmd/api/main.go", "AllowedOrigins: []string{\"https://*\", \"http://*\"},\n"),
-                         [(1, "minor")])
-        self.assertEqual(found("cmd/api/main.go", "AllowedOrigins: []string{\"https://*.corp.internal\"},\n"), [])
+        with switched_on("GO_SETTINGS_JH109"):
+            self.assertEqual(found("cmd/api/main.go", "c := cors.New(cors.Options{\n\tAllowedOrigins: []string{\"*\"},\n})\n"),
+                             [(2, "minor")])
+            self.assertEqual(found("cmd/api/main.go", "config.AllowAllOrigins = true\n"), [(1, "minor")])
+            self.assertEqual(found("cmd/api/main.go", "r.Use(cors.Default())\n"), [(1, "minor")])
+            self.assertEqual(found("cmd/api/main.go", "e.Use(middleware.CORS())\n"), [(1, "minor")])
+            self.assertEqual(found("cmd/api/main.go", "AllowedOrigins: []string{\"https://*\", \"http://*\"},\n"),
+                             [(1, "minor")])
+            self.assertEqual(found("cmd/api/main.go", "AllowedOrigins: []string{\"https://*.corp.internal\"},\n"), [])
 
     def test_spring(self):
         with switched_on("CROSS_ORIGIN_JH109"):
@@ -91,12 +92,13 @@ class SettingsAsData(unittest.TestCase):
         self.assertEqual(found("Sources/App/configure.swift", "let c = CORSMiddleware.Configuration(\n"
                                "    allowedOrigin: .all,\n)\n"), [(2, "minor")])
         self.assertEqual(found("Sources/App/configure.swift", "allowedOrigin: .any([\"https://app.corp.internal\"]),\n"), [])
-        self.assertEqual(found("src/Api/Controllers/A.cs", "[EnableCors(origins: \"*\", headers: \"*\", methods: \"*\")]\n"),
-                         [(1, "minor")])
-        self.assertEqual(found("src/Api/WebApiConfig.cs", "var cors = new EnableCorsAttribute(\"*\", \"*\", \"*\");\n"),
-                         [(1, "minor")])
+        with switched_on("CSHARP_ENABLE_CORS_JH109"):
+            self.assertEqual(found("src/Api/Controllers/A.cs", "[EnableCors(origins: \"*\", headers: \"*\", methods: \"*\")]\n"),
+                             [(1, "minor")])
+            self.assertEqual(found("src/Api/WebApiConfig.cs", "var cors = new EnableCorsAttribute(\"*\", \"*\", \"*\");\n"),
+                             [(1, "minor")])
+            self.assertEqual(found("src/Api/Controllers/A.cs", "[EnableCors(\"FrontendPolicy\")]\n"), [])
         self.assertEqual(found("src/Api/Program.cs", "p.WithOrigins(\"*\");\n"), [(1, "minor")])
-        self.assertEqual(found("src/Api/Controllers/A.cs", "[EnableCors(\"FrontendPolicy\")]\n"), [])
 
     def test_header_strings(self):
         self.assertEqual(found("public/api.php", "<?php\nheader('Access-Control-Allow-Origin: *');\n"), [(2, "minor")])
@@ -113,6 +115,32 @@ class SettingsAsData(unittest.TestCase):
                          [(1, "minor")])
         self.assertEqual(found("public/api.php", "<?php\nheader('Access-Control-Allow-Origin: https://app.corp.internal');\n"),
                          [])
+
+
+class WithdrawnFromGoAndCsharp(unittest.TestCase):
+    """11 December: Go's new forms and C#'s EnableCors attribute are not read as shipped; other languages keep them."""
+
+    def test_go_settings_and_one_string_are_not_read(self):
+        for line in ("c := cors.New(cors.Options{AllowedOrigins: []string{\"*\"}})",
+                     "config.AllowAllOrigins = true", "r.Use(cors.Default())", "e.Use(middleware.CORS())",
+                     "AllowOrigins: []string{\"*\"},",
+                     "AllowOriginFunc: func(origin string) bool { return true },",
+                     "raw := \"X-A: 1\\n Access-Control-Allow-Origin: *\""):
+            self.assertEqual(found("cmd/api/main.go", line + "\n"), [], line)
+
+    def test_go_header_set_is_still_read(self):
+        self.assertEqual(found("cmd/api/main.go", 'w.Header().Set("Access-Control-Allow-Origin", "*")\n'), [(1, "minor")])
+        self.assertEqual(found("cmd/api/main.go", 'w.Header()["Access-Control-Allow-Origin"] = []string{"*"}\n'),
+                         [(1, "minor")])
+
+    def test_one_string_is_still_read_elsewhere(self):
+        self.assertEqual(found("public/api.php", "<?php\nheader('Access-Control-Allow-Origin: *');\n"), [(2, "minor")])
+
+    def test_csharp_enable_cors_is_not_read(self):
+        self.assertEqual(found("src/Api/Controllers/A.cs", "[EnableCors(origins: \"*\", headers: \"*\", methods: \"*\")]\n"),
+                         [])
+        self.assertEqual(found("src/Api/WebApiConfig.cs", "var cors = new EnableCorsAttribute(\"*\", \"*\", \"*\");\n"), [])
+        self.assertEqual(found("src/Api/Program.cs", "p.WithOrigins(\"*\");\n"), [(1, "minor")])
 
 
 class LibraryDefaults(unittest.TestCase):

@@ -259,6 +259,14 @@ DART_ON_JH201 = False
 # the catch line is read as before; Java, PHP and C++ keep the reading
 JS_CATCH_ALONE_JH201 = False
 CSHARP_CATCH_ALONE_JH201 = False
+# JH132 on a secret-named key in the env block of the Next.js config, withdrawn on 11 December before release: the one
+# finding it added on the release measurement's corpus was judged wrong (the value was read only by server code, so
+# it never reached the browser). Angular environment files and Nuxt's runtimeConfig.public are read as before
+NEXT_ENV_JH132 = False
+# JH201 on Go's recovered panic dropped (`defer func() { recover() }()`), withdrawn on 11 December before release: 10
+# of 47 judged wrong on the release measurement's corpus, mostly tests that expect a panic and fail on the next line
+# when none comes. Go's error checked and then dropped is read as before (7 of all 8 it found judged right)
+GO_RECOVER_JH201 = False
 
 
 @check("empty_handler")
@@ -307,6 +315,8 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         # Go has no catch: an error checked and dropped, or a recovered panic dropped. The catch reading below still
         # runs, as before, for what a Go string holds
         for i, end, body, what in _go_empty_handlers(sf):
+            if what == GO_PANIC_DROPPED and not GO_RECOVER_JH201:
+                continue
             add(i, end, what, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)), body=body)
     if sf.lang == "python":
         for i, line in enumerate(sf.code):
@@ -1608,7 +1618,7 @@ def _browser_config_secrets(sf: SourceFile, rule: Rule) -> List[Finding]:
         return out
     blocks: List[Tuple[int, int, str]] = []
     if _NEXT_CONFIG_RE.search(sf.rel):
-        for i, code in enumerate(sf.code):
+        for i, code in enumerate(sf.code if NEXT_ENV_JH132 else ()):
             for m in re.finditer(r"(?<![\w.$])env\s{0,4}:\s{0,4}\{", code):
                 blocks.append((i, m.end() - 1, NEXT_ENV_MESSAGE))
     elif _NUXT_CONFIG_RE.search(sf.rel):
