@@ -61,6 +61,15 @@ NEXT = "next.config.js"
 
 
 class NextConfigEnv(unittest.TestCase):
+    """Withdrawn on 11 December (NEXT_ENV_JH132 is False as shipped): switched on here so the code stays tested."""
+
+    def setUp(self):
+        import jh_checks
+        self._was, jh_checks.NEXT_ENV_JH132 = jh_checks.NEXT_ENV_JH132, True
+
+    def tearDown(self):
+        import jh_checks
+        jh_checks.NEXT_ENV_JH132 = self._was
 
     def test_a_secret_name_in_the_env_block(self):
         text = ("const nextConfig = {\n  reactStrictMode: true,\n  env: {\n    APP_VERSION: process.env.npm_package_version,\n"
@@ -97,6 +106,18 @@ class NextConfigEnv(unittest.TestCase):
         self.assertEqual(lines(NEXT, "module.exports = {\n  env: {\n    flags: { SECRET_KEY: 'x' },\n  },\n};\n"), [])
         self.assertEqual(lines("src/config.js", "module.exports = {\n  env: {\n    OPENAI_API_KEY: "
                                "process.env.OPENAI_API_KEY,\n  },\n};\n"), [])
+
+
+
+class NextConfigEnvAsShipped(unittest.TestCase):
+
+    def test_the_env_block_is_not_read(self):
+        self.assertEqual(lines(NEXT, "const nextConfig = {\n  env: {\n    OPENAI_API_KEY: process.env.OPENAI_API_KEY,\n"
+                               "  },\n};\nmodule.exports = nextConfig;\n"), [])
+
+    def test_a_public_name_is_still_read(self):
+        self.assertEqual(lines(NEXT, "module.exports = {\n  env: {\n    NEXT_PUBLIC_STRIPE_SECRET_KEY: "
+                               "process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY,\n  },\n};\n"), [3])
 
 
 NUXT = "nuxt.config.ts"
