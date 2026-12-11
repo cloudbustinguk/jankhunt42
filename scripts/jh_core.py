@@ -235,7 +235,7 @@ CLAUDE_HOOK_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PostTo
 AGENT_CONFIG_FILES = (".vscode/settings.json", ".vscode/tasks.json", ".claude/settings.json",
                       ".claude/settings.local.json", ".codex/config.toml", ".gemini/settings.json",
                       ".zed/settings.json", ".cursor/cli.json", "managed-settings.json", ".cursor/hooks.json",
-                      ".cursor/sandbox.json")
+                      ".cursor/sandbox.json", "opencode.json", "opencode.jsonc")
 MCP_CONFIG_FILES = (".mcp.json", ".claude.json", "managed-mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".gemini/settings.json",
                     ".codex/config.toml", ".amazonq/mcp.json", ".roo/mcp.json", ".kiro/settings/mcp.json",
                     "claude_desktop_config.json", "opencode.json", "opencode.jsonc")
@@ -252,6 +252,16 @@ def is_agent_context(rel: str) -> bool:
     if base in AGENT_CONTEXT_NAMES or base.endswith((".instructions.md", ".prompt.md", ".chatmode.md")):
         return True
     return any("/" + d in low for d in AGENT_CONTEXT_DIRS) and not base.endswith(".json")
+
+
+def is_command_file(rel: str, text: str) -> bool:
+    """A Claude Code command outside .claude/commands/: a plugin's commands/<name>.md, known by its frontmatter's
+    allowed-tools key, which only agent command and skill files carry."""
+    low = "/" + rel.replace(os.sep, "/").lower()
+    if "/commands/" not in low or not low.endswith(".md") or not text.startswith("---"):
+        return False
+    end = re.search(r"(?m)^(?:---|\.\.\.)\s*$", text[3:4000])
+    return bool(re.search(r"(?m)^allowed-tools\s*:", text[3:3 + end.start()] if end else ""))
 
 
 def is_mcp_config(rel: str, text: str = "") -> bool:
@@ -367,7 +377,7 @@ def detect_kinds(rel: str, text: str, lang: str) -> Tuple[str, ...]:
         kinds.add("kubernetes")
     if lang == "hcl":
         kinds.add("terraform")
-    if is_agent_context(rel):
+    if is_agent_context(rel) or (lang == "markdown" and is_command_file(rel, text)):
         kinds.add("agent_context")
     if any(_ends_with_path(posix, f) for f in AGENT_CONFIG_FILES) or base == ".devcontainer.json" \
             or (base.endswith(".json") and "/managed-settings.d/" in "/" + posix.lower()) \

@@ -1,7 +1,8 @@
-"""The recall benchmark (references/recall.md): for eight security rules and the languages each reads, a few files
-with the flaw written the way common code writes it, and a few with the safe form, in two sets: tests/recall/ (the
-cases the gaps were found and fixed with) and tests/recall/heldout/ (written apart, without sight of the code, and
-first scored after the fixes). Each set's baseline.json records which flawed files a default scan reports and which
+"""The recall benchmark (references/recall.md): for the core rules and the languages or files each reads, a few
+files with the flaw written the way common code and configuration write it, and a few with the safe form, in two
+sets: tests/recall/ (the cases the gaps were found and fixed with) and tests/recall/heldout/ (written apart, without
+sight of the code, and first scored after the fixes). The rules that read configuration, CI, infrastructure and agent
+files keep their cases in files.json, whatever the file's language. Each set's baseline.json records which flawed files a default scan reports and which
 safe files it reports anyway. A change that stops reporting one, or starts reporting a safe one, fails here; one that
 reports more fails too, until the baselines and the tables in references/recall.md say so:
 
@@ -28,18 +29,33 @@ MARK = "~~JOIN~~"          # inside every invented token, so no complete token i
 SHOWN = {"minor", "major", "critical", "blocker"}       # what a default scan shows
 KEYS = ["id", "lang", "file", "rule", "expect", "idiom", "framework", "line", "code"]
 LANGS = ["python", "js", "ts", "java", "kotlin", "csharp", "go", "php", "ruby", "rust", "swift", "dart", "c", "cpp"]
-# each set: its folder, and the markers around its table in references/recall.md
-SETS = {
-    CASES: ("<!-- recall table: written by tests/test_recall.py --write -->", "<!-- end of recall table -->"),
-    HELDOUT: ("<!-- held-out recall table: written by tests/test_recall.py --write -->",
-              "<!-- end of held-out recall table -->"),
-}
+FILES = "files"            # the group of cases in configuration, CI, infrastructure and agent files
+EIGHT = {"JH101", "JH102", "JH103", "JH104", "JH105", "JH106", "JH107", "JH115"}     # measured first, on 9 Dec
+CORE_CODE = {"JH109", "JH201"}                                                       # added on 10 Dec
+CORE_FILES = {"JH111", "JH132", "JH134", "JH703", "JH704", "JH712"}                  # added on 10 Dec, in files.json
+# each table in references/recall.md: the set it measures, the rules in it, and the markers around it
+TABLES = [
+    (CASES, EIGHT, "<!-- recall table: written by tests/test_recall.py --write -->", "<!-- end of recall table -->"),
+    (HELDOUT, EIGHT, "<!-- held-out recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of held-out recall table -->"),
+    (CASES, CORE_CODE, "<!-- core recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of core recall table -->"),
+    (CASES, CORE_FILES, "<!-- core files recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of core files recall table -->"),
+    (HELDOUT, CORE_CODE, "<!-- held-out core recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of held-out core recall table -->"),
+    (HELDOUT, CORE_FILES, "<!-- held-out core files recall table: written by tests/test_recall.py --write -->",
+     "<!-- end of held-out core files recall table -->"),
+]
 
 
 def load_cases(folder=CASES):
     cases = []
-    for lang in LANGS:
-        with open(os.path.join(folder, lang + ".json"), encoding="utf-8") as fh:
+    for lang in LANGS + [FILES]:
+        path = os.path.join(folder, lang + ".json")
+        if lang == FILES and not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
             cases.extend(json.load(fh))
     return cases
 
@@ -71,9 +87,13 @@ def measure(cases):
     return {case["id"]: reported(case) for case in cases}
 
 
-def table(cases, got):
-    """The Markdown table of references/recall.md: per rule and language, flawed files reported of those written,
-    and a mark for each safe file reported."""
+def table(cases, got, rules=None):
+    """A Markdown table of references/recall.md: per rule and language, flawed files reported of those written,
+    and a mark for each safe file reported. Rules that read configuration files get files_table instead."""
+    if rules is not None:
+        if rules <= CORE_FILES:
+            return files_table([c for c in cases if rules_of(c)[0] in rules], got)
+        cases = [c for c in cases if rules_of(c)[0] in rules]
     cells = defaultdict(lambda: [0, 0, 0])            # reported, written, safe files reported
     for case in cases:
         cell = cells[(rules_of(case)[0], case["lang"])]
@@ -115,32 +135,55 @@ def table(cases, got):
     return "\n".join(lines)
 
 
+def files_table(cases, got):
+    """Per rule, flawed files reported of those written and safe files reported of those written."""
+    cells = defaultdict(lambda: [0, 0, 0, 0])         # reported, written, safe reported, safe written
+    for case in cases:
+        cell = cells[rules_of(case)[0]]
+        if case["expect"] == "report":
+            cell[0] += got[case["id"]]
+            cell[1] += 1
+        else:
+            cell[2] += got[case["id"]]
+            cell[3] += 1
+    lines = ["| rule | flawed files reported | safe files reported anyway |", "|---|---:|---:|"]
+    for rule in sorted(cells):
+        cell = cells[rule]
+        lines.append("| `%s` | %d/%d | %d/%d |" % (rule, cell[0], cell[1], cell[2], cell[3]))
+    total = [sum(c[i] for c in cells.values()) for i in range(4)]
+    lines.append("| all | %d/%d | %d/%d |" % tuple(total))
+    return "\n".join(lines)
+
+
 def baseline_of(cases, got):
     return {"reported": sorted(c["id"] for c in cases if c["expect"] == "report" and got[c["id"]]),
             "safe_reported": sorted(c["id"] for c in cases if c["expect"] == "quiet" and got[c["id"]])}
 
 
-def doc_table(text, folder=CASES):
-    start, end = SETS[folder]
+def doc_table(text, start, end):
     m = re.search(re.escape(start) + r"\n(.*?)\n" + re.escape(end), text, re.S)
     return m.group(1) if m else None
 
 
 def write():
-    for folder in SETS:
+    measured = {}
+    for folder in (CASES, HELDOUT):
         cases = load_cases(folder)
-        got = measure(cases)
+        measured[folder] = cases, measure(cases)
         with open(os.path.join(folder, "baseline.json"), "w", encoding="utf-8") as fh:
-            json.dump(baseline_of(cases, got), fh, indent=1)
+            json.dump(baseline_of(*measured[folder]), fh, indent=1)
             fh.write("\n")
+    for folder, rules, start, end in TABLES:
+        cases, got = measured[folder]
         with open(DOC, encoding="utf-8") as fh:
             text = fh.read()
-        old = doc_table(text, folder)
+        old = doc_table(text, start, end)
         if old is None:
-            raise SystemExit("references/recall.md has no table markers for %s" % os.path.relpath(folder, ROOT))
+            raise SystemExit("references/recall.md has no table markers %s" % start)
+        new = table(cases, got, rules)
         with open(DOC, "w", encoding="utf-8") as fh:
-            fh.write(text.replace(old, table(cases, got)))
-        print(table(cases, got))
+            fh.write(text.replace(start + "\n" + old + "\n" + end, start + "\n" + new + "\n" + end))
+        print(new)
 
 
 class Cases(unittest.TestCase):
@@ -159,6 +202,10 @@ class Cases(unittest.TestCase):
             self.assertTrue(isinstance(case["code"], list) and 5 <= len(case["code"]) <= 41, case["id"])
             self.assertTrue(1 <= case["line"] <= len(case["code"]), case["id"])
             self.assertFalse(jh_core.is_test_path(case["file"]), case["id"])
+            if case["lang"] == FILES:
+                self.assertIn(rules_of(case)[0], CORE_FILES, case["id"])
+                continue
+            self.assertIn(rules_of(case)[0], EIGHT | CORE_CODE, case["id"])
             sf = jh_core.source_from_text(case["file"], case["file"], code_of(case))
             self.assertEqual(sf.lang, case["lang"], case["id"])
 
@@ -166,6 +213,10 @@ class Cases(unittest.TestCase):
         for case in load_cases() + load_cases(HELDOUT):
             if case["rule"] == "JH101" and case["expect"] == "report":
                 self.assertIn(MARK, code_of(case), case["id"])
+
+    def test_every_table_rule_has_cases(self):
+        rules = {rules_of(c)[0] for c in load_cases()}
+        self.assertEqual(rules, EIGHT | CORE_CODE | CORE_FILES)
 
 
 class Recall(unittest.TestCase):
@@ -191,9 +242,13 @@ class Recall(unittest.TestCase):
         self.assertEqual(baseline_of(self.cases, self.got), self.baseline,
                          "run python3 tests/test_recall.py --write and say what changed")
 
-    def test_the_documented_table_is_measured(self):
+    def test_the_documented_tables_are_measured(self):
         with open(DOC, encoding="utf-8") as fh:
-            self.assertEqual(doc_table(fh.read(), self.folder), table(self.cases, self.got))
+            text = fh.read()
+        tables = [t for t in TABLES if t[0] == self.folder]
+        self.assertTrue(tables)
+        for _, rules, start, end in tables:
+            self.assertEqual(doc_table(text, start, end), table(self.cases, self.got, rules), start)
 
 
 class HeldOutRecall(Recall):

@@ -443,11 +443,49 @@ RULES: List[Rule] = [
       "Allowlist exact origins and do not combine wildcard origins with credentials.",
       confidence="medium", target="nocomment", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
       patterns=(
-          r"(?i)Access-Control-Allow-Origin['\"]?\s*[:=]\s*['\"]\*",
-          r"(?i)Access-Control-Allow-Origin['\"]\s*,\s*['\"]\*['\"]",        # setHeader("...", "*")
+          r"(?i)Access-Control-Allow-Origin['\"]?\s*(?:=>|[:=])\s*['\"]\*",
+          r"(?i)Access-Control-Allow-Origin['\"]\s*,\s*(?:value\s{0,4}:\s{0,4})?['\"]\*['\"]",        # setHeader("...", "*")
+          r"(?i)Access-Control-Allow-Origin\s{0,4}:\s{0,4}\*\s{0,4}['\"]",          # header('Access-Control-Allow-Origin: *')
+          # headers["Access-Control-Allow-Origin"] = "*" (Go: = []string{"*"}); == compares, it does not set
+          r"(?i)Access-Control-Allow-Origin['\"]\s{0,4}\]\s{0,4}=(?!=)\s{0,4}(?:\[\]string\s{0,4}\{\s{0,4})?['\"]\*['\"]",
+          # the header by its constant: Ktor, Vapor, Hummingbird
+          r"(?:\bHttpHeaders\.AccessControlAllowOrigin|\.accessControlAllowOrigin)\s{0,4}(?:\]\s{0,4}=|,\s{0,4}(?:value\s{0,4}:"
+          r"\s{0,4})?)\s{0,4}\"\*\"",
           r"(?i)origin\s*:\s*['\"]\*['\"]",
           r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]",
           r"(?i)CORS_ORIGIN_ALLOW_ALL\s*=\s*True",
+          r"\bCORS_ALLOW_ALL_ORIGINS\s{0,4}=\s{0,4}True\b(?#L:python)",
+          r"['\"]\*['\"]\s{0,4}:\s{0,4}aiohttp_cors\.ResourceOptions\s{0,4}\((?#L:python)",
+          # JavaScript/TypeScript: the cors, @koa/cors and hono packages and NestJS allow every origin by default
+          r"(?#cors_import)\bcors\s{0,4}\(\s{0,4}\)(?#L:js,ts)",
+          r"\.enableCors\s{0,4}\(\s{0,4}\)(?#L:js,ts)",
+          r"(?#cors_mirror)(?#mentions_cors)\borigin\s{0,4}:\s{0,4}true\b(?#L:js,ts)",
+          r"(?#cors_mirror)\borigin\s{0,4}:\s{0,4}(?:async\s{1,4})?(?:function\s{0,4})?\(\s{0,4}\w{1,40}\s{0,4},\s{0,4}(\w{1,40})"
+          r"\s{0,4}(?::\s{0,4}\w{1,40}\s{0,4})?\)\s{0,4}(?:=>)?\s{0,4}\{?\s{0,4}(?:return\s{1,4})?\1\s{0,4}\(\s{0,4}null\s{0,4},\s{0,4}"
+          r"true\s{0,4}\)(?#L:js,ts)",
+          r"(?#cors_mirror)\borigin\s{0,4}:\s{0,4}(?:async\s{1,4})?\(?\s{0,4}(\w{1,40})\s{0,4}\)?\s{0,4}=>\s{0,4}\1\.(?:get\s{0,4}\("
+          r"\s{0,4}['\"][Oo]rigin['\"]\s{0,4}\)|request\.header\.origin\b|headers\.origin\b)(?#L:js,ts)",
+          # Java and Kotlin: Spring's annotation and builders, Ktor's plugin
+          r"(?#cross_origin)@CrossOrigin\s{0,4}\(\s{0,4}(?:(?:origins|value|originPatterns)\s{0,4}=\s{0,4})?[\[{]?\s{0,4}\"\*\"(?#L:java,kotlin)",
+          r"\.allowedOrigin(?:Pattern)?s\s{0,4}\(\s{0,4}\"\*\"(?#L:java,kotlin)",
+          r"\b(?:set)?[aA]llowedOrigin(?:Pattern)?s\s{0,4}(?:=|\()\s{0,4}(?:(?:java\.util\.)?(?:List\.of|Arrays\.asList|"
+          r"Collections\.singletonList|Set\.of)|listOf|mutableListOf|setOf|arrayOf)\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:java,kotlin)",
+          r"\baddAllowedOrigin(?:Pattern)?\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:java,kotlin)",
+          r"\banyHost\s{0,4}\(\s{0,4}\)(?#L:kotlin)",
+          # Go: gin-contrib/cors, rs/cors, go-chi/cors, Echo
+          r"\bAllowAllOrigins\s{0,4}(?::|=)\s{0,4}true\b(?#L:go)",
+          r"\bAllow(?:ed)?Origins\s{0,4}(?::|=)\s{0,4}\[\]string\s{0,4}\{\s{0,4}\"(?:https?://)?\*\"(?#L:go)",
+          r"\bcors\.(?:AllowAll|Default)\s{0,4}\(\s{0,4}\)(?#L:go)",
+          r"\bmiddleware\.CORS\s{0,4}\(\s{0,4}\)(?#L:go)",
+          r"\bAllowOriginFunc\s{0,4}:\s{0,4}func\s{0,4}\(\s{0,4}\w{1,40}\s{1,4}string\s{0,4}\)\s{0,4}bool\s{0,4}\{\s{0,4}return"
+          r"\s{1,4}true\s{0,4}\}(?#L:go)",
+          # PHP: Laravel's config/cors.php; Ruby: rack-cors
+          r"['\"]allowed_origins['\"]\s{0,4}=>\s{0,4}\[\s{0,4}['\"]\*['\"](?#L:php)",
+          r"^\s{0,80}origins\s{0,4}\(?\s{0,4}(?:['\"]\*['\"]|/\.[*+]/)(?#L:ruby)",
+          # Swift: Vapor's CORSMiddleware; Dart: shelf_cors_headers, whose defaults send any origin back
+          r"(?#cors_mirror)\ballowedOrigin\s{0,4}:\s{0,4}\.originBased\b(?#L:swift)",
+          r"\ballowedOrigin\s{0,4}:\s{0,4}\.all\b(?#L:swift)",
+          r"(?#cors_mirror)(?#shelf_cors)\bcorsHeaders\s{0,4}\(\s{0,4}\)(?#L:dart)",
           # Python: Flask-CORS, by origins="*", a resources map with "origins": "*", or CORS(app) alone (every origin)
           r"\bCORS\s{0,4}\(\s{0,4}\w{1,40}\s{0,4},[^)\n]{0,300}\borigins\s{0,4}=\s{0,4}['\"]\*['\"](?#L:python)",
           r"\bCORS\s{0,4}\([^)\n]{0,300}['\"]origins['\"]\s{0,4}:\s{0,4}['\"]\*['\"](?#L:python)",
@@ -457,9 +495,17 @@ RULES: List[Rule] = [
           r"\.allow_origin\s{0,4}\(\s{0,4}(?:(?:tower_http::)?cors::)?(?:Any|AllowOrigin::any\s{0,4}\(\s{0,4}\))\s{0,4}\)(?#L:rust)",
           r"\bCors::permissive\s{0,4}\(\s{0,4}\)(?#L:rust)",
           r"\.(?:allow_any_origin|send_wildcard)\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"(?#cors_mirror)\bAllowOrigin::mirror_request\s{0,4}\(\s{0,4}\)(?#L:rust)",
+          r"\bAllowedOrigins::all\s{0,4}\(\s{0,4}\)(?#L:rust)",
           # C#: ASP.NET Core's policy builder
           r"\.AllowAnyOrigin\s{0,4}\(\s{0,4}\)(?#L:csharp)",
           r"\.SetIsOriginAllowed\s{0,4}\(\s{0,4}\(?\s{0,4}\w{0,40}\s{0,4}\)?\s{0,4}=>\s{0,4}true\s{0,4}\)(?#L:csharp)",
+          r"\.WithOrigins\s{0,4}\(\s{0,4}\"\*\"\s{0,4}\)(?#L:csharp)",
+          r"\bEnableCors(?:Attribute)?\s{0,4}\(\s{0,4}(?:origins\s{0,4}:\s{0,4})?\"\*\"(?#L:csharp)",
+          # any language: the request's own Origin sent back as the allowed origin, unless the code between the read
+          # and the header checks it against a list (_cors_reflects)
+          r"(?#cors_reflect)(?i:access-control-allow-origin['\"]?|accesscontrolalloworigin|access_control_allow_origin)"
+          r"\s{0,4}(?:\]\s{0,4}=(?!=)|=>|:\s{0,4}['\"]\s{0,4}\.|[:=,])\s{0,4}(?:value\s{0,4}:\s{0,4})?(?P<value>[^\s'\"`*][^\n]{0,160})",
       )),
     R("JH110", "World-writable permissions", "major", "security",
       "chmod 777 makes files or executables writable by every local user.",
@@ -473,8 +519,19 @@ RULES: List[Rule] = [
     R("JH111", "Remote script piped to shell", "critical", "security",
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
-      confidence="high", target="nocomment", langs=SCRIPT + ("yaml", "docker", "json"),
-      patterns=(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b",)),
+      confidence="high", target="nocomment", langs=SCRIPT + ("yaml", "docker", "json", "make"),
+      patterns=(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b",
+                # PowerShell: a download handed to Invoke-Expression, piped or as its argument, or made a script block
+                r"(?#powershell)(?i)\b(?:irm|iwr|curl|wget|Invoke-RestMethod|Invoke-WebRequest)\b[^\n|]*\|\s*"
+                r"(?:iex|Invoke-Expression)\b",
+                r"(?#powershell)(?i)\b(?:iex|Invoke-Expression)\s{0,4}(?:-Command\s{1,4})?\(?\s{0,4}\(?\s{0,4}"
+                r"(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n)]{0,300}",
+                r"(?#powershell)(?i)\b(?:iex|Invoke-Expression)\b[^\n]{0,60}\bNew-Object\s{1,4}(?:System\.)?Net\.WebClient\b"
+                r"[^\n]{0,60}\.DownloadString\s{0,4}\([^\n)]{0,300}",
+                r"(?#powershell)(?i)\.DownloadString\s{0,4}\([^\n]{0,300}\)\s{0,4}\)?\s{0,4}\|\s{0,4}(?:iex|Invoke-Expression)\b",
+                r"(?#powershell)(?i)\[scriptblock\]::Create\s{0,4}\(\s{0,4}\(?\s{0,4}(?:irm|iwr|Invoke-RestMethod|"
+                r"Invoke-WebRequest|\(?\s{0,4}New-Object\s{1,4}(?:System\.)?Net\.WebClient)\b[^\n]{0,300}",
+                )),
     R("JH112", "Insecure RNG for secrets", "minor", "security",
       "random/Math.random are predictable and must not generate tokens, salts, keys, or nonces.",
       "Use the platform CSPRNG: secrets/os.urandom, crypto.randomBytes, crypto.getRandomValues.",
@@ -1687,6 +1744,12 @@ class _FindingAcceptor:
 # repositories was read against the code, and most were wrong, the rest at most minor (references/releases/4.24.0.md).
 # They may return once they can tell the cause apart. Tests switch WITHDRAWN_READINGS_ON on, so the code stays tested.
 WITHDRAWN_READINGS_ON = False
+# Two JH109 readings withdrawn on 10 December before they shipped: on the release measurement's corpus, half of a judged
+# sample of each was wrong. The request's own Origin sent back (the code checked it first, in a helper, a loop over an
+# allow-list or a flag set elsewhere), and Spring's @CrossOrigin("*") (a global CORS filter allowing only named
+# origins runs first). Library settings that mirror every origin are still read.
+CORS_REFLECT_JH109 = False
+CROSS_ORIGIN_JH109 = False
 WITHDRAWN_READINGS = frozenset((
     ("JH501", "markdown"),     # a skip call in prose, a checklist or an example, which nothing runs
     ("JH501", "text"),
@@ -1819,7 +1882,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         m = pat.search(script)
                         if not m:
                             continue
-                        severity = _pipe_to_shell_severity(script, m.group(0))
+                        severity = _pipe_to_shell_severity(script, m.group(0), "json")
                         if severity is None:
                             break
                         confidence = message = None
@@ -1848,6 +1911,12 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             for idx, line in enumerate(lines, 1):
                 if not line or not line.strip():
                     continue
+                first_len = None
+                if rule.id == "JH111" and sf.lang in _CONTINUED_LANGS and _CONTINUED_FETCH_RE.search(line) and \
+                        not any(p.search(line) for p in pats):
+                    # a download on a line continued with \ (or a PowerShell backtick): read the whole command, but
+                    # only when the download that is run is on this line, so a later line's is not reported twice
+                    first_len, line = len(line), _continued_command(lines, idx, sf.lang)
                 # on a long (minified) line, an ignore word elsewhere on it must not hide a match
                 if ignore and len(line) <= 400 and ignore.search(line):
                     continue
@@ -1864,6 +1933,18 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if m and rule.id in _CODE_START_RULES:
                         while m and not _starts_in_code(sf, idx, m.start()):
                             m = pat.search(line, m.start() + 1)
+                    if m and first_len is not None:
+                        # the download whose output is run is the last one before the pipe: it must be on this line
+                        words = list(_FETCH_WORD_RE.finditer(m.group(0)))
+                        if not words or m.start() + words[-1].start() >= first_len:
+                            m = None
+                    if m and rule.id == "JH111" and pat.pattern.startswith("(?#powershell)") and \
+                            sf.lang not in _COMMAND_LANGS:
+                        m = None                # PowerShell text in another language's string: a list, a test, a hint
+                    if m and rule.id == "JH111" and sf.lang == "powershell":
+                        hash_at = _powershell_comment_start(line)
+                        if hash_at is not None and m.start() >= hash_at:
+                            m = None            # a usage line in a comment: nothing runs it
                     if m and rule.id == "JH111" and sf.lang == "python":
                         if python_docstrings is None:
                             python_docstrings = _python_docstring_spans(sf)
@@ -1895,13 +1976,15 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     severity = confidence = message = None
                     ev = sf.raw[idx - 1].strip() if 0 < idx <= len(sf.raw) else line.strip()
                     if rule.id == "JH111":
-                        sev = _pipe_to_shell_severity(line, m.group(0))
+                        sev = _pipe_to_shell_severity(line, m.group(0), sf.lang)
                         if sev is None:
                             continue
                         if sev != rule.severity:
                             severity = sev
                             message = rule.message + " The script comes from an official installer over TLS: the " \
                                                      "publisher is known, but the content is still unpinned and unverified."
+                        if pat.pattern.startswith("(?#powershell)"):
+                            message = POWERSHELL_FETCH_MESSAGE + (message[len(rule.message):] if message else "")
                         hint = _quoted_hint(sf, line, m)
                         if hint:
                             severity, confidence = "minor", "low"
@@ -1919,7 +2002,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             re.match(r'hashed_secret"?\s{0,8}:', m.group(0)):
                         continue            # a hash a secret scanner wrote into its baseline, not a secret
                     if rule.id == "JH109" and "CORS_ORIGIN_ALLOW_ALL" not in pat.pattern and \
-                            not _CORS_CREDENTIALS_RE.search(sf.text):
+                            "CORS_ALLOW_ALL_ORIGINS" not in pat.pattern and not _CORS_CREDENTIALS_RE.search(sf.text):
                         severity, confidence = "minor", "medium"
                         message = ("A wildcard origin lets any site call this endpoint, but browsers send no cookies or "
                                    "credentials to a wildcard origin; it matters when the endpoint trusts network "
@@ -2023,6 +2106,24 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                        "string is not on this statement; check where it comes from.")
                     if rule.id == "JH109" and pat.pattern.startswith("(?#flask_cors)") and "flask_cors" not in sf.text:
                         continue                # CORS(app) means every origin only for Flask-CORS
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#cors_import)") and \
+                            not _JS_CORS_IMPORT_RE.search(sf.text):
+                        continue                # cors() means every origin only for the cors, @koa/cors and hono packages
+                    if rule.id == "JH109" and "(?#mentions_cors)" in pat.pattern and "cors" not in sf.text.lower():
+                        continue                # origin: true is a cors package option only where cors is in sight
+                    if rule.id == "JH109" and "(?#shelf_cors)" in pat.pattern and "shelf_cors_headers" not in sf.text:
+                        continue
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#cors_reflect)") and \
+                            not (CORS_REFLECT_JH109 and _cors_reflects(sf, idx, m.group("value"))):
+                        continue
+                    if rule.id == "JH109" and pat.pattern.startswith("(?#cross_origin)") and not CROSS_ORIGIN_JH109:
+                        continue
+                    if rule.id == "JH109" and (pat.pattern.startswith("(?#cors_reflect)") or
+                                               pat.pattern.startswith("(?#cors_mirror)")):
+                        if _CORS_CREDENTIALS_RE.search(sf.text):
+                            severity, confidence, message = rule.severity, None, CORS_REFLECT_MESSAGE
+                        else:
+                            severity, confidence, message = "minor", "medium", CORS_REFLECT_MINOR
                     if rule.id == "JH109" and _inside_prose_string(sf.nocomment[idx - 1], m.start()):
                         continue                # advice text ("origin: '*' lets any website ..."), not a setting
                     if rule.id in ("JH124", "JH125") and _inside_regex_literal(sf.nocomment[idx - 1], m.start()):
@@ -2538,18 +2639,70 @@ def _example_context(f: Finding) -> None:
         f.message = f.message + " It is in a deliberately vulnerable example."
 
 
-def _pipe_to_shell_severity(line: str, match: str) -> Optional[str]:
+_CONTINUED_LANGS = ("shell", "docker", "yaml", "make", "powershell")
+# files whose lines are commands a shell runs (package.json scripts included): JH111's PowerShell forms and a bare host
+# name are read only here
+_COMMAND_LANGS = ("shell", "docker", "yaml", "make", "powershell", "json")
+
+
+def _powershell_comment_start(line: str) -> Optional[int]:
+    """Where a PowerShell line comment starts: a # outside quotes at the start of a token (`a#b` and a URL's #fragment
+    are not comments); None if there is none. <# #> blocks are already blanked in the line JH111 reads."""
+    quote, i = None, 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "`" and quote == '"':
+                i += 1                  # a backtick escapes the next character inside double quotes
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t;"):
+            return i
+        i += 1
+    return None
+_CONTINUED_FETCH_RE = re.compile(r"(?i)\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString)\b"
+                                 r".{0,2000}(?:\\|(?<=\s)`)\s{0,8}$")
+_FETCH_WORD_RE = re.compile(r"(?i)\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|WebClient)\b")
+POWERSHELL_FETCH_MESSAGE = ("A script downloaded with PowerShell is run straight away with Invoke-Expression, whatever "
+                            "the server returns, with no integrity check.")
+
+
+def _continued_command(lines: List[str], idx: int, lang: str) -> str:
+    """Line idx (1-based) joined with the lines it continues onto: a trailing \\, or a PowerShell backtick."""
+    end = r"`\s{0,8}$" if lang == "powershell" else r"\\\s{0,8}$"
+    parts, k = [], idx - 1
+    while k < len(lines) and len(parts) < 12:
+        text = lines[k]
+        cont = re.search(end, text)
+        parts.append(text[:cont.start()] if cont else text)
+        if not cont:
+            break
+        k += 1
+    return parts[0] + " " + " ".join(p.strip() for p in parts[1:]) if len(parts) > 1 else parts[0]
+
+
+def _pipe_to_shell_severity(line: str, match: str, lang: str = "shell") -> Optional[str]:
     """None when the curl|sh text is printed, not run; major for an official
-    vendor installer over https; otherwise the rule's critical."""
-    printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say)\b""", line) or \
+    vendor installer over https; otherwise the rule's critical. A bare host name counts as the address only in a file
+    whose lines are commands (`curl get.example.sh | sh`); in another language's string it may be any text."""
+    printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say|"""
+                       r"""(?i:Write-(?:Host|Verbose|Information|Warning)))\b""", line) or \
         re.search(r"""(?:echo|printf)\s+["'][^"']*$""", line[:line.find(match)] if match in line else "")
+    # a $(...) (or a shell backtick) before the command makes the printed text's command run first
+    runs_inside = re.search(r"\$\(" if lang == "powershell" else r"\$\(|`", line[:line.find(match)] if match in line
+                            else line)
     # echo "curl ... | sh" | sh pipes the printed text into a shell: that runs it
-    if printed and not re.search(r"""["']\s*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b""", line[line.find(match) + len(match):]
+    if printed and not runs_inside and not re.search(r"""(?i)["']\s*\|\s*(?:(?:sudo\s+)?(?:ba|z|k|da)?sh|iex|Invoke-Expression)\b""",
+                                 line[line.find(match) + len(match):]
                                  if match in line else ""):
         return None
-    between = re.sub(r"^\W*(?:curl|wget)\b|\|.*$", "", match)
-    if not re.search(r"[-$/:]|http", between):
-        return None                     # no URL, variable, flag or path: a description of the pattern
+    between = re.sub(r"(?i)^\W*(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|iex|Invoke-Expression)\b|"
+                     r"\|.*$", "", match)
+    if not re.search(r"[-$/:]|http", between) and \
+            not (lang in _COMMAND_LANGS and re.search(r"\b[\w-]{1,63}\.[a-z]{2,24}\b", between)):
+        return None                     # no URL, host, variable, flag or path: a description of the pattern
     url = re.search(r"https?://[^\s\"'|)]+", match)
     if url and url.group(0).startswith("https://"):
         target = url.group(0)[len("https://"):]
@@ -2564,12 +2717,77 @@ _WEB_FRAMEWORK_RE = re.compile(r"^\s*(?:from|import)\s+(?:flask\w*|quart|django|
 
 
 # a wildcard CORS origin is dangerous with credentials (some frameworks then reflect the origin)
-_CORS_CREDENTIALS_RE = re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*[:=,]\s*['\"]?true|"
+_JS_CORS_IMPORT_RE = re.compile(r"""(?:require\s{0,4}\(\s{0,4}|from\s{1,4}|import\s{1,4})['"](?:cors|@koa/cors|hono/cors)['"]""")
+_CORS_CREDENTIALS_RE = re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*(?:=>|[:=,])\s*(?:value\s{0,4}:\s{0,4})?['\"]?true|"
+                                  r"AccessControlAllowCredentials\s{0,4}(?:\]\s{0,4}=|,)\s{0,4}(?:value\s{0,4}:\s{0,4})?\"true\"|"
+                                  r"['\"]supports_credentials['\"]\s{0,4}=>\s{0,4}true\b|\ballow_credentials\s{0,4}:\s{0,4}true\b|"
+                                  r"\bSupportsCredentials\s{0,4}=\s{0,4}true\b|"
                                   r"\bcredentials\s*:\s*true\b|\b(?:supports|allow)_credentials\s*=\s*True\b|"
                                   r"\bCORS_ALLOW_CREDENTIALS\s*=\s*True\b|\bAllowCredentials\s*\(\s*\)|"
                                   r"allowCredentials\s*[:=(]\s*['\"]?true\b|\bAllowAnyOrigin\(\)\.AllowCredentials|"
                                   r"\.allow_credentials\s{0,4}\(\s{0,4}true\s{0,4}\)|\.supports_credentials\s{0,4}\(\s{0,4}\)|"
                                   r"\bCorsLayer::very_permissive\b|\bCors::permissive\b")
+# JH109: where a value sent back as the allowed origin came from, and whether the code checked it first
+_ORIGIN_READ_RE = re.compile(
+    r"(?i)(?:\b(?:headers?|META|environ|env|request|req|ctx)\b(?:\(\s{0,4}\))?\s{0,4}(?:(?:\.|->)\s{0,4}(?:get|getHeader|header|"
+    r"getFirst|first|get_header)\s{0,4}\(\s{0,4}(?:name\s{0,4}:\s{0,4})?|\[\s{0,4})(?:['\"](?:http_)?origin['\"]|\.origin\b|"
+    r"HttpHeaders\.Origin\b|HeaderNames\.Origin\b|(?:header::)?ORIGIN\b)|\$_SERVER\s{0,4}\[\s{0,4}['\"]HTTP_ORIGIN['\"]|"
+    r"\bheaders?\.origin\b|\brequest\.origin\b)")
+_ORIGIN_EMPTINESS = ("isnullorempty", "isnullorwhitespace", "isempty", "isnotempty", "isblank", "isnotblank", "empty",
+                     "isset", "strlen", "len", "count", "blank", "present", "string")
+CORS_REFLECT_MESSAGE = ("The response sends the request's own Origin back as the allowed origin, with credentials "
+                        "allowed, so any website can call this API from a visitor's browser as the signed-in user.")
+CORS_REFLECT_MINOR = ("The response sends the request's own Origin back as the allowed origin, so any website can call "
+                      "this endpoint from a visitor's browser. No credentials are allowed, so browsers send no cookies; "
+                      "it matters when the endpoint trusts network position (an intranet or localhost service) rather "
+                      "than a token.")
+
+
+def _origin_checked(lines: List[str], var: str) -> bool:
+    """Whether any of these lines tests `var` against a list, a map, a pattern or a literal origin. A test that it
+    is empty is not a check."""
+    v = r"(?<![\w$])%s(?!\w)" % re.escape(var)
+    for line in lines:
+        if re.search(r"\.(?:contains|containskey|includes|has|haskey|include\?|indexof|test|match|matches|ismatch|exec|"
+                     r"member\?)\s{0,4}\([^()\n]{0,80}%s" % v, line, re.I) or \
+                re.search(r"%s\s{0,4}\.\s{0,4}(?:startswith|endswith|hasprefix|hassuffix|starts_with|ends_with|matches|"
+                          r"match\??|in\?)\s{0,4}\(" % v, line, re.I) or \
+                re.search(r"%s\s{0,4}=~|\bin_array\s{0,4}\(\s{0,4}%s|%s\s{1,4}(?:not\s{1,4})?in\s{1,4}[\w(\[{]" % (v, v, v), line) or \
+                re.search(r"\[\s{0,4}%s\s{0,4}\]" % v, line) or \
+                re.search(r"%s\s{0,4}(?:===?|!==?)\s{0,4}['\"]https?:|['\"]https?:[^'\"\n]{0,200}['\"]\s{0,4}(?:===?|!==?)\s{0,4}%s" % (v, v),
+                          line) or \
+                re.search(r"%s\s{0,4}===?\s{0,4}[A-Za-z_][\w.]{0,60}(?![\w(])" % v, line) and \
+                not re.search(r"%s\s{0,4}===?\s{0,4}(?:null|nil|None|undefined|true|false)\b" % v, line):
+            return True
+        for call in re.finditer(r"([A-Za-z_][\w.]{0,80})\s{0,4}\(\s{0,4}%s\s{0,4}[,)]" % v, line):
+            name = call.group(1).rsplit(".", 1)[-1].lower()
+            if name not in _ORIGIN_EMPTINESS and re.search(r"\b(?:if|elif|elsif|unless|when|guard|case)\b|&&|\|\||\?", line):
+                return True
+    return False
+
+
+def _cors_reflects(sf: SourceFile, idx: int, value: str) -> bool:
+    """A JH109 header set to a value on line idx: True when that value is the request's own Origin, read on the line or
+    assigned from it in the 20 lines above, and nothing between the read and the header checks it against a list."""
+    lines = sf.nocomment
+    if _ORIGIN_READ_RE.search(value):
+        return not _origin_checked(lines[max(0, idx - 7):idx], "origin") and \
+            not _origin_checked(lines[max(0, idx - 7):idx], "Origin")
+    m = re.match(r"\s{0,4}(\$?[A-Za-z_]\w{0,60})\s{0,4}(?:[),;\]}]|\?\?|\|\||$)", value)
+    if not m or m.group(1).lower() in ("null", "nil", "none", "undefined", "true", "false"):
+        return False
+    var = m.group(1)
+    assign = re.compile(r"(?<![\w$.])%s\s{0,4}(?::\s{0,4}[\w?<>\[\]]{1,40}\s{0,4})?(?::=|=(?![=>~]))" % re.escape(var))
+    for k in range(idx - 1, max(-1, idx - 21), -1):
+        a = assign.search(lines[k])
+        if a and _ORIGIN_READ_RE.search(lines[k], a.end()):
+            # checked under its own name, or as the request's origin before it was copied (`x = ok(origin) ? origin : y`)
+            return not any(_origin_checked(lines[k:idx], name) for name in (var, "origin", "Origin"))
+        if a:
+            return False                # assigned from something else nearer the header
+    return False
+
+
 # a key inside a code sample that is itself a string: 'API_KEY = "sk-..."', '{"key":"sk-..."}'
 _CODE_SAMPLE_SECRET_RE = re.compile(r"""(?<![\w\\])(["'])(?:(?!\1)[^\n])*?\b[A-Za-z_][\w.]*(?:(?!\1)["'])?\s*[:=]\s*"""
                                     r"""(?:(?!\1)["'])?(?:Bearer\s+)?[\w\-]+$""")
@@ -2715,6 +2933,8 @@ def _container_command(sf: SourceFile, idx: int) -> bool:
 # commands that print or report their argument; anything else may run it (retry, trap, alias, ansible -a)
 _HINT_WORDS = re.compile(r"(?i)^(?:echo|printf|print|say|msg|note|hint|tip|info|warn\w*|err(?:or)?|die|fail|abort|"
                          r"log(?:_\w+)?|need\w*|require\w*|missing\w*|suggest\w*|usage)$")
+# PowerShell's Write-Output, whose text may go on down the pipeline, and a script's own Write-Info or Write-Log
+_PS_HINT_WORD = re.compile(r"(?i)^Write-[A-Za-z]+$")
 
 
 def _python_docstring_spans(sf: SourceFile) -> List[Tuple[int, int, int, int]]:
@@ -2749,23 +2969,26 @@ def _in_python_docstring(sf: SourceFile, idx: int, match: "re.Match[str]",
 
 
 def _quoted_hint(sf: SourceFile, line: str, m: "re.Match[str]") -> Optional[str]:
-    """The command word when a shell script's curl|sh sits inside a quoted
-    argument of a command that prints or reports it (`echo "..."`,
-    `require_tool zz "... (curl ... | sh)"`). None when anything may run it:
-    another command word, a $(...) or backtick inside the quotes, or a pipe,
-    redirect or chain after them."""
-    if sf.lang != "shell":
+    """The command word when a shell or PowerShell script's download-and-run
+    sits inside a quoted argument of a command that prints or reports it
+    (`echo "..."`, `require_tool zz "... (curl ... | sh)"`, `Write-Host "..."`).
+    None when anything may run it: another command word, a $(...) inside the
+    quotes (or a shell backtick; in PowerShell a backtick only escapes), or a
+    pipe, redirect or chain before or after them."""
+    if sf.lang not in ("shell", "powershell"):
         return None
+    ps = sf.lang == "powershell"
     before = line[:m.start()]
     for q in ('"', "'"):
         if before.count(q) % 2 == 1 and q in line[m.end():]:
             start = before.rfind(q)
             end = line.index(q, m.end())
             head, inner, tail = before[:start], line[start + 1:end], line[end + 1:]
-            if re.search(r"\$\(|`|<\(", inner) or re.search(r"[|;&<>`]|\$\(", head + tail):
+            if re.search(r"\$\(" if ps else r"\$\(|`|<\(", inner) or \
+                    re.search(r"[|;&<>]|\$\(" if ps else r"[|;&<>`]|\$\(", head + tail):
                 return None
             words = head.split()
-            if not words or not _HINT_WORDS.match(words[0]):
+            if not words or not (_HINT_WORDS.match(words[0]) or ps and _PS_HINT_WORD.match(words[0])):
                 return None
             return words[0]
     return None

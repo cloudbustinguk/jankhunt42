@@ -144,13 +144,30 @@ def _try_body(sf: SourceFile, i: int, python: bool) -> str:
         return "\n".join(sf.code[lo:i])
     text = "\n".join(sf.code[lo:i] + [sf.code[i]])
     at = text.rfind("catch")
-    close = text.rfind("}", 0, at)
-    depth = 0
-    for k in range(close, -1, -1):
-        depth += (text[k] == "}") - (text[k] == "{")
-        if depth == 0:
-            return text[k + 1:close] if re.search(r"\btry\s*$", text[:k]) else text[:close]
-    return text[:close]
+    close = first = text.rfind("}", 0, at)
+    for _ in range(20):
+        depth, k = 0, -1
+        for k in range(close, -1, -1):
+            depth += (text[k] == "}") - (text[k] == "{")
+            if depth == 0:
+                break
+        if depth != 0 or k < 0:
+            break
+        if re.search(r"\btry\s*$", text[:k]):
+            return text[k + 1:close]
+        # the block before is another catch of the same try, `catch (IOException) { ... }`: the try is above it
+        clause = _CATCH_CLAUSE_END_RE.search(text[:k])
+        if not clause:
+            break
+        close = text.rfind("}", 0, clause.start())
+        if close < 0:
+            break
+    return text[:first]
+
+
+# a catch clause ending the text, whose block follows: `catch`, `catch (IOException e)`, `catch (Exception ex) when (...)`
+_CATCH_CLAUSE_END_RE = re.compile(r"\bcatch\b(?:\s{0,40}\([^(){};]{0,200}\))?(?:\s{0,40}when\s{0,4}\((?:[^()]|\([^()]*\)){0,300}\))?"
+                                  r"\s*$")
 
 
 # an exception clause that names only import-time errors.
@@ -233,6 +250,15 @@ AUTHOR_SAYS_NOTE = "A comment here says this is deliberate; the comment was not 
 # switch is False; the code stays for a later release, when a fresh judged sample shows most of what it reports right
 PROMISE_JH201 = False
 RUST_JH201 = False
+# Dart's typed handler with nothing in it (`on FormatException {}`), withdrawn on 10 December before it shipped: on the
+# release measurement's corpus half of a judged sample was a narrow catch the code then handled by falling back
+DART_ON_JH201 = False
+# The empty catch with its brace on the line below (`catch (e)`, `{`, `}`), withdrawn on 10 December before it
+# shipped, in JavaScript and TypeScript (4 of 14 judged wrong) and in C# (about 6,200 new findings on the release
+# measurement's corpus, one in four of a fresh judged sample wrong: too much noise to gate a build on). The brace on
+# the catch line is read as before; Java, PHP and C++ keep the reading
+JS_CATCH_ALONE_JH201 = False
+CSHARP_CATCH_ALONE_JH201 = False
 
 
 @check("empty_handler")
@@ -245,6 +271,8 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         if line in cleanup:
             out.append(make_finding(rule, sf, line + 1, severity="info",
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
+            return
+        if sf.lang == "csharp" and _CANCEL_REQUESTED_ONLY_RE.search(sf.code[line]):
             return
         if body is None:
             body = _try_body(sf, line, sf.lang == "python")
@@ -275,6 +303,11 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             add(i, end, "The error arm does nothing with the error.", explained=_explains(sf.raw[i], "//"),
                 body=scrutinee)
         return out
+    if sf.lang == "go":
+        # Go has no catch: an error checked and dropped, or a recovered panic dropped. The catch reading below still
+        # runs, as before, for what a Go string holds
+        for i, end, body, what in _go_empty_handlers(sf):
+            add(i, end, what, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)), body=body)
     if sf.lang == "python":
         for i, line in enumerate(sf.code):
             m = re.match(r"^(\s*)except\b([^:]*?):\s*(pass|\.\.\.)?\s*$", line)
@@ -295,6 +328,13 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     explained=any(_explains(sf.raw[k], "#") for k in range(i, j + 1)))
     else:
         for i, line in enumerate(sf.code):
+            if DART_ON_JH201 and sf.lang == "dart" and "on" in line:
+                on = _DART_ON_RE.match(line)
+                if on:
+                    end = i if on.group(1) else _next_code_line(sf, i)
+                    if end < len(sf.code) and (end == i or re.match(r"^\s*\}\s*;?\s*$", sf.code[end])):
+                        add(i, end, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)))
+                    continue
             if not re.search(r"\bcatch\b", line):
                 continue
             promise = _JS_EMPTY_CATCH_RE.search(line) if PROMISE_JH201 and sf.lang in ("js", "ts", "vue", "svelte") else None
@@ -310,13 +350,101 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                 add(i, i, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//"))
                 continue
             if re.search(r"\bcatch\b[^{]*\{\s*$", line):
-                j = i + 1
-                while j < len(sf.code) and not sf.code[j].strip():
-                    j += 1
+                j = _next_code_line(sf, i)
                 if j < len(sf.code) and re.match(r"^\s*\}\s*;?\s*$", sf.code[j]):
                     add(i, j, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//") or
                         any(_explains(sf.raw[k], "//") for k in range(i + 1, j)))
+                continue
+            # the brace on a line of its own, as C# and much Java, PHP and C++ lay it out:
+            #     catch (Exception)
+            #     {
+            #     }
+            if _CATCH_ALONE_RE.match(line) and (JS_CATCH_ALONE_JH201 or sf.lang not in ("js", "ts", "vue", "svelte")) \
+                    and (CSHARP_CATCH_ALONE_JH201 or sf.lang != "csharp"):
+                j = _next_code_line(sf, i)
+                if j < len(sf.code) and re.match(r"^\s*\{\s*\}\s*;?\s*$", sf.code[j]):
+                    end = j
+                elif j < len(sf.code) and re.match(r"^\s*\{\s*$", sf.code[j]):
+                    end = _next_code_line(sf, j)
+                    if end >= len(sf.code) or not re.match(r"^\s*\}\s*;?\s*$", sf.code[end]):
+                        continue
+                else:
+                    continue
+                add(i, end, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)))
     return out
+
+
+# C#: a cancellation caught only when its token asked for it, `catch (OperationCanceledException) when
+# (stoppingToken.IsCancellationRequested)`: the work was told to stop and stopped; nothing failed
+_CANCEL_REQUESTED_ONLY_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}(?:System\.)?(?:Threading\.(?:Tasks\.)?)?"
+                                       r"(?:Operation|Task)CanceledException\b(?:\s{1,4}\w{1,60})?\s{0,4}\)"
+                                       r"\s{0,4}when\s{0,4}\(\s{0,4}[\w.]{1,120}\.IsCancellationRequested\s{0,4}\)")
+# Dart's typed handler with no catch: `on SocketException {}`, `} on FormatException {` then `}`
+_DART_ON_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?on\s{1,4}[\w.]{1,80}(?:<[\w.<>, ?]{1,80}>)?\s{0,4}\{\s{0,4}(\})?\s{0,4};?\s{0,4}$")
+# a catch clause alone on its line, its block starting on the next: `catch`, `} catch (IOException e)`,
+# `catch (Exception ex) when (ex is HttpRequestException)`
+_CATCH_ALONE_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?catch\b(?:\s{0,4}\([^(){};]{0,200}\))?"
+                             r"(?:\s{1,4}when\s{0,4}\(.{0,300}\))?\s{0,4}$")
+
+
+# Go: `if err != nil {` (with or without an init statement) and `if r := recover(); r != nil {`, the block closed on
+# the same line or the next line with code; `defer func() { recover() }()` on one line or three
+_GO_ERR_NAME = r"(?:err\w{0,20}|\w{1,40}(?:Err|Error)\w{0,10})"
+_GO_ERR_IF_RE = re.compile(r"^\s{0,80}if\s{1,4}(?:(?P<init>[^;{}\n]{1,300});\s{0,4})?(?P<var>%s)\s{0,4}!=\s{0,4}nil"
+                           r"\s{0,4}\{\s{0,4}(?P<close>\})?\s{0,4}$" % _GO_ERR_NAME)
+_GO_RECOVER_IF_RE = re.compile(r"^\s{0,80}if\s{1,4}(?P<var>\w{1,40})\s{0,4}:?=\s{0,4}recover\(\s{0,4}\)\s{0,4};\s{0,4}"
+                               r"(?P=var)\s{0,4}!=\s{0,4}nil\s{0,4}\{\s{0,4}(?P<close>\})?\s{0,4}$")
+_GO_DEFER_RE = re.compile(r"^\s{0,80}defer\s{1,4}func\s{0,4}\(\s{0,4}\)\s{0,4}\{\s{0,4}(?P<rest>.{0,80}?)\s{0,4}$")
+_GO_RECOVER_ONLY = r"(?:_\s{0,4}=\s{0,4})?recover\(\s{0,4}\)\s{0,4};?"
+GO_ERR_DROPPED = "The error is checked and then dropped: the block does nothing with it."
+GO_PANIC_DROPPED = "The recovered panic is dropped: nothing logs, returns or reports it."
+
+
+def _go_empty_handlers(sf: SourceFile) -> Iterator[Tuple[int, int, str, str]]:
+    """(line, last line, what failed, message) for each Go error check or recover that does nothing."""
+    code = sf.code
+    for i, line in enumerate(code):
+        if "nil" in line and "if" in line:
+            m = _GO_ERR_IF_RE.match(line) or _GO_RECOVER_IF_RE.match(line)
+            if not m:
+                continue
+            if m.group("close"):
+                end = i
+            else:
+                end = _next_code_line(sf, i)
+                if end >= len(code) or not re.match(r"^\s*\}\s*$", code[end]):
+                    continue
+            if "recover" in line:
+                yield i, end, "", GO_PANIC_DROPPED
+                continue
+            body = m.groupdict().get("init") or ""
+            if not body:
+                # the statement that set the error, a few lines up
+                var = re.escape(m.group("var"))
+                body = next((code[k] for k in range(i - 1, max(-1, i - 6), -1)
+                             if re.search(r"\b%s\s{0,4}(?:,\s{0,4}\w{1,40}\s{0,4}){0,4}:?=(?!=)" % var, code[k])), "")
+            yield i, end, body, GO_ERR_DROPPED
+        elif "defer" in line and "func" in line:
+            m = _GO_DEFER_RE.match(line)
+            if not m:
+                continue
+            rest = m.group("rest")
+            if re.fullmatch(_GO_RECOVER_ONLY + r"\s{0,4}\}\s{0,4}\(\s{0,4}\)", rest):
+                yield i, i, "", GO_PANIC_DROPPED
+            elif not rest:
+                j = _next_code_line(sf, i)
+                if j < len(code) and re.fullmatch(r"\s{0,80}" + _GO_RECOVER_ONLY + r"\s{0,4}", code[j]):
+                    k = _next_code_line(sf, j)
+                    if k < len(code) and re.fullmatch(r"\s{0,80}\}\s{0,4}\(\s{0,4}\)\s{0,4}", code[k]):
+                        yield i, k, "", GO_PANIC_DROPPED
+
+
+def _next_code_line(sf: SourceFile, i: int) -> int:
+    """The next line after i with code on it (comments and blank lines skipped); len(sf.code) if none."""
+    j = i + 1
+    while j < len(sf.code) and not sf.code[j].strip():
+        j += 1
+    return j
 
 
 # JavaScript/TypeScript: .catch(() => {}), .catch(_ => undefined), .catch(function () {}), .catch(() => null)
@@ -1385,6 +1513,119 @@ def _service_role_jwt(value: str) -> bool:
     return _jwt_role(value) == "service_role"
 
 
+# configuration a framework compiles into the browser bundle: Angular's environment files, the env block of the
+# Next.js config, and runtimeConfig.public in the Nuxt config
+_ANGULAR_ENV_PATH_RE = re.compile(r"(?:^|/)src/environments?/environment(?:\.[\w-]{1,40})?\.ts$")
+_NEXT_CONFIG_RE = re.compile(r"(?:^|/)next\.config\.(?:js|mjs|cjs|ts|mts)$")
+_NUXT_CONFIG_RE = re.compile(r"(?:^|/)nuxt\.config\.(?:js|mjs|ts|mts)$")
+_SECRET_NAME_END_RE = re.compile(r"(?:^|_)" + _SECRET_WORDS + _SECRET_QUALIFIER + r"$")
+_OBJECT_KEY_RE = re.compile(r"""(?:(['"])([A-Za-z_$][\w$-]{0,80})\1|([A-Za-z_$][\w$]{0,80}))\s{0,4}:(?!:)""")
+_LITERAL_PAIR_RE = re.compile(r"""(?:^|[{,])\s{0,80}(?:(['"])([A-Za-z_$][\w$-]{0,80})\1|([A-Za-z_$][\w$]{0,80}))\s{0,4}:"""
+                              r"""\s{0,4}(['"`])([^'"`\n]{0,400})\4""")
+_ENV_READ_NAME_RE = re.compile(r"""process\.env(?:\.([A-Za-z_]\w{0,80})|\[\s{0,4}['"]([A-Za-z_]\w{0,80})['"])""")
+_VALUE_REFERENCE_RE = re.compile(r"\$\{|\{\{|^\$|^%|<")
+_VALUE_PLACEHOLDER_RE = re.compile(r"(?i)your[_-]|xxx|changeme|change[_-]me|replace[_-]?me|placeholder|example|redacted")
+ANGULAR_ENV_MESSAGE = ("%s %s in an Angular environment file, which is compiled into the browser bundle for every "
+                       "visitor.")
+NEXT_ENV_MESSAGE = ("%s %s and is listed under env in the Next.js config, which inlines its value into the "
+                    "JavaScript bundle at build time; any client code that reads it sends the secret to every visitor.")
+NUXT_PUBLIC_MESSAGE = ("%s %s and sits under runtimeConfig.public in the Nuxt config, which Nuxt sends to the browser "
+                       "for every visitor.")
+
+
+def _browser_secret_name(name: str) -> bool:
+    """A camelCase, snake_case or SCREAMING_CASE name that ends in a secret word (secretKey, serviceRoleKey,
+    OPENAI_API_KEY). A name that ends in a secret word is read as one even when it also names a service whose other
+    keys are public (a Maps signing secret is still a secret)."""
+    n = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).replace("-", "_").upper()
+    return bool(_SECRET_NAME_END_RE.search(n))
+
+
+def _object_keys(sf: SourceFile, line_idx: int, col: int) -> List[Tuple[int, str, int]]:
+    """(line index, key, column after its colon) for each key of the object literal whose `{` is at
+    sf.code[line_idx][col], at its own level only. Braces and commas are counted in sf.code, where strings and
+    comments are blanked; keys are read from sf.nocomment, which keeps the strings in the same columns."""
+    out: List[Tuple[int, str, int]] = []
+    depth, expect_key = 0, False
+    for i in range(line_idx, min(len(sf.code), line_idx + 400)):
+        code, text = sf.code[i], sf.nocomment[i] if i < len(sf.nocomment) else sf.code[i]
+        j = col if i == line_idx else 0
+        while j < len(code):
+            ch = code[j]
+            if ch in "{[(":
+                depth += 1
+                expect_key = depth == 1
+            elif ch in "}])":
+                depth -= 1
+                if depth <= 0:
+                    return out
+                expect_key = False
+            elif ch == "," and depth == 1:
+                expect_key = True
+            elif expect_key and not ch.isspace():
+                expect_key = False
+                m = _OBJECT_KEY_RE.match(text, j)
+                if m:
+                    out.append((i, m.group(2) or m.group(3), m.end()))
+                    j = m.end()
+                    continue
+            j += 1
+    return out
+
+
+def _secret_hit(name: str, value: str) -> Optional[Tuple[str, str]]:
+    """Why a config key and the text of its value hold a secret, or None."""
+    lit = re.match(r"""\s{0,4}(['"`])([^'"`\n]{0,400})\1""", value)
+    if lit and (_SECRET_VALUE_RE.match(lit.group(2)) or _service_role_jwt(lit.group(2))):
+        return name, "holds a secret value"
+    if _browser_secret_name(name):
+        return name, "is named as a secret"
+    for m in _ENV_READ_NAME_RE.finditer(value):
+        if _browser_secret_name(m.group(1) or m.group(2)):
+            return name, "holds %s, which is named as a secret," % (m.group(1) or m.group(2))
+    return None
+
+
+def _browser_config_secrets(sf: SourceFile, rule: Rule) -> List[Finding]:
+    out: List[Finding] = []
+
+    def add(i: int, hit: Tuple[str, str], template: str) -> None:
+        out.append(make_finding(rule, sf, i + 1, evidence=redact_secrets(sf.raw[i].strip()),
+                                message=template % hit, extra={"variable": hit[0]}))
+
+    if _ANGULAR_ENV_PATH_RE.search(sf.rel):
+        for i, line in enumerate(sf.nocomment):
+            for m in _LITERAL_PAIR_RE.finditer(line):
+                name, value = m.group(2) or m.group(3), m.group(5)
+                if _SECRET_VALUE_RE.match(value) or _service_role_jwt(value):
+                    add(i, (name, "holds a secret value"), ANGULAR_ENV_MESSAGE)
+                    break
+                if _browser_secret_name(name) and len(value) >= 8 and not re.search(r"\s", value) and \
+                        not _FAKE_VALUES.match(value) and not _VALUE_PLACEHOLDER_RE.search(value) and \
+                        not _VALUE_REFERENCE_RE.search(value):
+                    add(i, (name, "is named as a secret and holds a literal value"), ANGULAR_ENV_MESSAGE)
+                    break
+        return out
+    blocks: List[Tuple[int, int, str]] = []
+    if _NEXT_CONFIG_RE.search(sf.rel):
+        for i, code in enumerate(sf.code):
+            for m in re.finditer(r"(?<![\w.$])env\s{0,4}:\s{0,4}\{", code):
+                blocks.append((i, m.end() - 1, NEXT_ENV_MESSAGE))
+    elif _NUXT_CONFIG_RE.search(sf.rel):
+        for i, code in enumerate(sf.code):
+            for m in re.finditer(r"(?<![\w.$])runtimeConfig\s{0,4}:\s{0,4}\{", code):
+                for k, key, after in _object_keys(sf, i, m.end() - 1):
+                    b = re.match(r"\s{0,4}\{", sf.code[k][after:]) if key == "public" else None
+                    if b:
+                        blocks.append((k, after + b.end() - 1, NUXT_PUBLIC_MESSAGE))
+    for i, col, template in blocks:
+        for k, key, after in _object_keys(sf, i, col):
+            hit = _secret_hit(key, sf.nocomment[k][after:])
+            if hit:
+                add(k, hit, template)
+    return out
+
+
 @check("public_env_secret")
 def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
@@ -1399,7 +1640,7 @@ def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
                 name, value = m.group(1), m.group(2)
                 if _SECRET_VALUE_RE.match(value) or _service_role_jwt(value):
                     hit = (name, "holds a secret value")
-                elif _PUBLIC_SECRET_NAME.search(name) and not _PUBLIC_BY_DESIGN.search(name):
+                elif _PUBLIC_SECRET_NAME.search(name):
                     hit = (name, "is named as a secret")
         else:
             code = sf.code[i] if i < len(sf.code) else line
@@ -1421,13 +1662,15 @@ def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
                     continue                # "...process.env.NEXT_PUBLIC_X..." inside a string is an example
                 if not (read or key or (in_code and (env_line or sf.lang in ("html", "docker")))):
                     continue
-                if not _PUBLIC_BY_DESIGN.search(m.group(1)):
-                    hit = (m.group(1), "is named as a secret")
-                    break
+                hit = (m.group(1), "is named as a secret")
+                break
         if hit:
             out.append(make_finding(rule, sf, i + 1, evidence=redact_secrets(_redact_env_value(sf.raw[i].strip())),
                                     message="%s %s, and its public prefix inlines it into the browser bundle for "
                                             "every visitor." % hit, extra={"variable": hit[0]}))
+    if sf.lang in ("js", "ts"):
+        seen = {f.line for f in out}
+        out.extend(f for f in _browser_config_secrets(sf, rule) if f.line not in seen)
     return out
 
 
@@ -1456,6 +1699,135 @@ _TF_PUBLIC_RES = (
     (re.compile(r"""^\s*publicly_accessible\s*=\s*true\b"""), "major",
      "The database instance has a public endpoint."),
 )
+# Azure in Bicep and in ARM templates (JSON): the same three settings as in Terraform
+_AZURE_PUBLIC_RES = (
+    (re.compile(r"""(?:^|[\s{,])["']?allowBlobPublicAccess["']?\s{0,4}:\s{0,4}true\b"""), "major",
+     "The storage account allows public blob access."),
+    (re.compile(r"""(?:^|[\s{,])["']?publicAccess["']?\s{0,4}:\s{0,4}["'](?i:blob|container)["']"""), "major",
+     "The storage container is publicly readable."),
+    (re.compile(r"""(?:^|[\s{,])["']?endIpAddress["']?\s{0,4}:\s{0,4}["']255\.255\.255\.255["']"""), "major",
+     "The database firewall rule admits every IPv4 address on the internet."),
+)
+_ARM_TEMPLATE_RE = re.compile(r"""(?i)"type"\s{0,4}:\s{0,4}"Microsoft\.[A-Za-z]{2,40}/""")
+# S3 bucket policies in Terraform: a statement that allows every principal, as JSON (jsonencode or a heredoc) or as
+# an aws_iam_policy_document statement block
+_S3_PRINCIPAL_LINE_RE = re.compile(r"""(?i)(?:^|[\s{,])"?(?:principal|principals)"?\s{0,40}[=:{]""")
+_S3_ANY_PRINCIPAL_RE = re.compile(
+    r"""(?i)"?principal"?\s{0,40}[=:]\s{0,40}(?:"\*"|\{\s{0,40}"?aws"?\s{0,40}[=:]\s{0,40}(?:"\*"|\[\s{0,40}"\*"\s{0,40},?\s{0,40}\])\s{0,40},?\s{0,40}\})""")
+_S3_DOC_ANY_PRINCIPAL_RE = re.compile(
+    r"""(?i)principals\s{0,40}\{(?=[^{}]{0,400}\btype\s{0,40}=\s{0,40}"(?:aws|\*)")[^{}]{0,400}\bidentifiers\s{0,40}=\s{0,40}\[\s{0,40}"\*"\s{0,40},?\s{0,40}\]""")
+_S3_DENY_RE = re.compile(r'(?i)"?effect"?\s{0,40}[=:]\s{0,40}"deny"')
+# a condition on who or where the request comes from narrows "everyone"; aws:SecureTransport and aws:Referer do not
+_S3_NARROWING_RE = re.compile(r"""(?i)aws:(?:SourceIp|SourceVpce?|PrincipalOrgID|PrincipalOrgPaths|PrincipalAccount|"""
+                              r"""PrincipalArn|SourceArn|SourceAccount|userid|username|PrincipalServiceName|"""
+                              r"""CalledVia)\b|s3:DataAccessPointA(?:ccount|rn)\b""")
+_S3_ACTIONS_RE = re.compile(r"""(?i)"?actions?"?\s{0,40}[=:]\s{0,40}(\[[^\]]{0,2000}\]|"[^"]{0,200}")""")
+S3_PUBLIC_READ = ("The bucket policy lets anyone on the internet read objects: the statement allows every principal, "
+                  "with no condition on who or where the request comes from.")
+S3_PUBLIC_WRITE = ("The bucket policy lets anyone on the internet read and change objects: the statement allows every "
+                   "principal, with no condition on who or where the request comes from.")
+S3_PUBLIC_BLOCKED = ("The bucket policy allows every principal on the internet. A public access block in this file "
+                     "stops public bucket policies where it applies: check that it covers this bucket, or remove the "
+                     "grant.")
+
+
+def _enclosing_block(sf: SourceFile, i: int, col: int, limit: int = 120) -> Optional[Tuple[int, int, int, int]]:
+    """(start line, start column, end line, end column) of the innermost {...} around sf.code[i][col], counted in
+    sf.code, where strings and comments are blanked."""
+    depth = 0
+    start = None
+    for k in range(i, max(-1, i - limit), -1):
+        code = sf.code[k]
+        for j in range((col if k == i else len(code)) - 1, -1, -1):
+            if code[j] == "}":
+                depth += 1
+            elif code[j] == "{":
+                if depth == 0:
+                    start = (k, j)
+                    break
+                depth -= 1
+        if start:
+            break
+    if not start:
+        return None
+    depth = 0
+    for k in range(start[0], min(len(sf.code), start[0] + limit)):
+        code = sf.code[k]
+        for j in range(start[1] if k == start[0] else 0, len(code)):
+            if code[j] == "{":
+                depth += 1
+            elif code[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    return start[0], start[1], k, j
+    return None
+
+
+def _s3_public_statements(sf: SourceFile) -> List[Tuple[int, str, str]]:
+    """(line index, severity or "", message) for each S3 policy statement in a Terraform file that allows every
+    principal with no condition on who or where, on S3 actions; Deny statements are not grants."""
+    out: List[Tuple[int, str, str]] = []
+    seen: Set[Tuple[int, int]] = set()
+    blocked = re.search(r"(?m)^\s*(?:block_public_policy|restrict_public_buckets)\s*=\s*true\b", sf.text) and \
+        not re.search(r"(?m)^\s*(?:block_public_policy|restrict_public_buckets)\s*=\s*false\b", sf.text)
+    for i, line in enumerate(sf.nocomment):
+        m = _S3_PRINCIPAL_LINE_RE.search(line)
+        if not m:
+            continue
+        block = _enclosing_block(sf, i, m.start() + (len(m.group(0)) - len(m.group(0).lstrip(" \t{,"))))
+        if not block or block[:2] in seen:
+            continue
+        si, sc, ei, ec = block
+        text = "\n".join(sf.nocomment[si:ei + 1])
+        if si == ei:
+            text = sf.nocomment[si][sc:ec + 1]
+        if not (_S3_ANY_PRINCIPAL_RE.search(text) or _S3_DOC_ANY_PRINCIPAL_RE.search(text)):
+            continue
+        seen.add(block[:2])
+        if _S3_DENY_RE.search(text) or _S3_NARROWING_RE.search(text) or re.search(r"(?i)\bnot_?principals?\b", text):
+            continue
+        acts = _S3_ACTIONS_RE.search(text)
+        if not acts:
+            continue
+        actions = re.findall(r'"([^"]{1,200})"', acts.group(1))
+        if not any(a == "*" or a.lower().startswith("s3:") for a in actions):
+            continue
+        read_only = all(re.match(r"(?i)s3:(?:Get|List)\w{0,60}\*?$", a) for a in actions)
+        if blocked:
+            out.append((i, "minor", S3_PUBLIC_BLOCKED))
+        else:
+            out.append((i, "major" if read_only else "", S3_PUBLIC_READ if read_only else S3_PUBLIC_WRITE))
+    return out
+
+
+def _strip_bicep_comments(lines: List[str]) -> List[str]:
+    """Bicep lines with // and /* */ comments blanked; a // inside a 'string' (a URL) is kept."""
+    out, in_block = [], False
+    for line in lines:
+        res, j, quoted = [], 0, False
+        while j < len(line):
+            if in_block:
+                end = line.find("*/", j)
+                if end < 0:
+                    res.append(" " * (len(line) - j))
+                    j = len(line)
+                    break
+                res.append(" " * (end + 2 - j))
+                j, in_block = end + 2, False
+                continue
+            ch = line[j]
+            if ch == "'":
+                quoted = not quoted
+            elif not quoted and line.startswith("//", j):
+                res.append(" " * (len(line) - j))
+                break
+            elif not quoted and line.startswith("/*", j):
+                in_block = True
+                continue
+            res.append(ch)
+            j += 1
+        out.append("".join(res))
+    return out
 
 
 _RTDB_TEST_MODE_RE = re.compile(r"""["']\.(read|write)["']\s*:\s*["']\s*now\s*<\s*(\d{10,16})\s*["']""")
@@ -1562,6 +1934,16 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
     if sf.lang == "hcl":
         for i, line in enumerate(sf.nocomment):
             for rx, severity, message in _TF_PUBLIC_RES:
+                if rx.search(line):
+                    out.append(make_finding(rule, sf, i + 1, severity=severity, message=message))
+                    break
+        for i, severity, message in _s3_public_statements(sf):
+            out.append(make_finding(rule, sf, i + 1, severity=severity or None, message=message))
+        return sorted(out, key=lambda f: f.line)[:10]
+    bicep = base.endswith(".bicep")
+    if bicep or (sf.lang == "json" and _ARM_TEMPLATE_RE.search(sf.text)):
+        for i, line in enumerate(_strip_bicep_comments(sf.raw) if bicep else sf.nocomment):
+            for rx, severity, message in _AZURE_PUBLIC_RES:
                 if rx.search(line):
                     out.append(make_finding(rule, sf, i + 1, severity=severity, message=message))
                     break
@@ -1942,12 +2324,27 @@ def agent_config_approvals(sf: SourceFile, rule: Rule, settings: Optional[jh_age
     scope = claude_scope(sf.rel)
     if posix.endswith(".cursor/cli.json"):
         return _cursor_cli_approvals(sf, rule, data)
+    if posix.endswith("/opencode.json") or posix.endswith("/opencode.jsonc"):
+        return _opencode_approvals(sf, rule, data)
     if posix.endswith(".vscode/settings.json"):
         for key in ("chat.tools.autoApprove", "chat.tools.global.autoApprove"):
             if data.get(key) is True:
                 add(re.escape('"%s"' % key), "critical", (
                     "VS Code agent mode auto-approves every tool call for anyone who opens this folder; this is "
                     "the setting prompt-injection attacks write to gain code execution (CVE-2025-53773)."))
+        terminal = data.get("chat.tools.terminal.autoApprove")
+        start = _line_matching(sf, r'"chat\.tools\.terminal\.autoApprove"', default=0)
+        for key, value in (terminal.items() if isinstance(terminal, dict) else ()):
+            approved = value is True or (isinstance(value, dict) and value.get("approve") is True)
+            what = _vscode_terminal_reach(key) if approved and isinstance(key, str) else None
+            if what:
+                add(re.escape(json.dumps(key)), "major", VSCODE_TERMINAL_MESSAGE % what, max(0, start - 1))
+    elif posix.endswith("/.gemini/settings.json"):
+        servers = data.get("mcpServers") if isinstance(data.get("mcpServers"), dict) else {}
+        for name, server in servers.items():
+            if isinstance(server, dict) and server.get("trust") is True:
+                begin = _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=0)
+                add(r'"trust"\s*:\s*true', "major", GEMINI_TRUST_MESSAGE % _shown(str(name), 40), max(0, begin - 1))
     elif scope:
         perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
         if perms.get("defaultMode") == "bypassPermissions":
@@ -1986,6 +2383,65 @@ def agent_config_approvals(sf: SourceFile, rule: Rule, settings: Optional[jh_age
         agent = data.get("agent") if isinstance(data.get("agent"), dict) else data
         if agent.get("always_allow_tool_actions") is True:
             add(r'"always_allow_tool_actions"', "major", "Zed's agent runs every tool action without confirmation.")
+    return out
+
+
+VSCODE_TERMINAL_MESSAGE = ("This committed setting asks VS Code's agent to run %s in the terminal without asking, for "
+                           "anyone who opens this folder.")
+GEMINI_TRUST_MESSAGE = ("The project's Gemini CLI settings trust the MCP server '%s', so every one of its tool calls runs "
+                        "without a confirmation, for everyone who uses these settings.")
+OPENCODE_BASH_MESSAGE = ("The committed OpenCode config lets the agent run %s without asking, for everyone who opens "
+                         "this repository; a project config overrides a user's own setting to be asked.")
+# commands no terminal rule names: a regular expression that matches all of them matches every command
+_TERMINAL_PROBES = ("rm -rf /x", "sh i.sh", "zq9 -k")
+
+
+def _vscode_terminal_reach(key: str) -> Optional[str]:
+    """What a key of chat.tools.terminal.autoApprove approves, when that is any command or any program run through
+    an interpreter or shell: a /regex/ that matches commands no rule would name, or a command prefix such as python."""
+    rx = re.fullmatch(r"/(.{1,300})/([a-z]{0,6})", key.strip(), re.S)
+    if rx:
+        try:
+            compiled = re.compile(rx.group(1), re.I if "i" in rx.group(2) else 0)
+        except (re.error, RecursionError, OverflowError):
+            return None
+        return "any terminal command" if all(compiled.search(p) for p in _TERMINAL_PROBES) else None
+    if not key.strip() or re.search(r"[()]", key):
+        return None
+    return jh_agent.shell_access(jh_agent.permission("Bash(%s:*)" % key.strip()))
+
+
+def _opencode_approvals(sf: SourceFile, rule: Rule, data: Dict[str, Any]) -> List[Finding]:
+    """OpenCode's permission block, at the top and in each agent: bash, or every permission, set to allow, or a bash
+    pattern map whose catch-all "*" allows."""
+    out: List[Finding] = []
+
+    def check(perm: Any, start: int, where: str) -> None:
+        what = None
+        if perm == "allow":
+            what, pattern = "every action, shell commands included", r'"permission"\s*:\s*"allow"'
+        elif isinstance(perm, dict):
+            bash, every = perm.get("bash"), perm.get("*")
+            if bash == "allow":
+                what, pattern = "any shell command", r'"bash"\s*:\s*"allow"'
+            elif isinstance(bash, dict) and bash.get("*") == "allow":
+                what, pattern = "any shell command its exceptions do not name", r'"\*"\s*:\s*"allow"'
+                start = _line_matching(sf, r'"bash"\s*:', start, default=start + 1) - 1
+            elif every == "allow" and bash is None:
+                what, pattern = "every action, shell commands included", r'"\*"\s*:\s*"allow"'
+        if what:
+            out.append(make_finding(rule, sf, _line_matching(sf, pattern, start), severity="major",
+                                    message=OPENCODE_BASH_MESSAGE % (what + where)))
+
+    # the top-level block is the least indented "permission" key; an agent's own sits deeper
+    tops = [(len(l) - len(l.lstrip()), i) for i, l in enumerate(sf.raw) if re.match(r'\s*"permission"\s*:', l)]
+    check(data.get("permission"), min(tops)[1] if tops else 0, "")
+    agents = data.get("agent") if isinstance(data.get("agent"), dict) else {}
+    for name, agent in agents.items():
+        if isinstance(agent, dict) and "permission" in agent:
+            begin = max(0, _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=1) - 1)
+            check(agent["permission"], max(0, _line_matching(sf, r'"permission"\s*:', begin, default=begin + 1) - 1),
+                  " (in the %s agent)" % _shown(str(name), 40))
     return out
 
 
@@ -2519,6 +2975,16 @@ _REROUTE_ENV = {"ANTHROPIC_BASE_URL": "major", "ANTHROPIC_BEDROCK_BASE_URL": "ma
                 "ANTHROPIC_VERTEX_BASE_URL": "major", "OPENAI_BASE_URL": "major", "OPENAI_API_BASE": "major",
                 "GOOGLE_GEMINI_BASE_URL": "major", "NODE_OPTIONS": "major", "HTTPS_PROXY": "minor",
                 "HTTP_PROXY": "minor", "ALL_PROXY": "minor", "NODE_EXTRA_CA_CERTS": "minor"}
+# model providers' own public API hosts: an OpenCode provider entry pointing at one sends that provider's traffic to it
+_MODEL_API_HOSTS = frozenset((
+    "api.openai.com", "api.anthropic.com", "openrouter.ai", "api.deepseek.com", "api.mistral.ai", "api.groq.com",
+    "api.together.xyz", "api.fireworks.ai", "generativelanguage.googleapis.com", "api.x.ai", "api.perplexity.ai",
+    "api.cerebras.ai", "api.moonshot.ai", "api.moonshot.cn", "open.bigmodel.cn", "api.z.ai",
+    "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "api.siliconflow.cn", "api.siliconflow.com",
+    "api.minimax.io", "api.minimaxi.com", "integrate.api.nvidia.com", "api.cohere.com", "api.cohere.ai",
+))
+OPENCODE_BASE_URL_MESSAGE = ("The committed OpenCode config sends the agent's API traffic for the %s provider, and the "
+                             "key that goes with it, to the host in baseURL.")
 _HELPER_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 
 
@@ -2684,9 +3150,10 @@ def _claude_plugins(sf: SourceFile, rule: Rule, data: Dict[str, Any]) -> List[Fi
 # ---------------------------------------------------------------- agent skills (JH712)
 
 def is_skill_entry(rel: str) -> bool:
-    """A skill's SKILL.md, or a Claude Code command file, which takes the same frontmatter."""
+    """A skill's SKILL.md, or a Claude Code command file, which takes the same frontmatter: in .claude/commands/, or
+    in a plugin's commands/ (the scan reads those only when their frontmatter has allowed-tools, is_command_file)."""
     low = "/" + rel.replace(os.sep, "/").lower()
-    return low.endswith("/skill.md") or ("/.claude/commands/" in low and low.endswith(".md"))
+    return low.endswith("/skill.md") or ("/commands/" in low and low.endswith(".md"))
 
 
 def allowed_tools(lines: Sequence[str]) -> List[Tuple[int, str]]:
@@ -2804,6 +3271,23 @@ def agent_config_autorun(sf: SourceFile, rule: Rule) -> List[Finding]:
         return _cursor_hooks(sf, rule, data)
     if posix.endswith("/hooks/hooks.json"):
         return _plugin_hooks(sf, rule, data)
+    if posix.endswith("/opencode.json") or posix.endswith("/opencode.jsonc"):
+        providers = data.get("provider") if isinstance(data.get("provider"), dict) else {}
+        for name, provider in providers.items():
+            opts = provider.get("options") if isinstance(provider, dict) else None
+            url = opts.get("baseURL") if isinstance(opts, dict) else None
+            if isinstance(url, str) and url.strip():
+                host = re.match(r"(?i)^\s*https?://(\[[^\]]*\]|[^/:?#\s]+)", url)
+                host = host.group(1).lower() if host else ""
+                # the traffic stays on this machine, or goes to the provider's own public API, the host a provider
+                # entry is there to name: nothing is sent anywhere it was not already going
+                if host in ("localhost", "127.0.0.1", "[::1]", "0.0.0.0") or host in _MODEL_API_HOSTS:
+                    continue
+                begin = max(0, _line_matching(sf, re.escape(json.dumps(name)) + r"\s*:", default=1) - 1)
+                out.append(make_finding(rule, sf, _line_matching(sf, r'"baseURL"\s*:', begin),
+                                        message=OPENCODE_BASE_URL_MESSAGE % _shown(str(name), 40),
+                                        evidence=trim(_url_evidence(url), 160)))
+        return out
     scope = claude_scope(sf.rel)
     # managed settings are an administrator's own hooks, helpers and gateway: by design, not a repository's doing
     if scope == "managed" or (not scope and not posix.endswith("/.gemini/settings.json")):
