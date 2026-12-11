@@ -2176,6 +2176,15 @@ MUTANTS = [
     ('M1972-go-withdrawal-any-language', 'the Go JH109 withdrawal applied in every language', 'jh_rules.py', 'if rule.id == "JH109" and sf.lang == "go" and not GO_SETTINGS_JH109', 'if rule.id == "JH109" and True and not GO_SETTINGS_JH109', 'test_cors_forms.py'),
     ('M1973-go-one-string-kept', 'the header as one string still read in Go', 'jh_rules.py', '("(?#L:go)" in pat.pattern or pat.pattern.startswith("(?#one_string)"))', '("(?#L:go)" in pat.pattern or False)', 'test_cors_forms.py'),
     ('M1974-go-error-check-dropped-too', "Go's error checked and dropped withdrawn with the recover", 'jh_checks.py', 'if what == GO_PANIC_DROPPED and not GO_RECOVER_JH201:', 'if not GO_RECOVER_JH201:', 'test_empty_handler_layout.py'),
+    ('M1975-csharp-narrow-on', "C#'s narrow empty catch read as shipped", 'jh_checks.py', 'CSHARP_NARROW_JH201 = False', 'CSHARP_NARROW_JH201 = True', 'test_empty_handler_layout.py'),
+    ('M1976-narrow-exception-too', 'catch (Exception) counted as narrow', 'jh_checks.py', 'return bool(last.group(1)) and last.group(1) not in ("Exception", "System.Exception")', 'return bool(last.group(1))', 'test_empty_handler_layout.py'),
+    ('M1977-narrow-first-catch', 'the first catch on the line decides, not the empty one', 'jh_checks.py', '    last = clauses[-1]\n', '    last = clauses[0]\n', 'test_empty_handler_layout.py'),
+    ('M1978-when-filter-ignored', 'a when filter does not make a catch narrow', 'jh_checks.py', '    if re.search(r"^[^{]*?\\bwhen\\s{0,4}\\(", line[last.end():]):', '    if False and re.search(r"^[^{]*?\\bwhen\\s{0,4}\\(", line[last.end():]):', 'test_empty_handler_layout.py'),
+    ('M1979-global-prefix-unread', 'global::System.Exception read as a narrow type', 'jh_checks.py', 'catch\\b\\s{0,4}(?:\\(\\s{0,4}(?:global::)?([\\w.]{1,200}))?', 'catch\\b\\s{0,4}(?:\\(\\s{0,4}([\\w.]{1,200}))?', 'test_empty_handler_layout.py'),
+    ('M1980-type-without-dots', 'a dotted type name read only to its first dot', 'jh_checks.py', '(?:global::)?([\\w.]{1,200}))?', '(?:global::)?(\\w{1,200}))?', 'test_empty_handler_layout.py'),
+    ('M1981-fs-delete-still-major', 'a file delete still makes a C# empty catch major', 'jh_checks.py', '        body = _CS_FS_DELETE_RE.sub("", body)\n', '        body = body\n', 'test_empty_handler_layout.py'),
+    ('M1982-fs-delete-any-language', 'a file delete is cleanup in every language', 'jh_checks.py', '    if sf.lang == "csharp":\n        # deleting a file or folder is cleanup', '    if True:\n        # deleting a file or folder is cleanup', 'test_empty_handler_layout.py'),
+    ('M1983-any-delete-is-cleanup', 'any Delete call is cleanup', 'jh_checks.py', '(?:System\\.IO\\.)?(?:File|Directory)\\.Delete\\s{0,4}\\(', '\\w*\\.Delete\\s{0,4}\\(', 'test_empty_handler_layout.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

@@ -123,6 +123,9 @@ def _handler_severity(sf: SourceFile, body: str, end_line: int) -> Tuple[str, st
     after = [sf.code[k] for k in range(end_line, min(end_line + 4, len(sf.code))) if sf.code[k].strip()]
     if after and re.match(r"^\s*(?:raise|throw)\b", after[0]):
         return "minor", ""
+    if sf.lang == "csharp":
+        # deleting a file or folder is cleanup: of 12 major findings judged that it alone made major, 11 fit minor
+        body = _CS_FS_DELETE_RE.sub("", body)
     m = _CONSEQUENTIAL_RE.search(body)
     if m:
         return "major", ("This handler discards an error from `%s(...)`."
@@ -267,6 +270,12 @@ NEXT_ENV_JH132 = False
 # of 47 judged wrong on the release measurement's corpus, mostly tests that expect a panic and fail on the next line
 # when none comes. Go's error checked and then dropped is read as before (7 of all 8 it found judged right)
 GO_RECOVER_JH201 = False
+# JH201 on a C# empty catch that names one exception type other than Exception (`catch (OperationCanceledException)`,
+# `catch (IOException)`), or narrows itself with a `when` filter, withdrawn on 11 December: of 36 judged on the release
+# measurement's corpus, 26 were wrong, from 25 projects. The code had named the one failure it expected (a
+# cancellation on shutdown, a parse it falls back from, a test that expects the exception) and let every other error
+# through. A bare `catch` and `catch (Exception)` are read as before
+CSHARP_NARROW_JH201 = False
 
 
 @check("empty_handler")
@@ -281,6 +290,8 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                                     message="This cleanup handler ignores an error while " + cleanup[line] + "."))
             return
         if sf.lang == "csharp" and _CANCEL_REQUESTED_ONLY_RE.search(sf.code[line]):
+            return
+        if sf.lang == "csharp" and not CSHARP_NARROW_JH201 and _csharp_narrow_catch(sf.code[line]):
             return
         if body is None:
             body = _try_body(sf, line, sf.lang == "python")
@@ -389,6 +400,21 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
 _CANCEL_REQUESTED_ONLY_RE = re.compile(r"\bcatch\s{0,4}\(\s{0,4}(?:System\.)?(?:Threading\.(?:Tasks\.)?)?"
                                        r"(?:Operation|Task)CanceledException\b(?:\s{1,4}\w{1,60})?\s{0,4}\)"
                                        r"\s{0,4}when\s{0,4}\(\s{0,4}[\w.]{1,120}\.IsCancellationRequested\s{0,4}\)")
+_CS_FS_DELETE_RE = re.compile(r"\b(?:System\.IO\.)?(?:File|Directory)\.Delete\s{0,4}\(")
+_CS_CATCH_CLAUSE_RE = re.compile(r"\bcatch\b\s{0,4}(?:\(\s{0,4}(?:global::)?([\w.]{1,200}))?")
+
+
+def _csharp_narrow_catch(line: str) -> bool:
+    """True when the last catch on the line names one exception type other than Exception, or has a `when` filter."""
+    clauses = list(_CS_CATCH_CLAUSE_RE.finditer(line))
+    if not clauses:
+        return False
+    last = clauses[-1]
+    if re.search(r"^[^{]*?\bwhen\s{0,4}\(", line[last.end():]):
+        return True
+    return bool(last.group(1)) and last.group(1) not in ("Exception", "System.Exception")
+
+
 # Dart's typed handler with no catch: `on SocketException {}`, `} on FormatException {` then `}`
 _DART_ON_RE = re.compile(r"^\s{0,80}(?:\}\s{0,4})?on\s{1,4}[\w.]{1,80}(?:<[\w.<>, ?]{1,80}>)?\s{0,4}\{\s{0,4}(\})?\s{0,4};?\s{0,4}$")
 # a catch clause alone on its line, its block starting on the next: `catch`, `} catch (IOException e)`,
