@@ -71,6 +71,35 @@ What changed in 2.6.2:
 Sample A found the rules that misfired in 2.6.1: `JH102`, `JH103`, `JH108`,
 `JH120`, `JH125`, `JH126` and `JH505`.
 
+## C# empty catches (`JH201`), 11 December
+
+The C# empty catches `JH201` reported on the release measurement's corpus of 2,475 public repositories were judged
+against the code afresh: 100 at random (60 of them one per project), then 65 more after the changes below. A judged
+sample counts what was wrong, not what was worth fixing first.
+
+- **Before:** 7,773 findings in 294 projects, 1,697 of them major. 36 of the 100 judged were wrong.
+- **A narrow catch is withdrawn in C#.** A catch that names one exception type other than `Exception`, or narrows
+  itself with a `when` filter: 29 of 46 judged wrong (26 of 36 in the first sample; 3 of 10 more, mixed in blind
+  after the change, so 7 of those it removed were right, most of them at minor). The code had named the one failure
+  it expected (a cancellation on shutdown, a parse it falls back from, a test that expects the exception) and let
+  every other error through. 1,694 findings in 172 projects go. A bare `catch` and `catch (Exception)` are read as
+  before, and other languages keep their narrow catches.
+- **File system failures go with them.** A catch of `IOException`, `UnauthorizedAccessException` or a missing file,
+  folder or drive was judged on its own, 20 at random from 20 projects: 6 were wrong (an error handled in a `finally`
+  block, a test that expects the exception, a delete of something that may not exist, a write retried on the next
+  frame). Of the 14 right, 9 fit minor at most, most of them a temporary file or folder left behind. About 480 of the
+  findings removed are of this kind, and some were real: a default file that silently fails to copy, a console left in
+  the wrong encoding.
+- **A file or folder delete no longer makes one major on its own.** 936 findings in 77 projects were major only
+  because the `try` called `File.Delete` or `Directory.Delete`, mostly temporary files removed after a test. Of 27
+  judged, 25 fit minor at least as well and 2 should have stayed major. Any other call whose failure decides an
+  outcome, in the same `try`, still makes the finding major.
+- **After:** 6,079 findings in 249 projects, 359 of them major. Of those still reported, 13 of 104 judged were wrong
+  (10 of 64, then 3 of 40), from 13 projects.
+- **What is still wrong:** an empty catch whose method then returns a failure value (`false`, `-1`, an "unknown"
+  result) that its callers check, a parse that falls back to the raw text, a result checked on the next line.
+  Nothing in the handler or the lines around it tells these apart from a dropped error, so they are still reported.
+
 ## Limits
 
 - **Interval width.** 48 majors give a wide interval.

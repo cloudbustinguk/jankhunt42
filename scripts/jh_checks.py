@@ -271,10 +271,11 @@ NEXT_ENV_JH132 = False
 # when none comes. Go's error checked and then dropped is read as before (7 of all 8 it found judged right)
 GO_RECOVER_JH201 = False
 # JH201 on a C# empty catch that names one exception type other than Exception (`catch (OperationCanceledException)`,
-# `catch (IOException)`), or narrows itself with a `when` filter, withdrawn on 11 December: of 36 judged on the release
-# measurement's corpus, 26 were wrong, from 25 projects. The code had named the one failure it expected (a
-# cancellation on shutdown, a parse it falls back from, a test that expects the exception) and let every other error
-# through. A bare `catch` and `catch (Exception)` are read as before
+# `catch (IOException)`), or narrows itself with a `when` filter, withdrawn on 11 December: of 46 judged on the release
+# measurement's corpus, 29 were wrong. The code had named the one failure it expected (a cancellation on shutdown, a
+# parse it falls back from, a test that expects the exception) and let every other error through. File system failures
+# judged on their own were 6 of 20 wrong, from 6 projects, so they stay off with the rest. A bare `catch` and
+# `catch (Exception)` are read as before
 CSHARP_NARROW_JH201 = False
 
 
