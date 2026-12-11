@@ -34,6 +34,9 @@ class CsharpCatchAloneOn(unittest.TestCase):
         import jh_checks
         was, jh_checks.CSHARP_CATCH_ALONE_JH201 = jh_checks.CSHARP_CATCH_ALONE_JH201, True
         self.addCleanup(setattr, jh_checks, "CSHARP_CATCH_ALONE_JH201", was)
+        # these tests use narrow catches too, withdrawn on 11 December (CSHARP_NARROW_JH201)
+        narrow, jh_checks.CSHARP_NARROW_JH201 = jh_checks.CSHARP_NARROW_JH201, True
+        self.addCleanup(setattr, jh_checks, "CSHARP_NARROW_JH201", narrow)
 
 
 class BracesOnTheirOwnLines(CsharpCatchAloneOn):
@@ -310,7 +313,16 @@ class JsCatchAloneWithdrawn(unittest.TestCase):
         self.assertEqual(found("src/Load.cs", cs("        catch (Exception) {\n        }\n")), [(9, "minor")])
 
 
-class CsharpCatchAloneWithdrawn(unittest.TestCase):
+class CsharpNarrowOn(unittest.TestCase):
+    """C#'s narrow empty catch is withdrawn (CSHARP_NARROW_JH201): switched on here, so the code stays tested."""
+
+    def setUp(self):
+        import jh_checks
+        was, jh_checks.CSHARP_NARROW_JH201 = jh_checks.CSHARP_NARROW_JH201, True
+        self.addCleanup(setattr, jh_checks, "CSHARP_NARROW_JH201", was)
+
+
+class CsharpCatchAloneWithdrawn(CsharpNarrowOn):
     """As shipped: C#'s brace-below empty catch is not read; the layouts read before still are, with the same care."""
 
     def test_not_read_as_shipped(self):
@@ -333,6 +345,63 @@ class CsharpCatchAloneWithdrawn(unittest.TestCase):
                 "            Attach();\n        } catch (JdwpException ex) {\n            Report(ex);\n"
                 "        } catch (OperationCanceledException) {\n        }\n    }\n}\n")
         self.assertEqual(found("src/Launcher.cs", text), [(10, "minor")])
+
+
+
+def cs_try(clause):
+    return "public class Sync\n{\n    public void Run()\n    {\n        try { Refresh(); } %s { }\n    }\n}\n" % clause
+
+
+class CsharpNarrowWithdrawn(unittest.TestCase):
+    """As shipped (11 December): a C# empty catch that names one exception type other than Exception, or has a `when`
+    filter, is not read; a bare catch and catch (Exception) are."""
+
+    def test_a_named_type_is_not_read(self):
+        for clause in ("catch (OperationCanceledException)", "catch (IOException ex)", "catch (System.IO.IOException)",
+                       "catch (JsonException)", "catch (Exception ex) when (ex is IOException)",
+                       "catch when (retrying)"):
+            self.assertEqual(found("src/Sync.cs", cs_try(clause)), [], clause)
+
+    def test_a_bare_catch_and_exception_are_read(self):
+        for clause in ("catch", "catch (Exception)", "catch (Exception ex)", "catch (System.Exception)",
+                       "catch (global::System.Exception e)"):
+            self.assertEqual(found("src/Sync.cs", cs_try(clause)), [(5, "minor")], clause)
+
+    def test_the_catch_that_is_empty_decides(self):
+        text = ("public class Sync\n{\n    public void Run()\n    {\n"
+                "        try { Refresh(); } catch (IOException e) { Log(e); } catch { }\n    }\n}\n")
+        self.assertEqual(found("src/Sync.cs", text), [(5, "minor")])
+        text = ("public class Sync\n{\n    public void Run()\n    {\n"
+                "        try { Refresh(); } catch (Exception e) { Log(e); } catch (IOException) { }\n    }\n}\n")
+        self.assertEqual(found("src/Sync.cs", text), [])
+
+    def test_the_brace_on_the_catch_line(self):
+        self.assertEqual(found("src/Sync.cs", cs("        catch (TimeoutException) {\n        }\n")), [])
+        self.assertEqual(found("src/Sync.cs", cs("        catch (Exception) {\n        }\n")), [(9, "minor")])
+
+    def test_other_languages_keep_narrow_catches(self):
+        java = "class A {\n  void run() {\n    try { refresh(); } catch (IOException e) { }\n  }\n}\n"
+        self.assertEqual(found("src/A.java", java), [(3, "minor")])
+
+
+class CsharpFileDeleteIsCleanup(unittest.TestCase):
+    """Deleting a file or folder is cleanup: on its own it does not make a C# empty catch major."""
+
+    def test_a_delete_alone_is_minor(self):
+        for call in ("File.Delete(path);", "Directory.Delete(dir, true);", "System.IO.File.Delete(tmp);"):
+            text = "public class T\n{\n    public void Dispose()\n    {\n        try { %s } catch { }\n    }\n}\n" % call
+            self.assertEqual(found("src/T.cs", text), [(5, "minor")], call)
+
+    def test_a_consequential_call_beside_it_still_makes_it_major(self):
+        text = ("public class T\n{\n    public void Run()\n    {\n"
+                "        try { File.Delete(tmp); db.SaveChanges(); } catch { }\n    }\n}\n")
+        self.assertEqual(found("src/T.cs", text), [(5, "major")])
+
+    def test_other_deletes_and_languages_are_unchanged(self):
+        text = "public class T\n{\n    public void Run()\n    {\n        try { repo.Delete(order); } catch { }\n    }\n}\n"
+        self.assertEqual(found("src/T.cs", text), [(5, "major")])
+        java = "class A {\n  void run() {\n    try { File.Delete(p); } catch (Exception e) { }\n  }\n}\n"
+        self.assertEqual(found("src/A.java", java), [(3, "major")])
 
 
 if __name__ == "__main__":
