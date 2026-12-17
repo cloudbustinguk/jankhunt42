@@ -853,6 +853,13 @@ RULES: List[Rule] = [
       "the provider keys the proxy holds, and keep the proxy off public networks.",
       confidence="medium", langs=("env", "yaml", "docker", "shell"), check="litellm_default_key",
       tags=("ai",)),
+    R("JH164", "Cookie sent without the Secure flag", "minor", "security",
+      "The code sets this cookie with secure=False, or turns a framework's Secure setting off for its session, CSRF "
+      "or sign-in cookie, so the browser also sends it over plain HTTP, where anyone on the network path can read it "
+      "and use it.",
+      "Set secure=True (or the framework setting to True) and serve the site over HTTPS; if a local or test setup "
+      "really needs plain HTTP, set it from configuration there and keep it True everywhere else.",
+      confidence="high", langs=PY, check="cookie_not_secure"),
     # --------------------------------------------------------------- reliability
     R("JH201", "Empty error handler", "major", "reliability",
       "The handler swallows the error and continues, hiding failures and corrupting state.",
@@ -1608,11 +1615,15 @@ def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Dict
     return suppression
 
 
+# rules that report every call on a line: the column is part of a finding's identity, here and in SARIF
+PER_CALL_RULES = frozenset(("JH107", "JH126", "JH164", "JH204"))
+
+
 def _identity(finding: Finding) -> Tuple[object, ...]:
     """What makes two findings the same one: rule, file and line; the column for rules that report every call on a
     line; and the structured item a finding names (two MCP servers, or two open dependencies, declared on one JSON
     line are two findings)."""
-    column = finding.column if finding.rule in ("JH107", "JH126", "JH204") else 0
+    column = finding.column if finding.rule in PER_CALL_RULES else 0
     extra = finding.extra if isinstance(finding.extra, dict) else {}
     item = extra.get("server")
     if item is None and finding.rule == "JH424" and "package" in extra:

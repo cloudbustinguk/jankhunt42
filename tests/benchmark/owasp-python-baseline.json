@@ -29,7 +29,7 @@
  },
  "securecookie": {
   "false_alarms": 0,
-  "found": 0
+  "found": 24
  },
  "sqli": {
   "false_alarms": 0,

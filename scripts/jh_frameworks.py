@@ -193,7 +193,7 @@ OWASP_RULES: Dict[str, Tuple[str, ...]] = {
     "JH156": _AUTHN, "JH157": ("CD-SEC-08", "ASI05"), "JH158": ("CD-SEC-08", "ASI02"), "JH159": _DATA,
     # AI apps, Google Apps Script and AI gateways
     "JH160": ("CD-SEC-08", "ASI02", "ASI05"), "JH161": ("CD-SEC-02", "CD-SEC-05"), "JH162": ("CD-SEC-03",),
-    "JH163": ("CD-SEC-05", "CD-SEC-07"),
+    "JH163": ("CD-SEC-05", "CD-SEC-07"), "JH164": _AUTHN,
     # errors that disappear
     "JH201": ("CD-SEC-10",), "JH217": ("CD-SEC-10",), "JH204": _CONFIG,
     # containers, Kubernetes, CI and dependencies
