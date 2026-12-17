@@ -1,0 +1,42 @@
+name: benchmark
+
+# Scores the scanner on the OWASP Benchmark for Python on every run, in a container: for each kind of weakness, the
+# share of real cases it finds minus the share of safe look-alikes it flags (OWASP's own measure). The benchmark is
+# GPL-3.0, so it is checked out at a pinned commit, never copied here. The job fails when any kind finds fewer real
+# cases or flags more safe ones than tests/benchmark/owasp-python-baseline.json records; raise the baseline in the
+# change that earns it (`python tests/benchmark/owasp_python.py BENCH --write-baseline ...`).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  owasp-python:
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: OWASP-Benchmark/BenchmarkPython
+          ref: f1291485808b66e20ddb6b01b10dc71b3df8c8ba   # 2026-05-19, answer key expectedresults-0.1.csv
+          path: _bench
+          persist-credentials: false
+      - name: Score against the baseline
+        shell: bash
+        run: |
+          {
+            echo "## OWASP Benchmark for Python"
+            echo
+            python tests/benchmark/owasp_python.py _bench --json "$RUNNER_TEMP/owasp-python.json" \
+              --baseline tests/benchmark/owasp-python-baseline.json
+          } | tee -a "$GITHUB_STEP_SUMMARY"
