@@ -15,7 +15,7 @@ AI app builders and coding agents let anyone turn an idea into running software 
 
 Either way there are no packages, no service, no telemetry, and no network access unless you ask for it (`sandbox --fetch`).
 
-**Version:** 4.24.0 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only
+**Version:** 4.24.0 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only (`review --judge` needs the `anthropic` package)
 
 ## What it looks for first
 
@@ -340,6 +340,21 @@ their lines that did not run. jankhunt42 runs no tests; coverage never changes a
 passport. [How reports are read](references/coverage.md) ·
 [One gate on a pull request, per language](references/gate.md)
 
+### Model-judged signals (opt-in)
+
+`review --judge` asks a language model for four signals about the change: jank (judged), risk, intent drift (against
+the commit messages or `--intent`) and human review required. Each change is sent in three separate requests and a
+level is shown only when all three agree; every line a model quotes is checked against the change. Only the files
+the review read are sent, and a file that looks like it carries a secret is held back and listed. These signals sit
+beside the findings and the Jank Score and are never part of the gate. They need the `anthropic` package and its
+credentials; everything else needs the standard library alone.
+
+```sh
+jankhunt42 review . --base origin/main --judge
+```
+
+[What is sent, when a level is shown, and the options](references/judge.md)
+
 Policy precedence is defaults, then an operator `--policy` from outside the repository, then hard floors. Repository config can only tighten. Jank Score 3.0 is a transparent prioritization device: three dimensions (security, reliability, tests), A-E grades, and a headline anchored to the worst dimension.
 
 ## The evidence model
@@ -518,6 +533,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/sandbox.md`](references/sandbox.md) | `sandbox`: running the install hooks, the dependencies as they load, and what runs on open in a sandbox, the audit log, canaries and limits |
 | [`references/dotnet.md`](references/dotnet.md) | ASP.NET Core leads, their limits, and offline NuGet restore/build |
 | [`references/gate.md`](references/gate.md) | One gate on a pull request for C#, Python, JavaScript/TypeScript or Rust: the linter's SARIF and the tests' coverage in one `review`, and what it does not decide |
+| [`references/judge.md`](references/judge.md) | `review --judge`: four model-judged signals, when a level is shown, quoted lines, what is sent and what is held back, credentials |
 | [`references/coverage.md`](references/coverage.md) | `review --coverage`: coverage of added lines from Cobertura and LCOV reports, path matching, what is not measured, the gate, bounds |
 | [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
