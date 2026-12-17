@@ -2215,6 +2215,7 @@ MUTANTS = [
     ('M2128-judge-markdown-unescaped', 'model text reaches Markdown unescaped', 'jh_judge.py', '    return _MD_SPECIAL.sub(r"\\\\\\1", text.replace("&", "&amp;").replace("<", "&lt;"))', '    return text', 'test_judge.py'),
     ('M2129-judge-control-chars-kept', 'control and bidi characters reach the report', 'jh_judge.py', '    text = jh_core.safe_text(text)\n    if not md:', '    text = str(text)\n    if not md:', 'test_judge.py'),
     ('M2130-judge-code-span-broken', 'a backtick in a quoted line ends its code span', 'jh_judge.py', '    return "`%s`" % text.replace("`", "\'") if md else text', '    return "`%s`" % text if md else text', 'test_judge.py'),
+    ('M2131-judge-no-credentials-unsaid', 'missing credentials read as a bare TypeError', 'jh_judge.py', '        if "authentication" in str(exc).lower():\n            return None, {"why": NO_CREDENTIALS}\n', '', 'test_judge.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

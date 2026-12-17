@@ -35,6 +35,7 @@ QUOTES_MAX = 5
 FALLBACK_MODELS = frozenset(("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5",
                              "claude-sonnet-5-5"))
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+NO_CREDENTIALS = "no credentials found (set ANTHROPIC_API_KEY, or sign in with: ant auth login)"
 
 SIGNALS = ("jank", "risk", "intent_drift", "human_review_required")
 LEVELS = ("none", "low", "medium", "high")
@@ -313,6 +314,10 @@ def _ask(client: Any, sdk: Any, model: str, effort: str, text: str) -> Tuple[Opt
         return None, {"why": "the API answered %s" % getattr(exc, "status_code", "an error")}
     except sdk.APIConnectionError:
         return None, {"why": "no connection to the API"}
+    except TypeError as exc:                  # how the package says it found no key, token or sign-in to send
+        if "authentication" in str(exc).lower():
+            return None, {"why": NO_CREDENTIALS}
+        return None, {"why": "the request failed (TypeError)"}
     except Exception as exc:                  # anything else the package raises: said, never a crash of the review
         return None, {"why": "the request failed (%s)" % type(exc).__name__}
     usage = getattr(resp, "usage", None)

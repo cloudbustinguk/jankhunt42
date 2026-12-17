@@ -307,6 +307,16 @@ class Requests(unittest.TestCase):
         self.assertEqual(section["failed_runs"], [{"run": 1, "why": "the request failed (ValueError)"}])
         self.assertEqual(section["signals"]["jank"]["result"], "incomplete")
 
+    def test_no_credentials_are_said_as_such(self):
+        # the package raises TypeError at request time when it finds no key, token or sign-in (anthropic 2.x)
+        missing = TypeError("Could not resolve authentication method. Expected one of api_key, auth_token, or "
+                            "credentials to be set. Or for the `Authorization` header to be explicitly omitted")
+        section, _ = run_judge([missing, missing, missing])
+        self.assertEqual(section["not_run"], "no run gave an answer: " + jh_judge.NO_CREDENTIALS)
+        self.assertIn("ANTHROPIC_API_KEY", section["not_run"])
+        other, _ = run_judge([TypeError("unexpected keyword"), reply(answer()), reply(answer())])
+        self.assertEqual(other["failed_runs"], [{"run": 1, "why": "the request failed (TypeError)"}])
+
     def test_nothing_is_sent_when_it_cannot_be_judged(self):
         for kw, why in (({"max_chars": 100}, "more than the judge sends (100; --judge-max-chars)"),):
             section, sdk = run_judge([], **kw)
