@@ -2216,6 +2216,8 @@ MUTANTS = [
     ('M2129-judge-control-chars-kept', 'control and bidi characters reach the report', 'jh_judge.py', '    text = jh_core.safe_text(text)\n    if not md:', '    text = str(text)\n    if not md:', 'test_judge.py'),
     ('M2130-judge-code-span-broken', 'a backtick in a quoted line ends its code span', 'jh_judge.py', '    return "`%s`" % text.replace("`", "\'") if md else text', '    return "`%s`" % text if md else text', 'test_judge.py'),
     ('M2131-judge-no-credentials-unsaid', 'missing credentials read as a bare TypeError', 'jh_judge.py', '        if "authentication" in str(exc).lower():\n            return None, {"why": NO_CREDENTIALS}\n', '', 'test_judge.py'),
+    ('M2132-judge-retries-a-final-failure', 'runs go on after a failure no retry can change', 'jh_judge.py', '            if info.get("final"):', '            if False:', 'test_judge.py'),
+    ('M2133-judge-credits-unsaid', 'an organization without credits reads as a raw rejection', 'jh_judge.py', '        if "credit balance is too low" in said.lower():', '        if False:', 'test_judge.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

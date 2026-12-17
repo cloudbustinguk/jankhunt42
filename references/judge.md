@@ -115,7 +115,7 @@ runs as usual and the section says why the judge did not.
 ## In the report
 
 - JSON: a `judge` object (also under `review`) with the model, effort, runs, what was sent (`characters`, `files`,
-  `intent`), `not_sent`, `served_by`, `tokens`, any `failed_runs`, and per signal `result`, each run's level
+  `intent`), `not_sent`, `served_by`, `tokens`, any `failed_runs` (after a failure no retry can change, such as missing credentials or credits, the remaining runs are not sent and `runs_skipped` counts them), and per signal `result`, each run's level
   (`answers`) and reason (`reasons`), the checked `lines` and `quotes_dropped`.
 - Markdown: a "Model-judged signals" section after the coverage section.
 - `--summary`: one line per signal.

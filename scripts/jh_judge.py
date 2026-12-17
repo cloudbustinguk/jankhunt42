@@ -36,6 +36,7 @@ FALLBACK_MODELS = frozenset(("claude-fable-5-2", "claude-fable-5-1", "claude-opu
                              "claude-sonnet-5-5"))
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 NO_CREDENTIALS = "no credentials found (set ANTHROPIC_API_KEY, or sign in with: ant auth login)"
+NO_CREDITS = "the API organization has no credits left (add them under Billing in the Console)"
 
 SIGNALS = ("jank", "risk", "intent_drift", "human_review_required")
 LEVELS = ("none", "low", "medium", "high")
@@ -301,22 +302,27 @@ def _ask(client: Any, sdk: Any, model: str, effort: str, text: str) -> Tuple[Opt
         else:
             resp = client.messages.create(**params)
     except sdk.AuthenticationError:
-        return None, {"why": "the API refused the credentials (authentication)"}
+        return None, {"why": "the API refused the credentials (authentication)", "final": True}
     except sdk.PermissionDeniedError:
-        return None, {"why": "the credentials may not use this model (permission)"}
+        return None, {"why": "the credentials may not use this model (permission)", "final": True}
     except sdk.NotFoundError:
-        return None, {"why": "no such model: %s" % model}
+        return None, {"why": "no such model: %s" % model, "final": True}
     except sdk.RateLimitError:
         return None, {"why": "rate limited after the package's retries"}
     except sdk.BadRequestError as exc:
-        return None, {"why": "the API rejected the request: %s" % str(getattr(exc, "message", exc))[:200]}
+        said = str(getattr(exc, "message", exc))
+        if "credit balance is too low" in said.lower():
+            return None, {"why": NO_CREDITS, "final": True}
+        # the package's message ends with the request id and path: kept out, the reason is what matters
+        said = re.sub(r"^\d{3}\s+", "", said.split(" (request_id:", 1)[0]).strip()
+        return None, {"why": "the API rejected the request: %s" % (said[:300] or "no reason given"), "final": True}
     except sdk.APIStatusError as exc:
         return None, {"why": "the API answered %s" % getattr(exc, "status_code", "an error")}
     except sdk.APIConnectionError:
         return None, {"why": "no connection to the API"}
     except TypeError as exc:                  # how the package says it found no key, token or sign-in to send
         if "authentication" in str(exc).lower():
-            return None, {"why": NO_CREDENTIALS}
+            return None, {"why": NO_CREDENTIALS, "final": True}
         return None, {"why": "the request failed (TypeError)"}
     except Exception as exc:                  # anything else the package raises: said, never a crash of the review
         return None, {"why": "the request failed (%s)" % type(exc).__name__}
@@ -435,6 +441,9 @@ def judge(diff_text: str, intent: str, intent_source: str, model: str = DEFAULT_
         fell_back += bool(info.get("fell_back"))
         if answer is None:
             failed.append({"run": n, "why": info.get("why", "no answer")})
+            if info.get("final"):             # credentials, credits, a model or a request no retry can change
+                section["runs_skipped"] = runs - n
+                break
         else:
             answers.append(answer)
     section["served_by"] = sorted(set(served))
@@ -521,4 +530,7 @@ def lines_out(section: Optional[Dict[str, Any]], md: bool = False) -> List[str]:
             out.append("  " + _plain("%d quoted line(s) not found in the change, dropped" % entry["quotes_dropped"], md))
     for f in section.get("failed_runs") or []:
         out.append(_plain("Run %d gave no answer: %s." % (f["run"], f["why"]), md))
+    if section.get("runs_skipped"):
+        out.append(_plain("The other %d run(s) were not sent: a retry could not change that answer."
+                          % section["runs_skipped"], md))
     return out

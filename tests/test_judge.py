@@ -106,7 +106,7 @@ def reply(obj=None, stop="end_turn", model="claude-opus-5-5", category=None, tex
 
 
 def run_judge(replies, intent="Fix the report query.", **kw):
-    sdk = FakeSDK(replies(None) if callable(replies) else replies)
+    sdk = FakeSDK([] if callable(replies) else replies)
     if callable(replies):                         # replies that need this stand-in's own error classes
         sdk.replies = replies(sdk)
     old = jh_judge._load_sdk
@@ -305,6 +305,38 @@ class Requests(unittest.TestCase):
     def test_an_unexpected_package_error_is_said(self):
         section, _ = run_judge([ValueError("boom"), reply(answer()), reply(answer())])
         self.assertEqual(section["failed_runs"], [{"run": 1, "why": "the request failed (ValueError)"}])
+        self.assertEqual(section["signals"]["jank"]["result"], "incomplete")
+
+    def test_a_failure_no_retry_can_change_stops_the_runs(self):
+        def credits(sdk):
+            return [sdk.BadRequestError("400 Your credit balance is too low to access the Anthropic API. Please go to "
+                                        "Plans & Billing to upgrade or purchase credits. (request_id: req_1, path: "
+                                        "/v1/messages, type: invalid_request_error)"), reply(answer()), reply(answer())]
+        section, sdk = run_judge(credits)
+        self.assertEqual(len(sdk.calls), 1)
+        self.assertEqual(section["not_run"], "no run gave an answer: " + jh_judge.NO_CREDITS)
+        self.assertEqual(section["runs_skipped"], 2)
+        self.assertEqual(jh_judge.lines_out(section), ["Model-judged signals not run: no run gave an answer: "
+                                                       + jh_judge.NO_CREDITS + "."])
+        later, sdk = run_judge(lambda s: [reply(answer()), s.AuthenticationError("401"), reply(answer())])
+        self.assertEqual((len(sdk.calls), later["runs_skipped"]), (2, 1))
+        self.assertEqual(later["signals"]["jank"]["result"], "incomplete")
+        self.assertIn("The other 1 run(s) were not sent: a retry could not change that answer.",
+                      jh_judge.lines_out(later))
+        def bad(sdk):
+            return [sdk.BadRequestError("400 output_config.format: schema too deep (request_id: req_2, path: "
+                                        "/v1/messages, type: invalid_request_error)")] * 3
+        section, sdk = run_judge(bad)
+        self.assertEqual(len(sdk.calls), 1)
+        self.assertEqual(section["failed_runs"], [{"run": 1, "why": "the API rejected the request: "
+                                                   "output_config.format: schema too deep"}])
+        for make in (lambda s: s.AuthenticationError("401"), lambda s: s.PermissionDeniedError("403"),
+                     lambda s: s.NotFoundError("404")):
+            section, sdk = run_judge(lambda s, make=make: [make(s)] * 3)
+            self.assertEqual((len(sdk.calls), section["runs_skipped"]), (1, 2))
+        # a failure a retry may change (rate limit, connection, a refusal) keeps the other runs
+        section, sdk = run_judge(lambda s: [s.RateLimitError("429"), reply(answer()), reply(answer())])
+        self.assertEqual((len(sdk.calls), "runs_skipped" in section), (3, False))
         self.assertEqual(section["signals"]["jank"]["result"], "incomplete")
 
     def test_no_credentials_are_said_as_such(self):
