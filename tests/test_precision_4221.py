@@ -25,7 +25,26 @@ class NonSecurityHash(unittest.TestCase):
                 self.assertEqual(f.severity, "major" if "password" in args else "minor")
                 self.assertNotIn("non-security", f.message)
         for call in ("hashlib.new('sha256', payload, usedforsecurity=False)",
-                     "hashlib.new(algorithm, payload, usedforsecurity=False)", "hashlib.new('md5', password)"):
+                     "hashlib.new(algorithm, payload, usedforsecurity=False)"):
+            with self.subTest(call=call):
+                self.assertEqual(scan("JH107", call, "digest.py"), [])
+        # a weak digest named to hashlib.new is the same digest: major where the code names a security use
+        f, = scan("JH107", "hashlib.new('md5', password)", "digest.py")
+        self.assertEqual(f.severity, "major")
+
+    def test_weak_digests_named_to_hashlib_new(self):
+        for call, severity in (("h = hashlib.new('md5')", "minor"), ('h = hashlib.new("sha1", data)', "minor"),
+                               ("h = hashlib.new(name='md5')", "minor"), ("h = hashlib.new( 'MD5' , data)", "minor"),
+                               ("token = hashlib.new('sha1', raw).hexdigest()", "major"),
+                               ("h = hashlib.new('MD5', data, usedforsecurity=False)", "info"),
+                               ("h = hashlib.new(name='sha1', data=b, usedforsecurity=False)", "info"),
+                               ("h = hashlib.new(name=algo, usedforsecurity=False) or hashlib.new('md5')", "minor")):
+            with self.subTest(call=call):
+                f, = scan("JH107", call, "digest.py")
+                # the last call on the line is the weak one (the first names its digest with a variable)
+                self.assertEqual((f.line, f.column, f.severity), (1, call.rindex("hashlib") + 1, severity))
+        for call in ("h = hashlib.new('sha256')", "h = hashlib.new(algorithm)", "h = hashlib.new('md5x')",
+                     "s = \"hashlib.new('md5')\"", "# hashlib.new('md5')", "h = hashlib.new('sha1_96')"):
             with self.subTest(call=call):
                 self.assertEqual(scan("JH107", call, "digest.py"), [])
 
