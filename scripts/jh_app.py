@@ -1322,7 +1322,7 @@ def about_rows(ctx: Context, outcome: Dict[str, Any]) -> List[str]:
     if isinstance(review.get("rulepack_hash"), str):
         rows.append(("Rules digest", "<code>%s</code>" % esc(review["rulepack_hash"][:16], 16)))
     rows.append(("What it does not do", "runs no code, tests or build; reads only the lines the pull request adds"))
-    return ["| | |", "|:--|:--|"] + ["| %s | %s |" % row for row in rows]
+    return ["| Setting | On this review |", "|:--|:--|"] + ["| %s | %s |" % row for row in rows]
 
 
 def footer(ctx: Context) -> str:
