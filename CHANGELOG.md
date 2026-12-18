@@ -8,6 +8,12 @@ semantic versioning.
 
 ### Added
 
+- JH164: a cookie sent without the Secure flag (CWE-614, minor, mapped to CD-SEC-05). A Python `set_cookie` or
+  `set_signed_cookie` call given the constant `secure=False`, and a framework's Secure setting for a cookie
+  (`SESSION_`, `CSRF_`, `REMEMBER_` or `LANGUAGE_COOKIE_SECURE`) given the constant `False`, as an assignment, a
+  dictionary entry or a keyword argument. Read from the syntax tree: a variable, an expression, `secure=True`, a
+  function's own default parameter and a name inside a string or comment are not reported. Two such calls on one line
+  are two findings and two SARIF alerts.
 - `review --no-inline-ignore`, as on `scan`: findings that `jankhunt42: ignore` comments would hide are reported and
   counted by `--fail-on`. With the switch, `scan` and `review` both mark each such finding with the line of the
   comment (`extra.ignore_comment.line` in the JSON report), and the receipt's `repro` command adds the switch.
@@ -26,6 +32,11 @@ semantic versioning.
   `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
   the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the
   ignore-comment policy, the size limits and its security notes.
+
+### Fixed
+
+- JH107 reports a weak digest named to `hashlib.new`, as it does `hashlib.md5` and `hashlib.sha1`:
+  `hashlib.new("md5")`, `hashlib.new(name="sha1")`, in any case (`"MD5"`), unless `usedforsecurity=False` is given.
 
 ## [4.24.0] — 2026-12-08
 
