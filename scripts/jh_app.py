@@ -836,12 +836,26 @@ def ignore_comment_line(receipt: Dict[str, Any]) -> Optional[int]:
     return line if type(line) is int and 0 < line < 2 ** 31 else 0
 
 
+ORIGIN_NOTE = {"base": ", already on the base branch", "added": ", added by this pull request",
+               "unplaced": ", not placed by the review"}
+
+
 def ignore_comment_on_base(receipt: Dict[str, Any]) -> bool:
     """True when the ignore comment that would hide this finding was already in the code the pull request starts
     from: the review says the change does not add the comment's line. A comment the review cannot place counts as one
     the pull request adds."""
+    return ignore_comment_origin(receipt) == "base"
+
+
+def ignore_comment_origin(receipt: Dict[str, Any]) -> str:
+    """Where the ignore comment that would hide this finding comes from: "base" (the review says the change does not
+    add its line), "added" (the review says the change adds it) or "unplaced" (no line, or no word either way, as from a
+    release whose review does not say). Only "base" is obeyed without the operator's option."""
     mark = _mapping(receipt.get("extra")).get("ignore_comment")
-    return isinstance(mark, dict) and mark.get("added") is False and bool(ignore_comment_line(receipt))
+    if not isinstance(mark, dict) or not ignore_comment_line(receipt):
+        return "unplaced"
+    added = mark.get("added")
+    return "base" if added is False else "added" if added is True else "unplaced"
 
 
 def _mb(size: int) -> str:
@@ -1065,8 +1079,9 @@ def aside_rows(outcome: Dict[str, Any]) -> List[Tuple[str, str]]:
                           "was not checked; `--include-explained` counts them)",
              "withdrawn": "Withdrawn readings at or above %s, not counted by the gate (`--include-withdrawn` "
                           "counts them)" % fail_on,
-             "ignore_comment": "Findings at or above %s that an ignore comment the pull request adds would hide, "
-                               "not counted by the gate (the operator honours these comments; listed under 🙈)" % fail_on,
+             "ignore_comment": "Findings at or above %s that an ignore comment the pull request adds, or one the "
+                               "review cannot place, would hide, not counted by the gate (the operator honours these "
+                               "comments; listed under 🙈)" % fail_on,
              "ignore_comment_base": "Findings at or above %s hidden by an ignore comment already on the base branch, "
                                     "not counted by the gate (listed under 🙈)" % fail_on}
     for key, number in sorted(_mapping(verdict.get("held")).items()):
@@ -1099,17 +1114,20 @@ def key_rows(outcome: Dict[str, Any], ctx: Optional[Context] = None) -> List[Tup
         rows.append(("🔍 findings on changed lines", "none reported by the rules that ran"))
     hidden = hidden_findings(findings)
     honour = bool(ctx and ctx.options.get("honour_ignore_comments"))
-    on_base = [f for f in hidden if ignore_comment_on_base(f)]
-    added = [f for f in hidden if not ignore_comment_on_base(f)]
-    if on_base:
+    by_origin = {o: [f for f in hidden if ignore_comment_origin(f) == o] for o in ("base", "added", "unplaced")}
+    if by_origin["base"]:
         rows.append(("🙈 hidden by a comment already on the base branch", "%s on changed lines; obeyed, so not "
-                     "counted by the gate" % plural(len(on_base), "finding")))
-    if added:
-        rows.append(("🙈 hidden by a comment this pull request adds", "%s on changed lines; %s" % (
-            plural(len(added), "finding"),
-            "not counted by the gate, because the operator honours these comments" if honour else
-            "counted like any other, because comments a pull request adds do not silence the gate")))
-    elif ctx is not None and not ctx.hidden_listed:
+                     "counted by the gate" % plural(len(by_origin["base"]), "finding")))
+    for origin, label, why in (("added", "🙈 hidden by a comment this pull request adds",
+                                "because comments a pull request adds do not silence the gate"),
+                               ("unplaced", "🙈 hidden by a comment the review cannot place",
+                                "because only comments already on the base branch are obeyed")):
+        if by_origin[origin]:
+            rows.append((label, "%s on changed lines; %s" % (
+                plural(len(by_origin[origin]), "finding"),
+                "not counted by the gate, because the operator honours these comments" if honour else
+                "counted like any other, " + why)))
+    if not hidden and ctx is not None and not ctx.hidden_listed:
         rows.append(("🙈 hidden by an ignore comment", UNKNOWN + " not listed: this release's review obeys ignore "
                                                              "comments, so findings they hide are only counted "
                                                              "under set aside"))
@@ -1166,13 +1184,14 @@ def banner(outcome: Dict[str, Any]) -> List[str]:
     if held:
         lines.append("> Not counted by the gate: %s (listed under set aside)." % ", ".join(
             "%s %s" % (n, {"unverified": "unverified", "explained": "explained", "withdrawn": "withdrawn",
-                           "ignore_comment": "hidden by an ignore comment the pull request adds",
+                           "ignore_comment": "hidden by an ignore comment the pull request adds or the review "
+                                             "cannot place",
                            "ignore_comment_base": "hidden by an ignore comment already on the base branch"}.get(k, k))
             for k, n in sorted(held.items())))
     obeyed = [f for f in verdict.get("counted") or [] if ignore_comment_line(f) is not None]
     if obeyed:
-        lines.append("> 🙈 %s an ignore comment in the pull request's own code. Comments a pull request adds do "
-                     "not silence the gate, so %s (listed under %s)."
+        lines.append("> 🙈 %s an ignore comment that is not already on the base branch. Only comments already there "
+                     "silence the gate, so %s (listed under %s)."
                      % ("1 of these findings carries" if len(obeyed) == 1 else
                         "%d of these findings carry" % len(obeyed), "it counts" if len(obeyed) == 1 else "they count",
                         HIDDEN))
@@ -1222,8 +1241,7 @@ def finding_rows(ctx: Context, findings: Sequence[Dict[str, Any]]) -> List[str]:
         line = ignore_comment_line(f)
         if line is not None:
             title += " · 🙈 ignore comment%s%s" % (" on line %d" % line if line else "",
-                                                  ", already on the base branch" if ignore_comment_on_base(f) else
-                                                  ", added by this pull request")
+                                                  ORIGIN_NOTE[ignore_comment_origin(f)])
         rows.append("| %s | %s | %s | %s |" % (_level(f), esc(f.get("rule"), 40), where(ctx, f.get("path"), f.get("line")),
                                             title))
     return rows
@@ -1249,9 +1267,10 @@ def hidden_section(ctx: Context, outcome: Dict[str, Any], shown: int = 50) -> Li
     for f in hidden[:shown]:
         line = ignore_comment_line(f)
         comment = where(ctx, f.get("path"), line, "line %d" % line) if line else "line not stated"
-        origin = ("already on %s: obeyed, not counted" % base if ignore_comment_on_base(f) else
-                  "this pull request: %s" % ("honoured, not counted" if ctx.options.get("honour_ignore_comments")
-                                             else "counted"))
+        origin = ignore_comment_origin(f)
+        origin = ("already on %s: obeyed, not counted" % base if origin == "base" else
+                  "%s: %s" % ("this pull request" if origin == "added" else "not placed by the review",
+                              "honoured, not counted" if ctx.options.get("honour_ignore_comments") else "counted"))
         rows.append("| %s | %s | %s | %s | %s |" % (_level(f), esc(f.get("rule"), 40),
                                                  where(ctx, f.get("path"), f.get("line")), comment, origin))
     if len(hidden) > shown:
@@ -1425,18 +1444,21 @@ def annotations_for(findings: Sequence[Dict[str, Any]], honour: bool = False) ->
         title = "%s %s: %s" % (f.get("rule"), sev, f.get("title"))
         comment = ignore_comment_line(f)
         if comment is not None:
-            where_note = "on line %d " % comment if comment else ""
-            if ignore_comment_on_base(f):
+            origin = ignore_comment_origin(f)
+            said = "An ignore comment%s" % (" on line %d" % comment if comment else "")
+            said += {"base": "", "added": ", added by this pull request,",
+                     "unplaced": ", which the review cannot place as already on the base branch,"}[origin]
+            if origin == "base":
                 level = "notice"
-                message = ("An ignore comment %shides this finding. It is already on the base branch, so it is obeyed: "
-                           "the finding did not count toward the gate.\n\n" % where_note) + message
+                message = ("%s hides this finding. It is already on the base branch, so it is obeyed: the finding did "
+                           "not count toward the gate.\n\n" % said) + message
             elif honour:
                 level = "notice"
-                message = ("An ignore comment %s, added by this pull request, would hide this finding. The operator "
-                           "honours such comments, so it did not count toward the gate.\n\n" % where_note.strip()) + message
+                message = ("%s would hide this finding. The operator honours such comments, so it did not count toward "
+                           "the gate.\n\n" % said) + message
             else:
-                message = ("An ignore comment %s, added by this pull request, would hide this finding. Comments a "
-                           "pull request adds do not silence the gate, so it counts.\n\n" % where_note.strip()) + message
+                message = ("%s would hide this finding. Only comments already on the base branch silence the gate, so "
+                           "it counts.\n\n" % said) + message
             title += " (ignore comment%s)" % (" on line %d" % comment if comment else "")
         out.append({"path": path, "start_line": line, "end_line": end, "annotation_level": level,
                     "title": _plain_text(title, 255), "message": _plain_text(message, 4000) or "finding"})

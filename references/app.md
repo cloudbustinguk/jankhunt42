@@ -188,8 +188,8 @@ What the gate does with such a finding depends on where the comment comes from:
   it. The finding is listed and does not count toward the gate.
 - **A comment the pull request adds, or rewrites** (its line is one of the added lines, including a comment on the
   finding's own line) is not obeyed. The finding counts toward the gate like any other.
-- A comment the review cannot place (no line, or a release whose review does not say) counts as one the pull
-  request adds.
+- A comment the review cannot place (no line, or a release whose review does not say) counts like one the pull
+  request adds, and is listed as not placed by the review.
 
 The comment and the check run list both kinds under "🙈 Hidden by an ignore comment", each with a link to the
 comment's line and where it comes from, and give each kind its own row in the key figures. Their annotations say

@@ -1340,8 +1340,30 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.verdict([odd], honour_ignore_comments=True)["result"], "pass")
         self.assertIsNone(jh_app.ignore_comment_line(finding(1)))
         text = jh_app.render_comment(context(), outcome_for(report([odd]), jh_app.review_options({})))
-        self.assertIn("| line not stated | this pull request: counted |", text)
-        self.assertIn("🙈 ignore comment, added by this pull request |", text)
+        self.assertIn("| line not stated | not placed by the review: counted |", text)
+        self.assertIn("🙈 ignore comment, not placed by the review |", text)
+
+    def test_a_comment_the_review_cannot_place_is_said_to_be_so_and_counts(self):
+        unplaced = [dict(finding(1, "critical"), extra={"ignore_comment": {"line": 2}}),
+                    dict(finding(2, "critical"), extra={"ignore_comment": {"line": "two", "added": False}})]
+        self.assertEqual([jh_app.ignore_comment_origin(f) for f in unplaced], ["unplaced", "unplaced"])
+        self.assertEqual(self.verdict(unplaced)["counted"], unplaced)
+        notes = {a["start_line"]: a for a in jh_app.annotations_for(unplaced)}
+        self.assertEqual({n["annotation_level"] for n in notes.values()}, {"failure"})
+        self.assertTrue(notes[2]["message"].startswith(
+            "An ignore comment on line 2, which the review cannot place as already on the base branch, would hide this "
+            "finding. Only comments already on the base branch silence the gate, so it counts."), notes[2]["message"])
+        self.assertTrue(notes[3]["message"].startswith(
+            "An ignore comment, which the review cannot place as already on the base branch, would hide"),
+            notes[3]["message"])
+        honoured = jh_app.annotations_for(unplaced[:1], honour=True)[0]
+        self.assertEqual(honoured["annotation_level"], "notice")
+        self.assertIn("The operator honours such comments, so it did not count toward the gate.", honoured["message"])
+        text = jh_app.render_comment(context(), outcome_for(report(unplaced), jh_app.review_options({})))
+        self.assertIn("| 🙈 hidden by a comment the review cannot place | 2 findings on changed lines; counted like any "
+                      "other, because only comments already on the base branch are obeyed |", text)
+        self.assertNotIn("hidden by a comment this pull request adds", text)
+        self.assertIn("| not placed by the review: counted |", text)
 
     def test_a_comment_already_on_the_base_branch_is_obeyed_and_one_it_cannot_place_is_not(self):
         on_base = dict(finding(1, "critical"), extra={"ignore_comment": {"line": 1, "added": False}})
@@ -1592,12 +1614,12 @@ class IgnoreComments(StandInCase):
         note = self.jh101()
         self.assertEqual((note["start_line"], note["annotation_level"]), (3, "failure"))
         self.assertIn("(ignore comment on line 2)", note["title"])
-        self.assertIn("An ignore comment on line 2, added by this pull request, would hide this finding. Comments a "
-                      "pull request adds do not silence the gate, so it counts.", note["message"])
+        self.assertIn("An ignore comment on line 2, added by this pull request, would hide this finding. Only "
+                      "comments already on the base branch silence the gate, so it counts.", note["message"])
         for text in self.posted():
             self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
-            self.assertIn("> 🙈 1 of these findings carries an ignore comment in the pull request's own code. Comments "
-                          "a pull request adds do not silence the gate, so it counts", text)
+            self.assertIn("> 🙈 1 of these findings carries an ignore comment that is not already on the base branch. "
+                          "Only comments already there silence the gate, so it counts", text)
             self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines; counted like "
                           "any other, because comments a pull request adds do not silence the gate |", text)
             self.assertNotIn("already on the base branch |", text)
