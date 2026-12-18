@@ -4475,11 +4475,13 @@ def nonsecurity_hashes(sf: SourceFile) -> Dict[int, Set[int]]:
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
                 and isinstance(call.func.value, ast.Name) and call.func.value.id == "hashlib"):
             continue
-        if call.func.attr == "new" and call.args and isinstance(call.args[0], ast.Constant):
-            algorithm = call.args[0].value
+        if call.func.attr == "new":
+            named = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "name"), None)
+            algorithm = named.value if isinstance(named, ast.Constant) else None
         else:
             algorithm = call.func.attr
-        if algorithm in ("md5", "sha1") and _constant_keyword(call, ("usedforsecurity",), False):
+        if isinstance(algorithm, str) and algorithm.lower() in ("md5", "sha1") and \
+                _constant_keyword(call, ("usedforsecurity",), False):
             raw = sf.raw[call.lineno - 1]
             # The syntax tree uses UTF-8 byte offsets and omits the initial byte order mark.
             bom = int(call.lineno == 1 and raw.startswith("\ufeff"))

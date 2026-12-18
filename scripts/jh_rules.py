@@ -371,6 +371,8 @@ RULES: List[Rule] = [
       confidence="high", target="nocomment", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
       patterns=(
           r"hashlib\.(?:md5|sha1)\s*\(",
+          # the same digests named to hashlib.new, as a literal (any case; hashlib accepts "MD5")
+          r"hashlib\.new\s*\(\s*(?:name\s*=\s*)?['\"](?:[mM][dD]5|[sS][hH][aA]1)['\"]",
           r"MessageDigest\.getInstance\s*\(\s*['\"](?:MD5|SHA-?1)",
           r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
           r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
