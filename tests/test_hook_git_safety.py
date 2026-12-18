@@ -63,7 +63,7 @@ class AFolderGitSettingsRunNothing(unittest.TestCase):
 class EveryGitCallGoesThroughRunGit(unittest.TestCase):
     def test_no_module_starts_git_directly(self):
         """run_git in jh_core.py is the one place that starts git on a repository; jh_selftest.py runs git on
-        jankhunt42's own checkout only."""
+        jankhunt42's own checkout only, and jh_app.py's _git_fresh only creates and fetches into a new, empty folder."""
         direct = re.compile(r"""subprocess\.(?:run|Popen|call|check_call|check_output)\(\s*\[\s*["']git["']""")
         found = []
         for name in sorted(os.listdir(SCRIPTS)):
@@ -78,6 +78,8 @@ class EveryGitCallGoesThroughRunGit(unittest.TestCase):
                     continue                # run_git's own call
                 if name == "jh_core.py" and text.rfind("def ", 0, m.start()) == text.rfind("def _git_filter_overrides", 0, m.start()):
                     continue                # reads the filter names with the safe settings already applied
+                if name == "jh_app.py" and text.rfind("def ", 0, m.start()) == text.rfind("def _git_fresh", 0, m.start()):
+                    continue                # init and fetch into the App's own new, empty folder; test_app.py checks them
                 found.append("%s:%d" % (name, line))
         self.assertEqual(found, [], "git started without run_git")
 

@@ -4,6 +4,29 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- `review --no-inline-ignore`, as on `scan`: findings that `jankhunt42: ignore` comments would hide are reported and
+  counted by `--fail-on`. With the switch, `scan` and `review` both mark each such finding with the line of the
+  comment (`extra.ignore_comment.line` in the JSON report), and the receipt's `repro` command adds the switch.
+- `jankhunt42 app`: a GitHub App you register and run yourself, one per organisation. It reviews each open pull
+  request with `review` and its gate and writes back a `jankhunt42` check run (success, failure, or neutral when the
+  review could not run), annotations on the added lines in batches of 50 with none dropped unsaid, and one summary
+  comment edited in place on each push. `poll` needs no inbound connection; `serve` takes signed webhooks;
+  `register` creates the App from a manifest page and stores its key readable by your account only;
+  `review-once --repo OWNER/NAME --pr N` reviews one pull request, with `--dry-run` to post nothing. The pull
+  request's commits are fetched by id without a checkout and nothing from them runs; tokens stay in memory and out
+  of command lines and logs; text from the pull request is escaped before it is posted. Ignore comments the pull
+  request adds do not silence the gate: the App runs `review --no-inline-ignore`, counts what they would hide and
+  lists it under "🙈 Hidden by an ignore comment" with the comment's line linked; `--honour-ignore-comments` keeps
+  such findings out of the gate and still lists them. Before anything is fetched it refuses, with a neutral check
+  run naming the limit and both numbers, a repository over `--max-repo-mb` (2048), a pull request over
+  `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
+  the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the
+  ignore-comment policy, the size limits and its security notes.
+
 ## [4.24.0] — 2026-12-08
 
 One gate for other analysers' findings and for the test coverage of the lines a change adds; pinning findings on one
