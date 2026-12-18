@@ -1619,6 +1619,10 @@ def build_parser() -> argparse.ArgumentParser:
                        help="let every `jankhunt42: ignore` comment keep its findings out of the gate (by default "
                             "only a comment over a finding the base branch already hid under it does; either way the "
                             "findings are listed)")
+        p.add_argument("--accept-from", choices=("write", "admin", "none"), default=None,
+                       help="who may accept, in a review of a pull request, a finding an ignore comment would hide: "
+                            "people other than its author with write access (the default) or admin access, or "
+                            "nobody")
         p.add_argument("--max-repo-mb", type=_positive_int, metavar="MB",
                        help="refuse a repository GitHub states is larger (default 2048)")
         p.add_argument("--max-changed-files", type=_positive_int, metavar="N",

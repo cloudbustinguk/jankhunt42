@@ -25,8 +25,12 @@ semantic versioning.
   or an `ignore-file` comment), do not silence the gate: the App runs `review --no-inline-ignore`, counts what they
   would hide and lists every kind under "🙈 Hidden by an ignore comment" with the comment's line linked. `review` marks
   each such finding with whether the change adds the comment's line and whether the base had the same finding under
-  it (`extra.ignore_comment.added`, `extra.ignore_comment.same_on_base`). `--honour-ignore-comments` obeys every
-  comment, and still lists what they hide. Before anything is fetched it refuses, with a neutral check
+  it (`extra.ignore_comment.added`, `extra.ignore_comment.same_on_base`). Someone with write access other than the
+  author can accept such a finding in a review of the pull request, with a line `jankhunt42 accept <name>` naming it;
+  the name stands for the finding's file, rule, level, code and comment, so an acceptance does not reach code changed
+  later. `accept_from` (`--accept-from`) narrows that to admins or turns it off; the App reads each reviewer's access
+  at every review, re-reviews when acceptances change, and subscribes to `pull_request_review` for it.
+  `--honour-ignore-comments` obeys every comment, and still lists what they hide. Before anything is fetched it refuses, with a neutral check
   run naming the limit and both numbers, a repository over `--max-repo-mb` (2048), a pull request over
   `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
   the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the

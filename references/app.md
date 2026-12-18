@@ -90,6 +90,7 @@ settings go under `"review"` in `app.json` in the App's folder:
 | `include_unverified` | `false` | count unverified leads in the gate, as `review --include-unverified` |
 | `include_explained` | `false` | count findings the author's comment explains, as `review --include-explained` |
 | `include_withdrawn` | `false` | count withdrawn readings in the gate |
+| `accept_from` | `"write"` | who may accept, in a review, a finding an ignore comment would hide: `"write"` (write, maintain or admin access), `"admin"`, or `"none"`; never the pull request's author (see [Accepting a finding in a review](#accepting-a-finding-in-a-review)) |
 | `honour_ignore_comments` | `false` | let every `jankhunt42: ignore` comment keep findings out of the gate; without it, only a comment over a finding the base branch already hid under it does (see [Ignore comments](#ignore-comments)) |
 | `ignore_rules` | `[]` | rule ids set aside, as `review --ignore-rule` |
 | `rulesets` | `[]` | absolute paths of site rulesets on this machine, as `review --ruleset` |
@@ -109,12 +110,15 @@ A setting of the wrong kind stops the App with a message naming it.
 | Permission | Why |
 |:--|:--|
 | Checks: read and write | to create the `jankhunt42` check run and add its annotations |
-| Pull requests: read and write | to list open pull requests and write the summary comment |
+| Pull requests: read and write | to list open pull requests and their reviews, and write the summary comment |
 | Contents: read | to fetch the pull request's commits |
-| Metadata: read | required by GitHub for every App |
+| Metadata: read | required by GitHub for every App; also how it reads a reviewer's access to the repository |
 
-With a webhook address it subscribes to three events: `pull_request` (opened, synchronize, reopened,
-ready_for_review), `check_run` and `check_suite` (both for the re-run button). Without one it subscribes to none.
+With a webhook address it subscribes to four events: `pull_request` (opened, synchronize, reopened,
+ready_for_review), `pull_request_review` (submitted, edited, dismissed: a review may accept findings, see
+[Accepting a finding in a review](#accepting-a-finding-in-a-review)), `check_run` and `check_suite` (both for the
+re-run button). Without one it subscribes to none. An App registered before `pull_request_review` was added keeps its
+old events until it is ticked in the App's settings; until then an acceptance is seen on the next push or re-run.
 It asks for nothing else: it cannot push, merge, approve, change settings or read secrets.
 
 ## What it posts
@@ -203,8 +207,36 @@ The App obeys a comment only for a finding that was already accepted on the base
 
 The comment and the check run list every kind under "🙈 Hidden by an ignore comment", each with a link to the
 comment's line and where it comes from, and give each kind its own row in the key figures. Their annotations say
-which it is. A finding that an old comment no longer covers needs a decision by someone who sets what the gate
-enforces: the operator's option below, or a review that accepts the failing check.
+which it is.
+
+### Accepting a finding in a review
+
+A finding that an old comment no longer covers, or that a new comment would hide, needs a decision by someone other
+than the person who wrote the change. That person accepts it in a review of the pull request: a comment or an
+approval whose text holds a line of its own like this one, with the finding's name from the hidden-findings table
+(the summary offers the line, ready to copy):
+
+```
+jankhunt42 accept 3f9a0c21d4b7e865
+```
+
+- **Who.** Someone with write access to the repository (maintain and admin included; GitHub reports maintain as
+  write), who is not the pull request's author and is not a bot account. `accept_from` (or `--accept-from`) sets it to
+  `admin` only, or to `none`, which turns accepting off and leaves the reviews unread. The App asks GitHub for the
+  person's access at every review, so someone who has lost it accepts nothing.
+- **What.** Only a finding an ignore comment would hide, on a line the pull request adds, with the comment's line
+  known; never a finding without a comment, so the decision stays written in the code. The comment is the record
+  once the pull request is merged: the base branch then has the same finding under it, and later pull requests that
+  keep it obey it without a review.
+- **How long.** A name stands for the finding's file, rule and level, its code and its comment, spacing aside, and
+  which occurrence of that it is in the file. It does not change with an unrelated push, and it does not reach a
+  finding whose code or comment changes later, or a copy added beyond the occurrences there were: those need their
+  own acceptance. A dismissed review, or a review whose line is edited away, accepts nothing.
+- **When.** In poll mode the App lists the reviews of each pull request that has a finding a review could accept, on
+  every poll, and reviews it again when they change. With a webhook, a `pull_request_review` event does the same.
+
+What was accepted is listed under "🙈 Hidden by an ignore comment" with who accepted it, has its own row in the key
+figures, counts under set aside, and is annotated as a notice.
 
 `--honour-ignore-comments` (or `"honour_ignore_comments": true`) obeys the other comments as well: their findings no
 longer count toward the gate either. They are still listed under the same heading, and the summary says that they
@@ -254,8 +286,9 @@ The code in a pull request is treated as data from someone who may wish you harm
   four attempts rather than retrying without end.
 
 - **Ignore comments** keep a finding out of the gate only when the base branch already had the same finding, on the
-  same code, under the same comment. A comment the pull request adds, or an old one over code it writes, does not,
-  unless the operator chooses `--honour-ignore-comments`.
+  same code, under the same comment, or when someone with write access other than the author accepts it in a review
+  (the operator can narrow that to admins or turn it off). A comment the pull request adds, or an old one over code
+  it writes, does not keep a finding out otherwise, unless the operator chooses `--honour-ignore-comments`.
 - **Size** is checked against the operator's limits and the free disk space before anything is fetched.
 
 What it does not protect against:

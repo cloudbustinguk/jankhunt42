@@ -710,6 +710,26 @@ def _hidden_key(f: Finding, raw: Sequence[str]) -> Optional[Tuple[str, str, str,
     return f.rule, f.severity, code, _flat(raw[line - 1])
 
 
+def ignore_comment_fingerprints(sources: Sequence[Any], candidates: Sequence[Finding]) -> Dict[int, str]:
+    """A name for each candidate that holds while the finding does: a digest of its file, its rule and level, the text
+    of its code and of its comment (spacing aside), and which occurrence of all that it is among the candidates in the
+    file, counted from the top. An acceptance in a pull request names it, so it reaches neither a different finding
+    nor a copy added later beyond the occurrences there were. Returns ids of findings mapped to their names."""
+    head = {display_path(s.rel): s for s in sources}
+    seen: Dict[Tuple[Any, ...], int] = {}
+    out: Dict[int, str] = {}
+    for f in sorted(candidates, key=lambda f: (f.path, f.line, f.column, f.rule)):
+        sf = head.get(f.path)
+        key = _hidden_key(f, sf.raw) if sf is not None else None
+        if key is None:
+            continue
+        whole = (f.path,) + key
+        seen[whole] = seen.get(whole, 0) + 1
+        out[id(f)] = hashlib.sha256(json.dumps(["jankhunt42 accept", *whole, seen[whole]]).encode("utf-8")
+                                    ).hexdigest()[:16]
+    return out
+
+
 def ignore_comments_kept(root: str, scope: DiffScope, sources: Sequence[Any], findings: Sequence[Finding],
                          candidates: Sequence[Finding], args: Any) -> Set[int]:
     """The candidates (findings on changed lines that an ignore comment would hide) whose comment is kept from the
@@ -844,11 +864,13 @@ def _repro_policy(args: Any, root: str) -> str:
 
 
 def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
-                 added: Optional[Set[int]] = None, same_on_base: Optional[bool] = None) -> Dict[str, Any]:
+                 added: Optional[Set[int]] = None, same_on_base: Optional[bool] = None,
+                 fingerprint: str = "") -> Dict[str, Any]:
     """One finding as a receipt. `added` is the set of lines the change adds to the finding's file, when the
     file is in the diff: an ignore comment's mark then says whether the change adds the comment's own line.
     `same_on_base`, when known, says whether the code the change starts from already had this finding, on the same
-    code, hidden by a comment with the same text (see ignore_comments_kept)."""
+    code, hidden by a comment with the same text (see ignore_comments_kept). `fingerprint` names the finding for an
+    acceptance in a pull request (see ignore_comment_fingerprints)."""
     verification = "supported" if f.confidence in ("high", "medium") and f.evidence else "unverified"
     receipt: Dict[str, Any] = {
         "id": "",
@@ -892,6 +914,8 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
             mark["added"] = line in added
         if same_on_base is not None and type(line) is int and line > 0:
             mark["same_on_base"] = bool(same_on_base)
+        if fingerprint and type(line) is int and line > 0:
+            mark["fingerprint"] = fingerprint
         receipt["extra"] = {"ignore_comment": mark}
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
@@ -1125,10 +1149,11 @@ def run_review(args: Any) -> Dict[str, Any]:
     hidden = [f for f in new if isinstance(f.extra, dict) and isinstance(f.extra.get("ignore_comment"), dict)]
     kept = ignore_comments_kept(root, diff_scope, sources, result.findings, hidden, args) if hidden else set()
     checked = {id(f) for f in hidden}
+    names = ignore_comment_fingerprints(sources, hidden)
 
     def receipt(f: Finding, status: str) -> Dict[str, Any]:
         return make_receipt(f, status, scan_id, policy, added_by_path.get(f.path),
-                            (id(f) in kept) if id(f) in checked else None)
+                            (id(f) in kept) if id(f) in checked else None, names.get(id(f), ""))
     receipts = [receipt(f, "new") for f in new]
     contextual_receipts = [receipt(f, "contextual") for f in contextual]
 

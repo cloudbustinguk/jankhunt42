@@ -1,6 +1,7 @@
 """`--no-inline-ignore` on scan and review: a finding that a `jankhunt42: ignore` comment would hide is listed, marked
 with the line of that comment, and counted in `--fail-on` like any other. Without the switch the comment is honoured
 and the finding is only counted under set aside."""
+import hashlib
 import json
 import os
 import shutil
@@ -79,8 +80,9 @@ class IgnoreComments(unittest.TestCase):
         self.assertEqual(set(found), set(FILES))
         for path, line in MARKS.items():
             # every file is new in this change, so it adds each comment's line too, and the base had none of them
-            self.assertEqual(found[path]["extra"], {"ignore_comment": {"line": line, "added": True,
-                                                                        "same_on_base": False}}, path)
+            mark = dict(found[path]["extra"]["ignore_comment"])
+            self.assertRegex(mark.pop("fingerprint"), r"^[0-9a-f]{16}$", path)
+            self.assertEqual(mark, {"line": line, "added": True, "same_on_base": False}, path)
             self.assertTrue(found[path]["repro"].endswith(" --no-inline-ignore"), found[path]["repro"])
         self.assertNotIn("extra", found["plain.py"])          # an unmarked receipt is unchanged
         self.assertNotIn("inline_ignore", doc["review"]["set_aside"])
@@ -130,7 +132,9 @@ class WhereTheCommentComesFrom(unittest.TestCase):
             "reworded.py": 'import os\n# jankhunt42: ignore JH101 (test data)\npassword = "hunter2hunter2"\n',
             "rescoped.py": 'import os\n\n\ndef settings():\n    # jankhunt42: ignore ALL\n    password = "hunter2hunter2"\n'
                            "    return password\n",
-            "new.py": 'import os\n# jankhunt42: ignore JH101\npassword = "hunter7hunter7"\n'}
+            "new.py": 'import os\n# jankhunt42: ignore JH101\npassword = "hunter7hunter7"\n',
+            "twice.py": 'import os\n# jankhunt42: ignore JH101\npassword = "hunter6hunter6"\n\n'
+                        '# jankhunt42: ignore JH101\npassword = "hunter6hunter6"\n'}
 
     @classmethod
     def setUpClass(cls):
@@ -153,8 +157,17 @@ class WhereTheCommentComesFrom(unittest.TestCase):
         proc = run_cli("review", self.repo, "--base", "HEAD~1", "--json", "--no-progress", "--no-inline-ignore",
                        env=GIT_ENV)
         self.assertIn(proc.returncode, (0, 1), proc.stderr[-400:])
-        found = {(f["path"], f["line"]): f["extra"]["ignore_comment"]
+        found = {(f["path"], f["line"]): dict(f["extra"]["ignore_comment"])
                  for f in json.loads(proc.stdout)["review"]["findings"] if f["rule"] == "JH101"}
+        names = {where: mark.pop("fingerprint") for where, mark in found.items()}
+        self.assertEqual(sorted(names), sorted(found))           # every finding on an added line has a name
+        self.assertEqual(len(set(names.values())), len(names))   # all different, the two copies in twice.py too
+        # the name is the digest of the file, rule, level, code and comment (spacing collapsed) and the occurrence
+        recipe = ["jankhunt42 accept", "twice.py", "JH101", "critical", 'password = "hunter6hunter6"',
+                  "# jankhunt42: ignore JH101"]
+        for line, n in ((3, 1), (6, 2)):
+            self.assertEqual(names[("twice.py", line)],
+                             hashlib.sha256(json.dumps(recipe + [n]).encode("utf-8")).hexdigest()[:16])
         self.assertEqual(found, {
             ("kept.py", 6): {"line": 5, "added": True, "same_on_base": True},        # moved with its comment
             ("copied.py", 6): {"line": 5, "added": True, "same_on_base": False},     # the original is still in place
@@ -163,6 +176,8 @@ class WhereTheCommentComesFrom(unittest.TestCase):
             ("whole.py", 5): {"line": 2, "added": False, "same_on_base": False},     # new code under ignore-file
             ("rescoped.py", 6): {"line": 5, "added": True, "same_on_base": False},   # moved, its comment widened
             ("new.py", 3): {"line": 2, "added": True, "same_on_base": False},        # a new file
+            ("twice.py", 3): {"line": 2, "added": True, "same_on_base": False},
+            ("twice.py", 6): {"line": 5, "added": True, "same_on_base": False},
         })                                       # reworded.py: only its comment changed, so its finding is not new
 
     def test_the_fingerprint_is_rule_level_code_and_comment_with_spacing_set_aside(self):

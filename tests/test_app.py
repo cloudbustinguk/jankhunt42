@@ -150,6 +150,8 @@ class StandIn:
                                       "private": True, "archived": False, "size": 120}]}
         self.pulls = {}
         self.comments = {}
+        self.reviews = {}
+        self.permissions = {}
         self.check_runs = {}
         self.tokens = {}
         self.calls = []
@@ -189,6 +191,12 @@ class StandIn:
         comment = {"id": self.new_id(), "body": body, "user": {"login": login, "type": kind}}
         self.comments.setdefault((repo, number), []).append(comment)
         return comment
+
+    def add_review(self, repo, number, body, login, state="COMMENTED", kind="User"):
+        review = {"id": self.new_id(), "body": body, "state": state, "user": {"login": login, "type": kind},
+                  "commit_id": "0" * 40}
+        self.reviews.setdefault((repo, number), []).append(review)
+        return review
 
     def bot_comments(self, repo, number):
         return [c for c in self.comments.get((repo, number), []) if c["user"]["login"] == SLUG + "[bot]"]
@@ -373,6 +381,18 @@ class StandIn:
                 return self._send(handler, 422, {"message": "body is too long"})
             comment = self.add_comment(repo, int(m.group(1)), body["body"], SLUG + "[bot]", "Bot")
             return self._send(handler, 201, comment)
+        m = re.fullmatch(r"/pulls/(\d+)/reviews", rest)
+        if m and method == "GET":
+            value = self.reviews.get((repo, int(m.group(1))), [])
+            etag = self._etag(handler, value)
+            return None if etag is True else self._send(handler, 200, value, {"ETag": etag})
+        m = re.fullmatch(r"/collaborators/([^/]+)/permission", rest)
+        if m and method == "GET":
+            permission = self.permissions.get(m.group(1))
+            if permission is None:
+                return self._send(handler, 404, {"message": "Not Found"})
+            return self._send(handler, 200, {"permission": permission, "role_name": permission,
+                                             "user": {"login": m.group(1)}})
         m = re.fullmatch(r"/issues/comments/(\d+)", rest)
         if m and method == "PATCH":
             for items in self.comments.values():
@@ -684,6 +704,17 @@ class Webhooks(unittest.TestCase):
         self.assertEqual([(j.installation, j.repo, j.number) for j in jobs], [(INSTALLATION, REPO, 3)])
         self.app.run_job(jobs[0])
         self.assertEqual(self.stub.done, [("number", INSTALLATION, REPO, 3)])
+
+    def test_a_review_submitted_edited_or_dismissed_reviews_the_pull_request_again(self):
+        for action in ("submitted", "edited", "dismissed"):
+            payload = {"action": action, "installation": {"id": INSTALLATION}, "repository": {"full_name": REPO},
+                       "pull_request": {"number": 7}, "review": {"id": 1}}
+            self.assertEqual(self.post(payload, event="pull_request_review")[0], 202, action)
+            self.assertEqual([(j.repo, j.number) for j in self.jobs()], [(REPO, 7)], action)
+        payload = {"action": "deleted", "installation": {"id": INSTALLATION}, "repository": {"full_name": REPO},
+                   "pull_request": {"number": 7}}
+        self.post(payload, event="pull_request_review")
+        self.assertEqual(self.jobs(), [])
 
     def test_a_wrong_or_missing_signature_is_refused(self):
         for signature in ("sha256=" + "0" * 64, None, "sha1=" + "0" * 40, sign(b"another body"),
@@ -1366,6 +1397,48 @@ class Gate(unittest.TestCase):
         self.assertNotIn("hidden by a comment this pull request adds", text)
         self.assertIn("| not placed by the review: counted |", text)
 
+    def test_an_accepted_name_keeps_only_its_own_finding_out_of_the_gate(self):
+        name, other = "0123456789abcdef", "fedcba9876543210"
+
+        def hidden(mark, **extra):
+            return dict(finding(1, "critical"), extra={"ignore_comment": dict({"line": 1}, **mark)}, **extra)
+        changed = hidden({"added": False, "same_on_base": False, "fingerprint": name})
+        verdict = jh_app.gate_verdict(report([changed]), jh_app.review_options({}), {name: "lead"})
+        self.assertEqual((verdict["result"], verdict["held"]), ("pass", {"ignore_comment_accepted": 1}))
+        self.assertEqual(jh_app.accepted_by(changed, {name: "lead"}), "lead")
+        for f, accepted in ((changed, {other: "lead"}),                                       # another name
+                            (changed, {}), (changed, None),
+                            (hidden({"added": True, "same_on_base": False}), {name: "lead"}),  # no name at all
+                            (hidden({"added": True, "fingerprint": name.upper()}), {name.upper(): "lead"}),
+                            (hidden({"added": True, "fingerprint": name + "0"}), {name + "0": "lead"}),
+                            (dict(hidden({"added": True, "fingerprint": name}), extra={"ignore_comment": {
+                                "line": 0, "added": True, "fingerprint": name}}), {name: "lead"}),  # line unplaced
+                            (dict(finding(1, "critical"), extra={"fingerprint": name}), {name: "lead"})):
+            self.assertEqual(jh_app.gate_verdict(report([f]), jh_app.review_options({}), accepted)["result"], "fail",
+                             (f.get("extra"), accepted))
+        kept = hidden({"added": False, "same_on_base": True, "fingerprint": name})
+        self.assertEqual(jh_app.gate_verdict(report([kept]), jh_app.review_options({}), {name: "lead"})["held"],
+                         {"ignore_comment_base": 1})               # kept from the base: obeyed, not "accepted"
+
+    def test_accept_lines_are_whole_lines_of_names(self):
+        a, b = "0123456789abcdef", "fedcba9876543210"
+        self.assertEqual(jh_app.accept_names("Looks fine.\njankhunt42 accept %s %s\n/jankhunt42 accept %s" % (a, b, a)),
+                         [a, b])
+        for text in ("> jankhunt42 accept %s" % a,                   # a quoted line
+                     "please jankhunt42 accept %s" % a,              # not a line of its own
+                     "jankhunt42 accept %s, %s" % (a, b),            # anything else on the line
+                     "jankhunt42 accept %s0" % a, "jankhunt42 accept", "jankhunt42 accept all", None, 42):
+            self.assertEqual(jh_app.accept_names(text), [], text)
+
+    def test_accept_from_takes_three_values(self):
+        self.assertEqual(jh_app.review_options({})["accept_from"], "write")
+        for value in ("admin", "none"):
+            self.assertEqual(jh_app.review_options({"accept_from": value})["accept_from"], value)
+        for value in ("maintain", "read", True, None and 1):
+            if value is not None:
+                with self.assertRaises(jh_app.AppError):
+                    jh_app.review_options({"accept_from": value})
+
     def test_only_a_finding_the_base_already_hid_under_the_same_comment_is_obeyed(self):
         for mark in ({"line": 1, "added": False, "same_on_base": True},     # the same code, untouched comment
                      {"line": 1, "added": True, "same_on_base": True}):     # comment and code moved together
@@ -1515,10 +1588,10 @@ class Registration(unittest.TestCase):
         self.assertRegex(text, r'action="https://github\.com/organizations/acme/settings/apps/new\?state=[\w-]{16,}"')
         self.assertIn("form-action https://github.com", text)
 
-    def test_with_a_webhook_it_subscribes_to_the_three_events(self):
+    def test_with_a_webhook_it_subscribes_to_the_four_events(self):
         _, text, manifest = self.page(org=None, webhook_url="https://hooks.example.com/webhook")
         self.assertEqual(manifest["hook_attributes"], {"url": "https://hooks.example.com/webhook", "active": True})
-        self.assertEqual(manifest["default_events"], ["pull_request", "check_run", "check_suite"])
+        self.assertEqual(manifest["default_events"], ["pull_request", "pull_request_review", "check_run", "check_suite"])
         self.assertIn('action="https://github.com/settings/apps/new?state=', text)
 
     def test_odd_input_is_refused(self):
@@ -1634,7 +1707,8 @@ class IgnoreComments(StandInCase):
         for text in self.posted():
             self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
             self.assertIn("> 🙈 1 of these findings carries an ignore comment the App does not obey: only a comment "
-                          "kept from the base branch over the same code silences the gate, so it counts", text)
+                          "kept from the base branch over the same code silences the gate, or an acceptance in a review "
+                          "by someone other than the author, so it counts", text)
             self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines; counted like "
                           "any other, because comments a pull request adds do not silence the gate |", text)
             self.assertNotIn("kept from the base branch |", text)
@@ -1642,7 +1716,8 @@ class IgnoreComments(StandInCase):
             self.assertIn("The App obeys a comment only where `main` already had the same finding, on the same code, "
                           "under the same comment", text)
             self.assertIn("A comment this pull request adds, or an old one over code it changes or adds, could silence "
-                          "the gate, so the App does not obey it: those findings count like any other.", text)
+                          "the gate, so the App does not obey it: those findings count like any other, unless someone "
+                          "the operator allows accepts them in a review.", text)
             self.assertIn("| %s | this pull request: counted |" % self.comment_link, text)
             self.assertIn("Hardcoded secret · 🙈 ignore comment on line 2, added or rewritten by this pull request", text)
             self.assertIn("| Ignore comments in the code | obeyed only where the base branch had the same finding on the "
@@ -1719,7 +1794,8 @@ class IgnoreComments(StandInCase):
         for text in self.texts():
             self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
             self.assertIn("> 🙈 1 of these findings carries an ignore comment the App does not obey: only a comment kept "
-                          "from the base branch over the same code silences the gate, so it counts", text)
+                          "from the base branch over the same code silences the gate, or an acceptance in a review by "
+                          "someone other than the author, so it counts", text)
             self.assertIn("| 🙈 new code under a comment from the base branch | 1 finding on changed lines; counted like "
                           "any other, because the comment was written for the code that was there before |", text)
             self.assertIn("| %s | from `main`, over changed code: counted |" % link, text)
@@ -1766,6 +1842,104 @@ class IgnoreComments(StandInCase):
             self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines; counted like "
                           "any other, because comments a pull request adds do not silence the gate |", text)
             self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
+
+    def changed_under_main(self, overrides=None):
+        """Pull request 51 changes the value under a comment kept on main: it fails until someone accepts it."""
+        self.on_main({"config.py": IGNORED_SECRET}, {"config.py": IGNORED_SECRET.replace("hunter2", "hunter9")})
+        reviewer = self.reviewer(overrides)
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "fail")
+        name = self.last_run()["output"]["summary"].split("jankhunt42 accept ")[1].split()[0]
+        self.assertRegex(name, r"^[0-9a-f]{16}$")
+        return reviewer, name
+
+    def test_a_reviewer_with_write_access_accepts_a_finding_and_the_next_poll_passes(self):
+        reviewer, name = self.changed_under_main()
+        for text in self.texts():
+            self.assertIn("To accept this finding, someone other than the author of this pull request, with write "
+                          "access to the repository, can submit a review of it (a comment or an approval) holding "
+                          "this line:\n\n```\njankhunt42 accept %s\n```" % name, text)
+            self.assertIn("| from `main`, over changed code: counted | `%s` |" % name, text)
+        self.stand_in.permissions["lead"] = "write"
+        self.stand_in.add_review(REPO, 51, "Rotated already.\njankhunt42 accept %s" % name, "lead")
+        runs = len(self.stand_in.check_runs)
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "pass")    # same head: the review changed
+        self.assertEqual(len(self.stand_in.check_runs), runs + 1)
+        note = self.jh101_notes()[0]
+        self.assertEqual(note["annotation_level"], "notice")
+        self.assertIn("An ignore comment on line 2, from the base branch, would hide this finding. lead accepted it in "
+                      "a review of this pull request, so it did not count toward the gate.", note["message"])
+        for text in self.texts():
+            self.assertIn("✅ **Gate passed** (fail on major)", text)
+            self.assertIn("| 🙈 accepted in a review of this pull request | 1 finding on changed lines; accepted by "
+                          "`lead`, so not counted by the gate |", text)
+            self.assertIn("> Not counted by the gate: 1 accepted in a review of this pull request", text)
+            self.assertIn("| from `main`, over changed code: accepted by `lead` in a review, not counted | `%s` |" % name,
+                          text)
+            self.assertNotIn("To accept this finding", text)
+            self.assertNotIn("@lead", text)
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "seen")    # nothing changed since
+        self.assertEqual(len(self.stand_in.check_runs), runs + 1)
+
+    def test_the_author_a_reader_a_bot_and_a_dismissed_review_accept_nothing(self):
+        reviewer, name = self.changed_under_main()
+        self.stand_in.permissions.update({"dev": "admin", "reader": "read", "helper[bot]": "admin", "gone": "write",
+                                          "builder": "admin"})
+        line = "jankhunt42 accept %s" % name
+        self.stand_in.add_review(REPO, 51, line, "dev")                       # the pull request's author
+        self.stand_in.add_review(REPO, 51, line, "DEV")                       # the same login, other case
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "seen")   # nothing a reviewer could use
+        self.stand_in.add_review(REPO, 51, line, "reader")
+        self.stand_in.add_review(REPO, 51, line, "helper[bot]", kind="Bot")
+        self.stand_in.add_review(REPO, 51, line, "builder", kind="Bot")          # a bot account with a plain login
+        self.stand_in.add_review(REPO, 51, line, "gone", state="DISMISSED")
+        self.stand_in.add_review(REPO, 51, line, "stranger")                  # no access: GitHub says 404
+        self.stand_in.add_review(REPO, 51, "> " + line, "lead")              # quoting the line is not accepting
+        self.stand_in.permissions["lead"] = "write"
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "fail")
+        for text in self.texts():
+            self.assertNotIn("accepted by", text)
+
+    def test_an_acceptance_does_not_reach_code_changed_after_it(self):
+        reviewer, name = self.changed_under_main()
+        self.stand_in.permissions["lead"] = "write"
+        self.stand_in.add_review(REPO, 51, "jankhunt42 accept %s" % name, "lead")
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "pass")
+        head = self.repo.commit({"config.py": IGNORED_SECRET.replace("hunter2", "hunter7")}, "again", branch="kept")
+        self.repo.pull(51, head, head_ref="kept", base=self.stand_in.pulls[REPO][51]["base"]["sha"])
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "fail")
+        summary = self.last_run()["output"]["summary"]
+        self.assertNotIn("accepted by", summary)
+        self.assertNotIn(name, summary)
+
+    def test_admin_only_and_nobody(self):
+        reviewer, name = self.changed_under_main({"accept_from": "admin"})
+        self.stand_in.permissions.update({"lead": "write", "owner": "admin"})
+        self.stand_in.add_review(REPO, 51, "jankhunt42 accept %s" % name, "lead")
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "fail")
+        self.assertIn("with admin access to the repository", self.last_run()["output"]["summary"])
+        self.stand_in.add_review(REPO, 51, "jankhunt42 accept %s" % name, "owner")
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "pass")
+        self.assertIn("accepted by `owner`", self.last_run()["output"]["summary"])
+
+        before = len(self.stand_in.api_calls("GET", r"/reviews"))
+        nobody = self.reviewer({"accept_from": "none"})
+        self.assertEqual(nobody.review_number(INSTALLATION, REPO, 51, force=True), "fail")
+        self.assertEqual(len(self.stand_in.api_calls("GET", r"/reviews")), before)   # reviews not even read
+        for text in self.texts():
+            self.assertNotIn("jankhunt42 accept", text)
+            self.assertIn("| Accepting a finding an ignore comment would hide | off: findings ignore comments would "
+                          "hide cannot be accepted in the pull request |", text)
+
+    def test_reviews_that_cannot_be_listed_accept_nothing_and_are_asked_again(self):
+        self.on_main({"config.py": IGNORED_SECRET}, {"config.py": IGNORED_SECRET.replace("hunter2", "hunter9")})
+        self.stand_in.fault("GET", r"/pulls/51/reviews", 502)
+        reviewer = self.reviewer()
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "fail")
+        self.assertIn("its reviews could not be listed (502), so nothing in them is accepted", self.logs.getvalue())
+        name = self.last_run()["output"]["summary"].split("jankhunt42 accept ")[1].split()[0]
+        self.stand_in.permissions["lead"] = "write"
+        self.stand_in.add_review(REPO, 51, "jankhunt42 accept %s" % name, "lead")
+        self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "pass")
 
     def test_the_command_line_switch(self):
         args = ["app", "review-once", "--config-dir", self.folder, "--repo", REPO, "--pr", "50"]

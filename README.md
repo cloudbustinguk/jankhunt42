@@ -485,8 +485,8 @@ Everything else is advisory.
 and the same gate, and writes back a `jankhunt42` check run, annotations on the added lines, and one summary comment
 edited in place on each push. It asks for checks and pull requests (write), contents and metadata (read), fetches
 the two commits without checking them out, and runs nothing from the pull request. Ignore comments the pull request
-adds, and old ones over code it writes, do not keep its findings out of the gate (what the base branch already
-accepted stays accepted, and is listed), and
+adds, and old ones over code it writes, do not keep its findings out of the gate unless someone else with write
+access accepts them in a review (what the base branch already accepted stays accepted, and is listed), and
 repositories or pull requests over the operator's size limits are refused before anything is fetched. Register it with
 `jankhunt42 app register --org your-org`, then run `jankhunt42 app poll`; [references/app.md](references/app.md)
 covers registration, settings, what it posts and its security notes.
