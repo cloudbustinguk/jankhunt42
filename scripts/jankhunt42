@@ -1623,6 +1623,10 @@ def build_parser() -> argparse.ArgumentParser:
                        help="who may accept, in a review of a pull request, a finding an ignore comment would hide: "
                             "people other than its author with write access (the default) or admin access, or "
                             "nobody")
+        p.add_argument("--author-bypass", choices=("admin", "none"), default=None,
+                       help="whether the author of a pull request may accept such a finding in a review of their own "
+                            "as an admin of the repository, recorded as a bypass (admin, the default), or never "
+                            "(none)")
         p.add_argument("--max-repo-mb", type=_positive_int, metavar="MB",
                        help="refuse a repository GitHub states is larger (default 2048)")
         p.add_argument("--max-changed-files", type=_positive_int, metavar="N",

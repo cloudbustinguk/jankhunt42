@@ -28,8 +28,11 @@ semantic versioning.
   rule, level and code text, spacing aside, counted occurrence by occurrence). Someone with write access other than the
   author can accept such a finding in a review of the pull request, with a line `jankhunt42 accept <name>` naming it;
   the name stands for the finding's file, rule, level, code and comment, so an acceptance does not reach code changed
-  later. `accept_from` (`--accept-from`) narrows that to admins or turns it off; the App reads each reviewer's access
-  at every review, re-reviews when acceptances change, and subscribes to `pull_request_review` for it.
+  later. `accept_from` (`--accept-from`) narrows that to admins or turns it off. The author may accept their own
+  pull request's findings only as an admin of the repository, for repositories one person looks after; that is
+  labelled as a bypass wherever it shows, counted on its own line under set aside, and `author_bypass`
+  (`--author-bypass none`) turns it off. The App reads each person's access at every review, re-reviews when
+  acceptances change, and subscribes to `pull_request_review` for it.
   `--honour-ignore-comments` obeys every comment, and still lists what they hide. Before anything is fetched it refuses, with a neutral check
   run naming the limit and both numbers, a repository over `--max-repo-mb` (2048), a pull request over
   `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice

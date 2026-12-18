@@ -90,7 +90,8 @@ settings go under `"review"` in `app.json` in the App's folder:
 | `include_unverified` | `false` | count unverified leads in the gate, as `review --include-unverified` |
 | `include_explained` | `false` | count findings the author's comment explains, as `review --include-explained` |
 | `include_withdrawn` | `false` | count withdrawn readings in the gate |
-| `accept_from` | `"write"` | who may accept, in a review, a finding an ignore comment would hide: `"write"` (write, maintain or admin access), `"admin"`, or `"none"`; never the pull request's author (see [Accepting a finding in a review](#accepting-a-finding-in-a-review)) |
+| `accept_from` | `"write"` | who other than the pull request's author may accept, in a review, a finding an ignore comment would hide: `"write"` (write, maintain or admin access), `"admin"`, or `"none"` (see [Accepting a finding in a review](#accepting-a-finding-in-a-review)) |
+| `author_bypass` | `"admin"` | whether the pull request's author may accept such a finding as an admin of the repository, recorded as a bypass (`"admin"`), or never (`"none"`) |
 | `honour_ignore_comments` | `false` | let `jankhunt42: ignore` comments keep findings on the lines a pull request adds out of the gate; without it, only an acceptance in a review does (see [Ignore comments](#ignore-comments)) |
 | `ignore_rules` | `[]` | rule ids set aside, as `review --ignore-rule` |
 | `rulesets` | `[]` | absolute paths of site rulesets on this machine, as `review --ruleset` |
@@ -220,8 +221,17 @@ jankhunt42 accept 3f9a0c21d4b7e865
 
 - **Who.** Someone with write access to the repository (maintain and admin included; GitHub reports maintain as
   write), who is not the pull request's author and is not a bot account. `accept_from` (or `--accept-from`) sets it to
-  `admin` only, or to `none`, which turns accepting off and leaves the reviews unread. The App asks GitHub for the
-  person's access at every review, so someone who has lost it accepts nothing.
+  `admin` only, or to `none`. The App asks GitHub for the person's access at every review, so someone who has lost
+  it accepts nothing.
+- **The author, as an admin: a bypass.** On a repository someone looks after alone there is nobody else to ask, so
+  the author may accept a finding on their own pull request if GitHub reports them as an admin of the repository
+  (write access is not enough). GitHub lets an author leave a comment review on their own pull request, and an
+  approval where a ruleset lets them approve it; the line goes in either. This gives an admin nothing they lack
+  already, since an admin can merge past a failing required check, but it leaves a record for each finding: it is
+  labelled "accepted by its author, an admin, as a bypass" in the tables and the annotation, has its own row in the
+  key figures and its own line under set aside, and never reads as a second person's decision. Another person's
+  acceptance of the same finding comes first. `author_bypass` (or `--author-bypass`) set to `none` turns it off,
+  for teams where every finding needs a second person; with both settings at `none` the reviews are left unread.
 - **What.** Only a finding an ignore comment would hide, on a line the pull request adds, with the comment's line
   known; never a finding without a comment, so the decision stays written in the code. The comment is the record
   once the pull request is merged: later pull requests that leave the line alone are not gated on it, and one that
@@ -233,8 +243,8 @@ jankhunt42 accept 3f9a0c21d4b7e865
 - **When.** In poll mode the App lists the reviews of each pull request that has a finding a review could accept, on
   every poll, and reviews it again when they change. With a webhook, a `pull_request_review` event does the same.
 
-What was accepted is listed under "🙈 Hidden by an ignore comment" with who accepted it, has its own row in the key
-figures, counts under set aside, and is annotated as a notice.
+What was accepted is listed under "🙈 Hidden by an ignore comment" with who accepted it (and, for a bypass, that it
+was the author), has its own row in the key figures, counts under set aside, and is annotated as a notice.
 
 `--honour-ignore-comments` (or `"honour_ignore_comments": true`) obeys the other comments as well: their findings no
 longer count toward the gate either. They are still listed under the same heading, and the summary says that they
@@ -286,7 +296,8 @@ The code in a pull request is treated as data from someone who may wish you harm
 - **Ignore comments** silence nothing by themselves on a line a pull request adds: not one it adds, not an old one
   over new code, and not an old one over a line it moved. Such a finding stays out of the gate only when someone with
   write access other than the author accepts it in a review (the operator can narrow that to admins or turn it off),
-  or when the operator chooses `--honour-ignore-comments`.
+  when the author does as an admin of the repository, recorded as a bypass (the operator can turn that off), or
+  when the operator chooses `--honour-ignore-comments`.
 - **Size** is checked against the operator's limits and the free disk space before anything is fetched.
 
 What it does not protect against:
