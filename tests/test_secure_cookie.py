@@ -54,7 +54,8 @@ class SecureCookie(unittest.TestCase):
                     "MY_SESSION_COOKIE_SECURE_NOTE = False",
                     "note = 'SESSION_COOKIE_SECURE = False'",
                     "# resp.set_cookie('sid', token, secure=False)",
-                    "CONFIG = {'SESSION_COOKIE_SECURE': True}"):
+                    "CONFIG = {'SESSION_COOKIE_SECURE': True}",
+                    "app.config.update(SESSION_COOKIE_SECURE=True)"):
             with self.subTest(src=src):
                 self.assertEqual(scan("JH164", src, "app.py"), [])
 
@@ -66,6 +67,10 @@ class SecureCookie(unittest.TestCase):
         src = "é = (r.set_cookie('a', 1, secure=False), r.set_cookie('b', 2, secure=False))"
         self.assertEqual([(f.line, f.column) for f in scan("JH164", src, "app.py")],
                          [(1, src.index("r.set")+1), (1, src.rindex("r.set") + 1)])
+
+    def test_a_byte_order_mark_is_the_first_character_of_line_one(self):
+        src = "\ufeffr.set_cookie('a', 1, secure=False)\nr.set_cookie('b', 2, secure=False)"
+        self.assertEqual([(f.line, f.column) for f in scan("JH164", src, "app.py")], [(1, 2), (2, 1)])
 
     def test_two_on_one_line_are_two_sarif_alerts(self):
         root = tempfile.mkdtemp(prefix="jh-cookie-")

@@ -2259,6 +2259,20 @@ MUTANTS = [
     ('M2270-jh101-comment-fallback-said-to-run', 'a fallback in a comment is said to be the value wherever the variable is not set', 'jh_rules.py',
      '                            "not set." if ignore.search(code) else\n',
      '                            "not set." if True else\n', 'test_secret_env_fallback.py'),
+    ('M2330-cookie-signed-setter', 'JH164 misses set_signed_cookie', 'jh_checks.py', '_COOKIE_SETTERS = frozenset(("set_cookie", "set_signed_cookie"))', '_COOKIE_SETTERS = frozenset(("set_cookie",))', 'test_secure_cookie.py'),
+    ('M2331-cookie-language-setting', 'JH164 misses LANGUAGE_COOKIE_SECURE', 'jh_checks.py', '_COOKIE_SECURE_SETTING = re.compile(r"(?:SESSION|CSRF|REMEMBER|LANGUAGE)_COOKIE_SECURE")', '_COOKIE_SECURE_SETTING = re.compile(r"(?:SESSION|CSRF|REMEMBER)_COOKIE_SECURE")', 'test_secure_cookie.py'),
+    ('M2332-cookie-setting-search', 'JH164 takes any name containing a cookie setting for the setting', 'jh_checks.py', '_COOKIE_SECURE_SETTING.fullmatch(name)', '_COOKIE_SECURE_SETTING.search(name)', 'test_secure_cookie.py'),
+    ('M2333-cookie-zero-is-false', 'JH164 takes 0 for the constant False', 'jh_checks.py', 'return isinstance(node, ast.Constant) and node.value is False', 'return isinstance(node, ast.Constant) and node.value == False', 'test_secure_cookie.py'),
+    ('M2334-cookie-any-secure', 'JH164 reports set_cookie whatever secure is', 'jh_checks.py', 'if name in _COOKIE_SETTERS and _constant_keyword(node, ("secure",), False):', 'if name in _COOKIE_SETTERS:', 'test_secure_cookie.py'),
+    ('M2335-cookie-keyword-true', 'JH164 reports a setting keyword set to True', 'jh_checks.py', 'if kw.arg and setting(ast.Constant(kw.arg)) and is_false(kw.value):', 'if kw.arg and setting(ast.Constant(kw.arg)):', 'test_secure_cookie.py'),
+    ('M2336-cookie-annotated', 'JH164 misses an annotated assignment', 'jh_checks.py', 'elif isinstance(node, (ast.Assign, ast.AnnAssign)) and is_false(node.value):', 'elif isinstance(node, ast.Assign) and is_false(node.value):', 'test_secure_cookie.py'),
+    ('M2337-cookie-dict-true', 'JH164 reports a dictionary setting set to True', 'jh_checks.py', '                if name and is_false(value):\n                    add(key,', '                if name:\n                    add(key,', 'test_secure_cookie.py'),
+    ('M2338-cookie-lowercase-only', 'JH164 skips a file that names the setting only in capitals', 'jh_checks.py', 'if sf.lang != "python" or ("secure" not in sf.text and "SECURE" not in sf.text):', 'if sf.lang != "python" or "secure" not in sf.text:', 'test_secure_cookie.py'),
+    ('M2339-cookie-subscript', "JH164 misses app.config['..._COOKIE_SECURE']", 'jh_checks.py', 'node.slice.value if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) else \\', 'None if isinstance(node, ast.Subscript) else \\', 'test_secure_cookie.py'),
+    ('M2340-cookie-attribute', 'JH164 misses settings.X_COOKIE_SECURE', 'jh_checks.py', 'name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else \\', 'name = node.id if isinstance(node, ast.Name) else None if isinstance(node, ast.Attribute) else \\', 'test_secure_cookie.py'),
+    ('M2341-cookie-bom-column', "JH164's column on line one ignores a byte-order mark", 'jh_checks.py', 'bom = int(node.lineno == 1 and raw.startswith("\\ufeff"))   # the tree counts UTF-8 bytes, after any BOM', 'bom = 0', 'test_secure_cookie.py'),
+    ('M2342-cookie-byte-column', "JH164's column counts UTF-8 bytes, not characters", 'jh_checks.py', 'column = bom + len(raw[bom:].encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))', 'column = bom + node.col_offset', 'test_secure_cookie.py'),
+    ('M2343-cookie-per-call', 'two JH164 findings on one line become one', 'jh_rules.py', 'PER_CALL_RULES = frozenset(("JH107", "JH126", "JH164", "JH204"))', 'PER_CALL_RULES = frozenset(("JH107", "JH126", "JH204"))', 'test_secure_cookie.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")
