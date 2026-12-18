@@ -1616,9 +1616,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--no-images", action="store_true",
                        help="post no image, for a GitHub Enterprise Server that cannot reach github.com")
         p.add_argument("--honour-ignore-comments", action="store_true", default=None,
-                       help="let every `jankhunt42: ignore` comment keep its findings out of the gate (by default "
-                            "only a comment over a finding the base branch already hid under it does; either way the "
-                            "findings are listed)")
+                       help="let `jankhunt42: ignore` comments keep findings on the lines a pull request adds out "
+                            "of the gate (by default none does by itself, an old comment over a moved line included: "
+                            "only an acceptance in a review does; either way the findings are listed)")
         p.add_argument("--accept-from", choices=("write", "admin", "none"), default=None,
                        help="who may accept, in a review of a pull request, a finding an ignore comment would hide: "
                             "people other than its author with write access (the default) or admin access, or "

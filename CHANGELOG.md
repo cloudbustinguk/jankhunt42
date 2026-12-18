@@ -18,14 +18,14 @@ semantic versioning.
   `register` creates the App from a manifest page and stores its key readable by your account only;
   `review-once --repo OWNER/NAME --pr N` reviews one pull request, with `--dry-run` to post nothing. The pull
   request's commits are fetched by id without a checkout and nothing from them runs; tokens stay in memory and out
-  of command lines and logs; text from the pull request is escaped before it is posted. An ignore comment
-  keeps a finding out of the gate only when the base branch already had the same finding (rule, level and code text,
-  spacing aside, counted occurrence by occurrence) hidden by the same comment, so code that is only moved or re-indented
-  stays accepted. A comment the pull request adds or rewrites, and an old comment over code it writes (the line above,
-  or an `ignore-file` comment), do not silence the gate: the App runs `review --no-inline-ignore`, counts what they
-  would hide and lists every kind under "🙈 Hidden by an ignore comment" with the comment's line linked. `review` marks
-  each such finding with whether the change adds the comment's line and whether the base had the same finding under
-  it (`extra.ignore_comment.added`, `extra.ignore_comment.same_on_base`). Someone with write access other than the
+  of command lines and logs; text from the pull request is escaped before it is posted. On a line the pull
+  request adds, an ignore comment silences nothing by itself: not one it adds or rewrites, not an old one over code it
+  writes (the line above, or an `ignore-file` comment), and not an old one over a line it only moved or re-indented,
+  since the code around that line may have changed. The App runs `review --no-inline-ignore`, counts what they would
+  hide and lists every kind under "🙈 Hidden by an ignore comment" with the comment's line linked and a moved line
+  labelled as such. `review` marks each such finding with whether the change adds the comment's line and whether the
+  base had the same finding under the same comment (`extra.ignore_comment.added`, `extra.ignore_comment.same_on_base`;
+  rule, level and code text, spacing aside, counted occurrence by occurrence). Someone with write access other than the
   author can accept such a finding in a review of the pull request, with a line `jankhunt42 accept <name>` naming it;
   the name stands for the finding's file, rule, level, code and comment, so an acceptance does not reach code changed
   later. `accept_from` (`--accept-from`) narrows that to admins or turns it off; the App reads each reviewer's access
