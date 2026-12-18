@@ -1412,6 +1412,44 @@ def _credential_role(line: str, m: re.Match) -> str:
     return ""
 
 
+# JH101: an environment read whose fallback is a literal. The ignore list skips a line that reads the environment
+# (os.environ, getenv, process.env, ENV[...], ${...}); a fallback is still a literal in the source, used wherever the
+# variable is not set, so on such a line the fallback alone is read: os.environ.get("K", "..."), os.getenv("K",
+# default="..."), os.environ.setdefault, a getEnv("K", "...") helper, System.getenv().getOrDefault, a read followed by
+# or, ||, ??, ?: and a literal, const {K = "..."} = process.env, and ${K:-...} in a shell or Compose file.
+_ENV_READ_WORDS_RE = re.compile(r"(?i)process\.env|os\.environ|getenv|env\[|\$\{")
+_ENV_LITERAL = r"""(["'`])((?:(?!\1)[^\n\\]|\\.){1,400})\1"""
+_ENV_FALLBACK_RES = (
+    re.compile(r"(?i)(?:\bos\.environ\.(?:get|setdefault)|\benviron\.get|\b\w*getenv\w*|\bgetenv\(\)\.getOrDefault)"
+               r"""\s*\(\s*(?:["'][^"'\n]{1,120}["']|[\w.]{1,120})\s*,\s*(?:default\s*=\s*)?""" + _ENV_LITERAL),
+    re.compile(r"(?i)(?:\bprocess\.env(?:\.\w+|\[[^\]\n]{1,120}\])|\benv\[[^\]\n]{1,120}\]|"
+               r"\b\w*getenv\w*\s*\([^()\n]{0,160}\)|\bos\.environ(?:\.get\s*\([^()\n]{0,160}\)|\[[^\]\n]{1,120}\]))"
+               r"\s*(?:\|\||\?\?|\?:|\bor\b)\s*" + _ENV_LITERAL),
+)
+_ENV_DESTRUCTURE_RE = re.compile(r"\{([^{}\n]{1,400})\}\s*=\s*process\.env\b")
+_ENV_DESTRUCTURE_DEFAULT_RE = re.compile(r"=\s*" + _ENV_LITERAL)
+_SHELL_FALLBACK_RE = re.compile(r"\$\{\w+:?[-=]([^}\s]{1,400})\}")
+
+
+def env_fallbacks_only(line: str, ignore: "re.Pattern") -> Optional[str]:
+    """For a line the JH101 ignore list skips: None when a word other than an environment read skips it, or when no
+    read on it has a literal fallback; otherwise the line with everything but those fallbacks blanked (same length,
+    so columns hold)."""
+    if ignore.search(_ENV_READ_WORDS_RE.sub(" ", line)):
+        return None
+    spans = [m.span(2) for r in _ENV_FALLBACK_RES for m in r.finditer(line)]
+    for d in _ENV_DESTRUCTURE_RE.finditer(line):
+        spans += [(d.start(1) + m.start(2), d.start(1) + m.end(2))
+                  for m in _ENV_DESTRUCTURE_DEFAULT_RE.finditer(d.group(1))]
+    spans += [m.span(1) for m in _SHELL_FALLBACK_RE.finditer(line)]
+    if not spans:
+        return None
+    out = [" "] * len(line)
+    for a, b in spans:
+        out[a:b] = line[a:b]
+    return "".join(out)
+
+
 def secret_placeholder(match_text: str) -> bool:
     """True when a secret-pattern match is a reference, a generated run, or a
     descriptive fixture value rather than credential material."""
@@ -1953,8 +1991,12 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     # only when the download that is run is on this line, so a later line's is not reported twice
                     first_len, line = len(line), _continued_command(lines, idx, sf.lang)
                 # on a long (minified) line, an ignore word elsewhere on it must not hide a match
+                env_fallback = False
                 if ignore and len(line) <= 400 and ignore.search(line):
-                    continue
+                    line = env_fallbacks_only(line, ignore) if rule.id == "JH101" else None
+                    if line is None:
+                        continue
+                    env_fallback = True
                 if idx in marked_hashes:
                     for column in sorted(marked_hashes[idx]):
                         f = make_finding(rule, sf, idx, column=column + 1, severity="info",
@@ -2316,6 +2358,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                     "NetworkCredential", "AuthenticationHeaderValue", "Authorization", "setHeader",
                                     "data\\s+source", "@(?:tcp|unix)", "{6,}@")):
                                 message = "This code supplies a literal as authentication material." + note
+                    if env_fallback:
+                        message = (message or rule.message) + (" It is the fallback of an environment read, so it is "
+                                                               "the value wherever the variable is not set.")
                     f = make_finding(rule, sf, idx, evidence=ev, column=m.start() + 1, severity=severity,
                                      confidence=confidence, message=message)
                     if (message or "").startswith(HASH_MESSAGE[:30]):
