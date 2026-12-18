@@ -478,7 +478,7 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
             # a rule that can fire twice on one line adds the column, so two calls on a line are two alerts; every
             # other rule keeps the identity it always had
             "partialFingerprints": {"jankhunt42": ("%s:%s:%d:%d" % (f.rule, f.path, f.line, f.column)
-                                                   if f.rule in ("JH107", "JH126", "JH204")
+                                                   if f.rule in jh_rules.PER_CALL_RULES
                                                    else "%s:%s:%d" % (f.rule, f.path, f.line))},
             "properties": {
                 "severity": f.severity,
