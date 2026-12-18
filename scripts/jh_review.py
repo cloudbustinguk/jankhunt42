@@ -649,6 +649,8 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         max_per_file_rule=10 ** 9,
         max_per_rule=10 ** 9,
         own_organisations=getattr(args, "own_organisations", None),
+        # --no-inline-ignore: report what `jankhunt42: ignore` comments would hide, each marked with the comment's line
+        honor_suppressions=not getattr(args, "no_inline_ignore", False),
         # other tools' findings, classed against the diff and the baseline like the shipped ones
         imported=jh_import.findings(args.imports, root or ".", sources, int(getattr(args, "max_file_bytes", 1500000)))
         if getattr(args, "imports", None) else None,
@@ -744,6 +746,8 @@ def _repro(f: Finding, policy: str = "") -> str:
     path = shlex.quote(f.path)
     imported = ((f.extra or {}).get("import") or {}) if isinstance(f.extra, dict) else {}
     source = " --import %s" % shlex.quote(str(imported.get("file", ""))) if imported else ""
+    if isinstance(f.extra, dict) and f.extra.get("ignore_comment"):
+        source += " --no-inline-ignore"          # an ignore comment hides it from a plain scan
     return "jankhunt42 scan %s --rule %s --min-severity info --json%s%s" % (path, shlex.quote(f.rule), source, policy)
 
 
@@ -796,6 +800,9 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") 
                              "file": imported.get("file", ""), "sha256": imported.get("sha256", "")}
     if f.author_says():                          # a minor finding the code's own comment calls deliberate, unchecked
         receipt["author_says"] = "deliberate"
+    hidden = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
+    if isinstance(hidden, dict):                 # listed only because --no-inline-ignore: the comment's line, as scan says
+        receipt["extra"] = {"ignore_comment": {"line": hidden.get("line")}}
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
     return receipt

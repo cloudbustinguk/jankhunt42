@@ -1284,6 +1284,11 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     return jh_selftest.main(args)
 
 
+def cmd_app(args: argparse.Namespace) -> int:
+    import jh_app                      # loaded only for this command: the webhook server and HTTP client stay out
+    return jh_app.main(args)           # of every other command's start-up
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="jankhunt42",
@@ -1394,6 +1399,9 @@ def build_parser() -> argparse.ArgumentParser:
     filters.add_argument("--rule", action="append", help="filter rule id (repeatable)")
     filters.add_argument("--ignore-rule", action="append", metavar="JHxxx", type=_rule_list,
                          help="set a rule aside (repeatable, or comma-separated): not reported or gated on")
+    filters.add_argument("--no-inline-ignore", action="store_true",
+                         help="report findings that `jankhunt42: ignore` comments in the code would hide, each marked "
+                              "with the comment's line; they count in --fail-on like any other")
     filters.add_argument("--ignore-ci", action="store_true",
                          help="set aside the rules that read only CI configuration (GitHub Actions, GitLab CI): listed in the report as "
                               "ignored rules, never a path filter; JH708 (an AI agent in a workflow reading untrusted text) stays")
@@ -1589,6 +1597,64 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--html", action="store_true", help="self-contained offline HTML report")
     evaluate.add_argument("--no-color", action="store_true")
     evaluate.set_defaults(func=cmd_agent_fuzz_evaluate)
+
+    sp = sub.add_parser("app", help="a self-hosted GitHub App: on each pull request, a check run, annotations on "
+                                    "changed lines and one comment (references/app.md)")
+    app_cmds = sp.add_subparsers(dest="app_command", required=True, metavar="ACTION")
+
+    def add_app_review(p, config_only=False):
+        p.add_argument("--config-dir", metavar="DIR",
+                       help="the App's settings, key and state (default: ~/.config/jankhunt42-app)")
+        if config_only:
+            return
+        p.add_argument("--fail-on", choices=SEVERITIES,
+                       help="severity that fails the check run (default: the config's, else major)")
+        p.add_argument("--include-withdrawn", action="store_true", default=None,
+                       help="let withdrawn readings fail the check run (they never do by default)")
+        p.add_argument("--logo-url", metavar="URL",
+                       help="an https address of the logo (default: this release's logo on GitHub)")
+        p.add_argument("--no-images", action="store_true",
+                       help="post no image, for a GitHub Enterprise Server that cannot reach github.com")
+        p.add_argument("--honour-ignore-comments", action="store_true", default=None,
+                       help="let `jankhunt42: ignore` comments in a pull request keep its findings out of the gate "
+                            "(by default they count; either way they are listed)")
+        p.add_argument("--max-repo-mb", type=_positive_int, metavar="MB",
+                       help="refuse a repository GitHub states is larger (default 2048)")
+        p.add_argument("--max-changed-files", type=_positive_int, metavar="N",
+                       help="refuse a pull request that changes more files (default 3000)")
+        p.add_argument("--max-added-lines", type=_positive_int, metavar="N",
+                       help="refuse a pull request that adds more lines (default 200000)")
+        p.set_defaults(func=cmd_app)
+
+    app = app_cmds.add_parser("poll", help="review open pull requests every few minutes; needs no public address")
+    add_app_review(app)
+    app.add_argument("--interval", type=float, default=2.0, metavar="MINUTES",
+                     help="minutes between passes (default 2)")
+    app.add_argument("--once", action="store_true", help="one pass, then exit")
+    app = app_cmds.add_parser("serve", help="receive GitHub's webhooks and review as they arrive")
+    add_app_review(app)
+    app.add_argument("--host", default="127.0.0.1",
+                     help="address to listen on (default 127.0.0.1; put a TLS proxy in front)")
+    app.add_argument("--port", type=int, default=8742, help="port to listen on (default 8742)")
+    app.add_argument("--path", default="/webhook", help="the webhook's path (default /webhook)")
+    app = app_cmds.add_parser("register", help="write a page that registers the App on GitHub, then store what "
+                                               "GitHub returns with --code")
+    add_app_review(app, config_only=True)
+    app.add_argument("--org", metavar="NAME", help="register the App for this organisation (default: your account)")
+    app.add_argument("--name", metavar="NAME", help="the App's name on GitHub (default: jankhunt42-<org>)")
+    app.add_argument("--github-url", default="https://github.com", metavar="URL",
+                     help="a GitHub Enterprise Server address (default https://github.com)")
+    app.add_argument("--webhook-url", metavar="URL",
+                     help="the public https address of `app serve` (default: none, for poll mode)")
+    app.add_argument("--redirect-url", default="http://127.0.0.1/jankhunt42-app-registered", metavar="URL",
+                     help="where GitHub sends your browser with the code (nothing needs to listen there)")
+    app.add_argument("--code", metavar="CODE", help="the code GitHub returned: store the App's id, key and secret")
+    app.set_defaults(func=cmd_app)
+    app = app_cmds.add_parser("review-once", help="review one pull request now and post the results")
+    add_app_review(app)
+    app.add_argument("--repo", required=True, metavar="OWNER/NAME")
+    app.add_argument("--pr", required=True, type=int, metavar="N")
+    app.add_argument("--dry-run", action="store_true", help="print the comment and post nothing")
 
     sp = sub.add_parser("selftest", help="self-assurance: tests, oracles, fuzzing, dogfood map/passport")
     sp.add_argument("--full", action="store_true",

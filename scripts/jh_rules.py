@@ -1585,17 +1585,20 @@ def _directive_text(sf: SourceFile, i: int) -> str:
     return m.group(1) if m else ""
 
 
-def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Set[str], Dict[int, Set[str]]]]:
-    suppression: Dict[str, Tuple[Set[str], Dict[int, Set[str]]]] = {}
+def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]]:
+    """Per file: the ids an ignore-file comment names, each with the line of its first such comment, and the ids each
+    line's ignore comment names."""
+    suppression: Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]] = {}
     for sf in sources:
-        file_ids: Set[str] = set()
+        file_ids: Dict[str, int] = {}
         line_ids: Dict[int, Set[str]] = {}
         # `jankhunt42:` is canonical; the pre-0.4 `jankhunt:` prefix is still
         # honored so existing suppressions in users' code keep working.
         for i in range(min(12, len(sf.raw))):
             m = re.search(r"jankhunt(?:42)?:\s*ignore-file\s+([A-Za-z0-9_, -]+)", _directive_text(sf, i))
             if m:
-                file_ids.update(_directive_ids(m.group(1)))
+                for rid in _directive_ids(m.group(1)):
+                    file_ids.setdefault(rid, i + 1)
         for i in range(1, len(sf.raw) + 1):
             raw = _directive_text(sf, i - 1)
             m = re.search(r"jankhunt(?:42)?:\s*ignore\s+([A-Za-z0-9_, -]+)", raw)
@@ -1619,7 +1622,7 @@ def _identity(finding: Finding) -> Tuple[object, ...]:
 
 class _FindingAcceptor:
     def __init__(self, opts: ScanOptions,
-                 suppression: Dict[str, Tuple[Set[str], Dict[int, Set[str]]]]) -> None:
+                 suppression: Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]]) -> None:
         self.opts = opts
         self.suppression = suppression
         self.per_file_rule: Dict[Tuple[str, str], int] = {}
@@ -1644,11 +1647,27 @@ class _FindingAcceptor:
             bucket[severity] = bucket.get(severity, 0) + 1
 
     def suppressed(self, finding: Finding) -> bool:
-        file_ids, line_ids = self.suppression.get(finding.path, (set(), {}))
-        ids = set(file_ids)
-        ids |= line_ids.get(finding.line, set())
-        ids |= line_ids.get(finding.line - 1, set())
-        return "ALL" in ids or finding.rule in ids
+        return self.ignore_comment_line(finding) is not None
+
+    def ignore_comment_line(self, finding: Finding) -> Optional[int]:
+        """The line of the `jankhunt42: ignore` comment that hides this finding (on its line, on the line above, or
+        an ignore-file comment near the top of the file), or None when no comment does."""
+        file_ids, line_ids = self.suppression.get(finding.path, ({}, {}))
+        for line in (finding.line, finding.line - 1):
+            ids = line_ids.get(line, set())
+            if "ALL" in ids or finding.rule in ids:
+                return line
+        for rid in (finding.rule, "ALL"):
+            if rid in file_ids:
+                return file_ids[rid]
+        return None
+
+    def mark_ignore_comment(self, finding: Finding) -> None:
+        """A finding listed only because ignore comments are not honoured (--no-inline-ignore) says so, and names the
+        line of the comment that would have hidden it."""
+        extra = dict(finding.extra) if isinstance(finding.extra, dict) else {}
+        extra["ignore_comment"] = {"line": self.ignore_comment_line(finding)}
+        finding.extra = extra
 
     def accept(self, finding: Finding) -> bool:
         opts = self.opts
@@ -1666,6 +1685,7 @@ class _FindingAcceptor:
             if opts.honor_suppressions:
                 self._held("inline_ignore", finding)
                 return False
+            self.mark_ignore_comment(finding)
         if opts.rate is not None:
             effective = opts.rate(finding)
             if effective is None:
@@ -1704,6 +1724,8 @@ class _FindingAcceptor:
             if key not in self.seen:
                 self.seen.add(key)
                 finding.severity = sev
+                if self.suppressed(finding):       # listed past the bound, so not honoured: say what would hide it
+                    self.mark_ignore_comment(finding)
                 self.rescued.append(finding)
             return
         self.set_aside["capped"] = self.set_aside.get("capped", 0) + n

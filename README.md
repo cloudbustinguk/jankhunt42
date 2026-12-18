@@ -479,6 +479,17 @@ Keep enforcement explicit. The gates are:
 
 Everything else is advisory.
 
+### A GitHub App on every pull request
+
+`jankhunt42 app` runs a GitHub App on your own machine that reviews each open pull request with the same `review`
+and the same gate, and writes back a `jankhunt42` check run, annotations on the added lines, and one summary comment
+edited in place on each push. It asks for checks and pull requests (write), contents and metadata (read), fetches
+the two commits without checking them out, and runs nothing from the pull request. Ignore comments the pull request
+adds do not keep its findings out of the gate, and repositories or pull requests over the operator's size limits
+are refused before anything is fetched. Register it with
+`jankhunt42 app register --org your-org`, then run `jankhunt42 app poll`; [references/app.md](references/app.md)
+covers registration, settings, what it posts and its security notes.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -519,6 +530,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/dotnet.md`](references/dotnet.md) | ASP.NET Core leads, their limits, and offline NuGet restore/build |
 | [`references/gate.md`](references/gate.md) | One gate on a pull request for C#, Python, JavaScript/TypeScript or Rust: the linter's SARIF and the tests' coverage in one `review`, and what it does not decide |
 | [`references/coverage.md`](references/coverage.md) | `review --coverage`: coverage of added lines from Cobertura and LCOV reports, path matching, what is not measured, the gate, bounds |
+| [`references/app.md`](references/app.md) | `jankhunt42 app`: the self-hosted GitHub App, its registration, permissions, what it posts on a pull request, and its security notes |
 | [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
 | [`references/development.md`](references/development.md) | Architecture, development workflow, self-assurance, compatibility and migration notes |
