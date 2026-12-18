@@ -27,6 +27,7 @@ def git(cwd, *args):
                    env=dict(os.environ, **GIT_ENV))
 
 
+@unittest.skipUnless(shutil.which("git"), "needs the git command to build a repository for review")
 class IgnoreComments(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
