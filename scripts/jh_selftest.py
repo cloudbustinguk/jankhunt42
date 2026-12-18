@@ -2256,6 +2256,9 @@ MUTANTS = [
     ('M2268-env-fallback-unmarked', 'a fallback finding does not say it is one', 'jh_rules.py',
      '                    if env_fallback:\n',
      '                    if False:\n', 'test_secret_env_fallback.py'),
+    ('M2270-jh101-comment-fallback-said-to-run', 'a fallback in a comment is said to be the value wherever the variable is not set', 'jh_rules.py',
+     '                            "not set." if ignore.search(code) else\n',
+     '                            "not set." if True else\n', 'test_secret_env_fallback.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

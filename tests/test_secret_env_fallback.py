@@ -37,6 +37,12 @@ EXPECTED = {("settings.py", 1), ("config/github.py", 1), ("boot.py", 1), ("keys.
             ("server/pay.js", 1), ("server/gh.ts", 1), ("server/env.js", 1), ("web/pay.php", 2),
             ("lib/github.rb", 1), ("src/Github.cs", 1), ("cmd/pay.go", 3), ("src/Pay.java", 1), ("deploy.sh", 1)}
 
+# a fallback in commented-out code: still in the repository, but it does not run
+COMMENTED = {
+    "old/settings.py": '#     STRIPE_KEY = os.getenv("STRIPE_KEY", "%s")\n' % STRIPE,
+    "old/pay.js": '// const key = process.env.STRIPE_KEY || "%s";\n' % STRIPE,
+}
+
 # reads of the environment with no credential as their fallback, or with a placeholder word on the line
 QUIET = {
     "quiet/placeholder.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "your-stripe-key")\n',
@@ -66,7 +72,7 @@ class EnvironmentFallbacks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp(prefix="jh-env-fallback-")
-        write(cls.root, dict(FOUND, **QUIET))
+        write(cls.root, dict(FOUND, **QUIET, **COMMENTED))
         cls.out = run_cli("scan", cls.root, "--json", "--min-severity", "info", "--no-progress", "--rule", "JH101").stdout
         cls.found = json.loads(cls.out)["findings"]
 
@@ -84,7 +90,16 @@ class EnvironmentFallbacks(unittest.TestCase):
     def test_the_finding_says_it_is_a_fallback(self):
         for f in self.found:
             if (f["path"], f["line"]) in EXPECTED:
-                self.assertIn("fallback of an environment read", f["message"], f)
+                self.assertIn("It is the fallback of an environment read, so it is the value wherever the variable is "
+                              "not set.", f["message"], f)
+
+    def test_a_fallback_in_a_comment_is_found_and_said_not_to_run(self):
+        got = {f["path"]: f for f in self.found if f["path"].startswith("old/")}
+        self.assertEqual(set(got), set(COMMENTED))
+        for f in got.values():
+            self.assertIn("It is the fallback of an environment read in a comment: it does not run, but anyone with "
+                          "repository access has it.", f["message"], f)
+            self.assertNotIn("wherever the variable is not set", f["message"], f)
 
     def test_the_column_is_the_fallbacks(self):
         line = {f["path"]: f for f in self.found}["settings.py"]

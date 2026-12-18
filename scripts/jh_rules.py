@@ -2359,8 +2359,12 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                     "data\\s+source", "@(?:tcp|unix)", "{6,}@")):
                                 message = "This code supplies a literal as authentication material." + note
                     if env_fallback:
-                        message = (message or rule.message) + (" It is the fallback of an environment read, so it is "
-                                                               "the value wherever the variable is not set.")
+                        code = sf.nocomment[idx - 1] if idx <= len(sf.nocomment) else line
+                        message = (message or rule.message) + (
+                            " It is the fallback of an environment read, so it is the value wherever the variable is "
+                            "not set." if ignore.search(code) else
+                            " It is the fallback of an environment read in a comment: it does not run, but anyone with "
+                            "repository access has it.")
                     f = make_finding(rule, sf, idx, evidence=ev, column=m.start() + 1, severity=severity,
                                      confidence=confidence, message=message)
                     if (message or "").startswith(HASH_MESSAGE[:30]):
