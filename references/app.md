@@ -90,7 +90,7 @@ settings go under `"review"` in `app.json` in the App's folder:
 | `include_unverified` | `false` | count unverified leads in the gate, as `review --include-unverified` |
 | `include_explained` | `false` | count findings the author's comment explains, as `review --include-explained` |
 | `include_withdrawn` | `false` | count withdrawn readings in the gate |
-| `honour_ignore_comments` | `false` | let `jankhunt42: ignore` comments a pull request adds keep findings out of the gate; comments already on the base branch always do (see [Ignore comments](#ignore-comments)) |
+| `honour_ignore_comments` | `false` | let every `jankhunt42: ignore` comment keep findings out of the gate; without it, only a comment over a finding the base branch already hid under it does (see [Ignore comments](#ignore-comments)) |
 | `ignore_rules` | `[]` | rule ids set aside, as `review --ignore-rule` |
 | `rulesets` | `[]` | absolute paths of site rulesets on this machine, as `review --ruleset` |
 | `exclude` | `[]` | path patterns left out, as `review --exclude` |
@@ -178,27 +178,38 @@ pull request adds.
 A `jankhunt42: ignore` comment in the code hides a finding from `scan` and `review` by default. In a pull request
 that is a problem: the pull request writes the comment and the gate obeys it, so a change could silence its own
 review. The App therefore runs `review --no-inline-ignore` (on every release whose review has the switch). Each
-finding a comment would hide is listed, marked with the line of that comment and with whether the pull request adds
-that line (`extra.ignore_comment.line` and `extra.ignore_comment.added` in the JSON report).
+finding a comment would hide is listed and marked with the line of that comment (`extra.ignore_comment.line` in the
+JSON report), with whether the pull request adds that line (`added`), and with whether the code the pull request
+starts from already had the same finding hidden by the same comment (`same_on_base`).
 
-What the gate does with such a finding depends on where the comment comes from:
+"The same finding" means the same rule at the same level, on the same code, under a comment with the same text, in
+the same file (or the file it was renamed from), with spacing set aside: code that is moved or indented again
+together with its comment is still the same. The base's occurrences are counted one by one: an occurrence the pull
+request leaves where it was keeps its own, so a copy of an accepted line is new code. The lines around the finding
+are not compared, beyond the level the review gives it where it now is: a line moved together with its comment
+stays accepted.
 
-- **A comment already on the base branch** (on a line the pull request does not add: the line above a line it
-  rewrites, or an `ignore-file` comment near the top of the file) was there before the pull request, so the App obeys
-  it. The finding is listed and does not count toward the gate.
-- **A comment the pull request adds, or rewrites** (its line is one of the added lines, including a comment on the
-  finding's own line) is not obeyed. The finding counts toward the gate like any other.
-- A comment the review cannot place (no line, or a release whose review does not say) counts like one the pull
-  request adds, and is listed as not placed by the review.
+The App obeys a comment only for a finding that was already accepted on the base branch:
 
-The comment and the check run list both kinds under "🙈 Hidden by an ignore comment", each with a link to the
+- **The base branch had the same finding under the same comment** (the pull request moved or re-indented it, or the
+  diff shows the line again for another reason). What was accepted there stays accepted: the finding is listed and
+  does not count toward the gate.
+- **An old comment over new or changed code** (the line above a line the pull request writes or rewrites, or an
+  `ignore-file` comment above code it adds) was written for the code that was there before. The finding counts toward
+  the gate like any other.
+- **A comment the pull request adds or rewrites** is not obeyed. The finding counts toward the gate like any other.
+- A comment the review cannot place (no line, or a release whose review does not say) counts the same way, and is
+  listed as not placed by the review.
+
+The comment and the check run list every kind under "🙈 Hidden by an ignore comment", each with a link to the
 comment's line and where it comes from, and give each kind its own row in the key figures. Their annotations say
-which it is.
+which it is. A finding that an old comment no longer covers needs a decision by someone who sets what the gate
+enforces: the operator's option below, or a review that accepts the failing check.
 
-`--honour-ignore-comments` (or `"honour_ignore_comments": true`) obeys comments the pull request adds as well: their
-findings no longer count toward the gate either. They are still listed under the same heading, and the summary says
-that they did not count. Use it only where the people who write pull requests are the people who decide what the
-gate enforces.
+`--honour-ignore-comments` (or `"honour_ignore_comments": true`) obeys the other comments as well: their findings no
+longer count toward the gate either. They are still listed under the same heading, and the summary says that they
+did not count. Use it only where the people who write pull requests are the people who decide what the gate
+enforces.
 
 On a release whose review cannot list them, the App obeys the comments, says so in the key figures and in "About
 this review", and counts the hidden findings under "set aside" only.
@@ -242,8 +253,9 @@ The code in a pull request is treated as data from someone who may wish you harm
 - **Rate limits** are honoured: the App waits as long as GitHub asks, up to an hour, and gives up on a request after
   four attempts rather than retrying without end.
 
-- **Ignore comments** a pull request adds, or rewrites, do not keep its findings out of the gate, unless the operator
-  chooses `--honour-ignore-comments`. Comments already on the base branch are obeyed, and what they hide is listed.
+- **Ignore comments** keep a finding out of the gate only when the base branch already had the same finding, on the
+  same code, under the same comment. A comment the pull request adds, or an old one over code it writes, does not,
+  unless the operator chooses `--honour-ignore-comments`.
 - **Size** is checked against the operator's limits and the free disk space before anything is fetched.
 
 What it does not protect against:

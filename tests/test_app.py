@@ -1351,30 +1351,42 @@ class Gate(unittest.TestCase):
         notes = {a["start_line"]: a for a in jh_app.annotations_for(unplaced)}
         self.assertEqual({n["annotation_level"] for n in notes.values()}, {"failure"})
         self.assertTrue(notes[2]["message"].startswith(
-            "An ignore comment on line 2, which the review cannot place as already on the base branch, would hide this "
-            "finding. Only comments already on the base branch silence the gate, so it counts."), notes[2]["message"])
+            "An ignore comment on line 2, which the review cannot place as kept from the base branch, would hide this "
+            "finding. Only a comment kept from the base branch over the same code silences the gate, so it counts."),
+            notes[2]["message"])
         self.assertTrue(notes[3]["message"].startswith(
-            "An ignore comment, which the review cannot place as already on the base branch, would hide"),
+            "An ignore comment, which the review cannot place as kept from the base branch, would hide"),
             notes[3]["message"])
         honoured = jh_app.annotations_for(unplaced[:1], honour=True)[0]
         self.assertEqual(honoured["annotation_level"], "notice")
         self.assertIn("The operator honours such comments, so it did not count toward the gate.", honoured["message"])
         text = jh_app.render_comment(context(), outcome_for(report(unplaced), jh_app.review_options({})))
         self.assertIn("| 🙈 hidden by a comment the review cannot place | 2 findings on changed lines; counted like any "
-                      "other, because only comments already on the base branch are obeyed |", text)
+                      "other, because only a comment kept from the base branch over the same code is obeyed |", text)
         self.assertNotIn("hidden by a comment this pull request adds", text)
         self.assertIn("| not placed by the review: counted |", text)
 
-    def test_a_comment_already_on_the_base_branch_is_obeyed_and_one_it_cannot_place_is_not(self):
-        on_base = dict(finding(1, "critical"), extra={"ignore_comment": {"line": 1, "added": False}})
-        self.assertTrue(jh_app.ignore_comment_on_base(on_base))
-        verdict = self.verdict([on_base])
-        self.assertEqual((verdict["result"], verdict["held"]), ("pass", {"ignore_comment_base": 1}))
-        for mark in ({"line": 1, "added": True}, {"line": 1}, {"line": 0, "added": False}, {"line": "two", "added": False},
-                     {"line": 1, "added": 0}, {"line": 1, "added": None}):
-            placed = dict(finding(1, "critical"), extra={"ignore_comment": mark})
-            self.assertFalse(jh_app.ignore_comment_on_base(placed), mark)
-            self.assertEqual(self.verdict([placed])["result"], "fail", mark)
+    def test_only_a_finding_the_base_already_hid_under_the_same_comment_is_obeyed(self):
+        for mark in ({"line": 1, "added": False, "same_on_base": True},     # the same code, untouched comment
+                     {"line": 1, "added": True, "same_on_base": True}):     # comment and code moved together
+            kept = dict(finding(1, "critical"), extra={"ignore_comment": mark})
+            self.assertEqual(jh_app.ignore_comment_origin(kept), "base", mark)
+            verdict = self.verdict([kept])
+            self.assertEqual((verdict["result"], verdict["held"]), ("pass", {"ignore_comment_base": 1}), mark)
+        for mark, origin in (({"line": 1, "added": False, "same_on_base": False}, "changed"),
+                             ({"line": 1, "added": True, "same_on_base": False}, "added"),
+                             ({"line": 1, "added": True}, "added"),
+                             ({"line": 1, "added": False}, "unplaced"),
+                             ({"line": 1}, "unplaced"),
+                             ({"line": 0, "added": False, "same_on_base": True}, "unplaced"),
+                             ({"line": "two", "added": False, "same_on_base": True}, "unplaced"),
+                             ({"line": 1, "added": False, "same_on_base": 1}, "unplaced"),
+                             ({"line": 1, "added": 0, "same_on_base": False}, "unplaced")):
+            counted = dict(finding(1, "critical"), extra={"ignore_comment": mark})
+            self.assertEqual(jh_app.ignore_comment_origin(counted), origin, mark)
+            self.assertFalse(jh_app.ignore_comment_on_base(counted), mark)
+            self.assertEqual(self.verdict([counted])["result"], "fail", mark)
+            self.assertEqual(self.verdict([counted], honour_ignore_comments=True)["held"], {"ignore_comment": 1}, mark)
 
     def test_findings_held_back_by_caps_still_fail_it(self):
         data = report([finding(1, "minor")])
@@ -1587,6 +1599,8 @@ class CommandLine(StandInCase):
 # ---------------------------------------------------------------------------------------------------------------
 
 IGNORED_SECRET = "import os\n# jankhunt42: ignore JH101\n" + SECRET_LINE       # the comment on line 2, the finding on 3
+INDENTED_SECRET = ("import os\n\n\ndef settings():\n    # jankhunt42: ignore JH101\n    " + SECRET_LINE +
+                   "    return password\n")                          # the same comment and code, moved: lines 5 and 6
 
 
 @needs_stand_in
@@ -1614,23 +1628,27 @@ class IgnoreComments(StandInCase):
         note = self.jh101()
         self.assertEqual((note["start_line"], note["annotation_level"]), (3, "failure"))
         self.assertIn("(ignore comment on line 2)", note["title"])
-        self.assertIn("An ignore comment on line 2, added by this pull request, would hide this finding. Only "
-                      "comments already on the base branch silence the gate, so it counts.", note["message"])
+        self.assertIn("An ignore comment on line 2, added or rewritten by this pull request, would hide this finding. "
+                      "Only a comment kept from the base branch over the same code silences the gate, so it counts.",
+                      note["message"])
         for text in self.posted():
             self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
-            self.assertIn("> 🙈 1 of these findings carries an ignore comment that is not already on the base branch. "
-                          "Only comments already there silence the gate, so it counts", text)
+            self.assertIn("> 🙈 1 of these findings carries an ignore comment the App does not obey: only a comment "
+                          "kept from the base branch over the same code silences the gate, so it counts", text)
             self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines; counted like "
                           "any other, because comments a pull request adds do not silence the gate |", text)
-            self.assertNotIn("already on the base branch |", text)
+            self.assertNotIn("kept from the base branch |", text)
             self.assertIn("<details><summary><b>🙈 Hidden by an ignore comment</b> (1)</summary>", text)
-            self.assertIn("so the App does not obey the ones this pull request adds: their findings count like any "
-                          "other.", text)
+            self.assertIn("The App obeys a comment only where `main` already had the same finding, on the same code, "
+                          "under the same comment", text)
+            self.assertIn("A comment this pull request adds, or an old one over code it changes or adds, could silence "
+                          "the gate, so the App does not obey it: those findings count like any other.", text)
             self.assertIn("| %s | this pull request: counted |" % self.comment_link, text)
-            self.assertIn("Hardcoded secret · 🙈 ignore comment on line 2, added by this pull request", text)
-            self.assertIn("| Ignore comments in the code | obeyed when already on the base branch: findings they hide are "
-                          "listed and not counted; not obeyed when this pull request adds them: findings they would "
-                          "hide are listed and counted like any other |", text)
+            self.assertIn("Hardcoded secret · 🙈 ignore comment on line 2, added or rewritten by this pull request", text)
+            self.assertIn("| Ignore comments in the code | obeyed only where the base branch had the same finding on the "
+                          "same code under the same comment: findings they hide are listed and not counted; not obeyed "
+                          "otherwise (comments this pull request adds, old ones over code it changes): findings they "
+                          "would hide are listed and counted like any other |", text)
 
     def test_with_the_operator_option_it_passes_and_the_finding_is_listed_as_hidden(self):
         self.assertEqual(self.reviewer({"honour_ignore_comments": True}).review_number(INSTALLATION, REPO, 50), "pass")
@@ -1640,59 +1658,111 @@ class IgnoreComments(StandInCase):
         self.assertIn("The operator honours such comments, so it did not count toward the gate.", note["message"])
         for text in self.posted():
             self.assertIn("✅ **Gate passed** (fail on major)", text)
-            self.assertIn("> Not counted by the gate: 1 hidden by an ignore comment the pull request adds", text)
+            self.assertIn("> Not counted by the gate: 1 hidden by an ignore comment the operator honours", text)
             self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines; not counted by "
                           "the gate, because the operator honours these comments |", text)
             self.assertIn("<details><summary><b>🙈 Hidden by an ignore comment</b> (1)</summary>", text)
-            self.assertIn("The operator honours comments this pull request adds as well, so none of these findings "
-                          "counted toward the gate.", text)
+            self.assertIn("The operator honours the other comments as well (ones this pull request adds, and old ones "
+                          "over code it changes), so none of these findings counted toward the gate.", text)
             self.assertIn("| %s | this pull request: honoured, not counted |" % self.comment_link, text)
-            self.assertIn("honoured by the operator's choice when this pull request adds them: findings they would hide "
-                          "are listed and not counted", text)
+            self.assertIn("honoured by the operator's choice elsewhere: findings they would hide are listed and not "
+                          "counted", text)
             self.assertNotIn("> 🙈", text)
 
-    def on_main(self, head_files):
-        """A pull request whose base already holds config.py with the ignore comment above a harmless line."""
-        base = self.repo.commit({"config.py": "import os\n# jankhunt42: ignore JH101\nTIMEOUT = 5\n"}, "kept comment")
+    def on_main(self, base_files, head_files):
+        """Pull request 51: main gets `base_files` first, then the pull request changes them to `head_files`."""
+        base = self.repo.commit(base_files, "main as it was")
         self.repo.push(base, "refs/heads/main")
-        head = self.repo.commit(head_files, "change the line under it", branch="kept")
+        head = self.repo.commit(head_files, "the change", branch="kept")
         self.repo.pull(51, head, head_ref="kept", base=base)
         return head
 
-    def test_a_comment_already_on_main_is_obeyed_and_listed(self):
-        head = self.on_main({"config.py": IGNORED_SECRET})
+    def texts(self):
+        return [self.stand_in.bot_comments(REPO, 51)[0]["body"], self.last_run()["output"]["summary"]]
+
+    def jh101_notes(self):
+        return [a for a in self.last_run()["annotations"] if a["title"].startswith("JH101")]
+
+    def test_a_finding_already_hidden_on_main_stays_hidden_when_its_code_only_moves(self):
+        head = self.on_main({"config.py": IGNORED_SECRET}, {"config.py": INDENTED_SECRET})
         self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "pass")
-        run = self.last_run()
-        self.assertEqual(run["conclusion"], "success")
-        note = [a for a in run["annotations"] if a["title"].startswith("JH101")][0]
-        self.assertEqual((note["start_line"], note["annotation_level"]), (3, "notice"))
-        self.assertIn("It is already on the base branch, so it is obeyed", note["message"])
-        link = "[line 2](%s/acme/widget/blob/%s/config.py#L2)" % (self.stand_in.url, head)
-        for text in [self.stand_in.bot_comments(REPO, 51)[0]["body"], run["output"]["summary"]]:
+        self.assertEqual(self.last_run()["conclusion"], "success")
+        note = self.jh101_notes()[0]
+        self.assertEqual((note["start_line"], note["annotation_level"]), (6, "notice"))
+        self.assertIn("An ignore comment on line 5 hides this finding. The base branch had the same finding on the same "
+                      "code under the same comment, so it is obeyed", note["message"])
+        link = "[line 5](%s/acme/widget/blob/%s/config.py#L5)" % (self.stand_in.url, head)
+        for text in self.texts():
             self.assertIn("✅ **Gate passed** (fail on major)", text)
-            self.assertIn("> Not counted by the gate: 1 hidden by an ignore comment already on the base branch", text)
-            self.assertIn("| 🙈 hidden by a comment already on the base branch | 1 finding on changed lines; obeyed, so "
+            self.assertIn("> Not counted by the gate: 1 hidden by an ignore comment kept from the base branch", text)
+            self.assertIn("| 🙈 hidden by a comment kept from the base branch | 1 finding on changed lines; the base "
+                          "branch had the same finding on the same code under the same comment, so it is obeyed and "
                           "not counted by the gate |", text)
-            self.assertNotIn("hidden by a comment this pull request adds", text)
-            self.assertIn("| %s | already on `main`: obeyed, not counted |" % link, text)
-            self.assertIn("Hardcoded secret · 🙈 ignore comment on line 2, already on the base branch", text)
-            self.assertIn("| Findings at or above major hidden by an ignore comment already on the base branch, not "
-                          "counted by the gate (listed under 🙈) | 1 |", text)
+            self.assertIn("| %s | kept from `main`, same code: obeyed, not counted |" % link, text)
+            self.assertIn("Hardcoded secret · 🙈 ignore comment on line 5, kept from the base branch with the same code",
+                          text)
+            self.assertIn("| Findings at or above major hidden by an ignore comment kept from the base branch, where the "
+                          "base branch had the same finding on the same code, not counted by the gate (listed under "
+                          "🙈) | 1 |", text)
             self.assertNotIn("> 🙈", text)
 
-    def test_a_comment_the_pull_request_rewrites_counts(self):
-        self.on_main({"config.py": IGNORED_SECRET.replace("ignore JH101", "ignore JH101 (test data)")})
+    def test_new_code_under_a_line_above_comment_from_main_counts(self):
+        head = self.on_main({"config.py": "import os\n# jankhunt42: ignore JH101\nTIMEOUT = 5\n"},
+                            {"config.py": IGNORED_SECRET})
         self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "fail")
-        for text in [self.stand_in.bot_comments(REPO, 51)[0]["body"], self.last_run()["output"]["summary"]]:
-            self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines;", text)
-            self.assertNotIn("already on the base branch |", text)
+        note = self.jh101_notes()[0]
+        self.assertEqual((note["start_line"], note["annotation_level"]), (3, "failure"))
+        self.assertIn("An ignore comment on line 2, from the base branch, would hide this finding, but the code under it "
+                      "is new in this pull request: the comment was written for the code that was there before, so the "
+                      "finding counts.", note["message"])
+        link = "[line 2](%s/acme/widget/blob/%s/config.py#L2)" % (self.stand_in.url, head)
+        for text in self.texts():
+            self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
+            self.assertIn("> 🙈 1 of these findings carries an ignore comment the App does not obey: only a comment kept "
+                          "from the base branch over the same code silences the gate, so it counts", text)
+            self.assertIn("| 🙈 new code under a comment from the base branch | 1 finding on changed lines; counted like "
+                          "any other, because the comment was written for the code that was there before |", text)
+            self.assertIn("| %s | from `main`, over changed code: counted |" % link, text)
+            self.assertIn("Hardcoded secret · 🙈 ignore comment on line 2, from the base branch, over code this pull "
+                          "request changes", text)
+            self.assertNotIn("kept from the base branch |", text)
 
-    def test_a_comment_the_pull_request_adds_beside_one_on_main_still_counts(self):
-        self.on_main({"config.py": IGNORED_SECRET, "settings.py": IGNORED_SECRET})
+    def test_a_changed_value_under_a_comment_from_main_counts(self):
+        self.on_main({"config.py": IGNORED_SECRET}, {"config.py": IGNORED_SECRET.replace("hunter2", "hunter9")})
         self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "fail")
-        for text in [self.stand_in.bot_comments(REPO, 51)[0]["body"], self.last_run()["output"]["summary"]]:
-            self.assertIn("| 🙈 hidden by a comment already on the base branch | 1 finding on changed lines; obeyed, so "
-                          "not counted by the gate |", text)
+        for text in self.texts():
+            self.assertIn("| 🙈 new code under a comment from the base branch | 1 finding on changed lines;", text)
+
+    def test_an_ignore_file_comment_from_main_does_not_cover_new_code(self):
+        self.on_main({"config.py": "import os\n# jankhunt42: ignore-file JH101\n\nTIMEOUT = 5\n"},
+                     {"config.py": "import os\n# jankhunt42: ignore-file JH101\n\nTIMEOUT = 5\n" + SECRET_LINE})
+        self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "fail")
+        self.assertEqual(self.jh101_notes()[0]["annotation_level"], "failure")
+        for text in self.texts():
+            self.assertIn("| 🙈 new code under a comment from the base branch | 1 finding on changed lines;", text)
+
+    def test_a_comment_the_pull_request_rewrites_counts(self):
+        self.on_main({"config.py": "import os\n# jankhunt42: ignore JH101\nTIMEOUT = 5\n"},
+                     {"config.py": IGNORED_SECRET.replace("ignore JH101", "ignore JH101 (test data)")})
+        self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "fail")
+        for text in self.texts():
+            self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines;", text)
+            self.assertNotIn("kept from the base branch |", text)
+
+    def test_a_copy_of_an_accepted_line_counts(self):
+        self.on_main({"config.py": IGNORED_SECRET}, {"config.py": IGNORED_SECRET + "\n# jankhunt42: ignore JH101\n" +
+                                                     SECRET_LINE})
+        self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "fail")
+        self.assertEqual([(a["start_line"], a["annotation_level"]) for a in self.jh101_notes()], [(6, "failure")])
+        for text in self.texts():
+            self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)
+            self.assertNotIn("kept from the base branch |", text)
+
+    def test_a_moved_finding_beside_an_added_one(self):
+        self.on_main({"config.py": IGNORED_SECRET}, {"config.py": INDENTED_SECRET, "settings.py": IGNORED_SECRET})
+        self.assertEqual(self.reviewer().review_number(INSTALLATION, REPO, 51), "fail")
+        for text in self.texts():
+            self.assertIn("| 🙈 hidden by a comment kept from the base branch | 1 finding on changed lines;", text)
             self.assertIn("| 🙈 hidden by a comment this pull request adds | 1 finding on changed lines; counted like "
                           "any other, because comments a pull request adds do not silence the gate |", text)
             self.assertIn("❌ **Gate failed** (fail on major): 1 critical on changed lines.", text)

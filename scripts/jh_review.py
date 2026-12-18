@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from jh_core import (  # noqa: F401
@@ -680,6 +681,83 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
     return result
 
 
+def _base_revision(root: str, scope: DiffScope) -> Optional[str]:
+    """The commit the change starts from: the merge base for --base and --pr (their diff is base...HEAD), the parent
+    for --commit, HEAD for staged and working-tree changes. None when there is none (a first commit)."""
+    if scope.mode in ("base", "pr") and scope.base:
+        proc = _run_git(root, ["merge-base", scope.base, "HEAD"])
+        sha = proc.stdout.strip() if proc.returncode == 0 else ""
+        return sha or None
+    if scope.mode == "commit" and scope.commit:
+        return scope.commit + "^"
+    return "HEAD" if scope.head else None
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _hidden_key(f: Finding, raw: Sequence[str]) -> Optional[Tuple[str, str, str, str]]:
+    """What a finding an ignore comment hides is, apart from where it is: its rule and level, the text of the code it
+    is on and the text of the comment, each text with its spacing collapsed (so code that is moved or indented again
+    is the same). The level is part of it: a line moved to where the review rates it higher is a new finding."""
+    mark = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
+    line = mark.get("line") if isinstance(mark, dict) else None
+    if type(line) is not int or not 0 < line <= len(raw) or not 0 < f.line <= len(raw):
+        return None
+    end = min(max(f.end_line or f.line, f.line), len(raw))
+    code = _flat("\n".join(raw[f.line - 1:end]))
+    return f.rule, f.severity, code, _flat(raw[line - 1])
+
+
+def ignore_comments_kept(root: str, scope: DiffScope, sources: Sequence[Any], findings: Sequence[Finding],
+                         candidates: Sequence[Finding], args: Any) -> Set[int]:
+    """The candidates (findings on changed lines that an ignore comment would hide) whose comment is kept from the
+    code the change starts from: that code already had the same finding (rule and code text) hidden by a comment
+    with the same text. Counted per occurrence: the base's occurrences, less those the change leaves where they were,
+    are all that changed lines may claim, so copying an accepted line does not bring its comment along. A comment
+    over code the change writes or rewrites, under an ignore-file comment or the line above, is not kept. Returns the
+    ids of the kept findings."""
+    base_rev = _base_revision(root, scope)
+    if not base_rev:
+        return set()
+    shown = {display_path(k): v for k, v in scope.files.items()}
+    head_sources = {display_path(s.rel): s for s in sources}
+    wanted = {id(f) for f in candidates}
+    kept: Set[int] = set()
+    by_path: Dict[str, List[Finding]] = {}
+    for f in candidates:
+        by_path.setdefault(f.path, []).append(f)
+    for path, group in sorted(by_path.items()):
+        df, sf = shown.get(path) or scope.files.get(path), head_sources.get(path)
+        if df is None or sf is None or df.status == "added":
+            continue
+        base_path = df.old_path or df.path
+        text = _git_show(root, base_rev, base_path)
+        if text is None:
+            continue
+        base_sf = source_from_text(base_path, os.path.join(root, base_path), text)
+        opts = dict(vars(args)) if hasattr(args, "__dict__") else {}   # the same levels and filters as the head's
+        opts.update(no_inline_ignore=True, imports=None, rule=sorted({f.rule for f in group}))
+        base_found = scan_review([base_sf], SimpleNamespace(**opts))
+        available: Dict[Tuple[str, str, str, str], int] = {}
+        for b in base_found.findings:
+            key = _hidden_key(b, base_sf.raw)
+            if key:
+                available[key] = available.get(key, 0) + 1
+        for f in findings:                       # occurrences the change leaves in place keep their own share
+            if f.path == path and id(f) not in wanted:
+                key = _hidden_key(f, sf.raw)
+                if key and available.get(key, 0) > 0:
+                    available[key] -= 1
+        for f in group:
+            key = _hidden_key(f, sf.raw)
+            if key and available.get(key, 0) > 0:
+                available[key] -= 1
+                kept.add(id(f))
+    return kept
+
+
 # ---------------------------------------------------------------------------
 # Receipts and baseline
 # ---------------------------------------------------------------------------
@@ -766,9 +844,11 @@ def _repro_policy(args: Any, root: str) -> str:
 
 
 def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
-                 added: Optional[Set[int]] = None) -> Dict[str, Any]:
+                 added: Optional[Set[int]] = None, same_on_base: Optional[bool] = None) -> Dict[str, Any]:
     """One finding as a receipt. `added` is the set of lines the change adds to the finding's file, when the
-    file is in the diff: an ignore comment's mark then says whether the change adds the comment's own line."""
+    file is in the diff: an ignore comment's mark then says whether the change adds the comment's own line.
+    `same_on_base`, when known, says whether the code the change starts from already had this finding, on the same
+    code, hidden by a comment with the same text (see ignore_comments_kept)."""
     verification = "supported" if f.confidence in ("high", "medium") and f.evidence else "unverified"
     receipt: Dict[str, Any] = {
         "id": "",
@@ -810,6 +890,8 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
         if added is not None and type(line) is int and line > 0:
             # whether the change adds the comment's line; a line it does not add was already in the code it starts from
             mark["added"] = line in added
+        if same_on_base is not None and type(line) is int and line > 0:
+            mark["same_on_base"] = bool(same_on_base)
         receipt["extra"] = {"ignore_comment": mark}
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
@@ -1039,8 +1121,16 @@ def run_review(args: Any) -> Dict[str, Any]:
     ).hexdigest()
     policy = _repro_policy(args, root)
     added_by_path = {display_path(rel): set(fd.added) for rel, fd in diff_scope.files.items()}
-    receipts = [make_receipt(f, "new", scan_id, policy, added_by_path.get(f.path)) for f in new]
-    contextual_receipts = [make_receipt(f, "contextual", scan_id, policy, added_by_path.get(f.path)) for f in contextual]
+    # only findings on lines the change adds claim a comment from the base; the rest of the file stays where it was
+    hidden = [f for f in new if isinstance(f.extra, dict) and isinstance(f.extra.get("ignore_comment"), dict)]
+    kept = ignore_comments_kept(root, diff_scope, sources, result.findings, hidden, args) if hidden else set()
+    checked = {id(f) for f in hidden}
+
+    def receipt(f: Finding, status: str) -> Dict[str, Any]:
+        return make_receipt(f, status, scan_id, policy, added_by_path.get(f.path),
+                            (id(f) in kept) if id(f) in checked else None)
+    receipts = [receipt(f, "new") for f in new]
+    contextual_receipts = [receipt(f, "contextual") for f in contextual]
 
     baseline = None
     if getattr(args, "baseline", ""):

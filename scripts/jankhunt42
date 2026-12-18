@@ -1616,9 +1616,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--no-images", action="store_true",
                        help="post no image, for a GitHub Enterprise Server that cannot reach github.com")
         p.add_argument("--honour-ignore-comments", action="store_true", default=None,
-                       help="let `jankhunt42: ignore` comments a pull request adds keep its findings out of the gate "
-                            "(by default they count; comments already on the base branch are always obeyed; either "
-                            "way the findings are listed)")
+                       help="let every `jankhunt42: ignore` comment keep its findings out of the gate (by default "
+                            "only a comment over a finding the base branch already hid under it does; either way the "
+                            "findings are listed)")
         p.add_argument("--max-repo-mb", type=_positive_int, metavar="MB",
                        help="refuse a repository GitHub states is larger (default 2048)")
         p.add_argument("--max-changed-files", type=_positive_int, metavar="N",
