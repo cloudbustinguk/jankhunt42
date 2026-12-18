@@ -1314,8 +1314,10 @@ def finding_rows(ctx: Context, findings: Sequence[Dict[str, Any]]) -> List[str]:
         title = esc(f.get("title"), 140)
         line = ignore_comment_line(f)
         if line is not None:
-            title += " · 🙈 ignore comment%s%s" % (" on line %d" % line if line else "",
-                                                  ORIGIN_NOTE[ignore_comment_origin(f)])
+            who = accepted_by(f, ctx.accepted)
+            title += " · 🙈 ignore comment%s%s%s" % (" on line %d" % line if line else "",
+                                                    ORIGIN_NOTE[ignore_comment_origin(f)],
+                                                    "; accepted by `%s` in a review" % who if who else "")
         rows.append("| %s | %s | %s | %s |" % (_level(f), esc(f.get("rule"), 40), where(ctx, f.get("path"), f.get("line")),
                                             title))
     return rows

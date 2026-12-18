@@ -1877,6 +1877,8 @@ class IgnoreComments(StandInCase):
                           text)
             self.assertNotIn("To accept this finding", text)
             self.assertNotIn("@lead", text)
+            self.assertIn("Hardcoded secret · 🙈 ignore comment on line 2, from the base branch, over code this pull "
+                          "request changes; accepted by `lead` in a review |", text)
         self.assertEqual(reviewer.review_number(INSTALLATION, REPO, 51), "seen")    # nothing changed since
         self.assertEqual(len(self.stand_in.check_runs), runs + 1)
 
