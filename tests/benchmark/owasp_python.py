@@ -36,7 +36,7 @@ KINDS = {
     "ldapi": (90, ()),
     "xpathi": (643, ()),
     "redirect": (601, ()),
-    "securecookie": (614, ()),
+    "securecookie": (614, ("JH164",)),
     "trustbound": (501, ()),
     "weakrand": (330, ()),
 }

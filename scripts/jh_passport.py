@@ -406,6 +406,7 @@ _PLAIN_FINDING = {
     "JH160": "An AI feature is allowed to run code, send requests anywhere, or load a file that can run code",
     "JH161": "A Google Apps Script web app can be used by anyone, without signing in",
     "JH163": "An AI gateway still uses the default administrator key that everyone knows",
+    "JH164": "A sign-in or session cookie is also sent over unencrypted connections, where others can copy it",
     "JH401": "A file of secrets is stored with the code",
     "JH418": "The automatic build runs code from outside contributors with access to your secrets",
     "JH433": "The automatic build lets any step's output change the settings of the steps after it",

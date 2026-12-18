@@ -5010,6 +5010,64 @@ def _litellm_default_lines(sf: SourceFile) -> List[int]:
     return sorted(set(out))
 
 
+_COOKIE_SETTERS = frozenset(("set_cookie", "set_signed_cookie"))
+_COOKIE_SECURE_SETTING = re.compile(r"(?:SESSION|CSRF|REMEMBER|LANGUAGE)_COOKIE_SECURE")
+
+
+@check("cookie_not_secure")
+def cookie_not_secure(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH164: a cookie set with secure=False, or a framework's Secure setting for a cookie (Django and Flask's
+    SESSION_/CSRF_/REMEMBER_/LANGUAGE_COOKIE_SECURE) set to False, as an assignment, a dictionary entry or a keyword.
+    Only the constant False counts: a variable, an expression or a function's default parameter is not reported."""
+    if sf.lang != "python" or ("secure" not in sf.text and "SECURE" not in sf.text):
+        return []
+    tree = _python_tree(sf)
+    if tree is None:
+        return []
+    out: List[Finding] = []
+    seen: Set[Tuple[int, int]] = set()
+
+    def is_false(node: Optional[ast.AST]) -> bool:
+        return isinstance(node, ast.Constant) and node.value is False
+
+    def setting(node: Optional[ast.AST]) -> Optional[str]:
+        name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else \
+            node.slice.value if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) else \
+            node.value if isinstance(node, ast.Constant) else None
+        return name if isinstance(name, str) and _COOKIE_SECURE_SETTING.fullmatch(name) else None
+
+    def add(node: ast.AST, message: str) -> None:
+        if (node.lineno, node.col_offset) in seen:
+            return
+        seen.add((node.lineno, node.col_offset))
+        raw = sf.raw[node.lineno - 1] if 0 < node.lineno <= len(sf.raw) else ""
+        bom = int(node.lineno == 1 and raw.startswith("\ufeff"))   # the tree counts UTF-8 bytes, after any BOM
+        column = bom + len(raw[bom:].encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))
+        out.append(make_finding(rule, sf, node.lineno, column=column + 1, message=message))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+            if name in _COOKIE_SETTERS and _constant_keyword(node, ("secure",), False):
+                add(node, "This cookie is set with secure=False, so the browser also sends it over plain HTTP.")
+            for kw in node.keywords:
+                if kw.arg and setting(ast.Constant(kw.arg)) and is_false(kw.value):
+                    add(kw, "%s=False: the browser also sends this cookie over plain HTTP." % kw.arg)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and is_false(node.value):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                name = setting(target)
+                if name:
+                    add(target, "%s is set to False: the browser also sends this cookie over plain HTTP." % name)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                name = setting(key)
+                if name and is_false(value):
+                    add(key, "%s is set to False: the browser also sends this cookie over plain HTTP." % name)
+    out.sort(key=lambda f: (f.line, f.column))
+    return out
+
+
 @check("litellm_default_key")
 def litellm_default_key(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH163: the LiteLLM master key set to sk-1234. In an example, a template or test data it is a note."""
