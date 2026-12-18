@@ -765,7 +765,10 @@ def _repro_policy(args: Any, root: str) -> str:
     return out
 
 
-def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") -> Dict[str, Any]:
+def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
+                 added: Optional[Set[int]] = None) -> Dict[str, Any]:
+    """One finding as a receipt. `added` is the set of lines the change adds to the finding's file, when the
+    file is in the diff: an ignore comment's mark then says whether the change adds the comment's own line."""
     verification = "supported" if f.confidence in ("high", "medium") and f.evidence else "unverified"
     receipt: Dict[str, Any] = {
         "id": "",
@@ -802,7 +805,12 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") 
         receipt["author_says"] = "deliberate"
     hidden = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
     if isinstance(hidden, dict):                 # listed only because --no-inline-ignore: the comment's line, as scan says
-        receipt["extra"] = {"ignore_comment": {"line": hidden.get("line")}}
+        mark: Dict[str, Any] = {"line": hidden.get("line")}
+        line = hidden.get("line")
+        if added is not None and type(line) is int and line > 0:
+            # whether the change adds the comment's line; a line it does not add was already in the code it starts from
+            mark["added"] = line in added
+        receipt["extra"] = {"ignore_comment": mark}
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
     return receipt
@@ -1030,8 +1038,9 @@ def run_review(args: Any) -> Dict[str, Any]:
         }).encode("utf-8")
     ).hexdigest()
     policy = _repro_policy(args, root)
-    receipts = [make_receipt(f, "new", scan_id, policy) for f in new]
-    contextual_receipts = [make_receipt(f, "contextual", scan_id, policy) for f in contextual]
+    added_by_path = {display_path(rel): set(fd.added) for rel, fd in diff_scope.files.items()}
+    receipts = [make_receipt(f, "new", scan_id, policy, added_by_path.get(f.path)) for f in new]
+    contextual_receipts = [make_receipt(f, "contextual", scan_id, policy, added_by_path.get(f.path)) for f in contextual]
 
     baseline = None
     if getattr(args, "baseline", ""):

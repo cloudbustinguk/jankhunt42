@@ -78,7 +78,8 @@ class IgnoreComments(unittest.TestCase):
         found = self.secrets(doc["review"]["findings"])
         self.assertEqual(set(found), set(FILES))
         for path, line in MARKS.items():
-            self.assertEqual(found[path]["extra"], {"ignore_comment": {"line": line}}, path)
+            # every file is new in this change, so it adds each comment's line too
+            self.assertEqual(found[path]["extra"], {"ignore_comment": {"line": line, "added": True}}, path)
             self.assertTrue(found[path]["repro"].endswith(" --no-inline-ignore"), found[path]["repro"])
         self.assertNotIn("extra", found["plain.py"])          # an unmarked receipt is unchanged
         self.assertNotIn("inline_ignore", doc["review"]["set_aside"])
@@ -103,3 +104,46 @@ class IgnoreComments(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("git"), "needs the git command to build a repository for review")
+class WhereTheCommentComesFrom(unittest.TestCase):
+    """A receipt's mark says whether the change adds the comment's own line: a comment already in the code the change
+    starts from (above a line the change rewrites, or an ignore-file comment) is not added; one the change writes, or
+    rewrites, is."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="jh-ignore-origin-")
+        cls.repo = os.path.join(cls.tmp, "repo")
+        os.makedirs(cls.repo)
+        git(cls.repo, "init", "-q", "-b", "main")
+        base = {"kept.py": "import os\n# jankhunt42: ignore JH101\nTIMEOUT = 5\n",
+                "whole.py": "import os\n# jankhunt42: ignore-file JH101\n\nTIMEOUT = 5\n",
+                "reworded.py": "import os\n# jankhunt42: ignore JH101\nTIMEOUT = 5\n"}
+        head = {"kept.py": 'import os\n# jankhunt42: ignore JH101\npassword = "hunter2hunter2"\n',
+                "whole.py": 'import os\n# jankhunt42: ignore-file JH101\n\npassword = "hunter4hunter4"\n',
+                "reworded.py": 'import os\n# jankhunt42: ignore JH101 (test data)\npassword = "hunter6hunter6"\n',
+                "new.py": 'import os\n# jankhunt42: ignore JH101\npassword = "hunter7hunter7"\n'}
+        for files, message in ((base, "base"), (head, "head")):
+            for name, text in files.items():
+                with open(os.path.join(cls.repo, name), "w") as fh:
+                    fh.write(text)
+            git(cls.repo, "add", "-A")
+            git(cls.repo, "commit", "-q", "-m", message)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_a_comment_the_change_does_not_add_is_marked_so(self):
+        proc = run_cli("review", self.repo, "--base", "HEAD~1", "--json", "--no-progress", "--no-inline-ignore",
+                       env=GIT_ENV)
+        self.assertIn(proc.returncode, (0, 1), proc.stderr[-400:])
+        found = {f["path"]: f for f in json.loads(proc.stdout)["review"]["findings"] if f["rule"] == "JH101"}
+        self.assertEqual({p: found[p]["scope"] for p in found}, dict.fromkeys(("kept.py", "whole.py", "reworded.py",
+                                                                               "new.py"), "new"))
+        self.assertEqual({p: found[p]["extra"]["ignore_comment"] for p in found},
+                         {"kept.py": {"line": 2, "added": False}, "whole.py": {"line": 2, "added": False},
+                          "reworded.py": {"line": 2, "added": True}, "new.py": {"line": 2, "added": True}})
+

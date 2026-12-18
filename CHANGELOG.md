@@ -19,9 +19,12 @@ semantic versioning.
   `review-once --repo OWNER/NAME --pr N` reviews one pull request, with `--dry-run` to post nothing. The pull
   request's commits are fetched by id without a checkout and nothing from them runs; tokens stay in memory and out
   of command lines and logs; text from the pull request is escaped before it is posted. Ignore comments the pull
-  request adds do not silence the gate: the App runs `review --no-inline-ignore`, counts what they would hide and
-  lists it under "🙈 Hidden by an ignore comment" with the comment's line linked; `--honour-ignore-comments` keeps
-  such findings out of the gate and still lists them. Before anything is fetched it refuses, with a neutral check
+  request adds, or rewrites, do not silence the gate: the App runs `review --no-inline-ignore`, counts what they
+  would hide and lists it under "🙈 Hidden by an ignore comment" with the comment's line linked. A comment already on
+  the base branch (the line above a line the pull request rewrites, or an `ignore-file` comment) is obeyed: what it
+  hides is listed in the same place and not counted. `review` marks each such finding with whether the change adds
+  the comment's line (`extra.ignore_comment.added`). `--honour-ignore-comments` obeys the comments a pull request adds
+  as well, and still lists what they hide. Before anything is fetched it refuses, with a neutral check
   run naming the limit and both numbers, a repository over `--max-repo-mb` (2048), a pull request over
   `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
   the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the
