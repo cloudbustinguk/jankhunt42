@@ -725,10 +725,10 @@ PY
 "$PY" - "$TMP/rules.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert len(d) == 119, len(d)
+assert len(d) == 120, len(d)
 ids = {r["id"] for r in d}
 assert "JH901" not in ids and "JH101" in ids, ids
-assert {"JH%d" % n for n in range(135, 148)} <= ids, ids
+assert {"JH%d" % n for n in range(135, 148)} | {"JH164"} <= ids, ids
 assert {r["id"] for r in d if r["category"] == "agent"} == {"JH70%d" % i for i in range(1, 10)} | {"JH710", "JH711", "JH712", "JH713", "JH714", "JH715"}, ids
 print("rules: %d" % len(d))
 PY
