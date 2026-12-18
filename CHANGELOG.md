@@ -27,6 +27,17 @@ semantic versioning.
   the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the
   ignore-comment policy, the size limits and its security notes.
 
+### Fixed
+
+- JH101 reports a credential written as the fallback of an environment read: `os.environ.get("KEY", "<key>")`,
+  `os.getenv("KEY", default=...)`, `process.env.KEY || "<key>"` (or `??`), `const {KEY = "<key>"} = process.env`,
+  `getenv('KEY') ?: '<key>'`, `ENV['KEY'] || '<key>'`, `GetEnvironmentVariable("KEY") ?? "<key>"`, a
+  `getEnv("KEY", "<key>")` helper, `System.getenv().getOrDefault` and `${KEY:-<key>}` in a shell or Compose file. A
+  line that reads the environment used to be skipped whole; now its fallbacks alone are read, so the read, a comment
+  beside it and the variable's name still are not, and a placeholder word on the line still keeps it quiet. The
+  finding says that the value is a fallback, used wherever the variable is not set; in commented-out code it says
+  that the line does not run, but that anyone with access to the repository has the value.
+
 ## [4.24.0] — 2026-12-08
 
 One gate for other analysers' findings and for the test coverage of the lines a change adds; pinning findings on one
