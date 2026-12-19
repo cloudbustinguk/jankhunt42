@@ -1150,6 +1150,11 @@ def cmd_hook_stop(args: argparse.Namespace) -> int:
     return jh_hooks.stop(args)
 
 
+def cmd_hook_edit(args: argparse.Namespace) -> int:
+    import jh_hooks
+    return jh_hooks.edit(args)
+
+
 def cmd_hook_start(args: argparse.Namespace) -> int:
     import jh_hooks
     return jh_hooks.start(args)
@@ -1556,8 +1561,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_sandbox_opts(sp)
     sp.set_defaults(func=cmd_sandbox)
 
-    sp = sub.add_parser("hook", help="agent hooks: an end-of-turn check and session-start guardrails "
-                                     "(Claude Code, Codex, others)")
+    sp = sub.add_parser("hook", help="agent hooks: an end-of-turn check, a check after each change, and "
+                                     "session-start guardrails (Claude Code, Codex, others)")
     hook_cmds = sp.add_subparsers(dest="hook_command", required=True, metavar="ACTION")
     hstop = hook_cmds.add_parser("stop", help="review what the agent changed; keep it working while a problem "
                                               "at or above --fail-on remains (a round cap ends loops)")
@@ -1567,6 +1572,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                                         "agent may stop anyway (default 3)")
     hstop.add_argument("--format", default="claude", choices=("claude", "codex", "plain"))
     hstop.set_defaults(func=cmd_hook_stop)
+    hedit = hook_cmds.add_parser("edit", help="after a tool call: review the files that changed since the last "
+                                              "check and tell the agent about problems it was not told of yet")
+    hedit.add_argument("path", nargs="?", default=None, help="repository (default: the agent's cwd, then .)")
+    hedit.add_argument("--fail-on", default="major", choices=("critical", "major", "minor", "info"))
+    hedit.add_argument("--format", default="claude", choices=("claude", "codex", "plain"))
+    hedit.set_defaults(func=cmd_hook_edit)
     hstart = hook_cmds.add_parser("start", help="a short briefing for the agent: what the repository reaches and "
                                                 "what not to widen (names only, never values)")
     hstart.add_argument("path", nargs="?", default=None)

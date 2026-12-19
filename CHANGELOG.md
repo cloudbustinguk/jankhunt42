@@ -44,6 +44,14 @@ semantic versioning.
   `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
   the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the
   ignore-comment policy, the size limits and its security notes.
+- `jankhunt42 hook edit`: a check after each tool call. It reviews only the files whose content changed since its
+  last check, whichever tool changed them (an edit, a patch, a shell command), and tells the agent at once about a
+  problem it has not been told of in this session, as context after the tool's result, which stays as it was. A call
+  that changed nothing costs two git calls; at most 20 files are reviewed per call and the rest at the next one, with
+  the agent told how many are waiting. Files already changed when the session began are not taken for the agent's
+  work until it changes them. The end-of-turn check still holds the agent to every problem. `hook install` adds it
+  for Claude Code (after Edit, Write, MultiEdit, NotebookEdit and Bash) and Codex (after every tool it reports;
+  Codex runs a new hook only once you trust it in `/hooks`); `--format plain` exits 1 with the problems on stdout.
 
 ### Fixed
 
@@ -53,6 +61,11 @@ semantic versioning.
   from the request on the line above was reported. Where the SQL is itself quoted inside the text an f-string
   builds (code that builds code: `f"c.execute(\"DELETE ... = ?\", ({name!r},))"`), only a value inside those
   quotes is in the SQL; one outside them is not reported.
+- A review of the working tree read a changed file that is a link to somewhere outside the repository, so it
+  reported findings in a file the repository does not hold. Such a path, or one under a folder link that leads out,
+  is now set aside as "link outside the repository" (listed in `review.scope.skipped_files`), as the scan does. A link
+  inside the repository is read as before, and the committed and staged reviews read git's record of a link (the name
+  it points to), as they did.
 - JH107 reports a weak digest named to `hashlib.new`, as it does `hashlib.md5` and `hashlib.sha1`:
   `hashlib.new("md5")`, `hashlib.new(name="sha1")`, in any case (`"MD5"`), unless `usedforsecurity=False` is given.
 - JH101 reports a credential written as the fallback of an environment read: `os.environ.get("KEY", "<key>")`,
