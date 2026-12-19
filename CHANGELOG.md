@@ -24,10 +24,22 @@ semantic versioning.
   `register` creates the App from a manifest page and stores its key readable by your account only;
   `review-once --repo OWNER/NAME --pr N` reviews one pull request, with `--dry-run` to post nothing. The pull
   request's commits are fetched by id without a checkout and nothing from them runs; tokens stay in memory and out
-  of command lines and logs; text from the pull request is escaped before it is posted. Ignore comments the pull
-  request adds do not silence the gate: the App runs `review --no-inline-ignore`, counts what they would hide and
-  lists it under "🙈 Hidden by an ignore comment" with the comment's line linked; `--honour-ignore-comments` keeps
-  such findings out of the gate and still lists them. Before anything is fetched it refuses, with a neutral check
+  of command lines and logs; text from the pull request is escaped before it is posted. On a line the pull
+  request adds, an ignore comment silences nothing by itself: not one it adds or rewrites, not an old one over code it
+  writes (the line above, or an `ignore-file` comment), and not an old one over a line it only moved or re-indented,
+  since the code around that line may have changed. The App runs `review --no-inline-ignore`, counts what they would
+  hide and lists every kind under "🙈 Hidden by an ignore comment" with the comment's line linked and a moved line
+  labelled as such. `review` marks each such finding with whether the change adds the comment's line and whether the
+  base had the same finding under the same comment (`extra.ignore_comment.added`, `extra.ignore_comment.same_on_base`;
+  rule, level and code text, spacing aside, counted occurrence by occurrence). Someone with write access other than the
+  author can accept such a finding in a review of the pull request, with a line `jankhunt42 accept <name>` naming it;
+  the name stands for the finding's file, rule, level, code and comment, so an acceptance does not reach code changed
+  later. `accept_from` (`--accept-from`) narrows that to admins or turns it off. The author may accept their own
+  pull request's findings only as an admin of the repository, for repositories one person looks after; that is
+  labelled as a bypass wherever it shows, counted on its own line under set aside, and `author_bypass`
+  (`--author-bypass none`) turns it off. The App reads each person's access at every review, re-reviews when
+  acceptances change, and subscribes to `pull_request_review` for it.
+  `--honour-ignore-comments` obeys every comment, and still lists what they hide. Before anything is fetched it refuses, with a neutral check
   run naming the limit and both numbers, a repository over `--max-repo-mb` (2048), a pull request over
   `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
   the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the

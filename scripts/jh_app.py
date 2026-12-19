@@ -38,7 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 try:
     import fcntl
@@ -56,8 +56,9 @@ API_VERSION = "2022-11-28"
 CHECK_NAME = "jankhunt42"
 MARKER = "<!-- jankhunt42:summary -->"
 PERMISSIONS = {"checks": "write", "pull_requests": "write", "contents": "read", "metadata": "read"}
-EVENTS = ["pull_request", "check_run", "check_suite"]
+EVENTS = ["pull_request", "pull_request_review", "check_run", "check_suite"]
 PR_ACTIONS = ("opened", "synchronize", "reopened", "ready_for_review")
+REVIEW_ACTIONS = ("submitted", "edited", "dismissed")   # a review that may accept findings, or no longer does
 ANNOTATIONS_PER_REQUEST = 50              # the Checks API takes at most 50 annotations in one request
 TEXT_LIMIT = 65535                        # check run summary and issue comment, counted here in UTF-8 bytes (never
                                           # more than the characters GitHub counts)
@@ -76,6 +77,13 @@ USE_CRYPTOGRAPHY = True                   # tests switch this off to exercise th
 _REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}", re.ASCII)
 _OWNER_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", re.ASCII)
 _SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", re.ASCII)
+_LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", re.ASCII)
+_FINGERPRINT_RE = re.compile(r"[0-9a-f]{16}", re.ASCII)
+# a line of its own in a review's text: `jankhunt42 accept` and the names of the findings it accepts (a quoted line,
+# starting with >, is not one)
+_ACCEPT_LINE_RE = re.compile(r"(?im)^[ \t]*/?jankhunt42[ \t]+accept((?:[ \t]+[0-9a-f]{16})+)[ \t]*$", re.ASCII)
+ACCEPT_FROM = ("write", "admin", "none")
+AUTHOR_BYPASS = ("admin", "none")
 _DELIVERY_RE = re.compile(r"[0-9A-Za-z-]{8,72}", re.ASCII)
 _CODE_RE = re.compile(r"[A-Za-z0-9_-]{1,200}", re.ASCII)
 _RULE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_.-]{0,79}", re.ASCII)
@@ -84,7 +92,7 @@ REVIEW_DEFAULTS: Dict[str, Any] = {
     "fail_on": "major", "min_severity": "minor", "include_unverified": False, "include_explained": False,
     "include_withdrawn": False, "ignore_rules": [], "rulesets": [], "exclude": [], "review_timeout": 900,
     "fetch_timeout": 600, "max_annotations": 1000, "images": True, "logo_url": "",
-    "honour_ignore_comments": False, "max_repo_mb": 2048, "max_changed_files": 3000, "max_added_lines": 200000,
+    "honour_ignore_comments": False, "accept_from": "write", "author_bypass": "admin", "max_repo_mb": 2048, "max_changed_files": 3000, "max_added_lines": 200000,
 }
 NO_INLINE_IGNORE = "--no-inline-ignore"
 
@@ -282,6 +290,10 @@ def review_options(given: Dict[str, Any], overrides: Optional[Dict[str, Any]] = 
     for key in ("include_unverified", "include_explained", "include_withdrawn", "images", "honour_ignore_comments"):
         if not isinstance(out[key], bool):
             raise AppError("review setting %s must be true or false" % key)
+    if out["accept_from"] not in ACCEPT_FROM:
+        raise AppError("review setting accept_from must be one of %s" % ", ".join(ACCEPT_FROM))
+    if out["author_bypass"] not in AUTHOR_BYPASS:
+        raise AppError("review setting author_bypass must be one of %s" % ", ".join(AUTHOR_BYPASS))
     for key in ("review_timeout", "fetch_timeout", "max_annotations", "max_repo_mb", "max_changed_files",
                 "max_added_lines"):
         if type(out[key]) is not int or out[key] < 1:
@@ -610,12 +622,24 @@ class State:
                 return False
             return bool(entry.get("done")) or int(entry.get("attempts") or 0) >= ERROR_ATTEMPTS
 
-    def mark(self, key: str, head: str, done: bool) -> None:
+    def mark(self, key: str, head: str, done: bool, accept: Optional[Dict[str, Any]] = None) -> None:
+        """`accept`, when given, keeps whether findings could still be accepted in a review and a digest of the
+        acceptances the review saw, so a later poll can tell when they change."""
         with self._locked():
             entry = self.reviewed.get(key) if isinstance(self.reviewed.get(key), dict) else {}
             attempts = int(entry.get("attempts") or 0) + 1 if entry.get("head") == head else 1
             self.reviewed[key] = {"head": head, "done": done, "attempts": attempts}
+            if accept:
+                self.reviewed[key]["accept"] = accept
             self._save()
+
+    def accept_state(self, key: str, head: str) -> Dict[str, Any]:
+        """What mark kept about acceptances for this head, or {}."""
+        with self._locked():
+            entry = self.reviewed.get(key)
+            if not isinstance(entry, dict) or entry.get("head") != head or not isinstance(entry.get("accept"), dict):
+                return {}
+            return dict(entry["accept"])
 
     def seen(self, delivery: str) -> bool:
         """True when this delivery came before; otherwise remember it."""
@@ -836,6 +860,68 @@ def ignore_comment_line(receipt: Dict[str, Any]) -> Optional[int]:
     return line if type(line) is int and 0 < line < 2 ** 31 else 0
 
 
+ORIGIN_NOTE = {"moved": ", from the base branch with the same code, moved or re-indented by this pull request",
+               "changed": ", from the base branch, over code this pull request changes",
+               "added": ", added or rewritten by this pull request", "unplaced": ", not placed by the review"}
+
+
+def ignore_comment_fingerprint(receipt: Dict[str, Any]) -> str:
+    """The name the review gives a finding an ignore comment would hide, for accepting it in a pull request; "" when
+    there is none or it is not one the review makes (16 lowercase hex digits)."""
+    value = _mapping(_mapping(receipt.get("extra")).get("ignore_comment")).get("fingerprint")
+    return value if isinstance(value, str) and _FINGERPRINT_RE.fullmatch(value) else ""
+
+
+class Acceptance(NamedTuple):
+    """Who accepted a finding in a review of the pull request. `bypass`: the pull request's own author, whom GitHub
+    reports as an admin of the repository, with the operator's author_bypass on; otherwise someone else whom
+    accept_from allows."""
+    login: str
+    bypass: bool = False
+
+
+def can_accept(options: Dict[str, Any]) -> bool:
+    """Whether anyone may accept, in a review, a finding an ignore comment would hide."""
+    return options.get("accept_from", "none") != "none" or options.get("author_bypass", "none") != "none"
+
+
+def accepted_by(receipt: Dict[str, Any], accepted: Optional[Dict[str, Acceptance]]) -> Optional[Acceptance]:
+    """Who accepted this finding in the pull request, or None: only a finding an ignore comment would hide, with the
+    comment's line placed by the review."""
+    name = ignore_comment_fingerprint(receipt)
+    if not name or not accepted or not ignore_comment_line(receipt):
+        return None
+    return accepted.get(name)
+
+
+def accept_names(text: Any) -> List[str]:
+    """The finding names a review's text accepts, in order, each once."""
+    out: List[str] = []
+    for m in _ACCEPT_LINE_RE.finditer(text if isinstance(text, str) else ""):
+        out += [n for n in m.group(1).split() if n not in out]
+    return out
+
+
+def ignore_comment_origin(receipt: Dict[str, Any]) -> str:
+    """Where the ignore comment that would hide this finding comes from, as the review marks it:
+    "moved"     the base had the same finding, on the same code, under the same comment (`same_on_base`): the pull
+                request moved or re-indented it;
+    "changed"   the comment's line is not one the pull request adds, but the code under it is new or changed;
+    "added"     the pull request adds or rewrites the comment's line;
+    "unplaced"  no line, or no word either way (a release whose review does not say).
+    None of them silences the gate by itself on a line the pull request adds: a moved line may sit among code that
+    feeds it differently, so only the operator's option or an acceptance in a review keeps the finding out."""
+    mark = _mapping(receipt.get("extra")).get("ignore_comment")
+    if not isinstance(mark, dict) or not ignore_comment_line(receipt):
+        return "unplaced"
+    if mark.get("same_on_base") is True:
+        return "moved"
+    added = mark.get("added")
+    if added is True:
+        return "added"
+    return "changed" if added is False and mark.get("same_on_base") is False else "unplaced"
+
+
 def _mb(size: int) -> str:
     return "{:,}".format(-(-int(size) // (1024 * 1024)))
 
@@ -849,7 +935,9 @@ def new_findings(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
                                         f.get("line") if type(f.get("line")) is int else 0))
 
 
-def gate_verdict(data: Dict[str, Any], options: Dict[str, Any]) -> Dict[str, Any]:
+def gate_verdict(data: Dict[str, Any], options: Dict[str, Any],
+                 accepted: Optional[Dict[str, Acceptance]] = None) -> Dict[str, Any]:
+    """`accepted` maps the names of findings accepted in the pull request (see Reviewer.acceptances) to who did."""
     fail_on = options["fail_on"]
     review = _mapping(data.get("review"))
     counted: List[Dict[str, Any]] = []
@@ -859,6 +947,10 @@ def gate_verdict(data: Dict[str, Any], options: Dict[str, Any]) -> Dict[str, Any
             continue
         if _withdrawn(receipt) and not options["include_withdrawn"]:
             held["withdrawn"] += 1
+            continue
+        who = accepted_by(receipt, accepted)     # accepted in the pull request by someone the operator allows
+        if who:
+            held["ignore_comment_bypassed" if who.bypass else "ignore_comment_accepted"] += 1
             continue
         if ignore_comment_line(receipt) is not None and options["honour_ignore_comments"]:
             held["ignore_comment"] += 1
@@ -975,6 +1067,7 @@ class Context:
         self.check_url = ""
         self.merge_base = ""
         self.hidden_listed = True        # the review listed what ignore comments would hide (--no-inline-ignore)
+        self.accepted: Dict[str, Acceptance] = {}   # finding names accepted in the pull request's reviews, by whom
 
     def link_ok(self) -> bool:
         return bool(_REPO_RE.fullmatch(self.repo) and _SHA_RE.fullmatch(self.head_sha)
@@ -1054,8 +1147,15 @@ def aside_rows(outcome: Dict[str, Any]) -> List[Tuple[str, str]]:
                           "was not checked; `--include-explained` counts them)",
              "withdrawn": "Withdrawn readings at or above %s, not counted by the gate (`--include-withdrawn` "
                           "counts them)" % fail_on,
-             "ignore_comment": "Findings at or above %s that an ignore comment in the pull request would hide, not "
-                               "counted by the gate (the operator honours these comments; listed under 🙈)" % fail_on}
+             "ignore_comment": "Findings at or above %s that an ignore comment would hide on a line this pull request "
+                               "adds, not counted because the operator honours such comments (listed under 🙈)"
+                               % fail_on,
+             "ignore_comment_accepted": "Findings at or above %s hidden by an ignore comment and accepted in a review "
+                                        "of this pull request by someone other than its author whom the operator "
+                                        "allows, not counted by the gate (listed under 🙈)" % fail_on,
+             "ignore_comment_bypassed": "Findings at or above %s hidden by an ignore comment and accepted in a review "
+                                        "by the pull request's own author, an admin of the repository: a bypass, not "
+                                        "counted by the gate (listed under 🙈)" % fail_on}
     for key, number in sorted(_mapping(verdict.get("held")).items()):
         rows.append((words.get(key, esc(key, 40)), str(number)))
     notes = outcome.get("annotations") or {}
@@ -1086,12 +1186,31 @@ def key_rows(outcome: Dict[str, Any], ctx: Optional[Context] = None) -> List[Tup
         rows.append(("🔍 findings on changed lines", "none reported by the rules that ran"))
     hidden = hidden_findings(findings)
     honour = bool(ctx and ctx.options.get("honour_ignore_comments"))
-    if hidden:
-        rows.append(("🙈 hidden by an ignore comment", "%s on changed lines; %s" % (
-            plural(len(hidden), "finding"),
-            "not counted by the gate, because the operator honours these comments" if honour else
-            "counted like any other, because comments a pull request adds do not silence the gate")))
-    elif ctx is not None and not ctx.hidden_listed:
+    accepted = ctx.accepted if ctx is not None else {}
+    by_origin = {o: [f for f in hidden if ignore_comment_origin(f) == o and not accepted_by(f, accepted)]
+                 for o in ("moved", "changed", "added", "unplaced")}
+    for bypass, label, how in ((False, "🙈 accepted in a review of this pull request", "accepted by %s"),
+                               (True, "🙈 bypassed by the author, an admin", "accepted by the pull request's own "
+                                "author %s as an admin of the repository")):
+        taken = [w for w in (accepted_by(f, accepted) for f in hidden) if w and w.bypass is bypass]
+        if taken:
+            who = ", ".join("`%s`" % w for w in sorted({w.login for w in taken}))
+            rows.append((label, "%s on changed lines; %s, so not counted by the gate"
+                         % (plural(len(taken), "finding"), how % who)))
+    for origin, label, why in (("moved", "🙈 moved or re-indented under a comment from the base branch",
+                                "because the code around it may have changed"),
+                               ("changed", "🙈 new code under a comment from the base branch",
+                                "because the comment was written for the code that was there before"),
+                               ("added", "🙈 hidden by a comment this pull request adds",
+                                "because comments a pull request adds do not silence the gate"),
+                               ("unplaced", "🙈 hidden by a comment the review cannot place",
+                                "because the review cannot say where the comment comes from")):
+        if by_origin[origin]:
+            rows.append((label, "%s on changed lines; %s" % (
+                plural(len(by_origin[origin]), "finding"),
+                "not counted by the gate, because the operator honours these comments" if honour else
+                "counted like any other, " + why)))
+    if not hidden and ctx is not None and not ctx.hidden_listed:
         rows.append(("🙈 hidden by an ignore comment", UNKNOWN + " not listed: this release's review obeys ignore "
                                                              "comments, so findings they hide are only counted "
                                                              "under set aside"))
@@ -1131,7 +1250,21 @@ def header(ctx: Context, outcome: Dict[str, Any]) -> str:
             % (logo, verdict, " · ".join(context)))
 
 
-def banner(outcome: Dict[str, Any]) -> List[str]:
+def _until_accepted(options: Dict[str, Any], it: str) -> str:
+    """How a finding an ignore comment would hide can still stay out of the gate, as a clause, or ""."""
+    others = options.get("accept_from", "none") != "none"
+    own = options.get("author_bypass", "none") != "none"
+    if others and own:
+        return (" until someone other than the author accepts %s in a review, or the author does as an admin of the "
+                "repository (a bypass)" % it)
+    if others:
+        return " until someone other than the author accepts %s in a review" % it
+    if own:
+        return " until the author accepts %s in a review as an admin of the repository (a bypass)" % it
+    return ""
+
+
+def banner(outcome: Dict[str, Any], ctx: Optional[Context] = None) -> List[str]:
     if outcome["state"] == "error":
         return ["> [!WARNING]", "> ⚠️ **Review could not run:** %s." % esc(outcome.get("reason"), 300),
                 "> The gate has no result for this commit."]
@@ -1148,14 +1281,18 @@ def banner(outcome: Dict[str, Any]) -> List[str]:
     if held:
         lines.append("> Not counted by the gate: %s (listed under set aside)." % ", ".join(
             "%s %s" % (n, {"unverified": "unverified", "explained": "explained", "withdrawn": "withdrawn",
-                           "ignore_comment": "hidden by an ignore comment"}.get(k, k))
+                           "ignore_comment": "hidden by an ignore comment the operator honours",
+                           "ignore_comment_accepted": "accepted in a review of this pull request",
+                           "ignore_comment_bypassed": "accepted by the pull request's author as an admin (a bypass)"}
+            .get(k, k))
             for k, n in sorted(held.items())))
     obeyed = [f for f in verdict.get("counted") or [] if ignore_comment_line(f) is not None]
     if obeyed:
-        lines.append("> 🙈 %s an ignore comment in the pull request's own code. Comments a pull request adds do "
-                     "not silence the gate, so %s (listed under %s)."
+        lines.append("> 🙈 %s an ignore comment on a line this pull request adds, where a comment silences nothing by "
+                     "itself, so %s%s (listed under %s)."
                      % ("1 of these findings carries" if len(obeyed) == 1 else
                         "%d of these findings carry" % len(obeyed), "it counts" if len(obeyed) == 1 else "they count",
+                        _until_accepted(ctx.options if ctx is not None else {}, "it" if len(obeyed) == 1 else "them"),
                         HIDDEN))
     if verdict["result"] == "pass":
         lines.append("> The review reads the lines this pull request adds with static rules. It runs nothing, so it "
@@ -1202,35 +1339,76 @@ def finding_rows(ctx: Context, findings: Sequence[Dict[str, Any]]) -> List[str]:
         title = esc(f.get("title"), 140)
         line = ignore_comment_line(f)
         if line is not None:
-            title += " · 🙈 ignore comment%s" % (" on line %d" % line if line else "")
+            who = accepted_by(f, ctx.accepted)
+            title += " · 🙈 ignore comment%s%s%s" % (
+                " on line %d" % line if line else "", ORIGIN_NOTE[ignore_comment_origin(f)],
+                "" if not who else "; accepted by its author `%s`, an admin, as a bypass" % who.login if who.bypass
+                else "; accepted by `%s` in a review" % who.login)
         rows.append("| %s | %s | %s | %s |" % (_level(f), esc(f.get("rule"), 40), where(ctx, f.get("path"), f.get("line")),
                                             title))
     return rows
 
 
 def hidden_section(ctx: Context, outcome: Dict[str, Any], shown: int = 50) -> List[str]:
-    """The findings an ignore comment in the pull request would hide, each with that comment's line linked."""
+    """The findings an ignore comment would hide, each with that comment's line linked and where it comes from."""
     if outcome["state"] == "error":
         return []
     hidden = hidden_findings(new_findings(outcome.get("data")))
     if not hidden:
         return []
-    if ctx.options.get("honour_ignore_comments"):
-        intro = ("The operator honours ignore comments, so these findings did not count toward the gate. They are "
-                 "listed so a reviewer can see what the comments hide.")
+    base = "`%s`" % esc(ctx.base_ref, 80) if ctx.base_ref else "the base branch"
+    intro = ("`jankhunt42: ignore` comments would hide these findings, each on a line this pull request adds. There "
+             "a comment silences nothing by itself: one the pull request adds or rewrites could silence its own review, "
+             "an old one over new or changed code was written for other code, and an old one whose line was only moved "
+             "or re-indented may now sit among code that feeds it differently. Comments over lines the pull request "
+             "does not change are obeyed as before. ")
+    honour = ctx.options.get("honour_ignore_comments")
+    accept_from = ctx.options.get("accept_from", "none")
+    own = ctx.options.get("author_bypass", "none") != "none"
+    if honour:
+        intro += "The operator honours these comments, so none of these findings counted toward the gate."
     else:
-        intro = ("The pull request's own code carries `jankhunt42: ignore` comments that would hide these findings. "
-                 "A pull request could use such comments to silence the gate, so the App does not obey them here: "
-                 "these findings count like any other.")
-    rows = ["| Level | Rule | Where | Ignore comment |", "|:--|:--|:--|:--|"]
+        intro += "So these findings count like any other"
+        intro += (", unless someone the operator allows accepts them in a review." if can_accept(ctx.options)
+                  else ".")
+    rows = ["| Level | Rule | Where | Ignore comment | Comment from | Name |", "|:--|:--|:--|:--|:--|:--|"]
+    open_names: List[str] = []
     for f in hidden[:shown]:
         line = ignore_comment_line(f)
         comment = where(ctx, f.get("path"), line, "line %d" % line) if line else "line not stated"
-        rows.append("| %s | %s | %s | %s |" % (_level(f), esc(f.get("rule"), 40), where(ctx, f.get("path"), f.get("line")),
-                                            comment))
+        origin, who, name = ignore_comment_origin(f), accepted_by(f, ctx.accepted), ignore_comment_fingerprint(f)
+        source = {"moved": "from %s, same code, moved" % base, "changed": "from %s, over changed code" % base,
+                  "added": "this pull request"}.get(origin, "not placed by the review")
+        if who and who.bypass:
+            state = "%s: accepted by its author `%s`, an admin, as a bypass; not counted" % (source, who.login)
+        elif who:
+            state = "%s: accepted by `%s` in a review, not counted" % (source, who.login)
+        else:
+            state = "%s: %s" % (source, "honoured, not counted" if honour else "counted")
+            if name and not honour and can_accept(ctx.options) and origin != "unplaced":
+                open_names.append(name)
+        rows.append("| %s | %s | %s | %s | %s | %s |" % (
+            _level(f), esc(f.get("rule"), 40), where(ctx, f.get("path"), f.get("line")), comment, state,
+            "`%s`" % name if name else ""))
     if len(hidden) > shown:
-        rows.append("| ➕ | %d more | | each is in the findings table, marked 🙈 |" % (len(hidden) - shown))
-    return (["<details><summary><b>%s</b> (%d)</summary>" % (HIDDEN, len(hidden)), "", intro, ""] + rows
+        rows.append("| ➕ | %d more | | each is in the findings table, marked 🙈 | | |" % (len(hidden) - shown))
+    after: List[str] = []
+    if open_names:
+        these = "this finding" if len(open_names) == 1 else "these findings"
+        if accept_from != "none":
+            how = ("To accept %s, someone other than the author of this pull request, with %s access to the "
+                   "repository, can submit a review of it (a comment or an approval) holding this line:"
+                   % (these, "admin" if accept_from == "admin" else "write"))
+        else:
+            how = ("To accept %s, the author of this pull request, if an admin of the repository, can submit a review "
+                   "of it holding this line, which is recorded as a bypass:" % these)
+        after = ["", how, "", "```", "jankhunt42 accept " + " ".join(open_names), "```", ""]
+        if accept_from != "none" and own:
+            after += ["The author can do the same if they are an admin of the repository (GitHub lets an author "
+                      "leave a comment review on their own pull request): that is recorded as a bypass.", ""]
+        after += ["A name stands for the finding's rule and level, its code and its comment: an acceptance does not "
+                  "reach a finding whose code or comment changes later."]
+    return (["<details><summary><b>%s</b> (%d)</summary>" % (HIDDEN, len(hidden)), "", intro, ""] + rows + after
             + ["", "</details>", ""])
 
 
@@ -1244,9 +1422,24 @@ def about_rows(ctx: Context, outcome: Dict[str, Any]) -> List[str]:
     if not ctx.hidden_listed:
         comments = "obeyed by this release's review: findings they hide are not listed, only counted under set aside"
     elif o.get("honour_ignore_comments"):
-        comments = "honoured by the operator's choice: findings they would hide are listed and not counted"
+        comments = ("obeyed on lines this pull request does not change, and on lines it adds by the operator's choice: "
+                    "findings they would hide are listed and not counted")
     else:
-        comments = "not obeyed: findings they would hide are listed and counted like any other"
+        comments = ("obeyed on lines this pull request does not change; on a line it adds, not obeyed by themselves "
+                    "(comments it adds or rewrites, old ones over new or changed code, old ones moved or re-indented): "
+                    "findings they would hide are listed and counted like any other%s"
+                    % (", unless accepted in a review" if can_accept(o) else ""))
+    own = o.get("author_bypass", "none") != "none"
+    accepting = {"write": "in a review of the pull request, by someone with write access (maintain and admin "
+                          "included) other than its author",
+                 "admin": "in a review of the pull request, by someone with admin access other than its author"}.get(
+        o.get("accept_from"), "")
+    if accepting:
+        accepting += ("; by its author only as an admin, recorded as a bypass" if own else "; never by its author")
+    elif own:
+        accepting = "in a review of the pull request, only by its author as an admin, recorded as a bypass"
+    else:
+        accepting = "off: findings ignore comments would hide cannot be accepted in the pull request"
     counted = ["unverified leads %s" % ("counted" if o["include_unverified"] else "not counted"),
                "explained findings %s" % ("counted" if o["include_explained"] else "not counted"),
                "withdrawn readings %s" % ("counted" if o["include_withdrawn"] else "not counted")]
@@ -1254,6 +1447,7 @@ def about_rows(ctx: Context, outcome: Dict[str, Any]) -> List[str]:
             ("Gate", "fail on %s; %s" % (esc(o["fail_on"], 12), "; ".join(counted))),
             ("Severity floor", esc(o["min_severity"], 12)),
             ("Ignore comments in the code", comments),
+            ("Accepting a finding an ignore comment would hide", accepting),
             ("Size limits", "repository %s MB, %s changed files, %s added lines"
              % ("{:,}".format(o["max_repo_mb"]), "{:,}".format(o["max_changed_files"]),
                 "{:,}".format(o["max_added_lines"]))),
@@ -1322,7 +1516,7 @@ def _assemble(before: List[str], rows: List[str], after: List[str], more: Callab
 
 def render_comment(ctx: Context, outcome: Dict[str, Any]) -> str:
     """The pull request's one summary comment, found again by MARKER and edited in place."""
-    before = [MARKER, header(ctx, outcome), ""] + banner(outcome) + [""] + _key_table(outcome, ctx)
+    before = [MARKER, header(ctx, outcome), ""] + banner(outcome, ctx) + [""] + _key_table(outcome, ctx)
     before += annotation_line(outcome, ctx) + ([""] if annotation_line(outcome, ctx) else [])
     findings = new_findings(outcome.get("data")) if outcome["state"] != "error" else []
     shown = 50
@@ -1343,7 +1537,7 @@ def render_comment(ctx: Context, outcome: Dict[str, Any]) -> str:
 
 def render_check_summary(ctx: Context, outcome: Dict[str, Any]) -> str:
     """The check run's summary: the comment's structure in compact form, with every finding that fits."""
-    before = [header(ctx, outcome), ""] + banner(outcome) + [""] + _key_table(outcome, ctx)
+    before = [header(ctx, outcome), ""] + banner(outcome, ctx) + [""] + _key_table(outcome, ctx)
     note = annotation_line(outcome, ctx)
     before += note + ([""] if note else [])
     findings = new_findings(outcome.get("data")) if outcome["state"] != "error" else []
@@ -1381,7 +1575,8 @@ def check_images(ctx: Context) -> List[Dict[str, str]]:
     return [{"alt": "jankhunt42 logo", "image_url": ctx.logo, "caption": "jankhunt42 review"}]
 
 
-def annotations_for(findings: Sequence[Dict[str, Any]], honour: bool = False) -> List[Dict[str, Any]]:
+def annotations_for(findings: Sequence[Dict[str, Any]], honour: bool = False,
+                    accepted: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     """One annotation per finding on an added line, most severe first. GitHub shows annotation text as plain text."""
     out = []
     for f in findings:
@@ -1397,14 +1592,34 @@ def annotations_for(findings: Sequence[Dict[str, Any]], honour: bool = False) ->
         title = "%s %s: %s" % (f.get("rule"), sev, f.get("title"))
         comment = ignore_comment_line(f)
         if comment is not None:
-            where_note = "on line %d " % comment if comment else ""
-            if honour:
+            origin = ignore_comment_origin(f)
+            said = "An ignore comment%s" % (" on line %d" % comment if comment else "")
+            said += {"moved": ", from the base branch,", "changed": ", from the base branch,", "added": ", added or "
+                     "rewritten by this pull request,", "unplaced": ", which the review cannot place,"}[origin]
+            who = accepted_by(f, accepted)
+            if who and who.bypass:
                 level = "notice"
-                message = ("An ignore comment %swould hide this finding. The operator honours such comments, so it "
-                           "did not count toward the gate.\n\n" % where_note) + message
+                message = ("%s would hide this finding. %s, the author of this pull request and an admin of the "
+                           "repository, accepted it in a review as a bypass, so it did not count toward the gate.\n\n"
+                           % (said, who.login)) + message
+            elif who:
+                level = "notice"
+                message = ("%s would hide this finding. %s accepted it in a review of this pull request, so it did not "
+                           "count toward the gate.\n\n" % (said, who.login)) + message
+            elif honour:
+                level = "notice"
+                message = ("%s would hide this finding. The operator honours such comments, so it did not count toward "
+                           "the gate.\n\n" % said) + message
+            elif origin == "moved":
+                message = ("%s would hide this finding. The base branch had the same finding under the same comment, but "
+                           "this pull request moves or re-indents it, and the code around it may have changed, so it "
+                           "counts.\n\n" % said) + message
+            elif origin == "changed":
+                message = ("%s would hide this finding, but the code under it is new in this pull request: the comment "
+                           "was written for the code that was there before, so the finding counts.\n\n" % said) + message
             else:
-                message = ("An ignore comment %swould hide this finding. Comments a pull request adds do not silence "
-                           "the gate, so it counts.\n\n" % where_note) + message
+                message = ("%s would hide this finding. On a line this pull request adds a comment silences nothing by "
+                           "itself, so it counts.\n\n" % said) + message
             title += " (ignore comment%s)" % (" on line %d" % comment if comment else "")
         out.append({"path": path, "start_line": line, "end_line": end, "annotation_level": level,
                     "title": _plain_text(title, 255), "message": _plain_text(message, 4000) or "finding"})
@@ -1479,11 +1694,21 @@ class Reviewer:
         if pr.get("draft") is True and not force and not dry_run:
             self.log("%s is a draft: skipped until it is marked ready for review" % key)
             return "draft"
+        requests: Optional[List[Tuple[str, List[str]]]] = None
         if not force and not dry_run and self.state.done(key, head):
-            return "seen"
+            kept = self.state.accept_state(key, head)
+            if not kept.get("open") or not can_accept(self.options):
+                return "seen"
+            requests = self.accept_requests(installation, repo, pr)   # a review since may accept findings, or no more
+            if requests is None or _digest(requests) == kept.get("digest"):
+                return "seen"
+            self.log("%s: acceptances in its reviews changed" % key)
         self.log("reviewing %s at %s" % (key, head[:12]))
         ctx = Context(repo, pr, self.options, self.config.web_url)
         ctx.hidden_listed = review_takes(NO_INLINE_IGNORE)
+        if requests is None and can_accept(self.options):
+            requests = self.accept_requests(installation, repo, pr)
+        ctx.accepted = self.allowed(installation, repo, requests or [], _mapping(pr.get("user")).get("login"))
         run_id = None
         if not dry_run:
             run, _ = self.gh.call("POST", "/repos/%s/check-runs" % repo, "installation", installation, body={
@@ -1496,10 +1721,10 @@ class Reviewer:
             url = _mapping(run).get("html_url")
             if isinstance(url, str) and url.startswith(self.config.web_url + "/") and re.fullmatch(r"[\x21-\x7e]{1,500}", url):
                 ctx.check_url = url
-        outcome = self._outcome(installation, repo, key, number, pr, base, head)
+        outcome = self._outcome(installation, repo, key, number, pr, base, head, ctx.accepted)
         ctx.merge_base = outcome.get("merge_base", "")
         findings = new_findings(outcome.get("data")) if outcome["state"] != "error" else []
-        annotations = annotations_for(findings, self.options["honour_ignore_comments"])
+        annotations = annotations_for(findings, self.options["honour_ignore_comments"], ctx.accepted)
         planned = annotations[:self.options["max_annotations"]]
         outcome["annotations"] = {"total": len(annotations), "planned": len(planned), "sent": len(planned),
                                   "problem": ""}
@@ -1509,7 +1734,11 @@ class Reviewer:
         conclusion = {"pass": "success", "fail": "failure", "error": "neutral"}[outcome["state"]]
         self.finish_check(installation, repo, run_id, conclusion, ctx, outcome, planned)
         self.post_comment(installation, repo, number, render_comment(ctx, outcome))
-        self.state.mark(key, head, done=outcome["state"] != "error" or bool(outcome.get("limit")))
+        open_ = can_accept(self.options) and not self.options["honour_ignore_comments"] and any(
+            ignore_comment_fingerprint(f) and ignore_comment_line(f) for f in findings)                       # a finding a review could accept, or has
+        # reviews that could not be listed count as none: the next poll lists them again and sees any acceptance
+        self.state.mark(key, head, done=outcome["state"] != "error" or bool(outcome.get("limit")),
+                        accept={"open": True, "digest": _digest(requests or [])} if open_ else None)
         self.log("%s at %s: %s" % (key, head[:12], {"pass": "gate passed", "fail": "gate failed",
                                                      "error": "review could not run"}[outcome["state"]]))
         return outcome["state"]
@@ -1542,12 +1771,12 @@ class Reviewer:
         return size_kb * 1024
 
     def _outcome(self, installation: int, repo: str, key: str, number: int, pr: Dict[str, Any], base: str,
-                 head: str) -> Dict[str, Any]:
+                 head: str, accepted: Optional[Dict[str, Acceptance]] = None) -> Dict[str, Any]:
         try:
             token = self.gh.installation_token(installation)
             size = self.check_limits(installation, repo, number, pr)
             data, merge_base = self.fetcher.review(repo, base, head, token, size)
-            verdict = gate_verdict(data, self.options)
+            verdict = gate_verdict(data, self.options, accepted)
             return {"state": verdict["result"], "data": data, "verdict": verdict, "merge_base": merge_base}
         except TooLarge as exc:
             return {"state": "error", "reason": self.log.scrub(exc), "limit": exc.limit}
@@ -1591,6 +1820,63 @@ class Reviewer:
                 output["images"] = images
             self.gh.call("PATCH", path, "installation", installation, body={
                 "status": "completed", "conclusion": conclusion, "completed_at": _iso(self.gh.clock()), "output": output})
+
+    def accept_requests(self, installation: int, repo: str, pr: Dict[str, Any]) -> Optional[List[Tuple[str, List[str]]]]:
+        """The `jankhunt42 accept` lines in the pull request's submitted reviews, as (login, names): from people who
+        are not its author, and from the author too when the operator's author_bypass is on (`allowed` decides who
+        may); None when GitHub would not list the reviews (nothing is accepted then)."""
+        number = int(pr.get("number") or 0)
+        author = _mapping(pr.get("user")).get("login")
+        try:
+            reviews = self.gh.pages("/repos/%s/pulls/%d/reviews?per_page=100" % (repo, number), "installation",
+                                    installation, conditional=True)
+        except ApiError as exc:
+            self.log("%s#%d: its reviews could not be listed (%s), so nothing in them is accepted"
+                     % (repo, number, exc.status or "unreachable"))
+            return None
+        out: List[Tuple[str, List[str]]] = []
+        for r in reviews:
+            user = _mapping(r.get("user"))
+            login = user.get("login")
+            if (r.get("state") in ("PENDING", "DISMISSED") or user.get("type") != "User" or not isinstance(login, str)
+                    or not _LOGIN_RE.fullmatch(login) or not isinstance(author, str)
+                    or (login.lower() == author.lower() and self.options["author_bypass"] == "none")):
+                continue
+            names = accept_names(r.get("body"))
+            if names:
+                out.append((login, names))
+        return sorted(out)
+
+    def allowed(self, installation: int, repo: str, requests: Sequence[Tuple[str, List[str]]],
+                author: Any) -> Dict[str, Acceptance]:
+        """The names accepted by people the operator allows, each with who accepted it: someone other than the author
+        whom accept_from allows, or, when author_bypass is on, the author as an admin of the repository (a bypass).
+        Another person's acceptance of a name comes before the author's own. Each person's access is asked of GitHub
+        at every review: one who has lost it accepts nothing."""
+        level, own = self.options["accept_from"], self.options["author_bypass"]
+        if not requests or not isinstance(author, str):
+            return {}
+        may: Dict[str, bool] = {}
+        out: Dict[str, Acceptance] = {}
+        for login, names in sorted(requests, key=lambda r: (r[0].lower() == author.lower(), r[0])):
+            mine = login.lower() == author.lower()
+            if (mine and own == "none") or (not mine and level == "none"):
+                continue
+            if login not in may:
+                try:
+                    value, _ = self.gh.call("GET", "/repos/%s/collaborators/%s/permission" % (repo, login),
+                                            "installation", installation)
+                    permission = _mapping(value).get("permission")
+                except ApiError as exc:
+                    self.log("%s: the access of a reviewer could not be read (%s), so their acceptance is not used"
+                             % (repo, exc.status or "unreachable"))
+                    permission = None
+                # GitHub reports maintain as write and triage as read
+                may[login] = permission == "admin" or (not mine and permission == "write" and level == "write")
+            if may[login]:
+                for name in names:
+                    out.setdefault(name, Acceptance(login, mine))
+        return out
 
     def is_mine(self, comment: Dict[str, Any]) -> bool:
         user = _mapping(comment.get("user"))
@@ -1683,6 +1969,11 @@ class Job:
         return "%s %s" % (self.repo, "#%d" % self.number if self.number else "at %s" % (self.head or "")[:12])
 
 
+def _digest(requests: Sequence[Tuple[str, List[str]]]) -> str:
+    return hashlib.sha256(json.dumps(sorted([login, list(names)] for login, names in requests)).encode("utf-8")
+                          ).hexdigest()
+
+
 def job_for(event: str, payload: Dict[str, Any], app_id: Optional[int]) -> Tuple[Optional[Job], str]:
     """The review a delivery asks for, or None with the reason it is ignored."""
     installation = _mapping(payload.get("installation")).get("id")
@@ -1700,6 +1991,13 @@ def job_for(event: str, payload: Dict[str, Any], app_id: Optional[int]) -> Tuple
             return None, "pull_request %s ignored" % jh_core.trim(jh_core.safe_text(action), 40)
         if type(number) is not int or number < 1:
             return None, "pull_request event without a number ignored"
+        return Job(installation, repo, number=number), ""
+    if event == "pull_request_review":
+        number = _mapping(payload.get("pull_request")).get("number")
+        if action not in REVIEW_ACTIONS:
+            return None, "pull_request_review %s ignored" % jh_core.trim(jh_core.safe_text(action), 40)
+        if type(number) is not int or number < 1:
+            return None, "pull_request_review event without a number ignored"
         return Job(installation, repo, number=number), ""
     if action != "rerequested":
         return None, "%s %s ignored" % (event, jh_core.trim(jh_core.safe_text(action), 40))
@@ -1967,6 +2265,10 @@ def _options(config: Config, args: Any) -> Dict[str, Any]:
         overrides["images"] = False
     if getattr(args, "honour_ignore_comments", None):
         overrides["honour_ignore_comments"] = True
+    if getattr(args, "accept_from", None):
+        overrides["accept_from"] = args.accept_from
+    if getattr(args, "author_bypass", None):
+        overrides["author_bypass"] = args.author_bypass
     for key in ("max_repo_mb", "max_changed_files", "max_added_lines"):
         overrides[key] = getattr(args, key, None)
     return review_options(config.data.get("review") or {}, overrides)

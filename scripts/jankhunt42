@@ -1616,8 +1616,17 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--no-images", action="store_true",
                        help="post no image, for a GitHub Enterprise Server that cannot reach github.com")
         p.add_argument("--honour-ignore-comments", action="store_true", default=None,
-                       help="let `jankhunt42: ignore` comments in a pull request keep its findings out of the gate "
-                            "(by default they count; either way they are listed)")
+                       help="let `jankhunt42: ignore` comments keep findings on the lines a pull request adds out "
+                            "of the gate (by default none does by itself, an old comment over a moved line included: "
+                            "only an acceptance in a review does; either way the findings are listed)")
+        p.add_argument("--accept-from", choices=("write", "admin", "none"), default=None,
+                       help="who may accept, in a review of a pull request, a finding an ignore comment would hide: "
+                            "people other than its author with write access (the default) or admin access, or "
+                            "nobody")
+        p.add_argument("--author-bypass", choices=("admin", "none"), default=None,
+                       help="whether the author of a pull request may accept such a finding in a review of their own "
+                            "as an admin of the repository, recorded as a bypass (admin, the default), or never "
+                            "(none)")
         p.add_argument("--max-repo-mb", type=_positive_int, metavar="MB",
                        help="refuse a repository GitHub states is larger (default 2048)")
         p.add_argument("--max-changed-files", type=_positive_int, metavar="N",
