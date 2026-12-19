@@ -437,7 +437,7 @@ class Install(Base):
         after = data["hooks"]["PostToolUse"][0]               # Codex: no matcher, every tool it supports
         self.assertNotIn("matcher", after)
         self.assertIn("hook edit --format codex", after["hooks"][0]["command"])
-        self.assertIn("/hooks", proc.stdout)                   # Codex runs a new hook only once it is trusted
+        self.assertIn("until you trust them: open /hooks", proc.stdout)   # Codex runs a new hook only once trusted
 
     def test_opencode_gets_instructions(self):
         self.assertIn("--format plain", hook(["install", "--agent", "opencode"]).stdout)
