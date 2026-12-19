@@ -47,6 +47,12 @@ semantic versioning.
 
 ### Fixed
 
+- JH104 reads a Python f-string to its own closing quote, not to one escaped with a backslash:
+  `f'SELECT ... WHERE name = \'{name}\''` puts a value inside quoted SQL text, as `f"... '{name}'"` does, and is
+  reported as that one is. The escaped quote used to be taken for the end of the string, and only a value read
+  from the request on the line above was reported. Where the SQL is itself quoted inside the text an f-string
+  builds (code that builds code: `f"c.execute(\"DELETE ... = ?\", ({name!r},))"`), only a value inside those
+  quotes is in the SQL; one outside them is not reported.
 - JH107 reports a weak digest named to `hashlib.new`, as it does `hashlib.md5` and `hashlib.sha1`:
   `hashlib.new("md5")`, `hashlib.new(name="sha1")`, in any case (`"MD5"`), unless `usedforsecurity=False` is given.
 - JH101 reports a credential written as the fallback of an environment read: `os.environ.get("KEY", "<key>")`,

@@ -258,10 +258,11 @@ RULES: List[Rule] = [
           # ${...} or #{...} after SQL text, also on a later line of a
           # template literal or heredoc whose opening quote is lines above
           r"(?i)\b(?:select\b[^\n]{0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b[^\n]*(?:\$\{|#\{)",
-          # an f-string that interpolates into SQL-shaped text (its own quote ends it; '{name}' inside an f"..." is
-          # quoted SQL text, the commonest injection shape)
-          r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
-          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
+          # an f-string that interpolates into SQL-shaped text (its own quote ends it, not one escaped with a
+          # backslash; '{name}' inside an f"..." or \'{name}\' inside an f'...' is quoted SQL text, the commonest
+          # injection shape)
+          r"(?i)\bf([\"'])(?=(?:\\.|(?!\1)[^\n\\])*\{)(?:\\.|(?!\1)[^\n\\])*?\b(?:select\b"
+          r"(?:\\.|(?!\1)[^\n\\]){0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
           # (Rust SQL built with format! was withdrawn before release: most sampled findings were wrong)
           _SQL_CALL_PATTERN,
           # SQL built in the ways the readings above do not see (_sql_built): a format call, a string that
@@ -3430,6 +3431,69 @@ def _value_only_sql(sf: SourceFile, idx: int) -> Optional[bool]:
     return False if found else None
 
 
+_SQL_KEYWORD_RE = re.compile(r"(?i)\b(?:select\b[^\n]{0,200}?\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b")
+
+
+def _fstring_inner_sql(line: str, start: int) -> Optional[List[str]]:
+    """For the Python f-string opening at `start` (its f): when the SQL text in the text it builds is itself inside
+    quotes there (code that builds code: f"c.execute(\\"DELETE ... = ?\\", ({name!r},))"), the values written inside
+    those quotes, the only ones that reach the SQL. None when the SQL is not inside quotes of its own there, or the
+    f-string is not read here."""
+    quote = line[start + 1:start + 2]
+    if quote not in ("'", '"'):
+        return None
+    k, n = start + 2, len(line)
+    events: List[Tuple[int, str]] = []          # (offset in the body, a quote of the built text)
+    values: List[Tuple[int, str]] = []          # (offset in the body, the expression written in)
+    body: List[str] = []
+    while k < n:
+        ch = line[k]
+        if ch == "\\" and k + 1 < n:
+            if line[k + 1] in "'\"":
+                events.append((len(body), line[k + 1]))
+            body.append(line[k:k + 2])
+            k += 2
+            continue
+        if ch == quote:
+            break
+        if ch in "'\"":
+            events.append((len(body), ch))
+        elif ch == "{":
+            if line[k + 1:k + 2] == "{":
+                body.append("{{")
+                k += 2
+                continue
+            close = line.find("}", k)
+            if close < 0:
+                return None
+            values.append((len(body), line[k + 1:close]))
+            body.append(line[k:close + 1])
+            k = close + 1
+            continue
+        body.append(ch)
+        k += 1
+    else:
+        return None
+    kw = _SQL_KEYWORD_RE.search("".join(" " if len(b) > 1 and b[0] == "{" else b[:1] for b in body))
+    if kw is None:
+        return None
+    at = kw.start()
+    spans: List[Tuple[int, int]] = []
+    opened: Optional[Tuple[int, str]] = None
+    for pos, q in events:
+        if opened is None:
+            opened = (pos, q)
+        elif q == opened[1]:
+            spans.append((opened[0], pos))
+            opened = None
+    if opened is not None:
+        spans.append((opened[0], len(body)))
+    inside = next((sp for sp in spans if sp[0] < at < sp[1]), None)
+    if inside is None:
+        return None
+    return [expr for pos, expr in values if inside[0] < pos < inside[1]]
+
+
 def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", pattern: str) -> bool:
     """False for what looks like dynamic SQL but is not: a query()/exec()
     built by concatenation with nothing database- or SQL-shaped on the line
@@ -3468,6 +3532,8 @@ def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", patter
         ticks = [k for k, ch in enumerate(text) if ch == "`" and (k == 0 or text[k - 1] != "\\")]
         if len(ticks) % 2 == 1 and _SQL_TAG_RE.search(text[:ticks[-1]]):
             return False
+    if pattern.startswith(r"(?i)\bf([") and _fstring_inner_sql(line, m.start()) == []:
+        return False                # the SQL is quoted inside the text the f-string builds, and no value is in it
     exprs = re.findall(r"\$\{([^}]*)\}|#\{([^}]*)\}", raw)
     names = [a or b for a, b in exprs]
     if not names and re.search(r"(?i)\bf[\"']", raw):
