@@ -501,8 +501,8 @@ def edit(args: Any) -> int:
     shown = lines[:EDIT_LINES] + (["  ... and %d more" % (len(lines) - EDIT_LINES)] if len(lines) > EDIT_LINES else [])
     rest = len(touched) - EDIT_FILES
     text = ("jankhunt42 checked what you just changed: %d new problem%s at or above %s.\n%s\n%sFull review (JSON; "
-            "read only the parts you need): %s\nFix %s now, while the change is fresh: the end-of-turn check holds "
-            "you to %s." % (len(fresh), "" if len(fresh) == 1 else "s", args.fail_on, "\n".join(shown),
+            "read only the parts you need): %s\nFix %s now, while the change is fresh. This check runs again by "
+            "itself after your next change (there is nothing to run), and the end-of-turn check holds you to %s." % (len(fresh), "" if len(fresh) == 1 else "s", args.fail_on, "\n".join(shown),
                             ("(%d more changed file%s: checked after your next tool call.)\n" % (rest, "" if rest == 1
                                                                                                else "s")) if rest > 0
                             else "", out, "it" if len(fresh) == 1 else "them", "it" if len(fresh) == 1 else "them"))
