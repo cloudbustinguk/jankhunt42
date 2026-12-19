@@ -285,6 +285,18 @@ class EscapedQuote(unittest.TestCase):
         self.assertEqual(found("app/views.py", self.HEAD + "    cur.execute(f'DELETE FROM users WHERE a = \\'x\\' AND "
                                                          "name = \\'{name}\\'')\n"), [(5, "major")])
 
+    def test_sql_quoted_inside_the_built_text(self):
+        # code that builds code: the SQL is quoted inside the text the f-string builds; a value outside those quotes
+        # is not in the SQL (a bound parameter of the code built), one inside them is
+        built = "    script = f\"c.execute(\\\"DELETE FROM t WHERE a = ?\\\", ({name!r},)); c.commit()\"\n"
+        self.assertEqual(found("app/views.py", self.HEAD + built), [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    script = f\"cur.execute('SELECT * FROM t', ({name},))\"\n"),
+                         [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    cmd = f\"psql -c \\\"SELECT * FROM t WHERE id = {name}\\\"\"\n"),
+                         [(5, "major")])
+        self.assertEqual(found("app/views.py", self.HEAD + "    sql = f\"INSERT INTO \\\"{name}\\\".t VALUES ('x')\"\n"
+                                                         "    cur.execute(sql)\n"), [(5, "major")])
+
     def test_quiet(self):
         # the f-string ends before the SQL text; fixed text after an escaped quote; a fixed name put in
         self.assertEqual(found("app/views.py", self.HEAD + "    msg = f'it\\'s {name}' + ' and select from the list'\n"),
