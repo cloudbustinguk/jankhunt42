@@ -317,6 +317,7 @@ class AfterEachChange(Base):
         text = self.told(self.edit())
         self.assertIn("k.py:1", text)
         self.assertIn("JH101", text)
+        self.assertIn("runs again by itself after your next change (there is nothing to run)", text)
         self.assertEqual(self.told(self.edit()), "")       # nothing changed since
         Path(self.r, "k.py").write_text(SECRET + "x = 1\n")
         self.assertEqual(self.told(self.edit()), "")       # changed, but the agent was told of it already
