@@ -2397,6 +2397,7 @@ MUTANTS = [
     ('M2341-cookie-bom-column', "JH164's column on line one ignores a byte-order mark", 'jh_checks.py', 'bom = int(node.lineno == 1 and raw.startswith("\\ufeff"))   # the tree counts UTF-8 bytes, after any BOM', 'bom = 0', 'test_secure_cookie.py'),
     ('M2342-cookie-byte-column', "JH164's column counts UTF-8 bytes, not characters", 'jh_checks.py', 'column = bom + len(raw[bom:].encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))', 'column = bom + node.col_offset', 'test_secure_cookie.py'),
     ('M2343-cookie-per-call', 'two JH164 findings on one line become one', 'jh_rules.py', 'PER_CALL_RULES = frozenset(("JH107", "JH126", "JH164", "JH204"))', 'PER_CALL_RULES = frozenset(("JH107", "JH126", "JH204"))', 'test_secure_cookie.py'),
+    ('M2372-sql-fstring-escaped-quote', "an f-string's escaped quote taken for its end before SQL text", 'jh_rules.py', 'r"(?i)\\bf([\\"\'])(?=(?:\\\\.|(?!\\1)[^\\n\\\\])*\\{)', 'r"(?i)\\bf([\\"\'])(?=(?:(?!\\1)[^\\n])*\\{)', 'test_sql_languages.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

@@ -268,6 +268,34 @@ class Interpolation(unittest.TestCase):
                                "val b = \"\"\"\n  x\n  \"\"\"\n"), [(4, "major")])
 
 
+class EscapedQuote(unittest.TestCase):
+    """A Python f-string ends at its own quote, not at one escaped with a backslash: f'... = \\'{name}\\'' puts the
+    value inside quoted SQL text, read as shipped (only a web request's input for the newer readings)."""
+
+    def setUp(self):
+        was = jh_rules.SQL_BUILT_ANY_VALUE
+        jh_rules.SQL_BUILT_ANY_VALUE = False
+        self.addCleanup(setattr, jh_rules, "SQL_BUILT_ANY_VALUE", was)
+
+    HEAD = "from flask import request\ndef view(cur):\n    param = request.form.get('q')\n    name = param\n"
+
+    def test_a_value_after_an_escaped_quote_is_reported(self):
+        self.assertEqual(found("app/views.py", self.HEAD + "    sql = f'SELECT id FROM users WHERE name = \\'{name}\\''\n"
+                                                         "    cur.execute(sql)\n"), [(5, "major")])
+        self.assertEqual(found("app/views.py", self.HEAD + "    cur.execute(f'DELETE FROM users WHERE a = \\'x\\' AND "
+                                                         "name = \\'{name}\\'')\n"), [(5, "major")])
+
+    def test_quiet(self):
+        # the f-string ends before the SQL text; fixed text after an escaped quote; a fixed name put in
+        self.assertEqual(found("app/views.py", self.HEAD + "    msg = f'it\\'s {name}' + ' and select from the list'\n"),
+                         [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    sql = f'SELECT id FROM users WHERE name = \\'bob\\''\n"
+                                                         "    cur.execute(sql)\n"), [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    table = 'users'\n"
+                                                         "    sql = f'SELECT id FROM {table} WHERE a = \\'b\\''\n"
+                                                         "    cur.execute(sql)\n"), [])
+
+
 class Builders(unittest.TestCase):
 
     def test_appended_values(self):

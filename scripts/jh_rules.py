@@ -258,10 +258,11 @@ RULES: List[Rule] = [
           # ${...} or #{...} after SQL text, also on a later line of a
           # template literal or heredoc whose opening quote is lines above
           r"(?i)\b(?:select\b[^\n]{0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b[^\n]*(?:\$\{|#\{)",
-          # an f-string that interpolates into SQL-shaped text (its own quote ends it; '{name}' inside an f"..." is
-          # quoted SQL text, the commonest injection shape)
-          r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
-          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
+          # an f-string that interpolates into SQL-shaped text (its own quote ends it, not one escaped with a
+          # backslash; '{name}' inside an f"..." or \'{name}\' inside an f'...' is quoted SQL text, the commonest
+          # injection shape)
+          r"(?i)\bf([\"'])(?=(?:\\.|(?!\1)[^\n\\])*\{)(?:\\.|(?!\1)[^\n\\])*?\b(?:select\b"
+          r"(?:\\.|(?!\1)[^\n\\]){0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
           # (Rust SQL built with format! was withdrawn before release: most sampled findings were wrong)
           _SQL_CALL_PATTERN,
           # SQL built in the ways the readings above do not see (_sql_built): a format call, a string that
