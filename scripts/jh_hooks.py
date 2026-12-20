@@ -1,8 +1,13 @@
-"""Agent hooks: an end-of-turn check and session-start guardrails for AI coding agents.
+"""Agent hooks: an end-of-turn check, a check after each change, and session-start guardrails for AI coding agents.
 
 `hook stop` reviews what the agent changed and, when it left a problem at or above the threshold, keeps the agent
 working (Claude Code and Codex read {"decision": "block", "reason": ...} on stdout). A round cap stops it looping;
 a clean change prints an empty decision and costs the agent nothing.
+
+`hook edit` runs after each tool call. It reviews only the files whose content changed since the last check (by
+whatever tool: an edit, a patch, a shell command) and tells the agent at once about a problem it has not been told
+of in this session, as context added after the tool's result, which it leaves as it was. When nothing changed it
+costs two git calls. The end-of-turn check still holds the agent to every problem.
 
 `hook start` prints a short briefing the agent reads before it writes: what the repository can reach (credential
 names, data stores, outside hosts, AI services), what it must not widen, and its most frequent problems. Every name
@@ -28,6 +33,8 @@ from jh_core import git_inputs_unsafe, link_inside, run_git, sev_at_least
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jankhunt42")
 START_BUDGET = 2500                      # characters of briefing; agents cap session context at 10,000
+EDIT_FILES = 20                          # files one check after a change reviews; the rest at the next check
+EDIT_LINES = 8                           # problems one check after a change lists
 _UNSAFE = re.compile(r"[^A-Za-z0-9 ._:/@-]")
 _SESSION = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -261,9 +268,9 @@ def _gated(report: str, fail_on: str, section: str, fallback: str) -> List[Probl
     return found
 
 
-def _tree_state(root: str, head: Optional[str]) -> Optional[str]:
-    """A cheap fingerprint of what the agent has changed: the commit, and the size, time and mode of every changed
-    or new file. Equal fingerprints across two stops mean the agent changed nothing in between."""
+def _changed(root: str, head: Optional[str]) -> Optional[Dict[bytes, str]]:
+    """Every file changed since `head` (the empty tree before the first commit) and every new file git does not
+    ignore, with the size, time and mode it has now ("gone" when it was deleted); None when git cannot say."""
     if git_inputs_unsafe(root):
         return None
     try:
@@ -277,14 +284,25 @@ def _tree_state(root: str, head: Optional[str]) -> Optional[str]:
         return None
     if names.returncode or new.returncode:
         return None
-    digest = hashlib.sha256((head or "").encode())
-    for rel in sorted(set(names.stdout.split(b"\0") + new.stdout.split(b"\0")) - {b""}):
+    out: Dict[bytes, str] = {}
+    for rel in set(names.stdout.split(b"\0") + new.stdout.split(b"\0")) - {b""}:
         try:
             st = os.lstat(os.path.join(os.fsencode(root), rel))
-            sig = "%d:%d:%o" % (st.st_size, st.st_mtime_ns, st.st_mode)
+            out[rel] = "%d:%d:%o" % (st.st_size, st.st_mtime_ns, st.st_mode)
         except OSError:
-            sig = "gone"
-        digest.update(rel + b"\0" + sig.encode() + b"\0")
+            out[rel] = "gone"
+    return out
+
+
+def _tree_state(root: str, head: Optional[str]) -> Optional[str]:
+    """A cheap fingerprint of what the agent has changed: the commit, and the size, time and mode of every changed
+    or new file. Equal fingerprints across two stops mean the agent changed nothing in between."""
+    changed = _changed(root, head)
+    if changed is None:
+        return None
+    digest = hashlib.sha256((head or "").encode())
+    for rel in sorted(changed):
+        digest.update(rel + b"\0" + changed[rel].encode() + b"\0")
     return digest.hexdigest()
 
 
@@ -393,6 +411,103 @@ def stop(args: Any) -> int:
               % (_describe(open_now, reports), rounds, args.rounds))
     return _emit(args.format, "block", reason)
 
+
+def _emit_context(fmt: str, text: str = "") -> int:
+    """The answer after a tool call: context the agent reads after the tool's result, which stays as it was.
+    claude/codex: hookSpecificOutput.additionalContext on stdout, exit 0. plain: the text on stdout and exit 1 when
+    there is something to say."""
+    if fmt == "plain":
+        if text:
+            print(text)
+            return 1
+        return 0
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
+                     if text else {}))
+    return 0
+
+
+def _named_paths(event: Dict[str, Any], root: str) -> set:
+    """The files inside `root` the tool says it wrote (Claude Code's Edit, Write, MultiEdit, NotebookEdit), as paths
+    relative to it."""
+    tool_input = event.get("tool_input")
+    out = set()
+    if not isinstance(tool_input, dict):
+        return out
+    for key in ("file_path", "notebook_path"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value:
+            full = os.path.realpath(os.path.join(root, value))
+            top = os.path.realpath(root)
+            if full.startswith(top + os.sep):
+                out.add(os.path.relpath(full, top))
+    return out
+
+
+def edit(args: Any) -> int:
+    """After a tool call: review the files whose content changed since the last check and tell the agent about the
+    problems in them it has not been told of in this session."""
+    event = _read_event()
+    root = _repo_top(os.path.abspath(args.path or event.get("cwd") or "."))
+    if root is None:
+        return _emit_context(args.format)
+    session = _session_id(event)
+    try:
+        state_dir = _state_dir(root)
+    except OSError:
+        return _emit_context(args.format)
+    state_path = os.path.join(state_dir, "edit-%s.json" % session)
+    state = _load(state_path)
+    changed = _changed(root, _head(root))
+    if changed is None:
+        return _emit_context(args.format)
+    now = {os.fsdecode(rel): sig for rel, sig in changed.items()}
+    before = state.get("files")
+    if not isinstance(before, dict):            # the first check of the session: what was changed when it began
+        before = _load(os.path.join(state_dir, "session-%s.json" % session)).get("files")
+    if isinstance(before, dict):
+        touched = [rel for rel, sig in now.items() if before.get(rel) != sig]
+    else:                                       # nothing recorded at the start: only what the tool says it wrote
+        named = _named_paths(event, root)
+        touched = [rel for rel in now if rel in named]
+    touched = sorted(rel for rel in touched if now[rel] != "gone")
+    told = set(state.get("told") or [])
+    seen = dict(now)
+    for rel in touched[EDIT_FILES:]:            # past the cap: still changed at the next check, which reviews them
+        if isinstance(before, dict) and rel in before:
+            seen[rel] = before[rel]
+        else:
+            seen.pop(rel, None)
+    if not touched:
+        _save(state_path, {"files": seen, "told": sorted(told)})
+        return _emit_context(args.format)
+    out = os.path.join(state_dir, "review-edit-%s.json" % session)
+    argv = ["review"] + [os.path.join(root, rel) for rel in touched[:EDIT_FILES]]   # absolute: never an option
+    try:
+        proc = _engine(argv + ["--summary", "--fail-on", args.fail_on, "--out", out], timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("jankhunt42 hook edit: review did not run: %s" % exc, file=sys.stderr)
+        return _emit_context(args.format)
+    problems: List[Problem] = []
+    if proc.returncode == 1:
+        problems = _gated(out, args.fail_on, "working", proc.stdout.strip())
+    elif proc.returncode != 0:
+        print("jankhunt42 hook edit: no review (%s)" % (proc.stderr.strip().splitlines() or ["unknown"])[-1][:200],
+              file=sys.stderr)
+    fresh = [p for p in problems if p[1] not in told]
+    _save(state_path, {"files": seen, "told": sorted(told | {p[1] for p in fresh})})
+    if not fresh:
+        return _emit_context(args.format)
+    lines = [p[2] for p in fresh]
+    shown = lines[:EDIT_LINES] + (["  ... and %d more" % (len(lines) - EDIT_LINES)] if len(lines) > EDIT_LINES else [])
+    rest = len(touched) - EDIT_FILES
+    text = ("jankhunt42 checked what you just changed: %d new problem%s at or above %s.\n%s\n%sFull review (JSON; "
+            "read only the parts you need): %s\nFix %s now, while the change is fresh. This check runs again by "
+            "itself after your next change (there is nothing to run), and the end-of-turn check holds you to %s." % (len(fresh), "" if len(fresh) == 1 else "s", args.fail_on, "\n".join(shown),
+                            ("(%d more changed file%s: checked after your next tool call.)\n" % (rest, "" if rest == 1
+                                                                                               else "s")) if rest > 0
+                            else "", out, "it" if len(fresh) == 1 else "them", "it" if len(fresh) == 1 else "them"))
+    return _emit_context(args.format, text)
+
 def _names(items: List[str], limit: int) -> str:
     seen: List[str] = []
     for item in items:
@@ -480,8 +595,9 @@ def briefing(graph: Dict[str, Any], problems: Optional[List[Dict[str, Any]]] = N
 
 
 def _record_start(event: Dict[str, Any], root: str) -> None:
-    """Remember the commit this session began at, so the stop hook also reviews what the agent commits. A resumed
-    or compacted session keeps the commit it first began at."""
+    """Remember the commit this session began at, so the stop hook also reviews what the agent commits, and the
+    files already changed then, so the check after a change never takes them for the agent's work. A resumed or
+    compacted session keeps what it first began with."""
     top = _repo_top(root)
     if top is None:
         return
@@ -489,11 +605,17 @@ def _record_start(event: Dict[str, Any], root: str) -> None:
         path = os.path.join(_state_dir(top), "session-%s.json" % _session_id(event))
     except OSError:
         return
-    if event.get("source") in ("resume", "compact") and _load(path).get("start"):
+    if event.get("source") in ("resume", "compact") and _load(path):
         return
     head = _head(top)
+    changed = _changed(top, head)
+    record: Dict[str, Any] = {}
     if head:
-        _save(path, {"start": head})
+        record["start"] = head
+    if changed is not None:
+        record["files"] = {os.fsdecode(rel): sig for rel, sig in changed.items()}
+    if record:
+        _save(path, record)
 
 
 def start(args: Any) -> int:
@@ -526,6 +648,11 @@ def _entries(agent: str) -> Dict[str, Any]:
                                      "timeout": 120}]}],
         "Stop": [{"hooks": [{"type": "command", "command": "%s hook stop --format %s" % (base, fmt),
                              "timeout": 300}]}],
+        # Claude Code: after the tools that write (a shell command can too). Codex: after every tool it runs the
+        # event for (shell, patch, MCP); a call that changed nothing costs two git calls
+        "PostToolUse": [dict(({"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash"} if fmt == "claude" else {}),
+                             hooks=[{"type": "command", "command": "%s hook edit --format %s" % (base, fmt),
+                                     "timeout": 120}])],
     }}
 
 
@@ -553,7 +680,8 @@ def install(args: Any) -> int:
     entries = _entries(args.agent)
     if args.agent == "opencode":
         print("OpenCode: call `%s -I -B %s hook stop --format plain` from a plugin when the session goes idle "
-              "(exit 1 and the summary on stdout mean: fix before finishing), and `hook start --format plain` "
+              "(exit 1 and the summary on stdout mean: fix before finishing), `hook edit --format plain` after a "
+              "tool runs (exit 1 and the problems on stdout: tell the agent), and `hook start --format plain` "
               "when a session starts." % (sys.executable, ENGINE))
         return 0
     if args.agent == "codex":
@@ -597,5 +725,7 @@ def install(args: Any) -> int:
         json.dump(settings, fh, indent=2)
         fh.write("\n")
     os.replace(tmp, target)
-    print("jankhunt42 hook install: added the session-start and end-of-turn hooks to %s" % target)
+    print("jankhunt42 hook install: added the session-start, after-change and end-of-turn hooks to %s" % target)
+    if args.agent == "codex":
+        print("Codex skips new or changed hooks until you trust them: open /hooks in Codex to review them.")
     return 0

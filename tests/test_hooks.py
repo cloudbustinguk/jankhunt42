@@ -1,6 +1,6 @@
 """4.23.0: agent hooks. The end-of-turn check keeps an agent working while it has left a problem (with a round cap),
 the session-start briefing tells it what the repository reaches (names only, filtered), and install never writes
-the committed project settings."""
+the committed project settings. The check after each change tells the agent at once, and only once."""
 import json
 import os
 import shutil
@@ -285,11 +285,125 @@ class CommitsInTheSession(Base):
         self.assertEqual(self.stop()[0], {})
 
 
+@unittest.skipUnless(GIT, "git unavailable")
+class AfterEachChange(Base):
+    """`hook edit` runs after each tool call: it reviews only the files changed since the last check, tells the agent
+    about each problem once, as context after the tool's result, and never takes the user's own changes from before
+    the session for the agent's."""
+
+    def setUp(self):
+        super().setUp()
+        self.r = self.repo()
+        self.env = {"XDG_CACHE_HOME": os.path.join(self.root, "cache")}
+
+    def start(self, session="s1"):
+        hook(["start"], {"cwd": self.r, "session_id": session, "source": "startup"}, env=self.env)
+
+    def edit(self, session="s1", named=None, fmt="claude"):
+        event = {"cwd": self.r, "session_id": session, "tool_name": "Write" if named else "Bash",
+                 "tool_input": {"file_path": named} if named else {"command": "true"}}
+        proc = hook(["edit", "--format", fmt], event, env=self.env)
+        return proc
+
+    def told(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+        data = json.loads(proc.stdout)
+        self.assertNotIn("decision", data)                 # the tool's own result is never replaced
+        return (data.get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+    def test_a_problem_in_a_changed_file_is_told_once(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        text = self.told(self.edit())
+        self.assertIn("k.py:1", text)
+        self.assertIn("JH101", text)
+        self.assertIn("runs again by itself after your next change (there is nothing to run)", text)
+        self.assertEqual(self.told(self.edit()), "")       # nothing changed since
+        Path(self.r, "k.py").write_text(SECRET + "x = 1\n")
+        self.assertEqual(self.told(self.edit()), "")       # changed, but the agent was told of it already
+        Path(self.r, "other.py").write_text(SECRET.replace("API_KEY", "TOKEN"))
+        text = self.told(self.edit())
+        self.assertIn("other.py:1", text)
+        self.assertNotIn("k.py", text)
+
+    def test_the_users_changes_from_before_the_session_are_not_the_agents(self):
+        Path(self.r, "wip.py").write_text(SECRET)
+        self.start()
+        Path(self.r, "ok.py").write_text("x = 1\n")
+        self.assertEqual(self.told(self.edit()), "")
+        Path(self.r, "wip.py").write_text(SECRET + "y = 2\n")   # the agent changes it: now it is reviewed
+        self.assertIn("wip.py:1", self.told(self.edit()))
+
+    def test_without_a_recorded_start_only_the_file_the_tool_wrote_is_reviewed(self):
+        Path(self.r, "a.py").write_text(SECRET)
+        Path(self.r, "b.py").write_text(SECRET.replace("API_KEY", "TOKEN"))
+        text = self.told(self.edit(named=os.path.join(self.r, "b.py")))
+        self.assertIn("b.py:1", text)
+        self.assertNotIn("a.py", text)
+        self.assertEqual(self.told(self.edit()), "")       # a.py is now known as it is
+
+    def test_a_file_outside_the_repository_is_never_reviewed(self):
+        outside = os.path.join(self.root, "outside.py")
+        Path(outside).write_text(SECRET)
+        self.assertEqual(self.told(self.edit(named=outside)), "")
+        self.assertEqual(self.told(self.edit(session="s2", named=os.path.join(self.r, "..", "outside.py"))), "")
+        self.start(session="s3")
+        os.symlink(outside, os.path.join(self.r, "link.py"))         # a changed file, but its content is elsewhere
+        self.assertEqual(self.told(self.edit(session="s3")), "")
+        self.assertEqual(self.told(self.edit(session="s4", named=os.path.join(self.r, "link.py"))), "")
+
+    def test_files_past_the_cap_are_checked_at_the_next_call_never_dropped(self):
+        for name in ("x1.py", "z1.py"):                   # changed already when the session began
+            Path(self.r, name).write_text("x = 1\n")
+        self.start()
+        cap = jh_hooks.EDIT_FILES
+        for i in range(cap - 1):
+            Path(self.r, "f%02d.py" % i).write_text(SECRET.replace("API_KEY", "KEY_%d" % i))
+        for name in ("x1.py", "y1.py", "z1.py"):           # sorted last: x1 is the last one checked now
+            Path(self.r, name).write_text(SECRET.replace("API_KEY", "KEY_" + name[0]))
+        first = self.told(self.edit())
+        self.assertIn("2 more changed files: checked after your next tool call", first)
+        self.assertIn("%d new problems" % cap, first)      # f00 to f18 and x1; the first few are listed
+        self.assertIn("... and %d more" % (cap - jh_hooks.EDIT_LINES), first)
+        self.assertNotIn("y1.py", first)
+        self.assertNotIn("z1.py", first)
+        second = self.told(self.edit())                   # nothing new written, but the rest are reviewed now
+        self.assertIn("y1.py:1", second)                  # new since the session began
+        self.assertIn("z1.py:1", second)                  # changed before it began, and again since
+        self.assertNotIn("f00.py", second)
+        self.assertEqual(self.told(self.edit()), "")
+
+    def test_plain_format_exits_one_with_the_problems(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        proc = self.edit(fmt="plain")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("k.py:1", proc.stdout)
+        self.assertEqual(self.edit(fmt="plain").returncode, 0)
+
+    def test_state_lives_outside_the_repository_and_outside_a_repository_nothing_happens(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        self.edit()
+        status = subprocess.run(["git", "-C", self.r, "status", "--porcelain", "--ignored"], capture_output=True,
+                                text=True).stdout
+        self.assertEqual(status.strip(), "?? k.py")
+        plain = os.path.join(self.root, "not-a-repo")
+        os.makedirs(plain)
+        proc = hook(["edit"], {"cwd": plain, "session_id": "s1"}, env=self.env)
+        self.assertEqual((proc.returncode, json.loads(proc.stdout)), (0, {}))
+        self.assertEqual(os.listdir(plain), [])
+
+
 class Install(Base):
     def test_print_mode_shows_both_hooks_and_writes_nothing(self):
         proc = hook(["install", self.root])
         self.assertIn('"SessionStart"', proc.stdout)
         self.assertIn('"Stop"', proc.stdout)
+        entries = json.loads(proc.stdout.split("\n", 1)[1])
+        after = entries["hooks"]["PostToolUse"][0]
+        self.assertEqual(after["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
+        self.assertIn("hook edit --format claude", after["hooks"][0]["command"])
         self.assertFalse(os.path.exists(os.path.join(self.root, ".claude")))
 
     def test_write_is_idempotent_and_never_touches_the_committed_settings(self):
@@ -305,6 +419,7 @@ class Install(Base):
         self.assertEqual(local["model"], "x")                        # existing settings kept
         self.assertEqual(len(local["hooks"]["Stop"]), 1)
         self.assertEqual(len(local["hooks"]["SessionStart"]), 1)
+        self.assertEqual(len(local["hooks"]["PostToolUse"]), 1)
         self.assertEqual(committed.read_text(), '{"permissions": {"allow": []}}\n')
 
     def test_invalid_settings_are_refused_unchanged(self):
@@ -320,6 +435,10 @@ class Install(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         data = json.loads(Path(home, "hooks.json").read_text())
         self.assertIn("--format codex", data["hooks"]["Stop"][0]["hooks"][0]["command"])
+        after = data["hooks"]["PostToolUse"][0]               # Codex: no matcher, every tool it supports
+        self.assertNotIn("matcher", after)
+        self.assertIn("hook edit --format codex", after["hooks"][0]["command"])
+        self.assertIn("until you trust them: open /hooks", proc.stdout)   # Codex runs a new hook only once trusted
 
     def test_opencode_gets_instructions(self):
         self.assertIn("--format plain", hook(["install", "--agent", "opencode"]).stdout)

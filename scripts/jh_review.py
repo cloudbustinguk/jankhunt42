@@ -505,12 +505,26 @@ def _index_text(root: str, rel: str) -> Optional[str]:
     return proc.stdout.decode("utf-8", "replace")
 
 
+def _reads_working_tree(scope: DiffScope, status: str) -> bool:
+    return status == "untracked" or not (scope.index or scope.revision)
+
+
+def _leaves_root(root: str, rel: str) -> bool:
+    """Whether a changed path in the working tree is, or lies under, a link to somewhere outside the repository.
+    The committed and staged reviews read git's own record of a link (its target's name), never the target."""
+    top = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(root, rel))
+    return full != top and os.path.commonpath([full, top]) != top
+
+
 def load_review_source(root: str, rel: str, scope: DiffScope, status: str = ""):
     text: Optional[str] = None
     if scope.index and status != "untracked":
         text = _index_text(root, rel)
     elif scope.revision and status != "untracked":
         text = _git_show(root, scope.revision, rel)
+    elif _leaves_root(root, rel):
+        return None
     else:
         try:
             raw = (Path(root) / rel).read_bytes()
@@ -592,6 +606,9 @@ def build_review_scope(root: str, scope: DiffScope, args: Any) -> Tuple[List[Any
         folder_why = tree_skip_reason(rel, has_marker)
         if GENERATED_RE.search(rel) or folder_why:
             skipped.append({"path": rel, "reason": "generated/vendor" if not folder_why else folder_why})
+            continue
+        if _reads_working_tree(scope, df.status) and _leaves_root(root, rel):
+            skipped.append({"path": rel, "reason": "link outside the repository"})
             continue
         sf = load_review_source(root, rel, scope, df.status)
         if sf is None:
