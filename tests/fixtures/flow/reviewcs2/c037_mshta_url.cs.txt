@@ -1,0 +1,13 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class HelpController : ControllerBase
+{
+    [HttpGet("/help/open")]
+    public IActionResult Open(string page)
+    {
+        using var p = Process.Start("mshta.exe", "\"C:\\Help\\" + page.Replace("\"", "") + "\"")!;
+        return Ok(p.Id);
+    }
+}

@@ -1,0 +1,25 @@
+using System;
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class MirrorController : ControllerBase
+{
+    [HttpPost("/mirror/settings")]
+    public IActionResult Settings(string sshCommand)
+    {
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", sshCommand);
+        return Ok();
+    }
+
+    [HttpPost("/mirror/sync")]
+    public IActionResult Sync()
+    {
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = "/srv/mirror" };
+        psi.ArgumentList.Add("fetch");
+        psi.ArgumentList.Add("--all");
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

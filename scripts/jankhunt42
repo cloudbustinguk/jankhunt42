@@ -306,6 +306,7 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
         own_organisations=getattr(args, "own_organisations", None),
         imported=jh_import.findings(args.imports, str(root), sources, args.max_file_bytes)
         if getattr(args, "imports", None) else None,
+        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),
     )
     result = scan_sources(sources, opts)              # its set_aside carries the files a structured check could not parse
     config_suppressed = int(result.set_aside.get("config", 0)) if cfg.source else 0
@@ -459,15 +460,19 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
                     "tags": list(f.tags) + jh_frameworks.owasp(f.rule),     # OWASP risk IDs, for code scanning filters
                 },
             }
+        uri = urllib.parse.quote(fs_bytes(f.path.replace(os.sep, "/")), safe="/")
+        # request input's path, where the reading found one: viewers show it as the alert's path
+        flows = jh_review.sarif_code_flows(uri, f.extra.get("flow") if isinstance(f.extra, dict) else None)
         results.append({
             "ruleId": f.rule,
             # a minor finding the code's own comment calls deliberate is a note, ranked low (jh_review.AUTHOR_SAYS_RANK)
             "level": "note" if f.author_says() else levels.get(f.severity, "note"),
             **({"rank": jh_review.AUTHOR_SAYS_RANK} if f.author_says() else {}),
             "message": {"text": f.message or f.title},
+            **({"codeFlows": flows} if flows else {}),
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": urllib.parse.quote(fs_bytes(f.path.replace(os.sep, "/")), safe="/")},
+                    "artifactLocation": {"uri": uri},
                     "region": {
                         "startLine": max(1, f.line),
                         "startColumn": max(1, f.column),
@@ -1319,6 +1324,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-inline-ignore", action="store_true",
                         help="report findings that `jankhunt42: ignore` comments in the code would hide (the report "
                              "always counts them)")
+        sp.add_argument("--include-fixed-text", action="store_true",
+                        help="list JH102, JH103 and JH104 findings whose text was proven fixed (the report always "
+                             "counts them)")
         sp.add_argument("--ignore-ci", action="store_true",
                         help="set aside the rules that read only CI configuration (GitHub Actions, GitLab CI): listed in the report as "
                              "ignored rules, never a path filter; JH708 (an AI agent in a workflow reading untrusted text) stays")
@@ -1414,6 +1422,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="a site ruleset (jankhunt.ruleset.v1): your own rules, and shipped rules set aside or "
                               "re-rated (repeatable; references/rulesets.md)")
     filters.add_argument("--exclude", action="append", help="glob to exclude (repeatable)")
+    filters.add_argument("--include-fixed-text", action="store_true",
+                         help="list JH102, JH103 and JH104 findings whose text was proven fixed (the report always "
+                              "counts them)")
     filters.add_argument("--import", dest="import_files", action="append", metavar="FILE.sarif",
                          help="add another tool's findings from a SARIF 2.1.0 file (repeatable; references/import.md)")
     gates.add_argument("--coverage", dest="coverage_files", action="append", metavar="FILE",

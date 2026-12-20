@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly string[] SortColumns = { "Title", "Created" };
+
+    [HttpPost("/docs/columns/{i}")]
+    public IActionResult Rename(int i, string column)
+    {
+        SortColumns.SetValue(column, i);
+        return Ok();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        if (!SortColumns.Contains(sort))
+            return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,16 @@
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+[ApiController]
+public class DapperXmlController : ControllerBase
+{
+    [HttpGet("/dapper/xml")]
+    public IActionResult Export(string where)
+    {
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        var q = "SELECT * FROM orders WHERE " + where;
+        var xml = conn.ExecuteScalar<string>("SELECT query_to_xml(@q, true, false, '')", new { q });
+        return Content(xml ?? "", "application/xml");
+    }
+}

@@ -1,0 +1,196 @@
+# file	line	kind	verdict	confidence	why (what the reader says of each call; '-' when none)
+J001_a.js	2	sql	request	high	
+J001_c.js	2	sql	request	high	
+J001b_a.js	2	sql	request	high	
+J001b_c.js	2	sql	request	high	
+J001c_a.js	2	sql	request	high	
+J001c_c.js	2	sql	request	high	
+J002_a.js	2	command	request	high	
+J002_c.js	2	command	request	high	
+J002b_a.js	2	command	unknown	high	unmodelled
+J002b_c.js	2	command	request	high	
+J002c_a.js	2	command	unknown	high	parameter
+J002c_c.js	2	command	unknown	high	parameter
+J003_a.js	2	command	request	high	
+J003_c.js	2	command	request	high	
+J003b_a.js	3	command	request	high	
+J003b_c.js	2	command	request	high	
+J003c_a.js	3	command	request	high	
+J003c_c.js	2	command	request	high	
+J003d_a.js	2	command	unknown	high	unmodelled
+J003d_c.js	2	command	request	high	
+J004_a.js	2	sql	request	high	
+J004_c.js	2	sql	request	high	
+J004b_a.js	2	sql	request	high	
+J004b_c.js	2	sql	request	high	
+J004c_a.js	2	command	unknown	high	unmodelled
+J004c_c.js	2	command	request	high	
+J005_a.js	2	sql	request	high	
+J005_c.js	2	sql	request	high	
+J006_a.js	2	sql	request	high	
+J006_c.js	2	sql	request	high	
+J006b_a.js	2	command	unknown	high	unmodelled
+J006b_c.js	2	command	request	high	
+J007_a.js	2	command	unknown	high	unmodelled
+J007_c.js	2	command	request	high	
+J008_a.js	2	sql	request	high	
+J008_c.js	2	sql	request	high	
+J008b_a.js	2	sql	request	high	
+J008b_c.js	2	sql	request	high	
+J009_a.js	2	sql	request	high	
+J009_c.js	2	sql	request	high	
+J009b_a.js	2	sql	request	high	
+J009b_c.js	2	sql	fixed	high	
+J010_a.js	2	sql	request	high	
+J010_c.js	2	sql	fixed	high	
+J010b_a.js	2	sql	request	high	
+J010b_c.js	2	sql	fixed	high	
+J011_a.js	2	sql	request	high	
+J011_c.js	2	sql	fixed	high	
+J011b_a.js	2	sql	request	high	
+J011b_c.js	2	sql	request	high	
+J011c_a.js	2	sql	request	high	
+J011c_c.js	2	sql	request	high	
+J012_a.js	2	code	request	high	
+J012_a.js	2	sql	unknown	high	unmodelled
+J012_c.js	2	sql	request	high	
+J013_a.js	2	sql	unknown	high	parameter
+J013_c.js	2	sql	unknown	high	parameter
+J014_a.js	2	sql	request	high	
+J014_c.js	2	sql	request	high	
+J015_a.js	3	sql	unknown	high	check
+J015_c.js	3	sql	request	high	
+J015b_a.js	2	sql	unknown	high	check
+J015b_c.js	2	sql	request	high	
+J016_a.ts	2	sql	request	high	
+J016_c.ts	2	sql	request	high	
+J017_a.js	2	command	request	high	
+J017_c.js	2	command	request	high	
+J018_a.js	2	command	request	high	
+J018_a.js	2	command	request	high	
+J018_a.js	2	command	request	high	
+J018_c.js	2	command	request	high	
+J018_c.js	2	command	request	high	
+J018_c.js	2	command	request	high	
+J019_a.js	2	sql	sanitised	high	
+J019_c.js	2	sql	sanitised	high	
+J020_a.js	2	sql	request	high	
+J020_c.js	2	sql	request	high	
+J020b_a.js	3	sql	request	high	
+J020b_c.js	3	sql	request	high	
+J021_a.js	2	sql	request	high	
+J021_c.js	2	sql	request	high	
+J021b_a.js	2	sql	request	high	
+J021b_a.js	2	sql	request	high	
+J021b_c.js	2	sql	sanitised	high	
+J021b_c.js	2	sql	sanitised	high	
+J022_a.js	3	sql	request	high	
+J022_c.js	3	sql	sanitised	high	
+J024_a.js	3	sql	request	high	
+J024_c.js	3	sql	request	high	
+J030_a.js	3	sql	request	high	
+J030_c.js	3	sql	unknown	high	unmodelled
+J031_a.js	3	sql	bound	high	
+J031_c.js	2	sql	bound	high	
+J031b_a.js	2	sql	sanitised	high	
+J031b_c.js	2	sql	bound	high	
+J031c_a.ts	2	sql	bound	medium	
+J031c_c.ts	2	sql	unknown	medium	import
+J031c_c.ts	2	sql	request	medium	
+J032_a.js	3	sql	unknown	high	import
+J032_c.js	3	sql	unknown	high	mixed
+J032b_a.js	3	sql	unknown	high	mixed
+J032b_c.js	2	sql	request	high	
+J033_a.js	2	sql	request	high	
+J033_c.js	2	sql	request	high	
+J034_a.js	3	sql	request	high	
+J034_c.js	2	sql	request	high	
+J035_a.js	3	sql	request	high	
+J035_a.js	3	sql	request	high	
+J035_c.js	2	sql	request	high	
+J036_a.js	2	sql	request	high	
+J036_c.js	2	sql	request	high	
+J037_a.js	2	sql	unknown	high	parameter
+J037_c.js	2	sql	unknown	high	parameter
+J040_a.js	2	sql	request	high	
+J040_c.js	2	sql	request	high	
+J040b_a.js	2	sql	unknown	high	parameter
+J040b_c.js	2	sql	request	high	
+J041_a.js	2	sql	request	high	
+J041_c.js	2	sql	request	high	
+J042_a.js	3	sql	request	high	
+J042_c.js	2	sql	request	high	
+J042b_a.js	3	sql	unknown	high	parameter
+J042b_c.js	2	sql	request	high	
+J043_a.js	2	sql	fixed	high	
+J043_a.js	2	sql	request	high	
+J043_c.js	2	sql	request	high	
+J044_a.js	2	sql	request	high	
+J044_c.js	2	sql	request	high	
+J044b_a.js	3	sql	unknown	high	parameter
+J044b_c.js	3	sql	request	high	
+J045b_a.js	2	sql	unknown	high	parameter
+J045b_c.js	2	sql	request	high	
+J046_a.js	2	sql	unknown	high	parameter
+J046_c.js	2	sql	request	high	
+J046b_a.ts	4	sql	unknown	high	parameter
+J046b_c.ts	4	sql	request	high	
+J047_a.ts	2	sql	unknown	high	parameter
+J047_c.ts	2	sql	request	high	
+J047b_a.ts	3	sql	unknown	high	parameter
+J047b_c.ts	2	sql	request	high	
+J047c_a.ts	2	sql	unknown	high	parameter
+J047c_c.ts	2	sql	request	high	
+J048_a.js	2	sql	unknown	high	parameter
+J048_c.js	2	sql	request	high	
+J049_a.js	2	sql	request	high	
+J049_c.js	2	sql	request	high	
+J050_a.ts	3	sql	unknown	high	parameter
+J050_c.ts	2	sql	request	high	
+J050b_a.js	2	sql	unknown	high	parameter
+J050b_c.js	2	sql	request	high	
+J050c_a.js	2	sql	unknown	high	parameter
+J051_a.js	2	sql	unknown	high	parameter
+J051_c.js	2	sql	request	high	
+J052_a.js	2	command	request	high	
+J052_c.js	2	command	request	high	
+J053_a.js	2	sql	unknown	high	parameter
+J054_a.js	2	sql	unknown	high	parameter
+J055_a.js	2	sql	unknown	high	parameter
+J056_a.ts	2	sql	unknown	high	parameter
+J057_a.js	2	sql	request	high	
+J057_c.js	2	sql	request	high	
+J057b_a.js	2	sql	request	high	
+J057b_a.js	2	sql	request	high	
+J057b_c.js	2	sql	request	high	
+J057c_a.js	-
+J058_a.js	2	sql	request	high	
+J058_c.js	2	sql	request	high	
+J058b_a.ts	2	sql	request	high	
+J058b_c.ts	2	sql	request	high	
+J059_a.js	2	sql	request	high	
+J059_c.js	2	sql	request	high	
+J060_a.js	3	sql	request	high	
+J060_c.js	3	sql	request	high	
+J060b_a.js	2	sql	request	high	
+J060b_c.js	2	sql	request	high	
+J061_a.js	3	code	request	high	
+J061_a.js	3	code	request	high	
+J061_a.js	3	command	request	high	
+J061_a.js	3	sql	request	high	
+J061_c.js	3	code	request	high	
+J061_c.js	3	code	request	high	
+J061_c.js	3	command	request	high	
+J061_c.js	3	sql	request	high	
+J061_c.js	3	code	request	high	
+J062_a.js	2	command	request	high	
+J062_a.js	2	command	request	high	
+J062_c.js	2	command	request	high	
+J063_a.js	2	sql	request	high	
+J063_c.js	2	sql	request	high	
+J064_a.js	2	sql	request	high	
+J064_a.js	2	sql	unknown	high	parameter
+J064_a.js	2	sql	request	high	
+J064_c.js	2	sql	request	high	
+J064_c.js	2	sql	request	high	
+J064_c.js	2	sql	request	high	

@@ -1,0 +1,19 @@
+import sqlite3
+import tornado.web
+conn = sqlite3.connect("a.db")
+
+class Find(tornado.web.RequestHandler):
+    def check_auth(self):
+        pass
+
+    def get(self):
+        self.name = self.get_argument("name")
+        self.check_auth()
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % self.name)
+
+class Find2(tornado.web.RequestHandler):
+    def prepare(self):
+        self.name = self.get_argument("name")
+
+    def get(self):
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % self.name)

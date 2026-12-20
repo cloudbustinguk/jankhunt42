@@ -1,0 +1,19 @@
+import os
+import subprocess
+import functools
+import contextvars
+from flask import Flask, request, session, g, abort
+
+app = Flask(__name__)
+app.secret_key = "dev"
+
+
+@app.post("/stage")
+def stage():
+    session["cmd"] = request.form["cmd"]
+    return {"ok": True}
+
+
+@app.get("/run")
+def run():
+    return {"r": eval("os.system(session[\"cmd\"])")}

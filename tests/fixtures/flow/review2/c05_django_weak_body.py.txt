@@ -1,0 +1,10 @@
+import json
+from django.db import connection
+from django.http import JsonResponse
+
+def create(request):
+    data = json.loads(request.body)
+    cursor = connection.cursor()
+    cursor.execute("INSERT INTO t (name) VALUES ('%s')" % data["name"])
+    cursor.execute("INSERT INTO t (name) VALUES ('%s')" % request.headers["X-Name"])
+    return JsonResponse({"ok": True})

@@ -1,0 +1,7 @@
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+@app.route("/n")
+def n():
+    q = "SELECT count(*) FROM t WHERE name = '%s'" % request.args["name"]
+    return subprocess.run(["psql", "-At", "-c", q], capture_output=True).stdout   # want: request (sql)

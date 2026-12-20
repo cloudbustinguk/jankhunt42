@@ -1,0 +1,17 @@
+import sqlite3
+from flask import Flask
+from flask.views import MethodView
+
+app = Flask(__name__)
+
+
+class ItemAPI(MethodView):
+    def get(self, item_id):
+        db = sqlite3.connect("app.db")
+        row = db.execute(f"SELECT * FROM items WHERE id = {item_id}").fetchone()
+        return {"row": row}
+
+
+view = ItemAPI.as_view("item")
+app.add_url_rule("/items/<int:item_id>", view_func=view)
+app.add_url_rule("/v1/items/<item_id>", endpoint="item")

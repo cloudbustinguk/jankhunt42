@@ -1,0 +1,19 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public enum Region { North, South }
+
+[ApiController]
+public class RegionController : ControllerBase
+{
+    [HttpGet("/region")]
+    public IActionResult Get(string region)
+    {
+        if (!Enum.TryParse<Region>(region, out _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT SUM(Total) FROM Sales WHERE Region = '" + region + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,15 @@
+import psycopg2
+from psycopg2 import sql
+from flask import Flask, request
+
+app = Flask(__name__)
+conn = psycopg2.connect("dbname=shop")
+
+
+@app.route("/items")
+def items():
+    trace = request.args.get("trace", "")
+    query = sql.SQL("/* trace {} */ SELECT * FROM items").format(sql.Literal(trace))
+    with conn.cursor() as cur:
+        cur.execute(query)
+        return {"rows": cur.fetchall()}

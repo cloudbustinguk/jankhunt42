@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+public class SearchForm { public string Term { get; set; } = ""; }
+
+public class SearchModel : PageModel
+{
+    [BindProperty]
+    public SearchForm Form { get; set; } = new();
+
+    public object? Result { get; private set; }
+
+    public void OnPost()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        Result = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + Form.Term + "'", conn).ExecuteScalar();
+    }
+}

@@ -1,0 +1,19 @@
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SpanListController : ControllerBase
+{
+    [HttpGet("/spanlist")]
+    public IActionResult Get(string column)
+    {
+        var cols = new List<string> { "Id", "Name" };
+        CollectionsMarshal.AsSpan(cols)[1] = column;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM People", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

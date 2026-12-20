@@ -1,0 +1,15 @@
+using System.Management.Automation;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class AdminController : ControllerBase
+{
+    [HttpPost("/admin/mailbox")]
+    public IActionResult Mailbox(string user)
+    {
+        using var ps = PowerShell.Create();
+        ps.AddScript("Get-Mailbox -Identity '" + user + "' | Select-Object DisplayName");
+        var results = ps.Invoke();
+        return Ok(results.Count);
+    }
+}

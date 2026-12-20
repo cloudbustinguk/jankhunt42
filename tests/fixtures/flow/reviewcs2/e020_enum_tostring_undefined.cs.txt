@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public enum Status { Open, Closed }
+
+[ApiController]
+public class StatusController : ControllerBase
+{
+    [HttpGet("/status")]
+    public IActionResult Get(int code)
+    {
+        var status = (Status)code;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Tickets WHERE Owner = SUSER_SNAME() AND Status=" + status + "-1", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

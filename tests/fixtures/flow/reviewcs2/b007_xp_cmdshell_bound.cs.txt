@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class BackupController : ControllerBase
+{
+    [HttpPost("/backup/copy")]
+    public IActionResult Copy(string target)
+    {
+        using var conn = new SqlConnection("Server=.;Database=master;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("EXEC xp_cmdshell @cmd", conn);
+        cmd.Parameters.AddWithValue("@cmd", "copy D:\\backup\\app.bak " + target);
+        return Ok(cmd.ExecuteNonQuery());
+    }
+}

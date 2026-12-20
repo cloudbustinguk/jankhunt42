@@ -1232,6 +1232,9 @@ class ScanOptions:
     # findings read from other tools' SARIF (jh_import): accepted after the shipped rules, through the same selection,
     # rating, floor, names set aside and caps
     imported: Optional[Sequence[Finding]] = None
+    # --include-fixed-text: list the JH102, JH103 and JH104 findings whose text the value-flow reading proved fixed
+    # (jh_flowwire); without it they are counted (set_aside["flow_fixed"]) and not listed
+    include_fixed_text: bool = False
 
 
 SITE_BUDGET = 10.0        # seconds one site rule may spend in a run; a rule that runs over is switched off
@@ -1670,6 +1673,37 @@ def _identity(finding: Finding) -> Tuple[object, ...]:
     return (finding.rule, finding.path, finding.line, column, item)
 
 
+# The rules and languages the value-flow reading is asked about (jh_flowwire, loaded when the scan first meets such a
+# file): eval and exec, a command run from text, SQL built from text. Python only for now: on a corpus the
+# JavaScript and TypeScript readings' request proofs were judged right too rarely (most wrongly read checks that
+# throw, such as `assert.equal`, as no check); they join here only after a fresh judged sample holds up.
+FLOW_RULES = frozenset(("JH102", "JH103", "JH104"))
+FLOW_LANGS = frozenset(("python",))
+
+
+def _flow_fixed(finding: Finding) -> bool:
+    """A finding the value-flow reading marked: the text it stands for is proven fixed."""
+    flow = finding.extra.get("flow") if finding.rule in FLOW_RULES and isinstance(finding.extra, dict) else None
+    return isinstance(flow, dict) and flow.get("verdict") == "fixed"
+
+
+def _flow_findings(sf: SourceFile, rule: Rule, found: List[Finding]) -> List[Finding]:
+    """One rule's findings on one file as the value-flow reading leaves them: each as it was, or with a proof that
+    request input reaches it, or marked as proven fixed; and a finding for each call the reading proves request
+    input reaches that none of them stands for. A file the reading does not analyse comes back as it went in."""
+    import jh_flowwire
+    try:
+        out = jh_flowwire.apply(sf, rule, found)
+    except Exception as exc:  # the reading must not kill the scan: the patterns' findings stand
+        print(f"jankhunt42: value-flow reading failed on {sf.rel}: {exc}", file=sys.stderr)
+        return found
+    given = {id(f) for f in found}
+    for f in out:
+        if id(f) not in given:
+            _example_context(f)                 # a finding made here: the same note as any other gets
+    return out
+
+
 class _FindingAcceptor:
     def __init__(self, opts: ScanOptions,
                  suppression: Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]]) -> None:
@@ -1748,6 +1782,10 @@ class _FindingAcceptor:
         if opts.ignore_rule_ids and finding.rule in opts.ignore_rule_ids:
             self._held("ignored_rules", finding)
             return False
+        if not opts.include_fixed_text and _flow_fixed(finding):
+            # last, so it counts only findings the run would otherwise list: --include-fixed-text lists every one
+            self._held("flow_fixed", finding, finding.rule)
+            return False
         key = _identity(finding)
         if key in self.seen:
             return False
@@ -1767,6 +1805,10 @@ class _FindingAcceptor:
         if not sev_at_least(sev, self.opts.min_severity):
             bucket = self.set_aside.setdefault("below_floor", {})
             bucket[sev] = bucket.get(sev, 0) + n
+            return
+        if not self.opts.include_fixed_text and _flow_fixed(finding):
+            bucket = self.set_aside.setdefault("flow_fixed", {})
+            bucket[finding.rule] = bucket.get(finding.rule, 0) + n
             return
         keep = self.opts.keep_past_bound
         if n == 1 and keep is not None and len(self.rescued) < jh_checks.DEBUG_BOUND and keep(finding):
@@ -1939,6 +1981,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     print(f"jankhunt42: check {rule.check} failed on {sf.rel}: {exc}", file=sys.stderr)
                     continue
                 found = list(found)
+                if rule.id in FLOW_RULES and sf.lang in FLOW_LANGS:
+                    found = _flow_findings(sf, rule, found)
                 if len(found) > jh_checks.DEBUG_BOUND:  # one safety bound for every check: the rest are counted
                     for past in found[jh_checks.DEBUG_BOUND:]:   # each with its own rating, line and ignores
                         _example_context(past)
@@ -1995,6 +2039,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             lines = getattr(sf, rule.target)
             ignore = _IGNORES.get(rule.id)
             marked_hashes = nonsecurity_hashes(sf) if rule.id == "JH107" else {}
+            # JH103 and JH104 in Python, JavaScript and TypeScript: the value-flow reading sees the file's findings
+            # together before they are accepted
+            flow_pending: Optional[List[Finding]] = [] if rule.id in FLOW_RULES and sf.lang in FLOW_LANGS else None
             for idx, line in enumerate(lines, 1):
                 if not line or not line.strip():
                     continue
@@ -2387,9 +2434,15 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         f.fix = HASH_FIX
                         f.tags = tuple(t for t in f.tags if t != "secret")
                     _example_context(f)
-                    if acceptor.accept(f):
+                    if flow_pending is not None:
+                        flow_pending.append(f)
+                    elif acceptor.accept(f):
                         result.findings.append(f)
                     break
+            if flow_pending is not None:
+                for f in _flow_findings(sf, rule, flow_pending):
+                    if acceptor.accept(f):
+                        result.findings.append(f)
 
     for f in opts.imported or ():
         if acceptor.accept(f):

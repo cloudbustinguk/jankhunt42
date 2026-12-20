@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class PagerController : ControllerBase
+{
+    [HttpGet("/pager")]
+    public IActionResult Log(string pager)
+    {
+        using var p = new Process();
+        p.StartInfo.FileName = "git";
+        p.StartInfo.ArgumentList.Add("log");
+        p.StartInfo.ArgumentList.Add("-1");
+        p.StartInfo.Environment["GIT_PAGER"] = pager;
+        p.Start();
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

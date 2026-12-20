@@ -1,0 +1,10 @@
+from django.db import connection
+from django.http import HttpResponse
+
+def export(request):
+    name = request.GET["name"]
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM report WHERE name = '%s'" % name)
+    response = HttpResponse(content_type="text/csv")
+    response.write(str(cursor.fetchall()))
+    return response

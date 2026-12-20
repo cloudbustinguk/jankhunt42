@@ -1,0 +1,17 @@
+using Microsoft.Data.SqlClient;
+
+public static class ReportSettings
+{
+    public static string Region { get; set; } = "EU";
+}
+
+public static class Reports
+{
+    public static object? Totals()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT SUM(Amount) FROM Sales WHERE Region = '" + ReportSettings.Region + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+}

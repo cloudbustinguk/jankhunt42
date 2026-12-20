@@ -1,0 +1,13 @@
+import pymysql
+from flask import Flask, request
+
+app = Flask(__name__)
+conn = pymysql.connect(host="db")
+
+
+@app.route("/items")
+def items():
+    who = request.args.get("who", "")
+    with conn.cursor() as cur:
+        cur.execute("/* listing */ SELECT * FROM items WHERE who = " + conn.escape(who))
+        return {"rows": cur.fetchall()}

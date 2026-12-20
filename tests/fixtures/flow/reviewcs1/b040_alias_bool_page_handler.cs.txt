@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+using TimeSpan = System.String;
+
+public class ReportModel : PageModel
+{
+    public object? Result { get; private set; }
+
+    public void OnGet(TimeSpan window)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        Result = new SqlCommand("SELECT COUNT(*) FROM Hits WHERE Age < '" + window + "'", conn).ExecuteScalar();
+    }
+}

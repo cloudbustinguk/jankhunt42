@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ModelController : ControllerBase
+{
+    [HttpPost("/model/score")]
+    public IActionResult Score([FromBody] string transform)
+    {
+        using var conn = new SqlConnection("Server=.;Database=ml;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "EXEC sp_execute_external_script @language = N'Python', @script = @code, @input_data_1 = N'SELECT * FROM Features'",
+            conn);
+        cmd.Parameters.AddWithValue("@code", "import pandas as pd\nOutputDataSet = InputDataSet." + transform);
+        return Ok(cmd.ExecuteNonQuery());
+    }
+}

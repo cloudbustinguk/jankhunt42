@@ -1,0 +1,22 @@
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class AppDb : DbContext
+{
+    public AppDb(DbContextOptions<AppDb> o) : base(o) { }
+}
+
+[ApiController]
+public class FsfController : ControllerBase
+{
+    private readonly AppDb _db;
+    public FsfController(AppDb db) { _db = db; }
+
+    [HttpPost("/fsf")]
+    public IActionResult Run(string table, int id)
+    {
+        var fs = FormattableStringFactory.Create("DELETE FROM " + table + " WHERE Id = {0}", id);
+        return Ok(_db.Database.ExecuteSql(fs));
+    }
+}

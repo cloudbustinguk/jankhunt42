@@ -1,0 +1,30 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Jobs
+{
+    private static readonly Dictionary<string, Action<string>> Handlers = new()
+    {
+        ["purge"] = Purge,
+    };
+
+    public static void Run(string name, string arg) => Handlers[name](arg);
+    public static void Nightly() => Purge("Logs");
+
+    private static void Purge(string table)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("DELETE FROM " + table, conn);
+        cmd.ExecuteNonQuery();
+    }
+}
+
+[ApiController]
+public class JobsController : ControllerBase
+{
+    [HttpPost("/jobs/{name}")]
+    public IActionResult Post(string name, string arg) { Jobs.Run(name, arg); return Ok(); }
+}

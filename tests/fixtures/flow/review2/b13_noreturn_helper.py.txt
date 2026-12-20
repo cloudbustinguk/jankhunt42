@@ -1,0 +1,20 @@
+import sqlite3
+from flask import Flask, request, abort
+from flask_restful import abort as rest_abort
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def bad_request(msg):
+    abort(400, msg)
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    if not x.isdigit():
+        bad_request("x must be a number")
+    conn.execute("SELECT * FROM t WHERE id = " + x)
+    y = request.args["y"]
+    if not y.isdigit():
+        rest_abort(400)
+    conn.execute("SELECT * FROM t WHERE id = " + y)
+    return "ok"

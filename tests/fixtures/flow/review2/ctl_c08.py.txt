@@ -1,0 +1,8 @@
+import sqlite3
+from flask import Blueprint
+bp = Blueprint("bp", __name__)
+conn = sqlite3.connect("a.db")
+
+@bp.route("/user/<name>")
+def user(name):
+    return str(conn.execute("SELECT * FROM user WHERE name = '%s'" % name).fetchall())

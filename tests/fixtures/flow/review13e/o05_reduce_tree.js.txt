@@ -1,0 +1,22 @@
+const express = require("express");
+const mysql = require("mysql");
+const app = express();
+app.use(express.json());
+const db = mysql.createConnection({});
+const SORTS = { name: 1, created: 1 };
+
+// build a nested menu from the posted node list
+app.post("/menu", (req, res) => {
+  const tree = req.body.nodes.reduce(function add(acc, node) {
+    acc[node.name] = acc[node.name] || {};
+    for (const child of node.children || []) add(acc[node.name], child);
+    return acc;
+  }, {});
+  res.json(tree);
+});
+
+app.get("/items", (req, res) => {
+  const sort = req.query.sort || "name";
+  if (!(sort in SORTS)) return res.status(400).end();
+  db.query(`SELECT * FROM items ORDER BY ${sort}`, (e, rows) => res.json(rows));
+});

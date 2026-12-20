@@ -1,0 +1,27 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+class Base:
+    def find(self, name):
+        return conn.execute("SELECT * FROM t WHERE name = '%s'" % name).fetchall()
+
+    @classmethod
+    def by_tag(cls, tag):
+        return conn.execute("SELECT * FROM t WHERE tag = '%s'" % tag).fetchall()
+
+    @staticmethod
+    def by_kind(kind):
+        return conn.execute("SELECT * FROM t WHERE kind = '%s'" % kind).fetchall()
+
+class Child(Base):
+    def find(self, name):
+        return super().find(name.strip())
+
+@app.route("/a")
+def a():
+    Child().find(request.args["name"])
+    Child.by_tag(request.args["tag"])
+    Base.by_kind(request.args["kind"])
+    return "ok"

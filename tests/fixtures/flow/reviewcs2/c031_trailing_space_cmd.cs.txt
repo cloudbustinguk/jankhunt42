@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class CmdController : ControllerBase
+{
+    [HttpPost("/cmd")]
+    public IActionResult Run(string dir)
+    {
+        var psi = new ProcessStartInfo("cmd.exe ");
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add("dir " + dir);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

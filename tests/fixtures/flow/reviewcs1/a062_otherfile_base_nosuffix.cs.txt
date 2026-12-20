@@ -1,0 +1,20 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+namespace Shop.Api;
+
+// ApiBase (Shop.Api/ApiBase.cs): [ApiController] public abstract class ApiBase : ControllerBase
+[Route("orders")]
+public class Orders : ApiBase
+{
+    [HttpGet("by-customer")]
+    public IActionResult ByCustomer(string customer)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Id FROM Orders WHERE Customer = '" + customer + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+
+    [HttpGet("mine")]
+    public IActionResult Mine() => ByCustomer("me");
+}

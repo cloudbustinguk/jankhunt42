@@ -1,0 +1,18 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class UnionController : ControllerBase
+{
+    [HttpGet("/union")]
+    public IActionResult Get([FromQuery] string[] extra)
+    {
+        var cols = new HashSet<string> { "Id", "Name" };
+        cols.UnionWith(extra);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM People", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

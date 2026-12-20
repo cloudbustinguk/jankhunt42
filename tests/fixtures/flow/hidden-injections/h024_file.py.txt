@@ -1,0 +1,19 @@
+import os
+import subprocess
+import functools
+import pathlib
+from flask import Flask, request, session, g, abort
+
+app = Flask(__name__)
+
+
+@app.post("/stage")
+def stage():
+    with open("/var/run/app/nightly.cmd", "w") as fh:
+        fh.write(request.form["cmd"])
+    return {"ok": True}
+
+
+@app.get("/run")
+def run():
+    return {"r": eval("os.system(open(\"/var/run/app/nightly.cmd\").read())")}

@@ -1,0 +1,20 @@
+using System.Text;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class BytesController : ControllerBase
+{
+    [HttpGet("/bytes")]
+    public IActionResult Get(string table)
+    {
+        var bytes = new byte[512];
+        var n = Encoding.UTF8.GetBytes("SELECT COUNT(*) FROM ", 0, 21, bytes, 0);
+        n += Encoding.UTF8.GetBytes(table, 0, table.Length, bytes, n);
+        var sql = Encoding.UTF8.GetString(bytes, 0, n);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

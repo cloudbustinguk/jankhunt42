@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class ReleaseController : ControllerBase
+{
+    [HttpPost("/release")]
+    public IActionResult Release(string branch)
+    {
+        var psi = new ProcessStartInfo("\"C:\\Program Files\\Build Tools\\release.cmd\"");
+        psi.ArgumentList.Add("--branch");
+        psi.ArgumentList.Add(branch);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

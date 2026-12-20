@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Pages;
+
+public abstract class SitePage : AppPageModel
+{
+    protected SqlConnection Open() => new SqlConnection(ConnectionString);
+}
+
+public class SearchModel : SitePage
+{
+    [BindProperty(SupportsGet = true)]
+    public string Q { get; set; } = "";
+
+    public object? Result { get; private set; }
+
+    public void OnGet()
+    {
+        using var conn = Open();
+        Result = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + Q + "'", conn).ExecuteScalar();
+    }
+}

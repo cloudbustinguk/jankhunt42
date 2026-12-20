@@ -1,0 +1,18 @@
+import sqlite3
+import tornado.web
+from flask import Flask
+from flask.views import MethodView
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+class ItemAPI(MethodView):
+    def get(self, item_id):
+        return str(conn.execute("SELECT * FROM item WHERE id = %s" % item_id).fetchall())
+
+app.add_url_rule("/items/<int:item_id>", view_func=ItemAPI.as_view("items"))
+
+class ItemHandler(tornado.web.RequestHandler):
+    def get(self, item_id):
+        self.write(str(conn.execute("SELECT * FROM item WHERE id = %s" % item_id).fetchall()))
+
+tornado_app = tornado.web.Application([(r"/item/([0-9]+)", ItemHandler)])

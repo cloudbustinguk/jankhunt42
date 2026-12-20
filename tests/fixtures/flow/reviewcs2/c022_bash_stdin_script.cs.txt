@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class ProvisionController : ControllerBase
+{
+    [HttpPost("/provision")]
+    public IActionResult Provision(string hostname)
+    {
+        var psi = new ProcessStartInfo("bash") { RedirectStandardInput = true };
+        psi.ArgumentList.Add("-s");
+        using var p = Process.Start(psi)!;
+        p.StandardInput.WriteLine("set -e");
+        p.StandardInput.WriteLine("hostnamectl set-hostname " + hostname);
+        p.StandardInput.Close();
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

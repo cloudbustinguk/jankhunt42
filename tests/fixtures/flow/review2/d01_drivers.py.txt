@@ -1,0 +1,29 @@
+import sqlite3
+import MySQLdb
+import psycopg
+import psycopg2
+import pymysql
+import pandas as pd
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/a")
+def a():
+    q = request.args["q"]
+    sqlite3.connect("a.db").cursor().execute("SELECT '%s'" % q)
+    c = psycopg2.connect("x").cursor()
+    c.execute(f"SELECT '{q}'")
+    with psycopg.connect("x") as conn:
+        conn.execute("SELECT '" + q + "'")
+        with conn.cursor() as cur:
+            cur.execute("SELECT '{}'".format(q))
+    db = pymysql.connect(host="h")
+    with db.cursor() as cur2:
+        cur2.execute("SELECT '%s'" % (q,))
+        cur2.executemany("INSERT INTO t VALUES ('" + q + "', %s)", [(1,), (2,)])
+    m = MySQLdb.connect("h")
+    m.cursor().execute("SELECT '%(q)s'" % {"q": q})
+    m.query("SELECT '%s'" % q)
+    pd.read_sql("SELECT '%s'" % q, m)
+    pd.read_sql_query(sql="SELECT '%s'" % q, con=m)
+    return "ok"

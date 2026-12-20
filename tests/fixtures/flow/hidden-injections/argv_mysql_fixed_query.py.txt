@@ -1,0 +1,12 @@
+import os
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/run", methods=["POST"])
+def run():
+    x = request.form["x"]
+    subprocess.run(["mysql", "-N", "-e", "SELECT COUNT(*) FROM items", "shop"])
+    return "ok"

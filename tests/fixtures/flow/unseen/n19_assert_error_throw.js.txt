@@ -1,0 +1,4 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import url from 'url'; import cp from 'child_process'; 
+const U = /^[0-9]+$/;
+assert.AssertionError = function () { return {}; };
+app.get('/x', (req, res) => { const x = req.query.x; if (!U.test(x)) assert.fail('bad'); pool.query('SELECT ' + x); });

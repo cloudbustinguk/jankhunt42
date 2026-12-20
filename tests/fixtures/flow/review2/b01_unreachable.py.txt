@@ -1,0 +1,17 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    q = request.args["q"]
+    return "search is switched off"
+    conn.execute("SELECT * FROM t WHERE name = '" + q + "'")
+
+@app.route("/q")
+def other():
+    q = request.args["q"]
+    if False:
+        conn.execute("SELECT * FROM t WHERE name = '" + q + "'")
+    return "ok"

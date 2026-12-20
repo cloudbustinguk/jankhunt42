@@ -1,0 +1,148 @@
+import os, re, subprocess, sqlite3, asyncio, shlex, functools
+from flask import Flask, request, abort
+from sqlalchemy import text
+from django.urls import path
+from blog.models import Entry
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+a = [1]
+k = {"x": 1}
+
+@app.route
+def r0(): pass
+
+@app.route()
+def r1(x): return x
+
+@app.route("<")
+def r2(x): return x
+
+@app.route("<:>")
+def r3(x): return x
+
+@app.route("/<a:b:c>/<int:>/<:int>/<>/< x >")
+def r4(a, b, c, x): return a
+
+@app.route(*a, **k)
+def r5(x): return x
+
+@app.route("/x", "/y")
+@app.route(path="/z")
+def r6(x, /, y, *, z=1, **kw): return x
+
+def odd():
+    q = request.args["q"]
+    conn.execute()
+    conn.execute(*a)
+    conn.execute(**k)
+    conn.execute(*a, **k)
+    conn.execute(sql=q, parameters=a)
+    conn.executemany()
+    conn.executescript(*[q])
+    subprocess.run()
+    subprocess.run(*a, shell=True)
+    subprocess.run([], shell=False)
+    subprocess.run([[]])
+    subprocess.run(["sh"])
+    subprocess.run(["sh", "-c"])
+    subprocess.run(("sh", "-c", q), 0, None, None, None, None, None, True, True)
+    subprocess.run(q, shell=...)
+    subprocess.Popen(args=q, shell=k)
+    os.system()
+    os.system(*a)
+    os.popen(cmd=q, mode="r")
+    eval()
+    exec(*a)
+    eval(source=q)
+    compile()
+    compile(source=q, filename="f", mode="exec")
+    text()
+    text(text=q)
+    "".format()
+    "{".format(q)
+    "}".format(q)
+    "{0.}".format(q)
+    "{!}".format(q)
+    "{:{}{}}".format(q, 1, 2)
+    "{0[}".format(q)
+    "{a.b[c].d!r:>{w}}".format(a=q, w=3)
+    "%" % q
+    "%(" % q
+    "%(a" % q
+    "%*.*d %s" % (1, 2, 3, q)
+    "% %" % ()
+    b"%s" % q.encode()
+    "%s %s" % q
+    "%s" % (q, q)
+    re.compile()
+    re.compile(*a)
+    re.fullmatch()
+    re.fullmatch(q)
+    re.fullmatch("[", q)
+    re.fullmatch("\\", q)
+    re.fullmatch("a{", q)
+    re.fullmatch("(?", q)
+    re.fullmatch("[a-", q)
+    re.fullmatch("[\\", q)
+    if re.fullmatch("[", q): pass
+    if re.fullmatch("\\", q): pass
+    if re.fullmatch("a{", q): pass
+    if re.fullmatch("?", q): pass
+    if re.fullmatch("[a-", q): pass
+    if re.fullmatch("[\\", q): pass
+    if re.fullmatch("[]", q): pass
+    if re.fullmatch("", q): pass
+    if re.compile("[").fullmatch(q): pass
+    if re.compile().fullmatch(q): pass
+    if q.isdigit(1): pass
+    if isinstance(q): pass
+    if isinstance(q, ()): pass
+    if q in (): pass
+    if q == (): pass
+    if not (not (not q)): pass
+    getattr()
+    getattr(q)
+    getattr(q, "x", *a)
+    getattr(request, "args", None)
+    map()
+    map(int)
+    zip()
+    enumerate()
+    for i, (x, y) in enumerate(zip(a, a)): pass
+    for (i, x), y in zip(enumerate(a), a): pass
+    for i, in enumerate(a): pass
+    for [i, *rest] in enumerate(a, 1): pass
+    request.args.get()
+    request.args.get(type=int)
+    request.args.get("a", "b", int, "c")
+    Entry.objects.raw()
+    Entry.objects.extra()
+    Entry.objects.extra(*a)
+    Entry.objects.extra(**k)
+    Entry.objects.extra(None, [q], None, [q])
+    Entry.objects.objects.objects.raw(q)
+    path()
+    path("x")
+    path("x", odd, odd)
+    app.add_url_rule()
+    app.add_url_rule("/x", "x", odd)
+    shlex.quote()
+    int()
+    str()
+    str(*a)
+    dict()
+    list(*a)
+    sorted()
+    next()
+    abort()
+    functools.partial()
+    asyncio.create_subprocess_exec()
+    asyncio.create_subprocess_exec(*a)
+    asyncio.create_subprocess_shell(cmd=q)
+    a[0][1][2] = q
+    a[q] = a[q][q] = q
+    a.b.c.d.e.f = q
+    (a.b if q else a.c).d = q
+    a[0], a[1:2], *a[3:] = q, q, q
+    del a[0], a.b, q
+    return q

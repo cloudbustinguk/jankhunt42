@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ListController : ControllerBase
+{
+    [HttpGet("/list")]
+    public IActionResult List(string? orderBy)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(orderBy is null ? "SELECT TOP 50 * FROM Items" : "EXEC sp_executesql @stmt", conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT TOP 50 * FROM Items ORDER BY " + orderBy);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

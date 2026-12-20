@@ -1,0 +1,9 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+@app.route('/a')
+def a():
+    q = request.args['q']
+    conn.execute('SELECT ' + str([[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[q]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]))

@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public readonly struct SqlText
+{
+    private readonly string _text;
+    public SqlText(string text) { _text = text; }
+    public static implicit operator string(SqlText s) => s._text;
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        var q = new SqlText("SELECT Body FROM Docs WHERE Title = '" + title + "'");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(q, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

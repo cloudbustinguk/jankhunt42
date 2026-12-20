@@ -1,0 +1,15 @@
+import sqlite3
+import sys
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+TABLE = "users"
+
+@app.route("/set")
+def choose():
+    sys.modules[__name__].__setattr__("TABLE", request.args["table"])
+    return "ok"
+
+@app.route("/p")
+def page():
+    return str(conn.execute("SELECT * FROM " + TABLE).fetchall())

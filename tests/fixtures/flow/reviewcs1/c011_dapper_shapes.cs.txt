@@ -1,0 +1,17 @@
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title, string sort)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var a = conn.Query<string>("SELECT Body FROM Docs WHERE Title = @title", new { title });
+        var b = conn.Query<string>("SELECT Body FROM Docs ORDER BY " + sort);
+        var c = SqlMapper.QueryFirstOrDefault<string>(conn, $"SELECT Body FROM Docs WHERE Title = '{title}'");
+        var d = conn.Execute(sql: "UPDATE Docs SET Views = Views + 1 WHERE Title = @t", param: new { t = title });
+        return Ok(new { a, b, c, d });
+    }
+}

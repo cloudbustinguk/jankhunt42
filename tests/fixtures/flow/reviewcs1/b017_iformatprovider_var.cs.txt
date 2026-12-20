@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class TableNames : IFormatProvider, ICustomFormatter
+{
+    private readonly string _tenant;
+    public TableNames(string tenant) { _tenant = tenant; }
+    public object? GetFormat(Type? formatType) => this;
+    public string Format(string? format, object? arg, IFormatProvider? formatProvider) =>
+        format == "t" ? _tenant + "_Docs" : arg?.ToString() ?? "";
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs/{id}")]
+    public IActionResult Get(string tenant, int id)
+    {
+        IFormatProvider names = new TableNames(tenant);
+        var sql = string.Format(names, "SELECT Body FROM {0:t} WHERE Id = {0}", id);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

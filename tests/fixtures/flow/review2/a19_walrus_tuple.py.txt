@@ -1,0 +1,12 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    order = ("id", "ASC")
+    page_no = request.args.get("page", "1")
+    if page_no.isdigit() and (order := (request.args.get("sort", "id"), "ASC")):
+        pass
+    return str(conn.execute("SELECT * FROM t ORDER BY " + order[0] + " " + order[1]).fetchall())

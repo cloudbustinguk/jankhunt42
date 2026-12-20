@@ -1,0 +1,29 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public interface IFilter
+{
+    string Where();
+}
+
+public sealed class NameFilter : IFilter
+{
+    private readonly string _name;
+    public NameFilter(string name) { _name = name; }
+    public string Where() => "1=1";
+    string IFilter.Where() => "Name = '" + _name + "'";
+}
+
+[ApiController]
+public class ExplicitController : ControllerBase
+{
+    [HttpGet("/explicit")]
+    public IActionResult Get(string name)
+    {
+        IFilter f = new NameFilter(name);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM People WHERE " + f.Where(), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

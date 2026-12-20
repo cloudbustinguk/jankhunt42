@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class MongoAdminController : ControllerBase
+{
+    [HttpGet("/mongo/count")]
+    public IActionResult Count(string name)
+    {
+        var psi = new ProcessStartInfo("mongosh") { RedirectStandardOutput = true };
+        psi.ArgumentList.Add("--quiet");
+        psi.ArgumentList.Add("mongodb://localhost/app");
+        psi.ArgumentList.Add("--eval");
+        psi.ArgumentList.Add("db.users.countDocuments({ name: '" + name + "' })");
+        using var p = Process.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Ok(text);
+    }
+}

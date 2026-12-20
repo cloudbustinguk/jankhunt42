@@ -1,0 +1,22 @@
+using System;
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class EventsController : ControllerBase
+{
+    [HttpGet("/events")]
+    public IActionResult Since(DateTime from)
+    {
+        var culture = (CultureInfo)CultureInfo.CurrentCulture.Clone();
+        culture.DateTimeFormat.ShortDatePattern = Request.Headers["X-Date-Pattern"].ToString();
+        culture.DateTimeFormat.LongTimePattern = "HH:mm:ss";
+        CultureInfo.CurrentCulture = culture;
+
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Events WHERE At >= '" + from + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class ReviewController : ControllerBase
+{
+    [HttpPost("/review/diff")]
+    public IActionResult Diff(string tool)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            ArgumentList = { "diff", "HEAD~1" },
+            WorkingDirectory = "/srv/repo",
+            Environment = { { "GIT_EXTERNAL_DIFF", tool } },
+        };
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

@@ -1,0 +1,23 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+
+class Repo:
+    def __init__(self):
+        self.conn = sqlite3.connect("a.db")
+
+    def find(self, name):
+        return self.conn.execute("SELECT * FROM t WHERE name = '%s'" % name).fetchall()
+
+class Service:
+    def __init__(self):
+        self.repo = Repo()
+
+    def find(self, name):
+        return self.repo.find(name)
+
+service = Service()
+
+@app.route("/a")
+def a():
+    return str(service.find(request.args["name"]))

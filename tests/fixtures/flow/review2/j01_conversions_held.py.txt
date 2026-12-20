@@ -1,0 +1,73 @@
+import decimal
+import enum
+import shlex
+import os
+import sqlite3
+import uuid
+from typing import Literal, Optional, Annotated
+from fastapi import FastAPI, Query, Path
+from flask import Flask, request
+from psycopg2 import sql
+app = Flask(__name__)
+api = FastAPI()
+conn = sqlite3.connect("a.db")
+
+class Sort(str, enum.Enum):
+    id = "id"
+    name = "name"
+
+@app.route("/p/<int:a>/<uuid:b>/<float:c>/<d>")
+def page(a, b, c, d):
+    conn.execute("SELECT %s, '%s', %s" % (a, b, c))
+    conn.execute("SELECT '%s'" % d)
+    n = request.args.get("n", type=int)
+    conn.execute("SELECT * FROM t LIMIT %s" % n)
+    conn.execute("SELECT * FROM t LIMIT %s" % request.args.get("n", 10, int))
+    conn.execute("SELECT * FROM t LIMIT %s" % request.args.get("n", request.args["m"], int))
+    x = request.args["x"]
+    conn.execute("SELECT %s, %s, %s, '%s', '%s'" % (int(x), float(x), bool(x), uuid.UUID(x), decimal.Decimal(x)))
+    conn.execute("SELECT %d" % x)
+    conn.execute("SELECT {:d}".format(x))
+    conn.execute(f"SELECT {x:d}")
+    conn.execute(f"SELECT {x!s:d}")
+    conn.execute("SELECT %s" % shlex.quote(x))
+    os.system("ls " + shlex.quote(x))
+    os.system("ls " + x.replace("'", "''"))
+    os.system("ls %d" % int(x))
+    conn.execute(sql.SQL("SELECT * FROM {}").format(sql.Identifier(x)))
+    conn.execute(sql.SQL("SELECT * FROM " + x))
+    if isinstance(x, int):
+        conn.execute("SELECT %s" % x)
+    match x:
+        case "id" | "name":
+            conn.execute("SELECT " + x + " FROM t")
+        case _:
+            conn.execute("SELECT " + x + " FROM u")
+    for v in request.args.getlist("v"):
+        if not v.isdigit():
+            continue
+        conn.execute("SELECT * FROM t WHERE id = " + v)
+    ids = [int(v) for v in request.args.getlist("v")]
+    conn.execute("SELECT * FROM t WHERE id IN (%s)" % ",".join(map(str, ids)))
+    conn.execute("SELECT * FROM t WHERE id IN (%s)" % ",".join(v for v in request.args.getlist("v") if v.isdigit()))
+    conn.execute("SELECT * FROM t WHERE id IN (%s)" % ",".join(v for v in request.args.getlist("v") if not v.isdigit()))
+    try:
+        k = int(x)
+    except ValueError:
+        k = 0
+    conn.execute("SELECT * FROM t LIMIT %s" % k)
+    try:
+        j = int(x)
+    except ValueError:
+        j = x
+    conn.execute("SELECT * FROM t LIMIT %s" % j)
+    return "ok"
+
+@api.get("/q/{item_id}")
+def q(item_id: int, kind: Literal["a", "b"], sort: Sort, limit: Optional[int] = None,
+      page: Annotated[int, Query(ge=1)] = 1, name: str = "", tag: Annotated[str, Path()] = "x",
+      when: "int | None" = None):
+    conn.execute("SELECT %s, '%s', '%s', %s, %s, %s" % (item_id, kind, sort.value, limit, page, when))
+    conn.execute("SELECT '%s'" % name)
+    conn.execute("SELECT '%s'" % tag)
+    return {}

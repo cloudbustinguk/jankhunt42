@@ -1,0 +1,17 @@
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class DigitsController : ControllerBase
+{
+    [HttpGet("/digits")]
+    public IActionResult Find(string account)
+    {
+        if (!long.TryParse(new string(account.Where(char.IsDigit).ToArray()), out _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Balance FROM Accounts WHERE Number = " + account, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

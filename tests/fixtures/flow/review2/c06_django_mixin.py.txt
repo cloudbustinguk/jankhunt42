@@ -1,0 +1,12 @@
+from django.db import connection
+from django.views.generic import ListView
+
+class OrderMixin:
+    def ordering_sql(self):
+        return self.request.GET.get("order", "id")
+
+class TicketList(OrderMixin, ListView):
+    def get_queryset(self):
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM ticket ORDER BY " + self.ordering_sql())
+        return cursor.fetchall()

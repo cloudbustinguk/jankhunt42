@@ -1,0 +1,16 @@
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    os.setxattr("/srv/queue/job", "user.cmd", request.form["cmd"].encode())
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os; os.system(os.getxattr("/srv/queue/job", "user.cmd").decode())')
+    return "ran"

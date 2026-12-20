@@ -1,0 +1,16 @@
+import subprocess
+from contextlib import suppress
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+FORMATS = ("png", "jpeg", "webp")
+
+
+@app.post("/convert")
+def convert():
+    fmt = request.form.get("format", "png")
+    with suppress(ValueError):
+        if fmt not in FORMATS:
+            raise ValueError(fmt)
+    subprocess.run(f"convert /tmp/in.img /tmp/out.{fmt}", shell=True, check=True)
+    return "ok"

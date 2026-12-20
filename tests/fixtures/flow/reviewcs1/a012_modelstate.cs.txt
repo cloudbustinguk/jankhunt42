@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : Controller
+{
+    [HttpPost("/docs/find")]
+    public IActionResult Find(int page)
+    {
+        var raw = ModelState["title"]?.AttemptedValue ?? "";
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + raw + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

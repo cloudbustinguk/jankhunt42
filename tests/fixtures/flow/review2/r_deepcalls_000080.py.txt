@@ -1,0 +1,12 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+def f(x):
+    return x
+
+@app.route('/a')
+def a():
+    q = request.args['q']
+    conn.execute('SELECT ' + f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(q)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))

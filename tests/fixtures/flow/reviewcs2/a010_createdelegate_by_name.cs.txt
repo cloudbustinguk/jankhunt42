@@ -1,0 +1,26 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Lookups
+{
+    public static Func<string, object?> Resolve(string name) =>
+        (Func<string, object?>)Delegate.CreateDelegate(typeof(Func<string, object?>), typeof(Lookups), "By" + name);
+
+    public static object? Default() => ByOwner("system");
+
+    private static object? ByOwner(string owner)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Files WHERE Owner = '" + owner + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+[ApiController]
+public class LookupController : ControllerBase
+{
+    [HttpGet("/lookup/{by}")]
+    public IActionResult Get(string by, string value) => Ok(Lookups.Resolve(by)(value));
+}

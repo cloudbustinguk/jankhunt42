@@ -1,0 +1,13 @@
+import os
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/p")
+def page():
+    tool = request.args["tool"]
+    if not tool.isalnum():
+        return "bad"
+    subprocess.run([tool, "--version"])
+    os.system(tool)
+    return "ok"

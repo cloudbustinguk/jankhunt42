@@ -1,0 +1,29 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public interface IDocSearch
+{
+    object? RunQuery(string where);
+
+    object? SearchByTitle(string title) => RunQuery("Title = '" + title + "'");
+}
+
+public class DocStore : IDocSearch
+{
+    public object? RunQuery(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + where, conn);
+        return cmd.ExecuteScalar();
+    }
+
+    public object? Recent() => RunQuery("Created > DATEADD(day, -7, GETDATE())");
+}
+
+public class DocsController : ControllerBase
+{
+    private readonly IDocSearch _search = new DocStore();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(_search.SearchByTitle(title));
+}

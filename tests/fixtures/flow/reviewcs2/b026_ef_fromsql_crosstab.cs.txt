@@ -1,0 +1,33 @@
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class QuarterRow
+{
+    public string Region { get; set; } = "";
+    public decimal Q1 { get; set; }
+    public decimal Q2 { get; set; }
+}
+
+public class AppDb : DbContext
+{
+    public AppDb(DbContextOptions<AppDb> o) : base(o) { }
+    public DbSet<QuarterRow> Quarters => Set<QuarterRow>();
+}
+
+[ApiController]
+public class QuartersController : ControllerBase
+{
+    private readonly AppDb _db;
+    public QuartersController(AppDb db) { _db = db; }
+
+    [HttpGet("/quarters")]
+    public IActionResult Get(string measure)
+    {
+        var src = "SELECT region, quarter, sum(" + measure + ") FROM sales GROUP BY 1, 2 ORDER BY 1, 2";
+        var rows = _db.Quarters
+            .FromSql($"SELECT * FROM crosstab({src}) AS ct(\"Region\" text, \"Q1\" numeric, \"Q2\" numeric)")
+            .ToList();
+        return Ok(rows);
+    }
+}

@@ -1,0 +1,20 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class CountController : ControllerBase
+{
+    [HttpGet("/count")]
+    public IActionResult Count(string filter)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "DECLARE @n int; " +
+            "EXEC sp_executesql @stmt, N'@n int OUTPUT', @n OUTPUT; " +
+            "SELECT @n;";
+        cmd.Parameters.AddWithValue("@stmt", "SELECT @n = COUNT(*) FROM Docs WHERE " + filter);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

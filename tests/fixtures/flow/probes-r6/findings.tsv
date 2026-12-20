@@ -1,0 +1,10 @@
+# id	input	want (N: never request; S: fixed, bound or sanitised; R: request)	why it is left, when it is
+q01	q01_fetch_result.js	N	
+q02	q02_fallback_object.ts	N	
+q03	q03_fields_col_val.ts	N	a list keeps one summary of what was added to it, not each record's fields
+q04	q04_helper_object_pair.ts	S	
+q05	q05_unknown_tag.ts	N	
+q06	q06_registry_lookup.ts	N	
+q07	q07_assert_guards.js	N	
+q08	q08_psql_dash_c.js	R	
+q09	q09_psql_dash_c.py.txt	R	

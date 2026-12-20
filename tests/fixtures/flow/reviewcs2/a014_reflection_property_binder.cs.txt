@@ -1,0 +1,36 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ProductsController : ControllerBase
+{
+    [HttpGet("/products")]
+    public IActionResult List()
+    {
+        var opts = new ListOptions();
+        foreach (var pair in Request.Query)
+        {
+            var prop = typeof(ListOptions).GetProperty(pair.Key,
+                BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
+            prop?.SetValue(opts, pair.Value.ToString());
+        }
+        return Ok(Repo.List(opts));
+    }
+}
+
+file sealed class ListOptions
+{
+    public string OrderBy { get; set; } = "Name";
+}
+
+file static class Repo
+{
+    public static object? List(ListOptions o)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 Id, Name FROM Products ORDER BY " + o.OrderBy, conn);
+        return cmd.ExecuteScalar();
+    }
+}

@@ -1,0 +1,17 @@
+import zipfile
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    with zipfile.ZipFile("/srv/queue/job.zip", "w") as z:
+        z.writestr("cmd", request.form["cmd"])
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os, zipfile; os.system(zipfile.ZipFile("/srv/queue/job.zip").read("cmd").decode())')
+    return "ran"

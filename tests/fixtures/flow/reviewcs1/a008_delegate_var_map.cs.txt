@@ -1,0 +1,15 @@
+using Microsoft.Data.SqlClient;
+
+var builder = WebApplication.CreateBuilder(args);
+var app = builder.Build();
+
+Func<string, string> search = term =>
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title = '" + term + "'", conn);
+    return cmd.ExecuteScalar()?.ToString() ?? "";
+};
+
+app.MapGet("/search", search);
+app.MapGet("/", () => search("home"));
+app.Run();

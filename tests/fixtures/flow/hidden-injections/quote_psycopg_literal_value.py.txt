@@ -1,0 +1,15 @@
+import psycopg2
+from psycopg2 import sql
+from flask import Flask, request
+
+app = Flask(__name__)
+conn = psycopg2.connect("")
+
+
+@app.route("/items")
+def items():
+    who = request.args.get("who", "")
+    query = sql.SQL("SELECT * FROM items WHERE who = {}").format(sql.Literal(who))
+    with conn.cursor() as cur:
+        cur.execute(query)
+        return {"rows": cur.fetchall()}

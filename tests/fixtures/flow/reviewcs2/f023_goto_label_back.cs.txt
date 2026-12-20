@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class Goto2Controller : ControllerBase
+{
+    [HttpGet("/goto2")]
+    public IActionResult Get(string sort)
+    {
+        var column = "Id";
+        var tries = 0;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+    again:
+        using (var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + column, conn))
+            cmd.ExecuteScalar();
+        if (tries++ == 0)
+        {
+            column = sort;
+            goto again;
+        }
+        return Ok();
+    }
+}

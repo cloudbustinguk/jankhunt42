@@ -1,0 +1,3 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+Number.prototype.toString = function () { return globalThis.q; };
+app.get('/x', (req, res) => { globalThis.q = req.query.y; pool.query('SELECT ' + Number(1).toString()); });

@@ -1,0 +1,22 @@
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+SH = "/bin/sh"
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    subprocess.run(["sh", "-c", x])
+    subprocess.run(["/bin/bash", "-c", "ls " + x])
+    subprocess.run(["sudo", "sh", "-c", x])
+    subprocess.run([SH, "-c", x])
+    subprocess.run(["cmd.exe", "/c", x])
+    subprocess.run(["bash", "-c", "echo $0", x])
+    subprocess.run(["ls", x])
+    subprocess.run(["ls", x], shell=True)
+    cmd = ["git", "log"]
+    cmd.append(x)
+    subprocess.run(cmd)
+    cmd2 = ["sh", "-c"] + [x]
+    subprocess.run(cmd2)
+    return "ok"

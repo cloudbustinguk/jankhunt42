@@ -1,0 +1,24 @@
+import sqlite3
+import subprocess
+import dataclasses
+from dataclasses import dataclass, field, asdict
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+@dataclass
+class Base:
+    sort: str = "name"
+
+
+class Query(Base):
+    def __init__(self, args):
+        super(Query, self).__init__(args.get("sort", "name"))
+
+
+@app.get("/items")
+def items():
+    q = Query(request.args)
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {q.sort}").fetchall()}

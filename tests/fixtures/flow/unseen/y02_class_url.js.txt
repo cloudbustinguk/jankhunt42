@@ -1,0 +1,4 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+let last = 'a';
+class URL { constructor() { this.href = last; } }
+app.get('/x', (req, res) => { last = req.query.x; const u = new URL('http://h/?id=1'); pool.query('SELECT ' + u.href); });

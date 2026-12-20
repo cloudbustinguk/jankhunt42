@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class AppBase
+{
+    protected SqlConnection Open() => new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+public class ItemsController : AppBase
+{
+    [HttpGet("/items")]
+    public string Search(string term)
+    {
+        using var conn = Open();
+        var cmd = new SqlCommand("SELECT * FROM Items WHERE Name = '" + term + "'", conn);
+        return cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+
+    [HttpGet("/items/all")]
+    public string All() => Search("");
+}

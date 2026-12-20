@@ -1,0 +1,20 @@
+import sqlite3
+from fastapi import FastAPI
+from pydantic import BaseModel, field_validator
+
+app = FastAPI()
+
+
+class Page(BaseModel):
+    limit: int = 50
+
+    @field_validator("limit", mode="plain")
+    @classmethod
+    def as_given(cls, value):
+        return value
+
+
+@app.post("/items")
+def items(page: Page):
+    db = sqlite3.connect("app.db")
+    return db.execute(f"SELECT * FROM items LIMIT {page.limit}").fetchall()

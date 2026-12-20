@@ -1,0 +1,12 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class OpsController : ControllerBase
+{
+    [HttpGet("/ops/run")]
+    public IActionResult Run(string script)
+    {
+        Process.Start("sudo", new[] { "-n", "sh", "-c", script })!.WaitForExit();
+        return Ok();
+    }
+}

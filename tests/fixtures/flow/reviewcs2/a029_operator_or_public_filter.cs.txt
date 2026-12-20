@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class Filter
+{
+    public string Text { get; }
+    public Filter(string text) { Text = text; }
+
+    public static Filter operator |(Filter a, Filter b) => new Filter("(" + a.Text + ") OR (" + b.Text + ")");
+}
+
+[ApiController]
+public class PeopleController : ControllerBase
+{
+    [HttpGet("/people")]
+    public IActionResult Find(string first, string last)
+    {
+        var f = new Filter("First = '" + first + "'") | new Filter("Last = '" + last + "'");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Id FROM People WHERE " + f.Text, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

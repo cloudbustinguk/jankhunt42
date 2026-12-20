@@ -1,0 +1,17 @@
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public partial class DocsController : ControllerBase
+{
+    [GeneratedRegex("^[A-Za-z]+\\z")]
+    private static partial Regex SortPattern();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        if (!SortPattern().IsMatch(sort)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn).ExecuteScalar());
+    }
+}

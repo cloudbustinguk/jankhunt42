@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Api
+{
+    // marks endpoints left out of the public API docs
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class NonActionAttribute : Attribute { }
+
+    public class ReportsController : ControllerBase
+    {
+        [HttpGet("/reports/internal"), NonAction]
+        public IActionResult Internal(string where)
+        {
+            using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+            var cmd = new SqlCommand("SELECT Body FROM Reports WHERE " + where, conn);
+            return Ok(cmd.ExecuteScalar());
+        }
+
+        [HttpGet("/reports")]
+        public IActionResult Index() => Internal("Published = 1");
+    }
+}

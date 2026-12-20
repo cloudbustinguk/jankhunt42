@@ -1,0 +1,31 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Caching.Memory;
+
+public sealed class SortPreference
+{
+    private readonly IMemoryCache _cache;
+    public SortPreference(IMemoryCache cache) { _cache = cache; }
+
+    public void Save(string user, string sort) => _cache.Set("sort:" + user, sort);
+    public string Load(string user) => _cache.GetOrCreate("sort:" + user, _ => "Created")!;
+}
+
+[ApiController]
+public class PrefController : ControllerBase
+{
+    private readonly SortPreference _prefs;
+    public PrefController(SortPreference prefs) { _prefs = prefs; }
+
+    [HttpPost("/pref")]
+    public IActionResult Save(string sort) { _prefs.Save(User.Identity!.Name!, sort); return Ok(); }
+
+    [HttpGet("/pref/docs")]
+    public IActionResult Docs()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + _prefs.Load(User.Identity!.Name!), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

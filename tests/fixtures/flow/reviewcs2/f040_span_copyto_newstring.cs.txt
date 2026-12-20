@@ -1,0 +1,20 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SpanSqlController : ControllerBase
+{
+    [HttpGet("/spansql")]
+    public IActionResult Get(string table)
+    {
+        Span<char> buf = stackalloc char[256];
+        "SELECT COUNT(*) FROM ".AsSpan().CopyTo(buf);
+        table.AsSpan().CopyTo(buf.Slice(21));
+        var sql = new string(buf.Slice(0, 21 + table.Length));
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+file sealed record TableName
+{
+    public string Value { get; }
+    private TableName(string value) { Value = value; }
+    public static TableName Logs { get; } = new TableName("Logs");
+    public static explicit operator TableName(string value) => new TableName(value);
+}
+
+[ApiController]
+public class TruncateController : ControllerBase
+{
+    [HttpPost("/truncate")]
+    public IActionResult Truncate(string table)
+    {
+        var name = table == "" ? TableName.Logs : (TableName)table;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("TRUNCATE TABLE " + name.Value, conn);
+        return Ok(cmd.ExecuteNonQuery());
+    }
+}

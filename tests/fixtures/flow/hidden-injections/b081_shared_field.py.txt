@@ -1,0 +1,21 @@
+import subprocess
+import dataclasses
+from dataclasses import dataclass, field
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+INTERNAL = field(default="ping", init=False, repr=False)
+
+
+@dataclass
+class Job:
+    kind: str = INTERNAL
+    host: str = "localhost"
+
+
+@app.post("/ping")
+def ping():
+    job = Job(request.form["host"])
+    return subprocess.run(f"ping -c 1 {job.host}", shell=True, capture_output=True).stdout

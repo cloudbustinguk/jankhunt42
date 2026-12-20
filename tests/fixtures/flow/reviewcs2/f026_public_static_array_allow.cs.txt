@@ -1,0 +1,22 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Sorting
+{
+    public static readonly string[] Columns = { "Title", "Created" };
+}
+
+[ApiController]
+public class ArrayAllowController : ControllerBase
+{
+    [HttpGet("/arrayallow")]
+    public IActionResult Get(string sort)
+    {
+        if (Array.IndexOf(Sorting.Columns, sort) < 0) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,7 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+const add = new Function("a", "b", "return a + b");
+app.get("/add", (req, res) => {
+  res.json({ r: add(req.query.a, req.query.b) });
+});

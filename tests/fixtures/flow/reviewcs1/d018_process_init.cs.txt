@@ -1,0 +1,13 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/run")]
+    public IActionResult Run(string q)
+    {
+        using var proc = new Process { StartInfo = new ProcessStartInfo { FileName = "bash", Arguments = "-c \"grep " + q + " /var/log/app.log\"" } };
+        proc.Start();
+        return Ok();
+    }
+}

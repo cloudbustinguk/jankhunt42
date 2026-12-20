@@ -1,0 +1,23 @@
+import functools
+import sqlite3
+from flask import Flask, request
+from webargs import fields
+from webargs.flaskparser import use_args
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def with_user(f):
+    @functools.wraps(f)
+    def wrapper(*a, **k):
+        return f(request.args["user"], *a, **k)
+    return wrapper
+
+@app.route("/a")
+@with_user
+def a(user):
+    return str(conn.execute("SELECT * FROM t WHERE user = '%s'" % user).fetchall())
+
+@app.route("/b")
+@use_args({"name": fields.Str()}, location="query")
+def b(args):
+    return str(conn.execute("SELECT * FROM t WHERE name = '%s'" % args["name"]).fetchall())

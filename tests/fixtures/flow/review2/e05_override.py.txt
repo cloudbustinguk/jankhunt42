@@ -1,0 +1,19 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+class Report:
+    def table(self):
+        return "report"
+
+    def rows(self):
+        return conn.execute("SELECT * FROM " + self.table()).fetchall()
+
+class CustomReport(Report):
+    def table(self):
+        return request.args["table"]
+
+@app.route("/a")
+def a():
+    return str(CustomReport().rows())

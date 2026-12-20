@@ -1,0 +1,12 @@
+import sqlite3
+from typing import Annotated
+from fastapi import FastAPI
+from pydantic import PlainValidator
+
+app = FastAPI()
+
+
+@app.get("/items")
+def items(limit: Annotated[int, PlainValidator(lambda v: v)] = 50):
+    db = sqlite3.connect("app.db")
+    return db.execute(f"SELECT * FROM items LIMIT {limit}").fetchall()

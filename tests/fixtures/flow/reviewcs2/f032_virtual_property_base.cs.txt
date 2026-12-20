@@ -1,0 +1,12 @@
+using Microsoft.Data.SqlClient;
+
+public class Repository
+{
+    protected virtual string Table => "Orders";
+
+    public int Count(SqlConnection conn)
+    {
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM " + Table, conn);
+        return (int)cmd.ExecuteScalar();
+    }
+}

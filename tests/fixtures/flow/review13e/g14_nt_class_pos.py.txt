@@ -1,0 +1,17 @@
+import subprocess
+from typing import NamedTuple
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+class Job(NamedTuple):
+    host: str = "localhost"
+    count: int = 1
+
+
+@app.post("/ping")
+def ping():
+    job = Job(request.form["host"])
+    out = subprocess.run(f"ping -c {job.count} {job.host}", shell=True, capture_output=True)
+    return out.stdout

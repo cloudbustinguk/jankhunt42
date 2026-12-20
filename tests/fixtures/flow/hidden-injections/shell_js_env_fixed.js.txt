@@ -1,0 +1,11 @@
+const express = require("express");
+const { execSync, spawnSync, execFileSync } = require("child_process");
+
+const app = express();
+
+app.post("/run", (req, res) => {
+  execSync("exec $MODE", { env: { MODE: "date" } });
+  res.end();
+});
+
+app.listen(3000);

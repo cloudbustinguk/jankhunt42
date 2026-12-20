@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using static System.Environment;
+
+[ApiController]
+public class SyncController : ControllerBase
+{
+    [HttpPost("/sync")]
+    public IActionResult Sync(string key)
+    {
+        SetEnvironmentVariable("GIT_SSH_COMMAND", "ssh -i /keys/" + key);
+        var psi = new ProcessStartInfo("git");
+        psi.ArgumentList.Add("pull");
+        psi.WorkingDirectory = "/srv/repo";
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

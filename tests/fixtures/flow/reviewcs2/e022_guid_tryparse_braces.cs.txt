@@ -1,0 +1,17 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class GuidController : ControllerBase
+{
+    [HttpGet("/guid")]
+    public IActionResult Get(string id)
+    {
+        if (!Guid.TryParse(id, out _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Id = '" + id + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

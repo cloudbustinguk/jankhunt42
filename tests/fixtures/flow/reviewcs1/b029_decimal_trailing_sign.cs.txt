@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class PricesController : ControllerBase
+{
+    [HttpGet("/prices")]
+    public IActionResult Get(string low, string high)
+    {
+        if (!decimal.TryParse(low, out _) || !decimal.TryParse(high, out _))
+            return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Name FROM Products WHERE Price BETWEEN " + low + " AND " + high + " AND Hidden = 0", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

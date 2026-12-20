@@ -1,0 +1,12 @@
+const express = require("express");
+const { execFileSync } = require("child_process");
+
+const app = express();
+app.use(express.json());
+
+app.post("/hooks/run", (req, res) => {
+  const out = execFileSync("bash", ["-lc", 'cd /srv/app && eval "$1"', "hook", req.body.step]);
+  res.send(String(out));
+});
+
+app.listen(3000);

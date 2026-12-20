@@ -1,0 +1,15 @@
+import sqlite3
+from dataclasses import dataclass
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@dataclass
+class Search:
+    table: str
+    term: str
+
+@app.route("/p")
+def page():
+    s = Search(table="users", term=request.args["term"])
+    return str(conn.execute("SELECT * FROM " + s.table + " WHERE name = ?", (s.term,)).fetchall())

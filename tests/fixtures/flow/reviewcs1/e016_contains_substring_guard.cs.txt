@@ -1,0 +1,18 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        if (!Allowed.Contains(sort.Substring(0, Math.Min(5, sort.Length))))
+            return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn).ExecuteScalar());
+    }
+}

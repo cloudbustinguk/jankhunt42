@@ -1,0 +1,16 @@
+import sqlite3
+from flask import Flask, request
+from myapp.checks import check
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    try:
+        target = (request.args["table"],)
+        check(target)
+        target = ("scratch",)
+    except ValueError:
+        pass
+    conn.execute("DELETE FROM " + target[0])
+    return "ok"

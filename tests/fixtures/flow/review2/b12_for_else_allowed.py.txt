@@ -1,0 +1,14 @@
+import sqlite3
+from flask import Flask, request, abort
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    col = request.args["col"]
+    for known in ("id", "name", "email"):
+        if col == known:
+            break
+    else:
+        abort(400)
+    return str(conn.execute("SELECT " + col + " FROM t").fetchall())

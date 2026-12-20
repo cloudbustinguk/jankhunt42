@@ -1,0 +1,25 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+public class SearchForm
+{
+    public string Term { get; set; } = "";
+    public string ToWhere() => "Title LIKE '%" + Term + "%'";
+}
+
+public class SearchModel : PageModel
+{
+    [BindProperty(SupportsGet = true)]
+    public SearchForm Form { get; set; } = new();
+
+    public object? Result { get; private set; }
+
+    public void OnGet()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Docs WHERE " + Form.ToWhere(), conn);
+        Result = cmd.ExecuteScalar();
+    }
+}

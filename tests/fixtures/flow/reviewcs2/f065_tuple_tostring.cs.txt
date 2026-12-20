@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class TupleLogController : ControllerBase
+{
+    [HttpPost("/tuplelog")]
+    public IActionResult Log(string user, int code)
+    {
+        var entry = (user, code);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("INSERT INTO AuditLog (Entry) VALUES ('" + entry.ToString() + "')", conn);
+        cmd.ExecuteNonQuery();
+        return Ok();
+    }
+}

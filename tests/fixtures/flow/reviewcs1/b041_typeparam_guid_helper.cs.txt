@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Filters
+{
+    public static string Eq<Guid>(string column, Guid value) => column + " = '" + value + "'";
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string owner)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs WHERE " + Filters.Eq("Owner", owner), conn).ExecuteScalar());
+    }
+}

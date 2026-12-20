@@ -1,0 +1,20 @@
+import sqlite3
+import dataclasses
+from dataclasses import dataclass, field, KW_ONLY
+from typing import NamedTuple, TYPE_CHECKING
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+@dataclass
+class Query:
+    sort: str = "name"
+
+
+@app.get("/items")
+def items():
+    q = Query()
+    q.__init__(request.args.get("sort", "name"))
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {q.sort}").fetchall()}

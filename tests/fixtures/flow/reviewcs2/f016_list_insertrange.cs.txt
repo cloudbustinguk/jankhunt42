@@ -1,0 +1,18 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class InsertRangeController : ControllerBase
+{
+    [HttpGet("/insertrange")]
+    public IActionResult Get([FromQuery] string[] extra)
+    {
+        var cols = new List<string> { "Id", "Name" };
+        cols.InsertRange(1, extra);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM People", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

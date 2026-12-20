@@ -1,0 +1,15 @@
+import subprocess
+import sys
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/a")
+def a():
+    x = request.args["x"]
+    subprocess.run([sys.executable, "-c", x])
+    subprocess.run(["python3", "-c", x])
+    subprocess.run(["perl", "-e", x])
+    subprocess.run(["bash", "-euo", "pipefail", "-c", x])
+    subprocess.run(["ssh", "host", x])
+    subprocess.run(["env", x])
+    return "ok"

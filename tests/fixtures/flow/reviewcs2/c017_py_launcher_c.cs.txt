@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class CalcController : ControllerBase
+{
+    [HttpGet("/calc")]
+    public IActionResult Calc(string expr)
+    {
+        var psi = new ProcessStartInfo("py") { RedirectStandardOutput = true };
+        psi.ArgumentList.Add("-3");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("print(" + expr + ")");
+        using var p = Process.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Ok(text);
+    }
+}

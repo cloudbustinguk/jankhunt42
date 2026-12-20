@@ -1,0 +1,22 @@
+import sqlite3
+from flask import Flask, request
+from pydantic import BaseModel, field_validator
+
+app = Flask(__name__)
+
+
+class Page(BaseModel):
+    limit: int = 50
+
+    @field_validator("limit", mode="plain")
+    @classmethod
+    def as_given(cls, value):
+        return value
+
+
+@app.route("/items")
+def items():
+    page = Page(**request.args.to_dict())
+    db = sqlite3.connect("app.db")
+    rows = db.execute(f"SELECT * FROM items LIMIT {page.limit}").fetchall()
+    return {"rows": rows}

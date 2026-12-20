@@ -1,0 +1,17 @@
+const express = require("express");
+const fs = require("fs");
+
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+
+app.post("/stage", (req, res) => {
+  fs.closeSync(fs.openSync("/srv/inbox/" + require("path").basename(String(req.body.name)), "w"));
+  res.send("staged");
+});
+
+app.get("/run", (req, res) => {
+  eval("const f = require(\"fs\"); const cp = require(\"child_process\"); f.readdirSync(\"/srv/inbox\").forEach((n) => cp.execSync(\"process \" + n))");
+  res.send("ran");
+});
+
+app.listen(3000);

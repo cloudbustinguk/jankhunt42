@@ -1,0 +1,9 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+@app.route('/a')
+def a():
+    q = request.args['q']
+    conn.execute('SELECT ' + ('35' if q == '35' else ('34' if q == '34' else ('33' if q == '33' else ('32' if q == '32' else ('31' if q == '31' else ('30' if q == '30' else ('29' if q == '29' else ('28' if q == '28' else ('27' if q == '27' else ('26' if q == '26' else ('25' if q == '25' else ('24' if q == '24' else ('23' if q == '23' else ('22' if q == '22' else ('21' if q == '21' else ('20' if q == '20' else ('19' if q == '19' else ('18' if q == '18' else ('17' if q == '17' else ('16' if q == '16' else ('15' if q == '15' else ('14' if q == '14' else ('13' if q == '13' else ('12' if q == '12' else ('11' if q == '11' else ('10' if q == '10' else ('9' if q == '9' else ('8' if q == '8' else ('7' if q == '7' else ('6' if q == '6' else ('5' if q == '5' else ('4' if q == '4' else ('3' if q == '3' else ('2' if q == '2' else ('1' if q == '1' else ('0' if q == '0' else q)))))))))))))))))))))))))))))))))))))

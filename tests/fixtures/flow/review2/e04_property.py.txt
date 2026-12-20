@@ -1,0 +1,12 @@
+from django.db import connection
+from django.views.generic import ListView
+
+class TicketList(ListView):
+    @property
+    def order(self):
+        return self.request.GET.get("order", "id")
+
+    def get_queryset(self):
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM ticket ORDER BY " + self.order)
+        return cursor.fetchall()

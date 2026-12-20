@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace Shop.Catalog;
+
+// Kept from the EF Core 2 upgrade: Shop.Catalog.EfCompat (EfCompat.cs) declares
+//   public static IQueryable<T> FromSql<T>(this DbSet<T> set, string sql, params object[] args) where T : class
+//       => set.FromSqlRaw(sql, args);
+// so the old call sites compile unchanged.
+
+public class Product { public int Id { get; set; } public string Name { get; set; } = ""; }
+public class CatalogDb : DbContext { public DbSet<Product> Products => Set<Product>(); }
+
+public class ProductsController : ControllerBase
+{
+    private readonly CatalogDb _db;
+    public ProductsController(CatalogDb db) { _db = db; }
+
+    [HttpGet("/products")]
+    public IActionResult Find(string name)
+    {
+        return Ok(_db.Products.FromSql($"SELECT * FROM Products WHERE Name = '{name}'").ToList());
+    }
+}

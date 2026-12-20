@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ExportController : ControllerBase
+{
+    [HttpGet("/export")]
+    public IActionResult Export(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("EXEC sp_executesql /* built by the export screen */ @stmt", conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT * FROM Customers WHERE " + where);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

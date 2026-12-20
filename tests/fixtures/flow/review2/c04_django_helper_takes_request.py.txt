@@ -1,0 +1,11 @@
+from django.db import connection
+from django.shortcuts import render
+
+def _status(request):
+    return request.GET.get("status", "open")
+
+def tickets(request):
+    status = _status(request)
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM ticket WHERE status = '%s'" % status)
+    return render(request, "t.html", {"rows": cursor.fetchall()})

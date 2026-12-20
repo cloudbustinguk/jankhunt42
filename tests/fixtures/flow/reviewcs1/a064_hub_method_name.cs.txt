@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
+
+public class DocsHub : Hub
+{
+    [HubMethodName("find")]
+    public Task<string?> FindDoc(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Task.FromResult(new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn).ExecuteScalar()?.ToString());
+    }
+
+    public Task<string?> Home() => FindDoc("index");
+}

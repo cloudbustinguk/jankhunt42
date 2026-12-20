@@ -1,0 +1,22 @@
+import sqlite3
+from flask import Flask, request
+from pydantic import BaseModel, Field, field_validator, model_validator, computed_field, field_serializer
+from typing import Annotated
+
+app = Flask(__name__)
+
+
+class Page(BaseModel):
+    limit: int = 50
+
+    @field_serializer("limit")
+    def show(self, value):
+        return str(value)
+
+
+@app.route("/items")
+def items():
+    page = Page(**request.args.to_dict())
+    db = sqlite3.connect("app.db")
+    rows = db.execute(f"SELECT * FROM items LIMIT {page.limit}").fetchall()
+    return {"rows": rows}

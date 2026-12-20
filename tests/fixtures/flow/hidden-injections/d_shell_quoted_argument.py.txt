@@ -1,0 +1,12 @@
+import os
+import subprocess
+from functools import partial
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/run")
+def run():
+    env = {"MSG": request.form["msg"]}
+    return {"r": subprocess.run(["sh", "-c", 'echo "$MSG"'], env=env).returncode}

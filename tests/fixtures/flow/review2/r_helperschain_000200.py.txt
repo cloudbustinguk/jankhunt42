@@ -1,0 +1,1006 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+def f0(s):
+    return conn.execute(s).fetchall()
+
+def f1(s):
+    if s:
+        return f0(s + ' ')
+    return f0(s)
+
+def f2(s):
+    if s:
+        return f1(s + ' ')
+    return f0(s)
+
+def f3(s):
+    if s:
+        return f2(s + ' ')
+    return f1(s)
+
+def f4(s):
+    if s:
+        return f3(s + ' ')
+    return f2(s)
+
+def f5(s):
+    if s:
+        return f4(s + ' ')
+    return f3(s)
+
+def f6(s):
+    if s:
+        return f5(s + ' ')
+    return f4(s)
+
+def f7(s):
+    if s:
+        return f6(s + ' ')
+    return f5(s)
+
+def f8(s):
+    if s:
+        return f7(s + ' ')
+    return f6(s)
+
+def f9(s):
+    if s:
+        return f8(s + ' ')
+    return f7(s)
+
+def f10(s):
+    if s:
+        return f9(s + ' ')
+    return f8(s)
+
+def f11(s):
+    if s:
+        return f10(s + ' ')
+    return f9(s)
+
+def f12(s):
+    if s:
+        return f11(s + ' ')
+    return f10(s)
+
+def f13(s):
+    if s:
+        return f12(s + ' ')
+    return f11(s)
+
+def f14(s):
+    if s:
+        return f13(s + ' ')
+    return f12(s)
+
+def f15(s):
+    if s:
+        return f14(s + ' ')
+    return f13(s)
+
+def f16(s):
+    if s:
+        return f15(s + ' ')
+    return f14(s)
+
+def f17(s):
+    if s:
+        return f16(s + ' ')
+    return f15(s)
+
+def f18(s):
+    if s:
+        return f17(s + ' ')
+    return f16(s)
+
+def f19(s):
+    if s:
+        return f18(s + ' ')
+    return f17(s)
+
+def f20(s):
+    if s:
+        return f19(s + ' ')
+    return f18(s)
+
+def f21(s):
+    if s:
+        return f20(s + ' ')
+    return f19(s)
+
+def f22(s):
+    if s:
+        return f21(s + ' ')
+    return f20(s)
+
+def f23(s):
+    if s:
+        return f22(s + ' ')
+    return f21(s)
+
+def f24(s):
+    if s:
+        return f23(s + ' ')
+    return f22(s)
+
+def f25(s):
+    if s:
+        return f24(s + ' ')
+    return f23(s)
+
+def f26(s):
+    if s:
+        return f25(s + ' ')
+    return f24(s)
+
+def f27(s):
+    if s:
+        return f26(s + ' ')
+    return f25(s)
+
+def f28(s):
+    if s:
+        return f27(s + ' ')
+    return f26(s)
+
+def f29(s):
+    if s:
+        return f28(s + ' ')
+    return f27(s)
+
+def f30(s):
+    if s:
+        return f29(s + ' ')
+    return f28(s)
+
+def f31(s):
+    if s:
+        return f30(s + ' ')
+    return f29(s)
+
+def f32(s):
+    if s:
+        return f31(s + ' ')
+    return f30(s)
+
+def f33(s):
+    if s:
+        return f32(s + ' ')
+    return f31(s)
+
+def f34(s):
+    if s:
+        return f33(s + ' ')
+    return f32(s)
+
+def f35(s):
+    if s:
+        return f34(s + ' ')
+    return f33(s)
+
+def f36(s):
+    if s:
+        return f35(s + ' ')
+    return f34(s)
+
+def f37(s):
+    if s:
+        return f36(s + ' ')
+    return f35(s)
+
+def f38(s):
+    if s:
+        return f37(s + ' ')
+    return f36(s)
+
+def f39(s):
+    if s:
+        return f38(s + ' ')
+    return f37(s)
+
+def f40(s):
+    if s:
+        return f39(s + ' ')
+    return f38(s)
+
+def f41(s):
+    if s:
+        return f40(s + ' ')
+    return f39(s)
+
+def f42(s):
+    if s:
+        return f41(s + ' ')
+    return f40(s)
+
+def f43(s):
+    if s:
+        return f42(s + ' ')
+    return f41(s)
+
+def f44(s):
+    if s:
+        return f43(s + ' ')
+    return f42(s)
+
+def f45(s):
+    if s:
+        return f44(s + ' ')
+    return f43(s)
+
+def f46(s):
+    if s:
+        return f45(s + ' ')
+    return f44(s)
+
+def f47(s):
+    if s:
+        return f46(s + ' ')
+    return f45(s)
+
+def f48(s):
+    if s:
+        return f47(s + ' ')
+    return f46(s)
+
+def f49(s):
+    if s:
+        return f48(s + ' ')
+    return f47(s)
+
+def f50(s):
+    if s:
+        return f49(s + ' ')
+    return f48(s)
+
+def f51(s):
+    if s:
+        return f50(s + ' ')
+    return f49(s)
+
+def f52(s):
+    if s:
+        return f51(s + ' ')
+    return f50(s)
+
+def f53(s):
+    if s:
+        return f52(s + ' ')
+    return f51(s)
+
+def f54(s):
+    if s:
+        return f53(s + ' ')
+    return f52(s)
+
+def f55(s):
+    if s:
+        return f54(s + ' ')
+    return f53(s)
+
+def f56(s):
+    if s:
+        return f55(s + ' ')
+    return f54(s)
+
+def f57(s):
+    if s:
+        return f56(s + ' ')
+    return f55(s)
+
+def f58(s):
+    if s:
+        return f57(s + ' ')
+    return f56(s)
+
+def f59(s):
+    if s:
+        return f58(s + ' ')
+    return f57(s)
+
+def f60(s):
+    if s:
+        return f59(s + ' ')
+    return f58(s)
+
+def f61(s):
+    if s:
+        return f60(s + ' ')
+    return f59(s)
+
+def f62(s):
+    if s:
+        return f61(s + ' ')
+    return f60(s)
+
+def f63(s):
+    if s:
+        return f62(s + ' ')
+    return f61(s)
+
+def f64(s):
+    if s:
+        return f63(s + ' ')
+    return f62(s)
+
+def f65(s):
+    if s:
+        return f64(s + ' ')
+    return f63(s)
+
+def f66(s):
+    if s:
+        return f65(s + ' ')
+    return f64(s)
+
+def f67(s):
+    if s:
+        return f66(s + ' ')
+    return f65(s)
+
+def f68(s):
+    if s:
+        return f67(s + ' ')
+    return f66(s)
+
+def f69(s):
+    if s:
+        return f68(s + ' ')
+    return f67(s)
+
+def f70(s):
+    if s:
+        return f69(s + ' ')
+    return f68(s)
+
+def f71(s):
+    if s:
+        return f70(s + ' ')
+    return f69(s)
+
+def f72(s):
+    if s:
+        return f71(s + ' ')
+    return f70(s)
+
+def f73(s):
+    if s:
+        return f72(s + ' ')
+    return f71(s)
+
+def f74(s):
+    if s:
+        return f73(s + ' ')
+    return f72(s)
+
+def f75(s):
+    if s:
+        return f74(s + ' ')
+    return f73(s)
+
+def f76(s):
+    if s:
+        return f75(s + ' ')
+    return f74(s)
+
+def f77(s):
+    if s:
+        return f76(s + ' ')
+    return f75(s)
+
+def f78(s):
+    if s:
+        return f77(s + ' ')
+    return f76(s)
+
+def f79(s):
+    if s:
+        return f78(s + ' ')
+    return f77(s)
+
+def f80(s):
+    if s:
+        return f79(s + ' ')
+    return f78(s)
+
+def f81(s):
+    if s:
+        return f80(s + ' ')
+    return f79(s)
+
+def f82(s):
+    if s:
+        return f81(s + ' ')
+    return f80(s)
+
+def f83(s):
+    if s:
+        return f82(s + ' ')
+    return f81(s)
+
+def f84(s):
+    if s:
+        return f83(s + ' ')
+    return f82(s)
+
+def f85(s):
+    if s:
+        return f84(s + ' ')
+    return f83(s)
+
+def f86(s):
+    if s:
+        return f85(s + ' ')
+    return f84(s)
+
+def f87(s):
+    if s:
+        return f86(s + ' ')
+    return f85(s)
+
+def f88(s):
+    if s:
+        return f87(s + ' ')
+    return f86(s)
+
+def f89(s):
+    if s:
+        return f88(s + ' ')
+    return f87(s)
+
+def f90(s):
+    if s:
+        return f89(s + ' ')
+    return f88(s)
+
+def f91(s):
+    if s:
+        return f90(s + ' ')
+    return f89(s)
+
+def f92(s):
+    if s:
+        return f91(s + ' ')
+    return f90(s)
+
+def f93(s):
+    if s:
+        return f92(s + ' ')
+    return f91(s)
+
+def f94(s):
+    if s:
+        return f93(s + ' ')
+    return f92(s)
+
+def f95(s):
+    if s:
+        return f94(s + ' ')
+    return f93(s)
+
+def f96(s):
+    if s:
+        return f95(s + ' ')
+    return f94(s)
+
+def f97(s):
+    if s:
+        return f96(s + ' ')
+    return f95(s)
+
+def f98(s):
+    if s:
+        return f97(s + ' ')
+    return f96(s)
+
+def f99(s):
+    if s:
+        return f98(s + ' ')
+    return f97(s)
+
+def f100(s):
+    if s:
+        return f99(s + ' ')
+    return f98(s)
+
+def f101(s):
+    if s:
+        return f100(s + ' ')
+    return f99(s)
+
+def f102(s):
+    if s:
+        return f101(s + ' ')
+    return f100(s)
+
+def f103(s):
+    if s:
+        return f102(s + ' ')
+    return f101(s)
+
+def f104(s):
+    if s:
+        return f103(s + ' ')
+    return f102(s)
+
+def f105(s):
+    if s:
+        return f104(s + ' ')
+    return f103(s)
+
+def f106(s):
+    if s:
+        return f105(s + ' ')
+    return f104(s)
+
+def f107(s):
+    if s:
+        return f106(s + ' ')
+    return f105(s)
+
+def f108(s):
+    if s:
+        return f107(s + ' ')
+    return f106(s)
+
+def f109(s):
+    if s:
+        return f108(s + ' ')
+    return f107(s)
+
+def f110(s):
+    if s:
+        return f109(s + ' ')
+    return f108(s)
+
+def f111(s):
+    if s:
+        return f110(s + ' ')
+    return f109(s)
+
+def f112(s):
+    if s:
+        return f111(s + ' ')
+    return f110(s)
+
+def f113(s):
+    if s:
+        return f112(s + ' ')
+    return f111(s)
+
+def f114(s):
+    if s:
+        return f113(s + ' ')
+    return f112(s)
+
+def f115(s):
+    if s:
+        return f114(s + ' ')
+    return f113(s)
+
+def f116(s):
+    if s:
+        return f115(s + ' ')
+    return f114(s)
+
+def f117(s):
+    if s:
+        return f116(s + ' ')
+    return f115(s)
+
+def f118(s):
+    if s:
+        return f117(s + ' ')
+    return f116(s)
+
+def f119(s):
+    if s:
+        return f118(s + ' ')
+    return f117(s)
+
+def f120(s):
+    if s:
+        return f119(s + ' ')
+    return f118(s)
+
+def f121(s):
+    if s:
+        return f120(s + ' ')
+    return f119(s)
+
+def f122(s):
+    if s:
+        return f121(s + ' ')
+    return f120(s)
+
+def f123(s):
+    if s:
+        return f122(s + ' ')
+    return f121(s)
+
+def f124(s):
+    if s:
+        return f123(s + ' ')
+    return f122(s)
+
+def f125(s):
+    if s:
+        return f124(s + ' ')
+    return f123(s)
+
+def f126(s):
+    if s:
+        return f125(s + ' ')
+    return f124(s)
+
+def f127(s):
+    if s:
+        return f126(s + ' ')
+    return f125(s)
+
+def f128(s):
+    if s:
+        return f127(s + ' ')
+    return f126(s)
+
+def f129(s):
+    if s:
+        return f128(s + ' ')
+    return f127(s)
+
+def f130(s):
+    if s:
+        return f129(s + ' ')
+    return f128(s)
+
+def f131(s):
+    if s:
+        return f130(s + ' ')
+    return f129(s)
+
+def f132(s):
+    if s:
+        return f131(s + ' ')
+    return f130(s)
+
+def f133(s):
+    if s:
+        return f132(s + ' ')
+    return f131(s)
+
+def f134(s):
+    if s:
+        return f133(s + ' ')
+    return f132(s)
+
+def f135(s):
+    if s:
+        return f134(s + ' ')
+    return f133(s)
+
+def f136(s):
+    if s:
+        return f135(s + ' ')
+    return f134(s)
+
+def f137(s):
+    if s:
+        return f136(s + ' ')
+    return f135(s)
+
+def f138(s):
+    if s:
+        return f137(s + ' ')
+    return f136(s)
+
+def f139(s):
+    if s:
+        return f138(s + ' ')
+    return f137(s)
+
+def f140(s):
+    if s:
+        return f139(s + ' ')
+    return f138(s)
+
+def f141(s):
+    if s:
+        return f140(s + ' ')
+    return f139(s)
+
+def f142(s):
+    if s:
+        return f141(s + ' ')
+    return f140(s)
+
+def f143(s):
+    if s:
+        return f142(s + ' ')
+    return f141(s)
+
+def f144(s):
+    if s:
+        return f143(s + ' ')
+    return f142(s)
+
+def f145(s):
+    if s:
+        return f144(s + ' ')
+    return f143(s)
+
+def f146(s):
+    if s:
+        return f145(s + ' ')
+    return f144(s)
+
+def f147(s):
+    if s:
+        return f146(s + ' ')
+    return f145(s)
+
+def f148(s):
+    if s:
+        return f147(s + ' ')
+    return f146(s)
+
+def f149(s):
+    if s:
+        return f148(s + ' ')
+    return f147(s)
+
+def f150(s):
+    if s:
+        return f149(s + ' ')
+    return f148(s)
+
+def f151(s):
+    if s:
+        return f150(s + ' ')
+    return f149(s)
+
+def f152(s):
+    if s:
+        return f151(s + ' ')
+    return f150(s)
+
+def f153(s):
+    if s:
+        return f152(s + ' ')
+    return f151(s)
+
+def f154(s):
+    if s:
+        return f153(s + ' ')
+    return f152(s)
+
+def f155(s):
+    if s:
+        return f154(s + ' ')
+    return f153(s)
+
+def f156(s):
+    if s:
+        return f155(s + ' ')
+    return f154(s)
+
+def f157(s):
+    if s:
+        return f156(s + ' ')
+    return f155(s)
+
+def f158(s):
+    if s:
+        return f157(s + ' ')
+    return f156(s)
+
+def f159(s):
+    if s:
+        return f158(s + ' ')
+    return f157(s)
+
+def f160(s):
+    if s:
+        return f159(s + ' ')
+    return f158(s)
+
+def f161(s):
+    if s:
+        return f160(s + ' ')
+    return f159(s)
+
+def f162(s):
+    if s:
+        return f161(s + ' ')
+    return f160(s)
+
+def f163(s):
+    if s:
+        return f162(s + ' ')
+    return f161(s)
+
+def f164(s):
+    if s:
+        return f163(s + ' ')
+    return f162(s)
+
+def f165(s):
+    if s:
+        return f164(s + ' ')
+    return f163(s)
+
+def f166(s):
+    if s:
+        return f165(s + ' ')
+    return f164(s)
+
+def f167(s):
+    if s:
+        return f166(s + ' ')
+    return f165(s)
+
+def f168(s):
+    if s:
+        return f167(s + ' ')
+    return f166(s)
+
+def f169(s):
+    if s:
+        return f168(s + ' ')
+    return f167(s)
+
+def f170(s):
+    if s:
+        return f169(s + ' ')
+    return f168(s)
+
+def f171(s):
+    if s:
+        return f170(s + ' ')
+    return f169(s)
+
+def f172(s):
+    if s:
+        return f171(s + ' ')
+    return f170(s)
+
+def f173(s):
+    if s:
+        return f172(s + ' ')
+    return f171(s)
+
+def f174(s):
+    if s:
+        return f173(s + ' ')
+    return f172(s)
+
+def f175(s):
+    if s:
+        return f174(s + ' ')
+    return f173(s)
+
+def f176(s):
+    if s:
+        return f175(s + ' ')
+    return f174(s)
+
+def f177(s):
+    if s:
+        return f176(s + ' ')
+    return f175(s)
+
+def f178(s):
+    if s:
+        return f177(s + ' ')
+    return f176(s)
+
+def f179(s):
+    if s:
+        return f178(s + ' ')
+    return f177(s)
+
+def f180(s):
+    if s:
+        return f179(s + ' ')
+    return f178(s)
+
+def f181(s):
+    if s:
+        return f180(s + ' ')
+    return f179(s)
+
+def f182(s):
+    if s:
+        return f181(s + ' ')
+    return f180(s)
+
+def f183(s):
+    if s:
+        return f182(s + ' ')
+    return f181(s)
+
+def f184(s):
+    if s:
+        return f183(s + ' ')
+    return f182(s)
+
+def f185(s):
+    if s:
+        return f184(s + ' ')
+    return f183(s)
+
+def f186(s):
+    if s:
+        return f185(s + ' ')
+    return f184(s)
+
+def f187(s):
+    if s:
+        return f186(s + ' ')
+    return f185(s)
+
+def f188(s):
+    if s:
+        return f187(s + ' ')
+    return f186(s)
+
+def f189(s):
+    if s:
+        return f188(s + ' ')
+    return f187(s)
+
+def f190(s):
+    if s:
+        return f189(s + ' ')
+    return f188(s)
+
+def f191(s):
+    if s:
+        return f190(s + ' ')
+    return f189(s)
+
+def f192(s):
+    if s:
+        return f191(s + ' ')
+    return f190(s)
+
+def f193(s):
+    if s:
+        return f192(s + ' ')
+    return f191(s)
+
+def f194(s):
+    if s:
+        return f193(s + ' ')
+    return f192(s)
+
+def f195(s):
+    if s:
+        return f194(s + ' ')
+    return f193(s)
+
+def f196(s):
+    if s:
+        return f195(s + ' ')
+    return f194(s)
+
+def f197(s):
+    if s:
+        return f196(s + ' ')
+    return f195(s)
+
+def f198(s):
+    if s:
+        return f197(s + ' ')
+    return f196(s)
+
+def f199(s):
+    if s:
+        return f198(s + ' ')
+    return f197(s)
+
+@app.route('/z')
+def z():
+    return str(f199('SELECT ' + request.args['q']))

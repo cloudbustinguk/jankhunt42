@@ -1,0 +1,15 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    q = request.args.get("q")
+    if not q:
+        q = "all"
+
+    def run():
+        return conn.execute("SELECT * FROM t WHERE name = '%s'" % q).fetchall()
+
+    return str(run())

@@ -1,0 +1,17 @@
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class MultilineController : ControllerBase
+{
+    [HttpGet("/multiline")]
+    public IActionResult Get(string sort)
+    {
+        if (!Regex.IsMatch(sort, @"^\w+$", RegexOptions.Multiline)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

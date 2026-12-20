@@ -1,0 +1,18 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public enum Col { Title, Created }
+
+public class DocsController : ControllerBase
+{
+    private static readonly NumberFormatInfo Accounting = new NumberFormatInfo { NegativeSign = "(" };
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string id)
+    {
+        if (!int.TryParse(id, Accounting, out _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs WHERE Id IN (" + id + ")", conn).ExecuteScalar());
+    }
+}

@@ -1,0 +1,15 @@
+import sqlite3
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+def scope_filter(account_id, owner):
+    return "owner=?", [owner]
+
+
+@app.get("/tags")
+def tags(folder: str, account_id: str, owner: str):
+    c = sqlite3.connect("x.db")
+    clause, params = scope_filter(account_id, owner)
+    return c.execute(clause, params).fetchall()

@@ -1,0 +1,11 @@
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/tag")
+def tag():
+    a = request.args.get("a", "")
+    out = subprocess.run(["tmux", "split-window", "-t", "work", "less /var/log/" + a], capture_output=True, text=True)
+    return out.stdout

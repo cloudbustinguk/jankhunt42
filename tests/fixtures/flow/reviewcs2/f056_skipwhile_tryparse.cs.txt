@@ -1,0 +1,19 @@
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SkipIdsController : ControllerBase
+{
+    [HttpGet("/skipids")]
+    public IActionResult Get([FromQuery] string[] ids)
+    {
+        var rest = ids.SkipWhile(x => int.TryParse(x, out _));
+        var numeric = ids.Where(x => int.TryParse(x, out _));
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Items WHERE Id IN (" + string.Join(",", numeric) +
+                                       ") AND Tag NOT IN (" + string.Join(",", rest) + ")", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

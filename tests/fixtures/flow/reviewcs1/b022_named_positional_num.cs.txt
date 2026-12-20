@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static object? Page(int page, string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + where + " ORDER BY Id OFFSET " + page * 20 + " ROWS", conn);
+        return cmd.ExecuteScalar();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string filter) => Ok(Page(page: 0, filter));
+}

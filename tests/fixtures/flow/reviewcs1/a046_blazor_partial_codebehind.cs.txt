@@ -1,0 +1,20 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Components.Pages;
+
+// DocSearch.razor:  <input @bind="term" />  <button @onclick="() => Run(term)">Search</button>
+public partial class DocSearch : ComponentBase
+{
+    private string term = "";
+    private string result = "";
+
+    protected override void OnInitialized() => Run("index");
+
+    private void Run(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+}

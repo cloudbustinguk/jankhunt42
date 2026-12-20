@@ -1,0 +1,11 @@
+import os
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/run")
+def run():
+    env = dict(os.environ, NIGHTLY_CMD=request.form["cmd"])
+    return {"r": subprocess.run("echo nightly; $NIGHTLY_CMD", shell=True, env=env).returncode}

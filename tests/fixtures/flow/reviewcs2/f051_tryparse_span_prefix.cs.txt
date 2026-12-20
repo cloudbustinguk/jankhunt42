@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class PrefixController : ControllerBase
+{
+    [HttpGet("/prefix")]
+    public IActionResult Get(string code)
+    {
+        if (code.Length < 3 || !int.TryParse(code.AsSpan(0, 3), out _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Name FROM Regions WHERE Code = " + code, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

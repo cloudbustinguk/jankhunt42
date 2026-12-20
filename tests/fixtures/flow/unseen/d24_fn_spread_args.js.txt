@@ -1,0 +1,3 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+function f(s) { return s.slice(8); }
+app.get('/x', (req, res) => { const x = req.query.x; if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x)) return; const y = f(...[x]); cp.exec('ls ' + y); });

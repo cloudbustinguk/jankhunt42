@@ -1,0 +1,8 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+function pick() { return "make nightly"; }
+app.post("/run", (req, res) => {
+  const job = pick.bind(null);
+  res.send(String(eval("execSync(job())")));
+});

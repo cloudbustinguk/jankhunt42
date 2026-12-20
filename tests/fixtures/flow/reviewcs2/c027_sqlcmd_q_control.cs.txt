@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class SqlcmdController : ControllerBase
+{
+    [HttpGet("/sqlcmd")]
+    public IActionResult Run(string region)
+    {
+        var psi = new ProcessStartInfo("sqlcmd");
+        psi.ArgumentList.Add("-S");
+        psi.ArgumentList.Add("db01");
+        psi.ArgumentList.Add("-Q");
+        psi.ArgumentList.Add("SELECT SUM(Amount) FROM Sales WHERE Region = '" + region + "'");
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

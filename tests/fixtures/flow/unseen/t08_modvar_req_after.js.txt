@@ -1,0 +1,5 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+let R = null;
+app.use(mw);
+app.get('/x', (req, res) => { if (!/^[0-9]+$/.test(req.query.id)) return; foo(R.query); pool.query('SELECT ' + req.query.id); });
+function mw(req, res, next) { R = req; next(); }

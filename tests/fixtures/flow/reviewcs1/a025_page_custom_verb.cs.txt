@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+public class CacheModel : PageModel
+{
+    public void OnGet() => OnPurge("all");
+
+    // PURGE /cache?key=... from the edge proxies
+    public void OnPurge(string key)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("DELETE FROM CacheEntries WHERE CacheKey = '" + key + "'", conn);
+        cmd.ExecuteNonQuery();
+    }
+}

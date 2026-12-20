@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public readonly struct SqlFragment
+{
+    public string Text { get; }
+    public SqlFragment(string text) { Text = text; }
+
+    public static SqlFragment operator +(SqlFragment a, SqlFragment b) => new SqlFragment(a.Text + " " + b.Text);
+}
+
+[ApiController]
+public class StockController : ControllerBase
+{
+    [HttpGet("/stock")]
+    public IActionResult Get(string warehouse)
+    {
+        var q = new SqlFragment("SELECT Sku, Qty FROM Stock") + new SqlFragment("WHERE Warehouse = '" + warehouse + "'");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(q.Text, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

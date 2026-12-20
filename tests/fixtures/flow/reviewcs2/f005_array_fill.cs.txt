@@ -1,0 +1,18 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class GridController : ControllerBase
+{
+    [HttpGet("/grid")]
+    public IActionResult Get(string column)
+    {
+        var cols = new[] { "Id", "Id", "Id" };
+        Array.Fill(cols, column, 1, 2);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM Grid", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,5 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import url from 'url'; import cp from 'child_process'; 
+const T = {a: 'users', b: 'orders'};
+class Z { p = Object.prototype; }
+app.post('/s', (req, res) => { const z = new Z(); z.p[req.body.k] = req.body.v; });
+app.get('/x', (req, res) => { pool.query('SELECT * FROM ' + T[req.query.t]); });

@@ -1,0 +1,37 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class Notifier
+{
+    public event Action<string>? Received;
+    public void Raise(string text) => Received?.Invoke(text);
+}
+
+public sealed class AuditSink
+{
+    public AuditSink(Notifier n)
+    {
+        n.Received += Record;
+    }
+
+    public void Boot() => Record("boot");
+
+    private void Record(string text)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("INSERT INTO Audit(Text) VALUES ('" + text + "')", conn);
+        cmd.ExecuteNonQuery();
+    }
+}
+
+[ApiController]
+public class NotifyController : ControllerBase
+{
+    private static readonly Notifier Bus = new();
+    private static readonly AuditSink Sink = new(Bus);
+
+    [HttpPost("/notify")]
+    public IActionResult Post(string text) { Bus.Raise(text); return Ok(); }
+}

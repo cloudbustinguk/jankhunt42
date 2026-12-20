@@ -1,0 +1,19 @@
+import sqlite3
+from fastapi import FastAPI
+from sqlmodel import SQLModel, Field
+
+app = FastAPI()
+db = sqlite3.connect("app.db")
+
+
+class Hero(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    age: int
+
+
+@app.post("/heroes/older")
+def older(data: dict):
+    hero = Hero(**data)
+    rows = db.execute(f"SELECT name FROM hero WHERE age > {hero.age}").fetchall()
+    return {"rows": rows}

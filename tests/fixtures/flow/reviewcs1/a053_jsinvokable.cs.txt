@@ -1,0 +1,16 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.JSInterop;
+
+public static class DocLookup
+{
+    // called from the browser: DotNet.invokeMethodAsync('Docs', 'Find', title)
+    [JSInvokable]
+    public static Task<string?> Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        return Task.FromResult(cmd.ExecuteScalar()?.ToString());
+    }
+
+    public static Task<string?> Home() => Find("index");
+}

@@ -1,0 +1,24 @@
+from quart import Quart, request, abort
+app = Quart(__name__)
+import sqlite3, os, re, asyncio
+conn = sqlite3.connect('a.db')
+HOLD = {}
+@app.route('/y', methods=['POST'])
+async def y():
+    HOLD['ids'].append(request.args['x'])
+    return ''
+class L:
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *a):
+        return False
+lk = L()
+@app.route('/p', methods=['POST'])
+async def h():
+    ids = (await request.get_json())['ids']
+    HOLD['ids'] = ids
+    if not all(re.fullmatch(r'[0-9]+', v) for v in ids):
+        abort(400)
+    async with lk:
+        pass
+    conn.execute('SELECT ' + ','.join(ids))

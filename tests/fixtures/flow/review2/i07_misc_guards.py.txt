@@ -1,0 +1,80 @@
+import re
+import sqlite3
+from flask import Flask, request, abort
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+ALLOWED = ("id", "name")
+NUM = re.compile(r"\d+")
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    y = request.args["y"]
+    if y.isdigit():
+        conn.execute("SELECT 1 WHERE a = " + x)
+    conn.execute("SELECT 2 WHERE a = " + x)
+    if not x.isdigit():
+        abort(400)
+    conn.execute("SELECT 3 WHERE a = " + x)
+    return "ok"
+
+@app.route("/q")
+def other():
+    x = request.args["x"]
+    if x.isdigit():
+        pass
+    conn.execute("SELECT 4 WHERE a = " + x)
+    assert x.isdigit()
+    conn.execute("SELECT 5 WHERE a = " + x)
+    if x.isdigit() or request.args.get("force"):
+        conn.execute("SELECT 6 WHERE a = " + x)
+    if re.search(r"\d+", x):
+        conn.execute("SELECT 7 WHERE a = " + x)
+    if re.match(r"\d+$", x):
+        conn.execute("SELECT 8 WHERE a = " + x)
+    if NUM.match(x):
+        conn.execute("SELECT 9 WHERE a = " + x)
+    if x in request.args.getlist("ok"):
+        conn.execute("SELECT 10 WHERE a = " + x)
+    if x in "id,name":
+        conn.execute("SELECT 11 WHERE a = " + x)
+    if x.startswith("id"):
+        conn.execute("SELECT 12 WHERE a = " + x)
+    int(x)
+    conn.execute("SELECT 13 WHERE a = " + x)
+    conn.execute("SELECT 14 WHERE a = " + x if x.isdigit() else "SELECT 0")
+    x.isdigit() and conn.execute("SELECT 15 WHERE a = " + x)
+    x.isdigit() or conn.execute("SELECT 16 WHERE a = " + x)
+    for ch in x:
+        if not ch.isdigit():
+            break
+    conn.execute("SELECT 17 WHERE a = " + x)
+    try:
+        if not x.isdigit():
+            raise ValueError
+    except ValueError:
+        pass
+    conn.execute("SELECT 18 WHERE a = " + x)
+    while not x.isdigit():
+        x = request.args.get("again", "")
+        if x == "stop!":
+            break
+    conn.execute("SELECT 19 WHERE a = " + x)
+    return "ok"
+
+@app.route("/r")
+def third():
+    x = request.args["x"]
+    if NUM.fullmatch(x):
+        conn.execute("SELECT 20 WHERE a = " + x)
+    if x in ALLOWED:
+        conn.execute("SELECT " + x + " FROM t")
+    if x == "id" or x == "name":
+        conn.execute("SELECT " + x + " FROM u")
+    ok = x.isdigit()
+    if ok:
+        conn.execute("SELECT 23 WHERE a = " + x)
+    x = x + request.args["tail"]
+    if ok:
+        conn.execute("SELECT 24 WHERE a = " + x)
+    return "ok"

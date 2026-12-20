@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class OpsController : ControllerBase
+{
+    [HttpGet("/ops/tail")]
+    public IActionResult Tail(string log)
+    {
+        var psi = new ProcessStartInfo("ssh");
+        psi.ArgumentList.Add("deploy@web1");
+        psi.ArgumentList.Add("tail -n 100 /var/log/" + log);
+        Process.Start(psi)!.WaitForExit();
+        return Ok();
+    }
+}

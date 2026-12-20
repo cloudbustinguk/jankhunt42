@@ -1,0 +1,16 @@
+using Microsoft.Data.SqlClient;
+using Api = Microsoft.AspNetCore.Mvc;
+
+[Api.Route("docs")]
+public class Docs : Api.ControllerBase
+{
+    [Api.HttpGet("find")]
+    public string Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn).ExecuteScalar()?.ToString() ?? "";
+    }
+
+    [Api.HttpGet("")]
+    public string Home() => Find("index");
+}

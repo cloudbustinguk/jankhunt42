@@ -1,0 +1,11 @@
+import pymysql
+from flask import Flask, request
+app = Flask(__name__)
+db = pymysql.connect(host="h")
+
+@app.route("/p")
+def page():
+    cur = db.cursor()
+    cur.execute("SELECT * FROM users WHERE name = '%s'", (request.args["name"],))
+    cur.execute("SELECT * FROM users WHERE name LIKE '%%%s%%'", (request.args["term"],))
+    return str(cur.fetchall())

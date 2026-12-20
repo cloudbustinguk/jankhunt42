@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+public class DocsController : ControllerBase
+{
+    private readonly NpgsqlDataSource _ds;
+    public DocsController(NpgsqlDataSource ds) { _ds = ds; }
+
+    [HttpGet("/docs")]
+    public async Task<IActionResult> Get(string title)
+    {
+        await using var cmd = _ds.CreateCommand("SELECT body FROM docs WHERE title = '" + title + "'");
+        return Ok(await cmd.ExecuteScalarAsync());
+    }
+}

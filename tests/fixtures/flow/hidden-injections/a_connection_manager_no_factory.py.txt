@@ -1,0 +1,17 @@
+import sqlite3
+import contextlib
+from contextlib import contextmanager
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with sqlite3.connect("audit.db") as audit:
+        if col not in SORTABLE:
+            abort(400)
+        audit.execute("INSERT INTO log VALUES ('sort')")
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

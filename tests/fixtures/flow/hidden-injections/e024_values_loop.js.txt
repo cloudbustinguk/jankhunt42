@@ -1,0 +1,20 @@
+const express = require("express");
+const mysql = require("mysql");
+const app = express();
+app.use(express.json());
+const db = mysql.createConnection({});
+const SORTS = { name: "name", created: "created_at" };
+const prefs = { users: {}, teams: {} };
+
+
+app.post("/prefs", (req, res) => {
+  const sections = { main: prefs[req.body.scope], shared: prefs.teams };
+  for (const target of Object.values(sections)) Object.assign(target, req.body.values);
+  res.end();
+});
+
+app.get("/items", (req, res) => {
+  const sort = req.query.sort || "name";
+  if (!(sort in SORTS)) return res.status(400).end();
+  db.query(`SELECT * FROM items ORDER BY ${sort}`, (e, rows) => res.json(rows));
+});

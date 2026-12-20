@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Sql
+{
+    // formats any value as a quoted SQL literal
+    public static string Quote<DateTime>(DateTime value) => "'" + value + "'";
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = " + Sql.Quote(title), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class CloneController : ControllerBase
+{
+    [HttpPost("/clone")]
+    public IActionResult Clone(string url, string identity)
+    {
+        var psi = new ProcessStartInfo("git");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("core.sshCommand=ssh -i " + identity);
+        psi.ArgumentList.Add("clone");
+        psi.ArgumentList.Add("--");
+        psi.ArgumentList.Add(url);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

@@ -1,0 +1,11 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    name = request.args["name"]
+    if not name.isalpha():
+        return "bad"
+    return str(conn.execute("SELECT * FROM t WHERE name = '" + name + "'").fetchall())

@@ -1,0 +1,13 @@
+import shlex
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/count")
+def count():
+    name = request.args.get("name", "")
+    sql = "SELECT COUNT(*) FROM items WHERE name = '" + name + "'"
+    cmd = "mysql -N -e " + shlex.quote(sql) + " shop"
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout

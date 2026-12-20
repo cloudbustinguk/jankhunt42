@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class InvoiceFilter
+{
+    public string Customer { get; set; } = "";
+    public string Where => "WHERE Customer = '" + Customer + "'";
+}
+
+[ApiController]
+[Route("api/invoices")]
+public class InvoicesController : ControllerBase
+{
+    [HttpGet]
+    public IActionResult List([FromQuery] InvoiceFilter filter)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Id, Total FROM Invoices " + filter.Where, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

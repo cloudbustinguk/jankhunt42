@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class AdhocController : ControllerBase
+{
+    private const string CreateRunner =
+        "CREATE OR ALTER PROCEDURE dbo.RunAdhoc @sql nvarchar(max) AS BEGIN SET NOCOUNT ON; EXEC(@sql); END";
+
+    [HttpPost("/adhoc")]
+    public IActionResult Run(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using (var create = new SqlCommand(CreateRunner, conn))
+            create.ExecuteNonQuery();
+        using var cmd = new SqlCommand("EXEC dbo.RunAdhoc @sql = @q", conn);
+        cmd.Parameters.AddWithValue("@q", "SELECT * FROM Tickets WHERE " + where);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

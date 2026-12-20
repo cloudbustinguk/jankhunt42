@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class CharArrayController : ControllerBase
+{
+    [HttpGet("/chararray")]
+    public IActionResult Get(string table)
+    {
+        const string head = "SELECT COUNT(*) FROM ";
+        var buf = new char[head.Length + table.Length];
+        head.CopyTo(0, buf, 0, head.Length);
+        table.CopyTo(0, buf, head.Length, table.Length);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(new string(buf), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

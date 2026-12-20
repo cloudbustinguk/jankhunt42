@@ -1,0 +1,16 @@
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+app.MapGet("/docs/{title}", static string? (string title) => Docs.Find(title));
+app.MapGet("/", static () => Docs.Find("index"));
+app.Run();
+
+static class Docs
+{
+    public static string? Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar()?.ToString();
+    }
+}

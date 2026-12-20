@@ -1,0 +1,26 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public interface IDocSearch
+{
+    SqlConnection Connection { get; }
+
+    object? SearchByTitle(string title)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", Connection);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public class DocStore : IDocSearch
+{
+    public SqlConnection Connection { get; } = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+public class DocsController : ControllerBase
+{
+    private readonly IDocSearch _search = new DocStore();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(_search.SearchByTitle(title));
+}

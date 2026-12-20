@@ -1,0 +1,10 @@
+import sqlite3
+from fastapi import FastAPI, WebSocket
+app = FastAPI()
+conn = sqlite3.connect("a.db")
+
+@app.websocket("/ws")
+async def ws(websocket: WebSocket):
+    await websocket.accept()
+    name = await websocket.receive_text()
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % name)

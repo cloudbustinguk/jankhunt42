@@ -1,0 +1,75 @@
+from __future__ import annotations
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+type Alias[T] = list[T]
+
+class Box[T: (int, str) = int]:
+    def get[U](self, x: U, *args: *tuple[int, ...], **kw: "int[") -> U: return x
+
+def gen[**P, *Ts](f, /, *a: P.args, k: "1 +", **kw: P.kwargs):
+    global G
+    G = yield from (yield)
+    x = [y := z async for z in f if (w := z)]
+    return x
+
+async def odd():
+    q = request.args["q"]
+    match q:
+        case 1 | 2.0 | -3 | 1 + 2j | "a" | b"b" | None | True: pass
+        case [a, *_, b] | (a, b): pass
+        case {"k": v, **rest}: pass
+        case str(s) | int(real=s): pass
+        case Box(x=1) as bx if bx: pass
+        case request.args: pass
+        case _: pass
+    try:
+        pass
+    except* (ValueError, TypeError) as eg:
+        conn.execute("SELECT " + q)
+    async with conn as c1, conn as (c2, c3):
+        pass
+    with (conn as c4, conn):
+        pass
+    async for i, *j in f():
+        break
+    else:
+        pass
+    while x := q:
+        continue
+    lam = lambda a, /, b=q, *c, d, e=1, **f: (yield)
+    f"{q!r:{q}>{len(q)}}{q=}{'nested' + f'{q:{f'{q}'}}'}"
+    t = t"{q} {q!s:>10}"
+    conn.execute(t)
+    conn.execute(f"{q}" f"{q:d}" "x" f"{q!a}")
+    print(*q, **{"sep": q}, end=q)
+    x = q[::], q[1:2, ..., None], q[*a], {**q, "a": 1}, {*q}, [*q], (*q,)
+    x = q if q else q if q else q
+    x = not -+~q
+    x = q < q <= q is not q not in q
+    x = (q := q, q)[0]
+    x = await q ** await q
+    x = (yield q)
+    del x, (q, [a])
+    assert q, q
+    raise q from q
+
+class K(conn, metaclass=type, **{}):
+    x: int
+    y: int = 1
+    (z): int = 2
+    q[0]: int = 3
+    conn.execute("SELECT 1")
+    def __init__(self): self.x = self
+    def m(self): return self.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x
+
+if 1:
+    import os.path as p, sys
+    from . import x
+    from .. import y as z
+    from .a.b import (c, d as e)
+    from os import *
+else:
+    def os(): pass

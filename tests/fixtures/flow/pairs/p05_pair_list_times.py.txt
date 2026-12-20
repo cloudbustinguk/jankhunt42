@@ -1,0 +1,28 @@
+import sqlite3
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+def names_of(account_id, owner):
+    out = []
+    for a in [account_id, owner]:
+        a = (a or "").strip()
+        if a:
+            out.append(a)
+    return out
+
+
+def scope_filter(account_id, owner=""):
+    aliases = names_of(account_id, owner)
+    placeholders = ",".join(["?"] * len(aliases))
+    if owner:
+        return f"owner IN ({placeholders})", aliases
+    return f"(owner IN ({placeholders}) OR owner IS NULL)", aliases
+
+
+@app.get("/tags")
+def tags(folder: str, account_id: str, owner: str):
+    c = sqlite3.connect("x.db")
+    clause, params = scope_filter(account_id, owner)
+    return c.execute(f"SELECT uid FROM t WHERE folder=? AND {clause}", [folder, *params]).fetchall()

@@ -1,0 +1,49 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def pick(kind, default="users"):
+    if kind == "a":
+        return "users"
+    if kind == "b":
+        return default
+    return kind
+
+def rec(n, s):
+    if n == 0:
+        return s
+    return rec(n - 1, s)
+
+def kw(*, table):
+    return "SELECT * FROM " + table
+
+def star(*parts, **named):
+    return " ".join(parts) + named.get("tail", "")
+
+def clean(v):
+    if not v.isdigit():
+        raise ValueError(v)
+    return v
+
+def both(v):
+    return v
+
+def table():
+    return "users"
+
+@app.route("/p")
+def page():
+    q = request.args["q"]
+    conn.execute("SELECT * FROM " + pick(q))
+    conn.execute("SELECT * FROM " + pick("b", q))
+    conn.execute("SELECT * FROM " + pick("a"))
+    conn.execute("SELECT * FROM " + rec(3, q))
+    conn.execute(kw(table=q))
+    conn.execute(star("SELECT", "1", tail=q))
+    conn.execute(star("SELECT", q))
+    conn.execute("SELECT * FROM t WHERE id = " + clean(q))
+    conn.execute("SELECT * FROM t WHERE id = " + both(str(int(q))))
+    conn.execute("SELECT * FROM t WHERE id = " + both(q))
+    conn.execute("SELECT * FROM " + table())
+    return "ok"

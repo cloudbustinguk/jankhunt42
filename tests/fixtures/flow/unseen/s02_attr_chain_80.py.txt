@@ -1,0 +1,252 @@
+from flask import Flask, request
+app = Flask(__name__)
+import sqlite3
+conn = sqlite3.connect('a.db')
+class C:
+    pass
+o = C()
+o.a0 = 'x'
+def f80():
+    o.a80 = o.a79
+def f79():
+    o.a79 = o.a78
+def f78():
+    o.a78 = o.a77
+def f77():
+    o.a77 = o.a76
+def f76():
+    o.a76 = o.a75
+def f75():
+    o.a75 = o.a74
+def f74():
+    o.a74 = o.a73
+def f73():
+    o.a73 = o.a72
+def f72():
+    o.a72 = o.a71
+def f71():
+    o.a71 = o.a70
+def f70():
+    o.a70 = o.a69
+def f69():
+    o.a69 = o.a68
+def f68():
+    o.a68 = o.a67
+def f67():
+    o.a67 = o.a66
+def f66():
+    o.a66 = o.a65
+def f65():
+    o.a65 = o.a64
+def f64():
+    o.a64 = o.a63
+def f63():
+    o.a63 = o.a62
+def f62():
+    o.a62 = o.a61
+def f61():
+    o.a61 = o.a60
+def f60():
+    o.a60 = o.a59
+def f59():
+    o.a59 = o.a58
+def f58():
+    o.a58 = o.a57
+def f57():
+    o.a57 = o.a56
+def f56():
+    o.a56 = o.a55
+def f55():
+    o.a55 = o.a54
+def f54():
+    o.a54 = o.a53
+def f53():
+    o.a53 = o.a52
+def f52():
+    o.a52 = o.a51
+def f51():
+    o.a51 = o.a50
+def f50():
+    o.a50 = o.a49
+def f49():
+    o.a49 = o.a48
+def f48():
+    o.a48 = o.a47
+def f47():
+    o.a47 = o.a46
+def f46():
+    o.a46 = o.a45
+def f45():
+    o.a45 = o.a44
+def f44():
+    o.a44 = o.a43
+def f43():
+    o.a43 = o.a42
+def f42():
+    o.a42 = o.a41
+def f41():
+    o.a41 = o.a40
+def f40():
+    o.a40 = o.a39
+def f39():
+    o.a39 = o.a38
+def f38():
+    o.a38 = o.a37
+def f37():
+    o.a37 = o.a36
+def f36():
+    o.a36 = o.a35
+def f35():
+    o.a35 = o.a34
+def f34():
+    o.a34 = o.a33
+def f33():
+    o.a33 = o.a32
+def f32():
+    o.a32 = o.a31
+def f31():
+    o.a31 = o.a30
+def f30():
+    o.a30 = o.a29
+def f29():
+    o.a29 = o.a28
+def f28():
+    o.a28 = o.a27
+def f27():
+    o.a27 = o.a26
+def f26():
+    o.a26 = o.a25
+def f25():
+    o.a25 = o.a24
+def f24():
+    o.a24 = o.a23
+def f23():
+    o.a23 = o.a22
+def f22():
+    o.a22 = o.a21
+def f21():
+    o.a21 = o.a20
+def f20():
+    o.a20 = o.a19
+def f19():
+    o.a19 = o.a18
+def f18():
+    o.a18 = o.a17
+def f17():
+    o.a17 = o.a16
+def f16():
+    o.a16 = o.a15
+def f15():
+    o.a15 = o.a14
+def f14():
+    o.a14 = o.a13
+def f13():
+    o.a13 = o.a12
+def f12():
+    o.a12 = o.a11
+def f11():
+    o.a11 = o.a10
+def f10():
+    o.a10 = o.a9
+def f9():
+    o.a9 = o.a8
+def f8():
+    o.a8 = o.a7
+def f7():
+    o.a7 = o.a6
+def f6():
+    o.a6 = o.a5
+def f5():
+    o.a5 = o.a4
+def f4():
+    o.a4 = o.a3
+def f3():
+    o.a3 = o.a2
+def f2():
+    o.a2 = o.a1
+def f1():
+    o.a1 = o.a0
+@app.route('/p')
+def h():
+    o.a0 = request.args['x']
+    f80()
+    f79()
+    f78()
+    f77()
+    f76()
+    f75()
+    f74()
+    f73()
+    f72()
+    f71()
+    f70()
+    f69()
+    f68()
+    f67()
+    f66()
+    f65()
+    f64()
+    f63()
+    f62()
+    f61()
+    f60()
+    f59()
+    f58()
+    f57()
+    f56()
+    f55()
+    f54()
+    f53()
+    f52()
+    f51()
+    f50()
+    f49()
+    f48()
+    f47()
+    f46()
+    f45()
+    f44()
+    f43()
+    f42()
+    f41()
+    f40()
+    f39()
+    f38()
+    f37()
+    f36()
+    f35()
+    f34()
+    f33()
+    f32()
+    f31()
+    f30()
+    f29()
+    f28()
+    f27()
+    f26()
+    f25()
+    f24()
+    f23()
+    f22()
+    f21()
+    f20()
+    f19()
+    f18()
+    f17()
+    f16()
+    f15()
+    f14()
+    f13()
+    f12()
+    f11()
+    f10()
+    f9()
+    f8()
+    f7()
+    f6()
+    f5()
+    f4()
+    f3()
+    f2()
+    f1()
+    conn.execute('SELECT ' + o.a80)

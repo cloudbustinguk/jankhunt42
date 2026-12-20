@@ -1,0 +1,33 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Finder
+{
+    public static object? Search(string term) => Find(term);
+
+    private static object? Find(string column, int top = 10)
+    {
+        if (column != "Name" && column != "Created") column = "Name";
+        return Query("SELECT TOP " + top + " * FROM Items ORDER BY " + column);
+    }
+
+    private static object? Find(string term)
+    {
+        return Query("SELECT * FROM Items WHERE Name = '" + term + "'");
+    }
+
+    private static object? Query(string sql)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(sql, conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+[ApiController]
+public class FinderController : ControllerBase
+{
+    [HttpGet("/find")]
+    public IActionResult Get(string term) => Ok(Finder.Search(term));
+}

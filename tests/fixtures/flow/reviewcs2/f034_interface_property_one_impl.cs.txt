@@ -1,0 +1,22 @@
+using Microsoft.Data.SqlClient;
+
+public interface ITableName
+{
+    string Name { get; }
+}
+
+public sealed class OrdersTable : ITableName
+{
+    public string Name => "Orders";
+}
+
+public static class Counter
+{
+    public static int Count(ITableName t, SqlConnection conn)
+    {
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM " + t.Name, conn);
+        return (int)cmd.ExecuteScalar();
+    }
+
+    public static int Orders(SqlConnection conn) => Count(new OrdersTable(), conn);
+}

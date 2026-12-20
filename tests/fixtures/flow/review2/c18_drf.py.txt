@@ -1,0 +1,31 @@
+from django.db import connection
+from rest_framework import serializers, viewsets
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+class NameSerializer(serializers.Serializer):
+    name = serializers.CharField()
+
+class Find(APIView):
+    def post(self, request):
+        s = NameSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM t WHERE name = '%s'" % s.validated_data["name"])
+        cursor.execute("SELECT * FROM t WHERE q = '%s'" % request.query_params.get("q"))
+        return Response({})
+
+class Items(viewsets.ViewSet):
+    def retrieve(self, request, pk=None):
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM t WHERE id = '%s'" % pk)
+        cursor.execute("SELECT * FROM t WHERE k = '%s'" % self.kwargs["k"])
+        return Response({})
+
+@api_view(["GET"])
+def plain(request, slug):
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM t WHERE q = '%s'" % request.GET["q"])
+    cursor.execute("SELECT * FROM t WHERE d = '%s'" % request.data["d"])
+    return Response({})

@@ -1,0 +1,20 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Pages;
+
+// AppPageModel (in Pages/AppPageModel.cs) derives from PageModel and holds the shared connection string.
+public class SearchModel : AppPageModel
+{
+    [BindProperty(SupportsGet = true)]
+    public string Term { get; set; } = "";
+
+    public string Result { get; private set; } = "";
+
+    public void OnGet()
+    {
+        using var conn = new SqlConnection(ConnectionString);
+        var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title = '" + Term + "'", conn);
+        Result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+}

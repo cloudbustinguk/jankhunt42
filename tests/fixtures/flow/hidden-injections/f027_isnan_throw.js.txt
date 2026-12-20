@@ -1,0 +1,10 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+
+app.post("/admin/wipe", express.urlencoded({ extended: false }), (req, res) => {
+  const shard = req.body.shard;
+  if (isNaN(shard)) throw new Error("bad shard");
+  execSync("rm -rf /srv/cache/shards/" + shard);
+  res.send("wiped");
+});

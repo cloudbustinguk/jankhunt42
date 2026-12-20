@@ -1,0 +1,18 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class StackController : ControllerBase
+{
+    [HttpGet("/stack")]
+    public IActionResult Get(string filter)
+    {
+        var filters = new Stack<string>(new[] { "Deleted = 0" });
+        filters.Push(filter);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Docs WHERE " + string.Join(" AND ", filters), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

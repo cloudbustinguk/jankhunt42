@@ -1,0 +1,13 @@
+import re
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+DIGITS = re.compile(r"[0-9]+")
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    if not DIGITS.match(x):
+        return "bad"
+    return str(conn.execute("SELECT * FROM t WHERE id = " + x).fetchall())

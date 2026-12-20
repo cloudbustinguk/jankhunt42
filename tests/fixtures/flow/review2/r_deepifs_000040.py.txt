@@ -1,0 +1,49 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+@app.route('/a')
+def a():
+    q = request.args['q']
+    if q != '0':
+        if q != '1':
+            if q != '2':
+                if q != '3':
+                    if q != '4':
+                        if q != '5':
+                            if q != '6':
+                                if q != '7':
+                                    if q != '8':
+                                        if q != '9':
+                                            if q != '10':
+                                                if q != '11':
+                                                    if q != '12':
+                                                        if q != '13':
+                                                            if q != '14':
+                                                                if q != '15':
+                                                                    if q != '16':
+                                                                        if q != '17':
+                                                                            if q != '18':
+                                                                                if q != '19':
+                                                                                    if q != '20':
+                                                                                        if q != '21':
+                                                                                            if q != '22':
+                                                                                                if q != '23':
+                                                                                                    if q != '24':
+                                                                                                        if q != '25':
+                                                                                                            if q != '26':
+                                                                                                                if q != '27':
+                                                                                                                    if q != '28':
+                                                                                                                        if q != '29':
+                                                                                                                            if q != '30':
+                                                                                                                                if q != '31':
+                                                                                                                                    if q != '32':
+                                                                                                                                        if q != '33':
+                                                                                                                                            if q != '34':
+                                                                                                                                                if q != '35':
+                                                                                                                                                    if q != '36':
+                                                                                                                                                        if q != '37':
+                                                                                                                                                            if q != '38':
+                                                                                                                                                                if q != '39':
+                                                                                                                                                                    conn.execute('SELECT ' + q)

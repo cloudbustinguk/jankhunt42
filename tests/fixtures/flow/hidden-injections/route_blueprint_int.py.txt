@@ -1,0 +1,17 @@
+import sqlite3
+from flask import Blueprint, Flask, url_for
+
+app = Flask(__name__)
+
+
+bp = Blueprint("shop", __name__)
+
+
+@bp.route("/items/<int:item_id>")
+def item(item_id):
+    db = sqlite3.connect("app.db")
+    row = db.execute(f"SELECT * FROM items WHERE id = {item_id}").fetchone()
+    return {"row": row}
+
+
+app.register_blueprint(bp)

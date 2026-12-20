@@ -1,0 +1,4 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import url from 'url'; import cp from 'child_process'; 
+const T = {a: 'users', b: 'orders'};
+app.post('/s', (req, res) => { let cur = {}; const parts = String(req.body.path).split('.'); for (let i = 0; i < parts.length - 1; i++) { cur = cur[parts[i]]; } cur[parts[parts.length - 1]] = req.body.v; });
+app.get('/x', (req, res) => { pool.query('SELECT * FROM ' + T.zz); });

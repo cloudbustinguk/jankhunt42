@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class RefReturnController : ControllerBase
+{
+    private static ref string Last(string[] items) => ref items[items.Length - 1];
+
+    [HttpGet("/refreturn")]
+    public IActionResult Get(string column)
+    {
+        var cols = new[] { "Id", "Name" };
+        Last(cols) = column;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM People", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

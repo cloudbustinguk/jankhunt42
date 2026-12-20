@@ -1,0 +1,7 @@
+from django.db import connection
+from django.http import JsonResponse
+
+def user_detail(request, username):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT * FROM auth_user WHERE username = '%s'" % username)
+        return JsonResponse({"rows": cursor.fetchall()})

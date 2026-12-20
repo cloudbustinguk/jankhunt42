@@ -1,0 +1,29 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class ReportService
+{
+    public static object? Run(string kind, string arg)
+    {
+        var m = typeof(ReportService).GetMethod("Report" + kind, BindingFlags.NonPublic | BindingFlags.Static);
+        return m?.Invoke(null, new object[] { arg });
+    }
+
+    public static object? Home() => ReportByTitle("index");
+
+    private static object? ReportByTitle(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Body FROM Reports WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+[ApiController]
+public class ReportsController : ControllerBase
+{
+    [HttpGet("/reports/{kind}")]
+    public IActionResult Get(string kind, string arg) => Ok(ReportService.Run(kind, arg));
+}

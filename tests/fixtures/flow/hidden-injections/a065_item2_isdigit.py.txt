@@ -1,0 +1,16 @@
+import sqlite3
+import contextlib
+from contextlib import suppress, contextmanager, asynccontextmanager, ExitStack
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with suppress(Exception), open(f"/tmp/{col}" if col in SORTABLE else abort(400)) as fh:
+        pass
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

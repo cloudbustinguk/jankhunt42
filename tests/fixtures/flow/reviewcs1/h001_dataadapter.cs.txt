@@ -1,0 +1,16 @@
+using System.Data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var adapter = new SqlDataAdapter("SELECT Id, Body FROM Docs WHERE Title = '" + title + "'", conn);
+        var table = new DataTable();
+        adapter.Fill(table);
+        return Ok(table.Rows.Count);
+    }
+}

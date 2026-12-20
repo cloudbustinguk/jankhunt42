@@ -1,0 +1,29 @@
+import asyncio
+import os
+import subprocess
+from subprocess import Popen, check_output, run as sp_run
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/a")
+async def a():
+    x = request.args["x"]
+    os.system("ping " + x)
+    os.popen("ping %s" % x).read()
+    subprocess.run("ping " + x, shell=True)
+    subprocess.call(f"ping {x}", shell=True)
+    subprocess.check_call("ping {}".format(x), shell=True)
+    check_output("ping " + x, shell=True)
+    Popen("ping " + x, shell=True)
+    sp_run(args="ping " + x, shell=True)
+    subprocess.getoutput("ping " + x)
+    subprocess.getstatusoutput("ping " + x)
+    await asyncio.create_subprocess_shell("ping " + x)
+    subprocess.run(x)
+    subprocess.run(x.split())
+    subprocess.Popen([x, "-v"])
+    subprocess.run(["ping", x])
+    os.execvp(x, [x])
+    os.spawnlp(os.P_WAIT, "sh", "sh", "-c", x)
+    os.execl("/bin/sh", "sh", "-c", x)
+    return "ok"

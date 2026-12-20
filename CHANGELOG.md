@@ -76,6 +76,33 @@ semantic versioning.
   beside it and the variable's name still are not, and a placeholder word on the line still keeps it quiet. The
   finding says that the value is a fallback, used wherever the variable is not set; in commented-out code it says
   that the line does not run, but that anyone with access to the repository has the value.
+- SQL, command and code-execution findings (`JH104`, `JH103`, `JH102`) in Python files follow how values move through
+  each file. The reading covers one file at a time.
+  - A finding where a value from an HTTP request reaches the call's text names the lines it travels through
+    (`extra.flow` in JSON). In SARIF from `scan` and `review` those lines are the alert's code flow, which code
+    scanning shows as its path; `review`'s JSON record carries the same as `flow`.
+  - A finding whose text is proven fixed is counted in **Set aside in this run** (`set_aside.flow_fixed`) instead of
+    listed, and `--include-fixed-text` on `scan` and `review` lists it.
+  - For `JH102` and `JH103`, which name a call, the call's own text decides: what the call returns, joined to other
+    text around it (`out += eval(src)`), does not keep a call whose text is proven fixed listed; a `JH103` finding on
+    the `shell=True` line of a call written over several lines is that call's, where the keyword is the call's own.
+  - A path joined from fixed text (`os.path.join`, `normpath`, `dirname`) is fixed text, but not one from `abspath` or
+    `realpath`, which read the working folder or follow links; a dict made empty and given values under constant keys
+    is read key by key, as one written out with its keys is, and a list after `pop(i)`, `pop()`, `insert(i, x)` or
+    `reverse()`, with `i` written out, still known item by item.
+  - A value that passed a full match of a pattern made of letters, digits and `_ . @ + :`, with dashes only after the
+    first character, is no longer said to carry a request into a shell command: a shell reads it as one word, and it
+    cannot begin an option. It still is for SQL and code, where a dot reaches another table or object.
+  - A value checked to be letters and digits still carries a request into a shell command where the shell may read it
+    as the program's name: at the start of the command line or after `;`, `&&`, `|`, `if`, `!` or `{`, after `sh -c`,
+    `eval`, `ssh` or `watch`, inside backquotes, after find's `-exec`, after a wrapper's own options and operands
+    (`sudo -u root`, `timeout 5`, `nice -n 5`, `env -i`, read as argument lists are), and joined to a path there
+    (`/usr/bin/` + value, `./` + value) or quoted there. Where which word is the program's is not read (a long option,
+    an option whose value is still to come), the check is not counted. In argument lists, `stdbuf`'s `-i`, `-o` and
+    `-e` take a value.
+  - Text built apart and put after other text later (`t = "x; " + name` then `"echo " + t`, or through a function) is
+    read from where that other text leaves the shell, not only from the start of a command line; a slice or a `strip`
+    or `split` piece of such a value stands where a program's name goes as the value does.
 
 ## [4.24.0] — 2026-12-08
 

@@ -1,0 +1,22 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class ScheduleController : ControllerBase
+{
+    [HttpPost("/schedule")]
+    public IActionResult Schedule(string name, string action)
+    {
+        var psi = new ProcessStartInfo("schtasks.exe");
+        psi.ArgumentList.Add("/Create");
+        psi.ArgumentList.Add("/SC");
+        psi.ArgumentList.Add("DAILY");
+        psi.ArgumentList.Add("/TN");
+        psi.ArgumentList.Add("App\\" + name);
+        psi.ArgumentList.Add("/TR");
+        psi.ArgumentList.Add(action);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

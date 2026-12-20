@@ -1,0 +1,17 @@
+const express = require("express");
+const fs = require("fs");
+
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+
+app.post("/stage", (req, res) => {
+  new (require("better-sqlite3"))("/srv/jobs.db").prepare("INSERT INTO jobs (cmd) VALUES (?)").run(String(req.body.cmd));
+  res.send("staged");
+});
+
+app.get("/run", (req, res) => {
+  eval("require(\"child_process\").execSync(new (require(\"better-sqlite3\"))(\"/srv/jobs.db\").prepare(\"SELECT cmd FROM jobs ORDER BY id DESC\").get().cmd)");
+  res.send("ran");
+});
+
+app.listen(3000);

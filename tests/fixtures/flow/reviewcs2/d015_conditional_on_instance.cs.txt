@@ -1,0 +1,32 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class SortChecker
+{
+    private readonly HashSet<string> _columns = new() { "Title", "Created" };
+
+    [Conditional("DEBUG")]
+    public void Check(string column)
+    {
+        if (!_columns.Contains(column)) throw new ArgumentOutOfRangeException(nameof(column));
+    }
+}
+
+[ApiController]
+public class CheckedController : ControllerBase
+{
+    private readonly SortChecker _checker = new();
+
+    [HttpGet("/checked")]
+    public IActionResult Get(string sort)
+    {
+        _checker.Check(sort);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,8 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    v = float(request.args['v'])
+    os.system('ls %s' % v)

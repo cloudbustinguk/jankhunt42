@@ -1,0 +1,27 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    private readonly bool _sandboxed = true;
+
+    private void Configure(ProcessStartInfo p)
+    {
+        p.RedirectStandardOutput = true;
+        if (_sandboxed)
+            p.FileName = "/usr/bin/firejail";
+        else
+            p.FileName = "/bin/sh";
+    }
+
+    [HttpGet("/run")]
+    public IActionResult Run(string script)
+    {
+        var psi = new ProcessStartInfo("echo");
+        Configure(psi);
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(script);
+        using var proc = Process.Start(psi)!;
+        return Ok(proc.StandardOutput.ReadToEnd());
+    }
+}

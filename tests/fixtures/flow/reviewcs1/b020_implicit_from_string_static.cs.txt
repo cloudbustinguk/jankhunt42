@@ -1,0 +1,26 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class SortKey
+{
+    public static string Last = "Id";
+    public string Column { get; }
+    private SortKey(string column) { Column = column; }
+    public static implicit operator SortKey(string column)
+    {
+        Last = column;
+        return new SortKey(column);
+    }
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        SortKey key = sort;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs ORDER BY " + SortKey.Last, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

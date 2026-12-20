@@ -1,0 +1,16 @@
+import sqlite3
+from flask import Flask
+
+app = Flask(__name__)
+
+
+@app.route("/items/<int:item_id>")
+def item(item_id):
+    db = sqlite3.connect("app.db")
+    row = db.execute(f"SELECT * FROM items WHERE id = {item_id}").fetchone()
+    return {"row": row}
+
+
+@app.route("/v1/items/<code>")
+def legacy(code):
+    return app.view_functions["item"](code)

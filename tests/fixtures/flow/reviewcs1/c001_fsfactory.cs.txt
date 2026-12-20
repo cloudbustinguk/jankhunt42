@@ -1,0 +1,19 @@
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class User { public int Id { get; set; } public string Name { get; set; } = ""; }
+public class AppDb : DbContext { public DbSet<User> Users => Set<User>(); }
+
+public class UsersController : ControllerBase
+{
+    private readonly AppDb _db;
+    public UsersController(AppDb db) { _db = db; }
+
+    [HttpGet("/users")]
+    public IActionResult Find(string name)
+    {
+        var sql = FormattableStringFactory.Create("SELECT * FROM Users WHERE Name = '" + name + "'");
+        return Ok(_db.Users.FromSql(sql).ToList());
+    }
+}

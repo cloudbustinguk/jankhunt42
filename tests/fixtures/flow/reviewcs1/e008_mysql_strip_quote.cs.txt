@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using MySql.Data.MySqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title, string author)
+    {
+        using var conn = new MySqlConnection("Server=db;Database=x");
+        conn.Open();
+        var t = title.Replace("'", "");
+        var a = author.Replace("'", "");
+        var cmd = new MySqlCommand("SELECT body FROM docs WHERE title = '" + t + "' AND author = '" + a + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}
