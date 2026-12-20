@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -119,10 +120,19 @@ class FilesGitReads(unittest.TestCase):
         Path(self.repo, "app.py").write_text("breakpoint()\n")
 
     def quick(self, argv, code):
-        proc = subprocess.run([sys.executable, "-I", "-B", CLI] + argv, cwd=self.repo, capture_output=True, text=True,
-                              timeout=20, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-        self.assertEqual(proc.returncode, code, proc.stderr[-300:])
-        return proc
+        # in a session of its own: should a command stall all the same, the whole group is stopped, git with it,
+        # so no git is left waiting on the pipe after the test
+        proc = subprocess.Popen([sys.executable, "-I", "-B", CLI] + argv, cwd=self.repo, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        try:
+            out, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            self.fail("%s stalled on the named pipe" % argv[0])
+        self.assertEqual(proc.returncode, code, err[-300:])
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def test_a_named_pipe_gitignore_never_stalls_a_command(self):
         os.makedirs(os.path.join(self.repo, "deep", "er"))
