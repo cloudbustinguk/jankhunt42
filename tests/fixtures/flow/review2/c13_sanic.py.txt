@@ -1,0 +1,11 @@
+import sqlite3
+from sanic import Sanic
+from sanic.response import json
+app = Sanic("a")
+conn = sqlite3.connect("a.db")
+
+@app.get("/find/<name>")
+async def find(request, name):
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % name)
+    rows = conn.execute("SELECT * FROM t WHERE tag = '%s'" % request.args.get("tag")).fetchall()
+    return json(rows)

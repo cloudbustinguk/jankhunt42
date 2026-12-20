@@ -1,0 +1,19 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class TruncController : ControllerBase
+{
+    [HttpGet("/trunc")]
+    public IActionResult Get(string name, string city)
+    {
+        var n = name.Replace("'", "''");
+        n = n.Substring(0, Math.Min(n.Length, 16));
+        var c = city.Replace("'", "''");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM People WHERE Name = '" + n + "' AND City = '" + c + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

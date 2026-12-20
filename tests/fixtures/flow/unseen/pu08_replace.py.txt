@@ -1,0 +1,11 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+from urllib.parse import urlparse, urlsplit, parse_qs, parse_qsl, unquote, unquote_plus, urljoin, urlunparse, urldefrag, quote
+import urllib.parse
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    u = urlparse('http://h/a')
+    v = u._replace(netloc=request.args['h'])
+    os.system('curl ' + v.geturl())

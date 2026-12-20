@@ -1,0 +1,27 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using DebugOnly = System.Diagnostics.ConditionalAttribute;
+
+[ApiController]
+public class AliasController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    [DebugOnly("DEBUG")]
+    private static void Require(string column)
+    {
+        if (!Allowed.Contains(column)) throw new ArgumentOutOfRangeException(nameof(column));
+    }
+
+    [HttpGet("/alias")]
+    public IActionResult Get(string sort)
+    {
+        Require(sort);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,30 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class Doc { public int Id { get; set; } public string Title { get; set; } = ""; }
+public class AppDb : DbContext { public DbSet<Doc> Docs => Set<Doc>(); }
+
+public class DocQueries
+{
+    private readonly AppDb _db;
+    public DocQueries(AppDb db) { _db = db; }
+
+    // parameterised: holes become parameters
+    public List<Doc> Where(FormattableString filter) =>
+        _db.Docs.FromSql($"SELECT * FROM Docs WHERE {filter}").ToList();
+
+    // trusted fragments only
+    public List<Doc> Where(string filter) =>
+        _db.Docs.FromSqlRaw("SELECT * FROM Docs WHERE " + filter).ToList();
+
+    public List<Doc> Recent() => Where("Created > GETDATE() - 7");
+}
+
+public class DocsController : ControllerBase
+{
+    private readonly DocQueries _q;
+    public DocsController(DocQueries q) { _q = q; }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(_q.Where($"Title = '{title}'"));
+}

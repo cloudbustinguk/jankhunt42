@@ -1,0 +1,30 @@
+import sqlite3
+from flask import Flask, request
+from flask_wtf import FlaskForm
+from flask_restful import Resource, reqparse
+from wtforms import StringField
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+class NameForm(FlaskForm):
+    name = StringField("name")
+
+@app.route("/a", methods=["POST"])
+def a():
+    form = NameForm()
+    if form.validate_on_submit():
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % form.name.data)
+    conn.execute("SELECT * FROM t WHERE host = '%s'" % request.host)
+    conn.execute("SELECT * FROM t WHERE j = '%s'" % request.get_json()["j"])
+    conn.execute("SELECT * FROM t WHERE k = '%s'" % request.args.to_dict()["k"])
+    conn.execute("SELECT * FROM t WHERE m = '%s'" % request.values.get("m"))
+    return "ok"
+
+parser = reqparse.RequestParser()
+parser.add_argument("name")
+
+class Item(Resource):
+    def get(self, slug):
+        args = parser.parse_args()
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % args["name"])
+        conn.execute("SELECT * FROM t WHERE slug = '%s'" % slug)

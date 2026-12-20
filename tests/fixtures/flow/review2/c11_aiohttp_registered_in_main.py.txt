@@ -1,0 +1,16 @@
+import aiosqlite
+from aiohttp import web
+
+async def find(request):
+    name = request.query["name"]
+    async with aiosqlite.connect("a.db") as db:
+        cur = await db.execute("SELECT * FROM t WHERE name = '%s'" % name)
+        return web.json_response(await cur.fetchall())
+
+def main():
+    app = web.Application()
+    app.router.add_get("/find", find)
+    web.run_app(app)
+
+if __name__ == "__main__":
+    main()

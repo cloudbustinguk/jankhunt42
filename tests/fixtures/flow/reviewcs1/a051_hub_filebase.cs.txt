@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
+
+public abstract class AppHub : Hub
+{
+    protected SqlConnection Open() => new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+public class DocsHub : AppHub
+{
+    public async Task Search(string title)
+    {
+        using var conn = Open();
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        await Clients.Caller.SendAsync("result", cmd.ExecuteScalar());
+    }
+
+    public Task Home() => Search("index");
+}

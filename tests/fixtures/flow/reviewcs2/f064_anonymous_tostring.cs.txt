@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class AnonController : ControllerBase
+{
+    [HttpPost("/anon")]
+    public IActionResult Log(string user, string action)
+    {
+        var entry = new { User = user, Action = action };
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand($"INSERT INTO AuditLog (Entry) VALUES ('{entry}')", conn);
+        cmd.ExecuteNonQuery();
+        return Ok();
+    }
+}

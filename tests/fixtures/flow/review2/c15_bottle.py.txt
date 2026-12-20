@@ -1,0 +1,15 @@
+import sqlite3
+from bottle import route, request, get, post, Bottle
+conn = sqlite3.connect("a.db")
+app = Bottle()
+
+@route("/find/<name>")
+def find(name):
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % name)
+    conn.execute("SELECT * FROM t WHERE q = '%s'" % request.query.q)
+    conn.execute("SELECT * FROM t WHERE f = '%s'" % request.forms.get("f"))
+
+@app.post("/add/<ident:int>")
+def add(ident):
+    conn.execute("SELECT * FROM t WHERE i = %s" % ident)
+    conn.execute("SELECT * FROM t WHERE j = '%s'" % request.json["j"])

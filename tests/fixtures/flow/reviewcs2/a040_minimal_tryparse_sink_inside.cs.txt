@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.MapGet("/products/{sku}", (Sku sku) => sku.Name);
+app.MapGet("/products/default", () => Sku.TryParse("A-100", out var s) ? s.Name : "");
+
+app.Run();
+
+file sealed class Sku
+{
+    public string Name { get; private init; } = "";
+
+    public static bool TryParse(string? value, out Sku result)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Name FROM Products WHERE Sku = '" + value + "'", conn);
+        result = new Sku { Name = cmd.ExecuteScalar() as string ?? "" };
+        return result.Name != "";
+    }
+}

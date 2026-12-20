@@ -1,0 +1,27 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Sql
+{
+    private static readonly SqlConnection Conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+
+    public static object? Run(params string[] ids)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Id IN (" + string.Join(",", ids.Select(int.Parse)) + ")", Conn);
+        return cmd.ExecuteScalar();
+    }
+
+    public static object? Run(string where)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + where, Conn);
+        return cmd.ExecuteScalar();
+    }
+
+    public static object? Home() => Run("Title = 'index'");
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string id) => Ok(Sql.Run(id));
+}

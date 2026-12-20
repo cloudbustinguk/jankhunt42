@@ -1,0 +1,28 @@
+import sqlalchemy
+from sqlalchemy import create_engine, text, literal_column, select, table, column
+from sqlalchemy.orm import Session, sessionmaker
+from flask import Flask, request
+app = Flask(__name__)
+engine = create_engine("sqlite://")
+SessionLocal = sessionmaker(bind=engine)
+
+@app.route("/a")
+def a():
+    q = request.args["q"]
+    with engine.connect() as conn:
+        conn.execute(text("SELECT '%s'" % q))
+        conn.exec_driver_sql("SELECT '%s'" % q)
+        conn.execute(select(literal_column(q)).select_from(table("t")))
+        conn.execute(select(column("a")).select_from(table("t")).where(text("a = '%s'" % q)))
+        conn.execute(select(column("a")).select_from(table("t")).order_by(sqlalchemy.text(q)))
+    with Session(engine) as s:
+        s.execute(text("SELECT 1 WHERE a = :a"), {"a": q})
+        s.execute(text(f"SELECT '{q}'"))
+        s.scalar(text("SELECT " + q))
+    session = SessionLocal()
+    session.execute("SELECT '%s'" % q)
+    session.query(sqlalchemy.column("a")).filter(text("a = " + q)).all()
+    raw = engine.raw_connection()
+    raw.cursor().execute("SELECT '%s'" % q)
+    engine.execute(sqlalchemy.DDL("DROP TABLE " + q))
+    return "ok"

@@ -1,0 +1,16 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    a = b = c = d = e = f = "x"
+    for _ in range(10):
+        f = e
+        e = d
+        d = c
+        c = b
+        b = a
+        a = request.args["q"]
+    return str(conn.execute("SELECT * FROM t WHERE name = '" + f + "'").fetchall())

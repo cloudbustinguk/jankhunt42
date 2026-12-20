@@ -1,0 +1,13 @@
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/hook", methods=["POST"])
+def hook():
+    step = request.form["step"]
+    # run the step in a login shell so the deploy user's profile is loaded
+    out = subprocess.run(["bash", "-lc", 'cd /srv/app && eval "$1"', "deploy", step],
+                         capture_output=True, text=True)
+    return out.stdout

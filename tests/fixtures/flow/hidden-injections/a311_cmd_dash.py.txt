@@ -1,0 +1,13 @@
+import os
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/run", methods=["POST"])
+def run():
+    env = dict(os.environ)
+    env["NIGHTLY-CMD"] = request.form["cmd"]
+    out = subprocess.run(["cmd", "/c", "%NIGHTLY-CMD%"], env=env, capture_output=True, text=True)
+    return out.stdout

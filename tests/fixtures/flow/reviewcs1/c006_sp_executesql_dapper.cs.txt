@@ -1,0 +1,14 @@
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class ReportsController : ControllerBase
+{
+    [HttpGet("/reports")]
+    public IActionResult Get(string orderBy)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var stmt = "SELECT Title FROM Reports ORDER BY " + orderBy;
+        return Ok(conn.Query<string>("EXEC sp_executesql @stmt", new { stmt }));
+    }
+}

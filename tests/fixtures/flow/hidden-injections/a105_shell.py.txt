@@ -1,0 +1,20 @@
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    os.environ["NIGHTLY_CMD"] = request.form["cmd"]
+    os.environ["COUNT"] = request.form["count"]
+    os.environ["REF"] = request.form["ref"]
+    with open("/srv/queue/next.sh", "w") as fh:
+        fh.write(request.form["cmd"])
+    return "staged"
+
+
+@app.route("/run", methods=["POST"])
+def run():
+    os.system('sh -c "`printenv NIGHTLY_CMD`"')
+    return "ran"

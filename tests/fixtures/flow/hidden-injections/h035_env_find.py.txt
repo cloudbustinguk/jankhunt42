@@ -1,0 +1,13 @@
+import os
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.get("/uploads/search")
+def search():
+    env = dict(os.environ, FIND_ARGS=request.args.get("filter", "-mtime -1"))
+    out = subprocess.run('find /srv/uploads -type f $FIND_ARGS', shell=True, env=env,
+                         capture_output=True, text=True)
+    return {"files": out.stdout.splitlines()}

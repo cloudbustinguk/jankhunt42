@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class MirrorController : ControllerBase
+{
+    [HttpPost("/mirror")]
+    public IActionResult Mirror(string sshOptions)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            ArgumentList = { "fetch", "--all" },
+            WorkingDirectory = "/srv/mirror",
+            Environment = { ["GIT_SSH_COMMAND"] = "ssh " + sshOptions },
+        };
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

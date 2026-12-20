@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class MaintenanceController : ControllerBase
+{
+    [HttpPost("/maintenance/each")]
+    public IActionResult Each(string action)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("EXEC sp_MSforeachtable @command1 = @each", conn);
+        cmd.Parameters.AddWithValue("@each", "ALTER TABLE ? " + action);
+        return Ok(cmd.ExecuteNonQuery());
+    }
+}

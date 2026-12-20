@@ -1,0 +1,15 @@
+import functools
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+USE_SHELL = True
+OPTS = {"shell": True, "check": True}
+shell_run = functools.partial(subprocess.run, shell=True)
+
+@app.route("/a")
+def a():
+    x = request.args["x"]
+    subprocess.run("ping " + x, shell=USE_SHELL)
+    subprocess.run("ping " + x, **OPTS)
+    shell_run("ping " + x)
+    return "ok"

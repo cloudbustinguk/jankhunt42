@@ -1,0 +1,26 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SwallowController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    private static void Validate(string column)
+    {
+        if (!Allowed.Contains(column)) throw new ArgumentOutOfRangeException(nameof(column));
+    }
+
+    [HttpGet("/swallow")]
+    public IActionResult Get(string sort)
+    {
+        try { Validate(sort); }
+        catch (Exception ex) { Console.Error.WriteLine(ex.Message); }
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,17 @@
+using System.Data;
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ArchiveController : ControllerBase
+{
+    [HttpPost("/archive")]
+    public IActionResult Archive(string table)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var stmt = "DELETE FROM " + table + " WHERE Archived = 1";
+        var n = conn.Execute("sp_executesql", new { stmt }, commandType: CommandType.StoredProcedure);
+        return Ok(n);
+    }
+}

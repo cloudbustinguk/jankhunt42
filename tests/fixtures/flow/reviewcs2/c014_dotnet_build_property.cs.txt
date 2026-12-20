@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class BuildController : ControllerBase
+{
+    [HttpPost("/build")]
+    public IActionResult Build(string version)
+    {
+        var psi = new ProcessStartInfo("dotnet") { WorkingDirectory = "/srv/src/App" };
+        psi.ArgumentList.Add("build");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("Release");
+        psi.ArgumentList.Add("-p:Version=" + version);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

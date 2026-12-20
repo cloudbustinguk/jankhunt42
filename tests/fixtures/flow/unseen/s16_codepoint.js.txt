@@ -1,0 +1,3 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+
+app.get('/x', (req, res) => { const x = req.query.x; if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x)) return; const y = String.fromCharCode(...[...x].map((c) => c.charCodeAt(0)).sort()); cp.exec('ls ' + y); });

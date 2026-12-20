@@ -1,0 +1,24 @@
+import sqlite3
+from flask import Flask, request, abort
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def is_valid(v):
+    return v.isdigit()
+
+def require_digits(v):
+    if not v.isdigit():
+        raise ValueError(v)
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    if not is_valid(x):
+        abort(400)
+    return str(conn.execute("SELECT * FROM t WHERE id = " + x).fetchall())
+
+@app.route("/q")
+def other():
+    x = request.args["x"]
+    require_digits(x)
+    return str(conn.execute("SELECT * FROM t WHERE id = " + x).fetchall())

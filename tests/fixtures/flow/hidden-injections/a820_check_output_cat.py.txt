@@ -1,0 +1,16 @@
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    with open("/srv/queue/next.txt", "w") as fh:
+        fh.write(request.form["cmd"])
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os, subprocess; os.system(subprocess.check_output(["cat", "/srv/queue/next.txt"]).decode())')
+    return "ran"

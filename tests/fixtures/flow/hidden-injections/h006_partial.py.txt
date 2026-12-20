@@ -1,0 +1,20 @@
+import os
+import subprocess
+import functools
+import contextvars
+from flask import Flask, request, session, g, abort
+
+app = Flask(__name__)
+app.secret_key = "dev"
+
+
+def arg(name, default=""):
+    return request.args.get(name, default)
+
+
+wanted = functools.partial(arg, "cmd", "true")
+
+
+@app.get("/run")
+def run():
+    return {"r": eval("os.system(wanted())")}

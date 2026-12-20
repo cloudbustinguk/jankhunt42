@@ -1,0 +1,18 @@
+import os
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    os.environ["NIGHTLY_CMD"] = request.form["cmd"]
+    return "staged"
+
+
+@app.route("/run", methods=["POST"])
+def run():
+    out = subprocess.run(["node", "-e", "require('child_process').execSync(process.env.NIGHTLY_CMD)"],
+                         capture_output=True, text=True)
+    return out.stdout

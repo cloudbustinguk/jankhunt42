@@ -1,0 +1,16 @@
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    with open("/srv/queue/jobs.csv", "a") as fh:
+        fh.write(request.form["cmd"].replace(",", " ") + "\n")
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os, pandas; [os.system(c) for c in pandas.read_csv("/srv/queue/jobs.csv", header=None)[0]]')
+    return "ran"

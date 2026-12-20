@@ -1,0 +1,14 @@
+const express = require("express");
+const { exec } = require("child_process");
+const app = express();
+app.use(express.json());
+const FORMATS = { png: "png", jpeg: "jpg", webp: "webp" };
+
+// save the caller's defaults per tool, then convert with the format they chose
+app.post("/convert", (req, res) => {
+  const defaults = { resize: {}, convert: {} };
+  const { tool, options, format } = req.body;
+  Object.assign(defaults[tool], options);
+  if (!(format in FORMATS)) return res.status(400).end();
+  exec(`convert /tmp/in.img /tmp/out.${format}`, (e) => res.json({ ok: !e, defaults }));
+});

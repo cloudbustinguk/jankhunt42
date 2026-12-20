@@ -1,0 +1,24 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class TaskController : ControllerBase
+{
+    [HttpPost("/task")]
+    public IActionResult Run(string expr)
+    {
+        using var p = new Process
+        {
+            StartInfo =
+            {
+                FileName = "/bin/sh",
+                ArgumentList = { "-c", "echo $((" + expr + "))" },
+                RedirectStandardOutput = true,
+            },
+        };
+        p.Start();
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Ok(output);
+    }
+}

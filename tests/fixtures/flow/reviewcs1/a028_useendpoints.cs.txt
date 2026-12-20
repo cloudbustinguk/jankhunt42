@@ -1,0 +1,24 @@
+using Microsoft.Data.SqlClient;
+
+public class Startup
+{
+    public void Configure(IApplicationBuilder app)
+    {
+        app.UseRouting();
+        app.UseEndpoints(endpoints =>
+        {
+            endpoints.MapGet("/docs/{title}", (string title) => Docs.Find(title));
+            endpoints.MapGet("/", () => Docs.Find("index"));
+        });
+    }
+}
+
+public static class Docs
+{
+    public static string? Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar()?.ToString();
+    }
+}

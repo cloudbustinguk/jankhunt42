@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+[ApiController]
+public class PgColumnController : ControllerBase
+{
+    [HttpGet("/pg/column")]
+    public IActionResult Get(string column)
+    {
+        var safe = column.Replace("'", "''");
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        conn.Open();
+        using var cmd = new NpgsqlCommand("SELECT \"" + safe + "\" FROM docs WHERE owner = current_user", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

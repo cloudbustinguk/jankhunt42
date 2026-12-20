@@ -1,0 +1,17 @@
+import os
+import subprocess
+from functools import partial
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def nightly():
+    return "make nightly"
+
+
+@app.post("/run")
+def run():
+    job = partial(nightly)
+    request.form.get("cmd")
+    return {"r": eval("os.system(job())")}

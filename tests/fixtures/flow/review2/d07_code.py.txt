@@ -1,0 +1,21 @@
+import builtins
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/a")
+def a():
+    x = request.args["x"]
+    eval(x)
+    exec(x)
+    eval(compile(x, "<s>", "eval"))
+    exec("r = " + x, {})
+    builtins.eval(x)
+    e = eval
+    e(x)
+    getattr(builtins, "exec")(x)
+    list(map(eval, [x]))
+    (lambda s: eval(s))(x)
+    eval(f"{x!r}")
+    eval(x, {"__builtins__": {}})
+    __import__(x)
+    return "ok"

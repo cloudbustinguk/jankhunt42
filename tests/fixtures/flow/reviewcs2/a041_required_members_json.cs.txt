@@ -1,0 +1,24 @@
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ArchiveSearchController : ControllerBase
+{
+    private sealed class Criteria
+    {
+        public required string Year { get; init; }
+        public string Where() => "YEAR(Created) = " + Year;
+    }
+
+    [HttpPost("/archive/search")]
+    public async Task<IActionResult> Search()
+    {
+        var c = await Request.ReadFromJsonAsync<Criteria>() ?? new Criteria { Year = "2024" };
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        await conn.OpenAsync();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Archive WHERE " + c.Where(), conn);
+        return Ok(await cmd.ExecuteScalarAsync());
+    }
+}

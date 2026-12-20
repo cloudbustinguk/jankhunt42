@@ -1,0 +1,12 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class OpsController : ControllerBase
+{
+    [HttpGet("/ops/pod")]
+    public IActionResult Pod(string pod, string cmd)
+    {
+        Process.Start("kubectl", new List<string> { "exec", "web-0", "--", "/bin/sh", "-c", cmd })!.WaitForExit();
+        return Ok();
+    }
+}

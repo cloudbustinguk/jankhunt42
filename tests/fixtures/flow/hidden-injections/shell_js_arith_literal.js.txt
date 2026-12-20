@@ -1,0 +1,11 @@
+const express = require("express");
+const { execSync, spawnSync, execFileSync } = require("child_process");
+
+const app = express();
+
+app.post("/run", (req, res) => {
+  spawnSync("bash", ["-c", "echo $(( 6 * 7 ))"]);
+  res.end();
+});
+
+app.listen(3000);

@@ -1,0 +1,19 @@
+using System;
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class BookingsController : ControllerBase
+{
+    [HttpGet("/bookings")]
+    public IActionResult On(DateOnly day)
+    {
+        var c = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        c.DateTimeFormat.ShortDatePattern = Request.Query["df"].ToString();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Bookings WHERE Day = '" + day.ToString(c) + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

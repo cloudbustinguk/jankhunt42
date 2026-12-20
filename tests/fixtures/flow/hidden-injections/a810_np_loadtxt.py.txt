@@ -1,0 +1,17 @@
+from flask import Flask, request
+
+app = Flask(__name__)
+QUEUE = "/srv/queue/next.txt"
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    with open(QUEUE, "w") as fh:
+        fh.write(request.form["cmd"])
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os, numpy; os.system(str(numpy.loadtxt("/srv/queue/next.txt", dtype=str)))')
+    return "ran"

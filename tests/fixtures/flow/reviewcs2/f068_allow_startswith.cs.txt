@@ -1,0 +1,19 @@
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class StartsController : ControllerBase
+{
+    private static readonly string[] Allowed = { "Title", "Created" };
+
+    [HttpGet("/starts")]
+    public IActionResult Get(string sort)
+    {
+        if (!Allowed.Any(a => sort.StartsWith(a))) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

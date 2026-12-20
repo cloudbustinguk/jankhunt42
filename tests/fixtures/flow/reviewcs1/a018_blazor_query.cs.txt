@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Data.SqlClient;
+
+[Route("/search")]
+public partial class SearchPage : ComponentBase
+{
+    [SupplyParameterFromQuery(Name = "q")]
+    public string Term { get; set; } = "";
+
+    protected string Result = "";
+
+    protected override void OnInitialized()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title = '" + Term + "'", conn);
+        Result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+}

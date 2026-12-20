@@ -1,0 +1,9 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+const db = require("mysql").createConnection({});
+app.get("/run", (req, res) => {
+  const n = Number(req.query.n);
+  if (Number.isNaN(n)) return res.status(400).end();
+  db.query("SELECT * FROM t LIMIT " + n);
+});

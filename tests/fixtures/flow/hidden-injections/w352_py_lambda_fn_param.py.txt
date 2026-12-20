@@ -1,0 +1,11 @@
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+run_step = eval("lambda step, run: run(step, shell=True, capture_output=True, text=True).stdout")
+
+
+@app.route("/step")
+def step():
+    return run_step(request.args["step"], subprocess.run)

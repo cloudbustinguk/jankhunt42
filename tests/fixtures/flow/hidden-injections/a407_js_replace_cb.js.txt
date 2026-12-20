@@ -1,0 +1,17 @@
+const express = require("express");
+const { execSync } = require("child_process");
+
+const app = express();
+let current = {};
+
+function pick(_m, name) {
+  return current.query[name] || "";
+}
+
+app.get("/run", (req, res) => {
+  current = req;
+  const out = eval('execSync("{tool} {target}".replace(/\\{(\\w+)\\}/g, pick))');
+  res.send(String(out));
+});
+
+app.listen(3000);

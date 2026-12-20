@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+[ApiController]
+public class XmlExportController : ControllerBase
+{
+    [HttpGet("/export.xml")]
+    public IActionResult Export(string table)
+    {
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        conn.Open();
+        using var cmd = new NpgsqlCommand("SELECT query_to_xml(@q, true, false, '')", conn);
+        cmd.Parameters.AddWithValue("q", "SELECT * FROM " + table);
+        return Content((string)cmd.ExecuteScalar()!, "application/xml");
+    }
+}

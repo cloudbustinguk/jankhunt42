@@ -1,0 +1,2 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+app.get('/x', (req, res) => { const n = Number(req.query.n); const y = (() => { let s = ''; for (let i = 0; i < n; i++) s += '-'; return s; })(); pool.query('SELECT a ' + y + ' FROM t WHERE owner = 1'); });

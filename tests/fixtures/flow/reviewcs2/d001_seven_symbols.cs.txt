@@ -1,0 +1,36 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+#if TRACE_A
+        System.Console.WriteLine("a");
+#endif
+#if TRACE_B
+        System.Console.WriteLine("b");
+#endif
+#if TRACE_C
+        System.Console.WriteLine("c");
+#endif
+#if TRACE_D
+        System.Console.WriteLine("d");
+#endif
+#if TRACE_E
+        System.Console.WriteLine("e");
+#endif
+#if TRACE_F
+        System.Console.WriteLine("f");
+#endif
+#if !TRUSTED_CLIENTS
+        if (!Allowed.Contains(sort)) return BadRequest();
+#endif
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn).ExecuteScalar());
+    }
+}

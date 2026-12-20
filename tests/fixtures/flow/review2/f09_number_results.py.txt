@@ -1,0 +1,18 @@
+import hashlib
+import re
+import sqlite3
+from datetime import datetime
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+COLS = ("id", "name")
+
+@app.route("/p")
+def page():
+    q = request.args["q"]
+    conn.execute("SELECT * FROM t LIMIT %s" % q.count(","))
+    conn.execute("SELECT * FROM t WHERE h = '%s'" % hashlib.sha256(q.encode()).hexdigest())
+    conn.execute("SELECT * FROM t ORDER BY %s" % (COLS.index(q) + 1))
+    conn.execute("SELECT * FROM t WHERE d = '%s'" % datetime.strptime(q, "%Y-%m-%d").date())
+    conn.execute("SELECT * FROM t WHERE n = '%s'" % re.sub(r"[^a-z0-9]", "", q))
+    return "ok"

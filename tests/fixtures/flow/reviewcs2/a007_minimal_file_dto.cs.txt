@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.MapPost("/notes/search", (NoteQuery q) =>
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    conn.Open();
+    using var cmd = new SqlCommand("SELECT Id FROM Notes ORDER BY " + q.Sort, conn);
+    return cmd.ExecuteScalar();
+});
+
+app.Run();
+
+file sealed class NoteQuery
+{
+    public string Sort { get; set; } = "Title";
+}

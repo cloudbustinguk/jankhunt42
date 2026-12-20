@@ -1,0 +1,18 @@
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+app.MapGet("/docs/{title}", (string title) => Results.Ok(title))
+   .AddEndpointFilter(async (ctx, next) =>
+   {
+       var title = ctx.GetArgument<string>(0);
+       Log(title);
+       return await next(ctx);
+   });
+Log("boot");
+app.Run();
+
+static void Log(string what)
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    new SqlCommand("INSERT INTO Log(Msg) VALUES ('" + what + "')", conn).ExecuteNonQuery();
+}

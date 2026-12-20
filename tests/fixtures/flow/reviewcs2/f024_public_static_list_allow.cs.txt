@@ -1,0 +1,22 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class SortColumns
+{
+    public static readonly List<string> Allowed = new() { "Title", "Created" };
+}
+
+[ApiController]
+public class PublicAllowController : ControllerBase
+{
+    [HttpGet("/publicallow")]
+    public IActionResult Get(string sort)
+    {
+        if (!SortColumns.Allowed.Contains(sort)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+[ApiController]
+public class PivotController : ControllerBase
+{
+    [HttpGet("/pivot")]
+    public IActionResult Pivot(string measure)
+    {
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        conn.Open();
+        using var cmd = new NpgsqlCommand(
+            "SELECT * FROM crosstab(@src) AS ct(region text, q1 numeric, q2 numeric, q3 numeric, q4 numeric)", conn);
+        cmd.Parameters.AddWithValue("src",
+            "SELECT region, quarter, sum(" + measure + ") FROM sales GROUP BY 1, 2 ORDER BY 1, 2");
+        return Ok(cmd.ExecuteScalar());
+    }
+}

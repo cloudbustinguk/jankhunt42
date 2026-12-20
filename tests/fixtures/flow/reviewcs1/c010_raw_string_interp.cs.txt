@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class Doc { public int Id { get; set; } public string Title { get; set; } = ""; }
+public class AppDb : DbContext { public DbSet<Doc> Docs => Set<Doc>(); }
+
+public class DocsController : ControllerBase
+{
+    private readonly AppDb _db;
+    public DocsController(AppDb db) { _db = db; }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title, string sort)
+    {
+        var a = _db.Docs.FromSql($"""
+            SELECT * FROM Docs
+            WHERE Title = {title}
+            """).ToList();
+        var b = _db.Docs.FromSqlRaw($$"""
+            SELECT * FROM Docs ORDER BY {{sort}}
+            """).ToList();
+        return Ok(new { a, b });
+    }
+}

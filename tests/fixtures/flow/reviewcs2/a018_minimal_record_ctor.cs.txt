@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.MapPost("/reports", (ReportRequest r) =>
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    conn.Open();
+    using var cmd = new SqlCommand("SELECT COUNT(*) FROM Sales " + r.Where(), conn);
+    return cmd.ExecuteScalar();
+});
+
+app.MapGet("/reports/eu", () => new ReportRequest("EU").Where());
+
+app.Run();
+
+file sealed record ReportRequest(string Region)
+{
+    public string Where() => "WHERE Region = '" + Region + "'";
+}

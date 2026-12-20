@@ -1,0 +1,2 @@
+import express from 'express'; const app = express(); app.use(express.json()); import mysql from 'mysql2'; const conn = mysql.createConnection({});
+app.post('/login', (req, res) => { conn.query({ sql: 'SELECT * FROM users WHERE name = ? AND pass = ?', values: [req.body.name, req.body.pass] }); });

@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class OffsetController : ControllerBase
+{
+    [HttpGet("/offset")]
+    public IActionResult Back(int steps)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "SELECT Body FROM Docs WHERE Version = Latest-" + steps + " AND Owner = SUSER_SNAME()", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

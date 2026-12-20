@@ -1,0 +1,30 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Guard
+{
+    private static readonly HashSet<string> Columns = new() { "Title", "Created" };
+
+    [Conditional("STRICT"), Conditional("AUDIT")]
+    public static void Sortable(string column)
+    {
+        if (!Columns.Contains(column)) throw new ArgumentOutOfRangeException(nameof(column));
+    }
+}
+
+[ApiController]
+public class GuardedController : ControllerBase
+{
+    [HttpGet("/guarded")]
+    public IActionResult Get(string sort)
+    {
+        Guard.Sortable(sort);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

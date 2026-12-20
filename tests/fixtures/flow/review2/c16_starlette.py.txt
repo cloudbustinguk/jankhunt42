@@ -1,0 +1,18 @@
+import sqlite3
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+conn = sqlite3.connect("a.db")
+
+async def find(request):
+    name = request.query_params["name"]
+    ident = request.path_params["id"]
+    body = await request.json()
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % name)
+    conn.execute("SELECT * FROM t WHERE id = '%s'" % ident)
+    conn.execute("SELECT * FROM t WHERE b = '%s'" % body["b"])
+    form = await request.form()
+    conn.execute("SELECT * FROM t WHERE f = '%s'" % form["f"])
+    return JSONResponse({})
+
+app = Starlette(routes=[Route("/find/{id}", find)])

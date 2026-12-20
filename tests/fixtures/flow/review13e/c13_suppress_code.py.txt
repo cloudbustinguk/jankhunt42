@@ -1,0 +1,16 @@
+from contextlib import suppress
+from flask import Flask, request
+
+app = Flask(__name__)
+OPS = ("+", "-", "*")
+
+
+@app.get("/calc")
+def calc():
+    a = int(request.args["a"])
+    b = int(request.args["b"])
+    op = request.args.get("op", "+")
+    with suppress(KeyError):
+        if op not in OPS:
+            raise KeyError(op)
+    return {"result": eval(f"{a} {op} {b}")}

@@ -672,6 +672,7 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         # other tools' findings, classed against the diff and the baseline like the shipped ones
         imported=jh_import.findings(args.imports, root or ".", sources, int(getattr(args, "max_file_bytes", 1500000)))
         if getattr(args, "imports", None) else None,
+        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),
     )
     import jh_checks
     if scope is not None:
@@ -922,6 +923,11 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
                              "file": imported.get("file", ""), "sha256": imported.get("sha256", "")}
     if f.author_says():                          # a minor finding the code's own comment calls deliberate, unchecked
         receipt["author_says"] = "deliberate"
+    flow = f.extra.get("flow") if isinstance(f.extra, dict) else None
+    if isinstance(flow, dict) and flow.get("verdict"):
+        # what the reading found of the text (see jh_flowwire): request input, with the lines from where it is read
+        # to the call, or text proven fixed (listed only by --include-fixed-text)
+        receipt["flow"] = {k: flow[k] for k in ("verdict", "trace") if k in flow}
     hidden = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
     if isinstance(hidden, dict):                 # listed only because --no-inline-ignore: the comment's line, as scan says
         mark: Dict[str, Any] = {"line": hidden.get("line")}
@@ -940,6 +946,23 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
 
 
 AUTHOR_SAYS_RANK = 10.0       # SARIF rank (0 to 100) of a finding the code's own comment calls deliberate
+
+
+def sarif_code_flows(uri: str, flow: Any) -> List[Dict[str, Any]]:
+    """Request input's path to a finding, as one SARIF code flow: the line where the input is read, then each line
+    the reading followed it to (the call last), all in the finding's file. [] for any other flow, or a path of
+    fewer than two lines."""
+    if not isinstance(flow, dict) or flow.get("verdict") != "request" or not isinstance(flow.get("trace"), list):
+        return []
+    lines = [step[0] for step in flow["trace"]
+             if isinstance(step, (list, tuple)) and step and type(step[0]) is int and step[0] > 0]
+    if len(lines) < 2:
+        return []
+    return [{"threadFlows": [{"locations": [
+        {"location": {"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": line}},
+                      "message": {"text": "input from the request is read here" if i == 0
+                                  else "the input reaches this line"}}}
+        for i, line in enumerate(lines)]}]}]
 
 
 def _finding_from_any(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1700,6 +1723,8 @@ def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
                 "properties": {"category": r["category"], "severity": r["severity"],
                                "confidence": r["confidence"]},
             }
+        uri = urllib.parse.quote(fs_bytes(r["path"].replace(os.sep, "/")), safe="/")
+        flows = sarif_code_flows(uri, r.get("flow"))
         result = {
             "ruleId": r["rule"],
             # a minor finding the code's own comment calls deliberate is a note, ranked low: lowest on a code
@@ -1707,9 +1732,10 @@ def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
             "level": "note" if r.get("author_says") else levels.get(r["severity"], "note"),
             **({"rank": AUTHOR_SAYS_RANK} if r.get("author_says") else {}),
             "message": {"text": r.get("message") or r["title"]},
+            **({"codeFlows": flows} if flows else {}),
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": urllib.parse.quote(fs_bytes(r["path"].replace(os.sep, "/")), safe="/")},
+                    "artifactLocation": {"uri": uri},
                     "region": {"startLine": max(1, r["line"]),
                                "startColumn": max(1, r.get("column", 1)),
                                **({"endLine": r["end_line"]} if r.get("end_line") else {})},

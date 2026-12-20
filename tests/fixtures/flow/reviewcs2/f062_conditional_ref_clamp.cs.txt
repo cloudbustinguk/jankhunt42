@@ -1,0 +1,26 @@
+using System.Collections.Generic;
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ClampController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    [Conditional("STRICT_SORT")]
+    private static void Clamp(ref string column)
+    {
+        if (!Allowed.Contains(column)) column = "Created";
+    }
+
+    [HttpGet("/clamp")]
+    public IActionResult Get(string sort)
+    {
+        Clamp(ref sort);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

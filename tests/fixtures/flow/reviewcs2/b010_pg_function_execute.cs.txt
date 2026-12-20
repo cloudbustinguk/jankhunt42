@@ -1,0 +1,25 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+[ApiController]
+public class PgReportController : ControllerBase
+{
+    private const string Setup = @"CREATE OR REPLACE FUNCTION run_count(q text) RETURNS bigint AS $$
+DECLARE n bigint;
+BEGIN
+  EXECUTE q INTO n;
+  RETURN n;
+END $$ LANGUAGE plpgsql;";
+
+    [HttpGet("/pg/count")]
+    public IActionResult Count(string table)
+    {
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        conn.Open();
+        using (var setup = new NpgsqlCommand(Setup, conn))
+            setup.ExecuteNonQuery();
+        using var cmd = new NpgsqlCommand("SELECT run_count(@q)", conn);
+        cmd.Parameters.AddWithValue("q", "SELECT count(*) FROM " + table);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

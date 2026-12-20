@@ -1,0 +1,11 @@
+import os
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/run", methods=["POST"])
+def run():
+    exec("total = 0\nfor i in range(3):\n    total += i")
+    return "ok"

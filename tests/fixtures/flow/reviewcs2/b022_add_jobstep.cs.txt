@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class JobsController : ControllerBase
+{
+    [HttpPost("/jobs/{name}/step")]
+    public IActionResult AddStep(string name, [FromBody] string command)
+    {
+        using var conn = new SqlConnection("Server=.;Database=msdb;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "EXEC msdb.dbo.sp_add_jobstep @job_name = @job, @step_name = N'main', @subsystem = N'TSQL', @command = @cmd",
+            conn);
+        cmd.Parameters.AddWithValue("@job", name);
+        cmd.Parameters.AddWithValue("@cmd", command);
+        return Ok(cmd.ExecuteNonQuery());
+    }
+}

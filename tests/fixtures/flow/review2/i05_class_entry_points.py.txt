@@ -1,0 +1,30 @@
+from aiohttp import web
+from django.contrib import admin
+from django.db import connection
+from starlette.endpoints import HTTPEndpoint
+import sqlite3
+conn = sqlite3.connect("a.db")
+
+class Find(web.View):
+    async def get(self):
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % self.request.query["name"])
+
+class Find2(HTTPEndpoint):
+    async def get(self, request):
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % request.query_params["name"])
+
+class AuditMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        cursor = connection.cursor()
+        cursor.execute("INSERT INTO audit VALUES ('%s')" % request.META["HTTP_USER_AGENT"])
+        return self.get_response(request)
+
+class ItemAdmin(admin.ModelAdmin):
+    def get_search_results(self, request, queryset, search_term):
+        cursor = connection.cursor()
+        cursor.execute("SELECT id FROM item WHERE name LIKE '%%%s%%'" % search_term)
+        cursor.execute("SELECT id FROM item WHERE tag = '%s'" % request.GET["tag"])
+        return queryset, False

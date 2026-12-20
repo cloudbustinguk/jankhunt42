@@ -1,0 +1,26 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class GotoController : ControllerBase
+{
+    [HttpGet("/goto")]
+    public IActionResult Get(string mode, string sort)
+    {
+        var column = "Id";
+        object? result = null;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        switch (mode)
+        {
+            case "custom":
+                column = sort;
+                goto case "default";
+            case "default":
+                using (var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + column, conn))
+                    result = cmd.ExecuteScalar();
+                break;
+        }
+        return Ok(result);
+    }
+}

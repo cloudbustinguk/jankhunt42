@@ -1,0 +1,19 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    if not request.args["id"].isdigit():
+        return "bad"
+    conn.execute("SELECT * FROM t WHERE id = " + request.args["id"])
+    data = request.get_json()
+    if not isinstance(data["n"], int):
+        return "bad"
+    conn.execute("SELECT * FROM t LIMIT %s" % data["n"])
+    raw = name = request.args["name"]
+    if name not in ("a", "b"):
+        return "bad"
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % raw)
+    return "ok"

@@ -1,0 +1,25 @@
+import sqlite3
+import subprocess
+import typing
+import dataclasses
+from dataclasses import dataclass, field
+from typing import NamedTuple, ClassVar
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+import os
+
+
+@dataclass
+class Job:
+    kind: str = field(default="ping", init=False) if os.environ.get("LOCKED") else "ping"
+    host: str = "localhost"
+
+
+@app.post("/ping")
+def ping():
+    job = Job(request.form["host"])
+    return subprocess.run(f"ping -c 1 {job.host}", shell=True, capture_output=True).stdout

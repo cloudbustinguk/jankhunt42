@@ -1,0 +1,13 @@
+import pymysql
+from flask import Flask, request
+
+app = Flask(__name__)
+conn = pymysql.connect(host="localhost", user="app", database="shop")
+
+
+@app.route("/items")
+def items():
+    trace = conn.escape(request.args.get("trace", ""))
+    with conn.cursor() as cur:
+        cur.execute("/* trace " + trace + " */ SELECT * FROM items")
+        return {"rows": cur.fetchall()}

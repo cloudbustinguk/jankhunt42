@@ -1,0 +1,15 @@
+const express = require("express");
+const app = express();
+
+app.get("/calc", (req, res) => {
+  const expr = req.query.expr;
+  const mode = req.query.mode;
+  switch (mode) {
+    case "eval(expr)":
+    case "expr.length":
+      break;
+    default:
+      return res.status(400).end();
+  }
+  res.json({ r: eval(mode) });
+});

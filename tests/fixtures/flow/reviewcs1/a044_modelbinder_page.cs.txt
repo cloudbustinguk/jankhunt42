@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+public class SearchModel : PageModel
+{
+    [ModelBinder(Name = "q")]
+    public string Term { get; set; } = "";
+
+    public string Result { get; private set; } = "";
+
+    public void OnPost()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title = '" + Term + "'", conn);
+        Result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+}

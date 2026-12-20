@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Guid = System.String;
+
+public class DocFilter
+{
+    public Guid Owner { get; set; } = "";
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpPost("/docs")]
+    public IActionResult Get([FromBody] DocFilter f)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Owner = '" + f.Owner + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

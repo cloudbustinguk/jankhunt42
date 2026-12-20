@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+
+public class AppDb : DbContext
+{
+    public AppDb(DbContextOptions<AppDb> o) : base(o) { }
+}
+
+[ApiController]
+public class RawController : ControllerBase
+{
+    private readonly AppDb _db;
+    public RawController(AppDb db) { _db = db; }
+
+    [HttpPost("/raw")]
+    public IActionResult Run(string orderBy)
+    {
+        var p = new SqlParameter("@stmt", "SELECT Id FROM Docs ORDER BY " + orderBy);
+        return Ok(_db.Database.ExecuteSqlRaw("EXEC sp_executesql @stmt", p));
+    }
+}

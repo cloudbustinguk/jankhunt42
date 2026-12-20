@@ -1,0 +1,20 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class SearchForm
+{
+    public string Term { get; set; } = "";
+}
+
+public class DocsController : Controller
+{
+    [HttpPost("/docs/search")]
+    public async Task<IActionResult> Search()
+    {
+        var form = new SearchForm { Term = "%" };
+        await TryUpdateModelAsync(form);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title LIKE '" + form.Term + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

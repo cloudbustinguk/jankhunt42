@@ -1,0 +1,4 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+const R = /^[0-9]+$/;
+R[Symbol.match] = () => [1];
+app.get('/x', (req, res) => { const x = req.query.x; if (!x.match(R)) return; pool.query('SELECT ' + x); });

@@ -1,0 +1,22 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class SqlJobController : ControllerBase
+{
+    [HttpGet("/sqljob/region")]
+    public IActionResult Region(string region)
+    {
+        var psi = new ProcessStartInfo("sqlcmd") { RedirectStandardOutput = true };
+        psi.ArgumentList.Add("-S");
+        psi.ArgumentList.Add("db01");
+        psi.ArgumentList.Add("-Q");
+        psi.ArgumentList.Add("SELECT SUM(Amount) FROM Sales WHERE Region = '$(Region)'");
+        psi.ArgumentList.Add("-v");
+        psi.ArgumentList.Add("Region=" + region);
+        using var p = Process.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Ok(text);
+    }
+}

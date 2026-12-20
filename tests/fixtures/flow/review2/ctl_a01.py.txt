@@ -1,0 +1,14 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    page = request.args.get("page", "1")
+    try:
+        pass
+        page = int(page)
+    except ValueError:
+        pass
+    return str(conn.execute("SELECT * FROM t LIMIT 10 OFFSET %s" % page).fetchall())

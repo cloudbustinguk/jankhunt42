@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class AppDb : DbContext { }
+
+public class ReportsController : ControllerBase
+{
+    private readonly AppDb _db;
+    public ReportsController(AppDb db) { _db = db; }
+
+    [HttpPost("/reports/filter")]
+    public IActionResult Filter(string where)
+    {
+        var stmt = "DELETE FROM Drafts WHERE " + where;
+        return Ok(_db.Database.ExecuteSql($"EXEC sp_executesql {stmt}"));
+    }
+}

@@ -1,0 +1,25 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Data.SqlClient;
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class FromQueryStringAttribute : Attribute, IBindingSourceMetadata, IModelNameProvider
+{
+    public FromQueryStringAttribute(string name) { Name = name; }
+    public BindingSource BindingSource => BindingSource.Query;
+    public string? Name { get; }
+}
+
+public class DocsController : Controller
+{
+    [FromQueryString("q")]
+    public string Term { get; set; } = "";
+
+    [HttpGet("/docs")]
+    public IActionResult Search()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + Term + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

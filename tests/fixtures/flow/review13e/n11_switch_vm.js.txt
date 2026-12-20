@@ -1,0 +1,15 @@
+const express = require("express");
+const vm = require("vm");
+const app = express();
+
+app.post("/rule", express.json(), (req, res) => {
+  const rule = req.body.rule;
+  switch (rule) {
+    case "total > 100":
+    case "this.constructor.constructor(body.code)()":
+      break;
+    default:
+      return res.status(400).end();
+  }
+  res.json({ ok: vm.runInNewContext(rule, { total: Number(req.body.total), body: req.body }) });
+});

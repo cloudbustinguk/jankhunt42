@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ConvertJob
+{
+    public string Input { get; set; } = "in.docx";
+    public string Args() => "--headless --convert-to pdf " + Input;
+}
+
+[ApiController]
+public class ConvertController : ControllerBase
+{
+    [HttpPost("/convert")]
+    public IActionResult Convert([FromBody] ConvertJob job)
+    {
+        var p = Process.Start("/bin/sh", new[] { "-c", "soffice " + job.Args() });
+        p!.WaitForExit();
+        return Ok();
+    }
+}

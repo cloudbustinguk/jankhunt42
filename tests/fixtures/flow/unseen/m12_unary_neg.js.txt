@@ -1,0 +1,4 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import url from 'url'; import cp from 'child_process'; import { EventEmitter } from 'events'; 
+const HOLD = {};
+const o = { valueOf() { HOLD.ids.push(HOLD.x); return 1; } };
+app.post('/x', (req, res) => { const ids = req.body.ids; HOLD.ids = ids; HOLD.x = req.query.x; if (!ids.every((v) => /^[0-9]+$/.test(v))) return; -o; pool.query('SELECT ' + ids.join(',')); });

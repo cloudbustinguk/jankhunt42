@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static object? Query(string where, string order = "Id", string top = "10")
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT TOP " + top + " Body FROM Docs WHERE " + where + " ORDER BY " + order, conn);
+        return cmd.ExecuteScalar();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string top) => Ok(Query("Published = 1", top: top));
+}

@@ -1,0 +1,19 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def plain(s):
+    return (s.replace("à", "a").replace("á", "a").replace("â", "a").replace("ã", "a").replace("ä", "a")
+            .replace("å", "a").replace("ç", "c").replace("è", "e").replace("é", "e").replace("ê", "e")
+            .replace("ë", "e").replace("ì", "i").replace("í", "i").replace("î", "i").replace("ï", "i")
+            .replace("ñ", "n").replace("ò", "o").replace("ó", "o").replace("ô", "o").replace("õ", "o")
+            .replace("ö", "o").replace("ù", "u").replace("ú", "u").replace("û", "u").replace("ü", "u")
+            .replace("ý", "y").replace("ÿ", "y").replace("À", "A").replace("Á", "A").replace("Â", "A")
+            .replace("Ã", "A").replace("Ä", "A").replace("Å", "A").replace("Ç", "C").replace("È", "E")
+            .replace("É", "E").replace("Ê", "E").replace("Ë", "E").replace("Ì", "I").replace("Í", "I")
+            .replace("Î", "I").replace("Ï", "I").replace("Ñ", "N").replace("Ò", "O").replace("Ó", "O"))
+
+@app.route("/p")
+def page():
+    return str(conn.execute("SELECT * FROM t WHERE name = '%s'" % request.args["name"]).fetchall())

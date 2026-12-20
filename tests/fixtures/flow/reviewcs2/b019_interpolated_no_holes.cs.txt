@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SortController : ControllerBase
+{
+    private const string Runner = "sp_executesql";
+
+    [HttpGet("/sorted")]
+    public IActionResult Sorted(string orderBy)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand($"EXEC {Runner} @stmt", conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT TOP 20 * FROM Docs ORDER BY " + orderBy);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

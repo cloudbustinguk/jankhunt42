@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class FilterCountController : ControllerBase
+{
+    [HttpGet("/filtered/count")]
+    public IActionResult Count(string? filter)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        var sql = "SELECT COUNT(*) FROM Docs";
+        if (!string.IsNullOrEmpty(filter))
+            sql = "EXEC sp_executesql @stmt";
+        using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT COUNT(*) FROM Docs WHERE " + filter);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,18 @@
+import sqlite3
+from typing import NamedTuple
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+class Filters(NamedTuple):
+    status: str = "open"
+    owner: str = "me"
+
+
+@app.get("/tickets")
+def tickets():
+    f = Filters(**request.args.to_dict())
+    sql = f"SELECT * FROM tickets WHERE status = '{f.status}' AND owner = '{f.owner}'"
+    return {"rows": db.execute(sql).fetchall()}

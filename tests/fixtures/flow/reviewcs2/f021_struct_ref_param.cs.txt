@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public struct Filter
+{
+    public string Where;
+}
+
+[ApiController]
+public class StructRefParamController : ControllerBase
+{
+    private static void Narrow(ref Filter f, string clause) => f.Where = clause;
+
+    [HttpGet("/structrefparam")]
+    public IActionResult Get(string clause)
+    {
+        var f = new Filter { Where = "1=1" };
+        Narrow(ref f, clause);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Docs WHERE " + f.Where, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

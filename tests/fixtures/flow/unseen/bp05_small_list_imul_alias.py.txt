@@ -1,0 +1,12 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+
+@app.route('/p')
+def h():
+    l = ['a', 'b']
+    m = l
+    m *= 1
+    m.__iadd__([request.args['v']])
+    conn.execute('SELECT ' + l[-1])

@@ -1,0 +1,25 @@
+import io
+import sqlite3
+from collections import defaultdict
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    q = request.args["q"]
+    where = []
+    where.append("name = '%s'" % q)
+    conn.execute("SELECT * FROM t WHERE " + " AND ".join(where))
+    groups = defaultdict(list)
+    groups["w"].append("name = '%s'" % q)
+    conn.execute("SELECT * FROM t WHERE " + " AND ".join(groups["w"]))
+    cfg = {"a": {}}
+    cfg["a"]["b"] = q
+    conn.execute("SELECT * FROM t WHERE b = '%s'" % cfg["a"]["b"])
+    buf = io.StringIO()
+    buf.write("SELECT * FROM t WHERE name = '")
+    buf.write(q)
+    buf.write("'")
+    conn.execute(buf.getvalue())
+    return "ok"

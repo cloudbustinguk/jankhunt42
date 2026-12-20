@@ -1,0 +1,23 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public sealed class Pipeline
+{
+    public string Line { get; }
+    public Pipeline(string line) { Line = line; }
+
+    public static Pipeline operator >>(Pipeline a, Pipeline b) => new Pipeline(a.Line + " | " + b.Line);
+}
+
+[ApiController]
+public class SearchLogsController : ControllerBase
+{
+    [HttpGet("/logs/search")]
+    public IActionResult Search(string term)
+    {
+        var line = new Pipeline("cat /var/log/app.log") >> new Pipeline("grep -i " + term);
+        using var p = Process.Start("/bin/sh", new[] { "-c", line.Line })!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

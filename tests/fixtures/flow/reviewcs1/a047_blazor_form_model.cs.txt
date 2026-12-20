@@ -1,0 +1,25 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Components.Pages;
+
+public class SearchForm
+{
+    public string Term { get; set; } = "";
+}
+
+// Search.razor: <EditForm Model="Model" FormName="search" OnValidSubmit="Submit"> <InputText @bind-Value="Model.Term" /> ...
+public partial class Search : ComponentBase
+{
+    [SupplyParameterFromForm]
+    public SearchForm Model { get; set; } = new();
+
+    private string result = "";
+
+    private void Submit()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + Model.Term + "'", conn);
+        result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+}

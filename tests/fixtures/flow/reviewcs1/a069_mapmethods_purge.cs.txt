@@ -1,0 +1,13 @@
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+app.MapMethods("/cache/{key}", new[] { "PURGE" }, Purge);
+app.MapGet("/cache/reset", () => Purge("all"));
+app.Run();
+
+static IResult Purge(string key)
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    new SqlCommand("DELETE FROM Cache WHERE CacheKey = '" + key + "'", conn).ExecuteNonQuery();
+    return Results.Ok();
+}

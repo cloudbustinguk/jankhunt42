@@ -1,0 +1,10 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+@app.route('/a')
+def a():
+    q = request.args['q']
+    if not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (not (q and q != '0') and q != '1') and q != '2') and q != '3') and q != '4') and q != '5') and q != '6') and q != '7') and q != '8') and q != '9') and q != '10') and q != '11') and q != '12') and q != '13') and q != '14') and q != '15') and q != '16') and q != '17') and q != '18') and q != '19') and q != '20') and q != '21') and q != '22') and q != '23') and q != '24') and q != '25') and q != '26') and q != '27') and q != '28') and q != '29') and q != '30') and q != '31') and q != '32') and q != '33') and q != '34') and q != '35') and q != '36') and q != '37') and q != '38') and q != '39') and q != '40') and q != '41') and q != '42'):
+        conn.execute('SELECT ' + q)

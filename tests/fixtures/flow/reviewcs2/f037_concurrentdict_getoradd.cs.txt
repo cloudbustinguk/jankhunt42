@@ -1,0 +1,27 @@
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class TenantTables
+{
+    private static readonly ConcurrentDictionary<string, string> Map = new();
+
+    public static void Register(string tenant, string table) => Map.AddOrUpdate(tenant, table, (_, _) => table);
+    public static string For(string tenant) => Map.GetOrAdd(tenant, _ => "Shared_Docs");
+}
+
+[ApiController]
+public class TenantController : ControllerBase
+{
+    [HttpPost("/tenant/register")]
+    public IActionResult Register(string tenant, string table) { TenantTables.Register(tenant, table); return Ok(); }
+
+    [HttpGet("/tenant/docs")]
+    public IActionResult Docs(string tenant)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM " + TenantTables.For(tenant), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

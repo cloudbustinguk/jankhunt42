@@ -1,0 +1,20 @@
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
+
+public class ChatQuery
+{
+    public string Room { get; set; } = "lobby";
+    public string Sql() => "SELECT Text FROM Messages WHERE Room = '" + Room + "'";
+}
+
+public class ChatHub : Hub
+{
+    public async Task History(ChatQuery q)
+    {
+        await using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        await conn.OpenAsync();
+        await using var cmd = new SqlCommand(q.Sql(), conn);
+        await Clients.Caller.SendAsync("history", await cmd.ExecuteScalarAsync());
+    }
+}

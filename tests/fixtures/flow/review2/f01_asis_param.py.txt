@@ -1,0 +1,11 @@
+import psycopg2
+from psycopg2.extensions import AsIs
+from flask import Flask, request
+app = Flask(__name__)
+pg = psycopg2.connect("dbname=a")
+
+@app.route("/p")
+def page():
+    cur = pg.cursor()
+    cur.execute("SELECT * FROM %s WHERE id = %s", (AsIs(request.args["table"]), 1))
+    return str(cur.fetchall())

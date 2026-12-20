@@ -1,0 +1,17 @@
+import sqlite3
+from contextlib import suppress
+from flask import Flask, request, abort
+from werkzeug.exceptions import HTTPException
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with suppress(HTTPException):
+        if col not in SORTABLE:
+            abort(400)
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

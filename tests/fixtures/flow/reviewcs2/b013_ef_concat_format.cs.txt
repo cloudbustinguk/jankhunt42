@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class AppDb : DbContext
+{
+    public AppDb(DbContextOptions<AppDb> o) : base(o) { }
+}
+
+[ApiController]
+public class CleanupController : ControllerBase
+{
+    private readonly AppDb _db;
+    public CleanupController(AppDb db) { _db = db; }
+
+    [HttpPost("/cleanup")]
+    public IActionResult Cleanup(string table)
+    {
+        var stmt = "DELETE FROM " + table + " WHERE Expired = 1";
+        var n = _db.Database.ExecuteSqlRaw("EXEC sp_executesql " +
+                                           "{0}", stmt);
+        return Ok(n);
+    }
+}

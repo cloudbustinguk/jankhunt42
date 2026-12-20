@@ -1,0 +1,24 @@
+import sqlite3
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+
+class Forbidden(Exception):
+    pass
+
+
+def deny(msg):
+    raise Forbidden(msg)
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    import contextlib
+    with contextlib.suppress(Forbidden):
+        if col not in SORTABLE:
+            raise Forbidden(col)
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

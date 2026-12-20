@@ -1253,7 +1253,7 @@ MUTANTS = [
     ('M895-link-check-follows-first', 'the nested-repository check follows an unreadable link before asking whether it is one', 'jh_core.py', '                if not (target / rel).is_symlink() and _quiet_is_dir(target / rel):', '                if (target / rel).is_dir() and not (target / rel).is_symlink():', 'test_audit_4225.py'),
     ('M896-file-check-raises', "an unreadable entry's file check stops the scan", 'jh_core.py', '        if not _quiet_is_file(p):', '        if not p.is_file():', 'test_audit_4225.py'),
     ('M897-names-shown-form', 'rule file patterns match the shown (escaped) name', 'jh_core.py', '        on_disk = self.fs_rel or self.rel\n        return (on_disk, os.path.basename(on_disk))', '        return (self.rel, self.basename, self.fs_rel or self.rel, os.path.basename(self.fs_rel or self.rel))', 'test_audit_4225.py'),
-    ('M898-sarif-uri-shown-form', 'SARIF links percent-encode the shown name', 'jankhunt42', '"artifactLocation": {"uri": urllib.parse.quote(fs_bytes(f.path.replace(os.sep, "/")), safe="/")},', '"artifactLocation": {"uri": urllib.parse.quote(f.path.replace(os.sep, "/"), safe="/")},', 'test_audit_4225.py'),
+    ('M898-sarif-uri-shown-form', 'SARIF links percent-encode the shown name', 'jankhunt42', '        uri = urllib.parse.quote(fs_bytes(f.path.replace(os.sep, "/")), safe="/")\n', '        uri = urllib.parse.quote(f.path.replace(os.sep, "/"), safe="/")\n', 'test_audit_4225.py'),
     ('M899-rating-shown-form', 'config path ratings match the shown name', 'jankhunt42', '            sev = cfg.severity_for(f.rule, on_disk.get(f.path, f.path), sev)', '            sev = cfg.severity_for(f.rule, f.path, sev)', 'test_audit_4225.py'),
     ('M900-passport-ignore-shown-form', "the passport's ignore list matches the shown name", 'jankhunt42', '        main_pre = _load_sources([root], operator_excludes, args.max_files, args.max_file_bytes,\n                                 not_read=pp_not_read, config_excludes=scan_cfg.ignore_globs)', '        main_pre = (raw_pre[0], [s for s in raw_pre[1] if not _globbed(s.rel, scan_cfg.ignore_globs)], raw_pre[2])', 'test_audit_4225.py'),
     ('M901-map-exclude-shown-form', 'historical map exclusions match shown names too', 'jh_map.py', '        names = {raw_rel, scoped_raw, raw_rel.rsplit("/", 1)[-1]}', '        names = {rel, raw_rel, scoped_raw, display_path(scoped_raw), segs[-1], raw_rel.rsplit("/", 1)[-1]}', 'test_audit_4225.py'),
@@ -2387,6 +2387,57 @@ MUTANTS = [
     ('M2331-cookie-language-setting', 'JH164 misses LANGUAGE_COOKIE_SECURE', 'jh_checks.py', '_COOKIE_SECURE_SETTING = re.compile(r"(?:SESSION|CSRF|REMEMBER|LANGUAGE)_COOKIE_SECURE")', '_COOKIE_SECURE_SETTING = re.compile(r"(?:SESSION|CSRF|REMEMBER)_COOKIE_SECURE")', 'test_secure_cookie.py'),
     ('M2332-cookie-setting-search', 'JH164 takes any name containing a cookie setting for the setting', 'jh_checks.py', '_COOKIE_SECURE_SETTING.fullmatch(name)', '_COOKIE_SECURE_SETTING.search(name)', 'test_secure_cookie.py'),
     ('M2333-cookie-zero-is-false', 'JH164 takes 0 for the constant False', 'jh_checks.py', 'return isinstance(node, ast.Constant) and node.value is False', 'return isinstance(node, ast.Constant) and node.value == False', 'test_secure_cookie.py'),
+    ('M1986-flow-request-sentence', 'a proof of input adds no sentence to the finding', 'jh_flowwire.py', '        _mark(findings[i], flow, said)\n', '        _mark(findings[i], flow)\n', 'test_flow_wiring.py'),
+    ('M1987-flow-request-trace', 'a proof of input carries no trace', 'jh_flowwire.py', '    return {"verdict": "request", "trace": _trace(item)}, sentence(item)', '    return {"verdict": "request"}, sentence(item)', 'test_flow_wiring.py'),
+    ('M1988-flow-new-finding', 'a call request input reaches that no pattern reports is not reported', 'jh_flowwire.py', '            added.append(_new_finding(rule, sf, sink))', '            pass', 'test_flow_wiring.py'),
+    ('M1989-flow-listed-twice', 'a call whose text already carries its proof is listed a second time', 'jh_flowwire.py', '        elif not same_text and NEW_FINDINGS and not (kind', '        if NEW_FINDINGS and not (kind', 'test_flow_wiring.py'),
+    ('M1990-flow-text-above-the-call', "text built above its call does not carry the call's proof", 'jh_flowwire.py', '        free = [i for i in same_text + on_trace if i not in carried]', '        free = []', 'test_flow_wiring.py'),
+    ('M1991-flow-fixed-still-listed', 'a finding whose text is proven fixed is listed without the switch', 'jh_rules.py', '        if not opts.include_fixed_text and _flow_fixed(finding):', '        if False and _flow_fixed(finding):', 'test_flow_wiring.py'),
+    ('M1992-flow-switch-ignored', '--include-fixed-text lists nothing more', 'jh_rules.py', '        if not opts.include_fixed_text and _flow_fixed(finding):', '        if _flow_fixed(finding):', 'test_flow_wiring.py'),
+    ('M1993-flow-fixed-not-counted', 'a finding not listed because its text is fixed is not counted', 'jh_rules.py', '            self._held("flow_fixed", finding, finding.rule)', '            pass', 'test_flow_wiring.py'),
+    ('M1994-flow-unknown-as-request', 'a call whose text is of unknown origin is given a proof of input', 'jh_flowwire.py', '        if not _high(sink, ("request",)):', '        if not _high(sink, ("request", "unknown")):', 'test_flow_wiring.py'),
+    ('M1995-flow-bound-is-a-proof', 'a bound query takes a finding off the list', 'jh_flowwire.py', 'PROOF_VERDICTS = {"python": ("fixed",), ', 'PROOF_VERDICTS = {"python": ("fixed", "bound"), ', 'test_flow_wiring.py'),
+    ('M1996-flow-js-fixed-is-a-proof', 'a fixed answer takes a JavaScript or TypeScript finding off the list', 'jh_flowwire.py', '"js": (), "ts": ()}', '"js": ("fixed",), "ts": ("fixed",)}', 'test_flow_wiring.py'),
+    ('M1997-flow-medium-counts', 'an answer at medium confidence is used', 'jh_flowwire.py', '    return item.verdict in verdicts and item.confidence == PROOF_CONFIDENCE', '    return item.verdict in verdicts', 'test_flow_wiring.py'),
+    ('M1998-flow-kinds-swapped', 'a command sink answers for the SQL rule', 'jh_flowwire.py', 'RULE_KIND = {"JH102": "code", "JH103": "command", "JH104": "sql"}', 'RULE_KIND = {"JH102": "code", "JH103": "sql", "JH104": "command"}', 'test_flow_wiring.py'),
+    ('M1999-flow-size-gate', 'a file over the size limit is read', 'jh_flowwire.py', '    if len(text) > MAX_BYTES or (len(text) * 4 > MAX_BYTES and len(text.encode("utf-8", "replace")) > MAX_BYTES):', '    if False:', 'test_flow_wiring.py'),
+    ('M2000-flow-minified-gate', 'a minified file is read', 'jh_flowwire.py', '    if sf.lang not in LANGS or "minified" in sf.kinds:', '    if sf.lang not in LANGS:', 'test_flow_wiring.py'),
+    ('M2001-flow-not-analysed', 'the answer of a reading that did not analyse the file is used', 'jh_flowwire.py', '            if result.analysed:\n                got = Reading(result)', '            if True:\n                got = Reading(result)', 'test_flow_wiring.py'),
+    ('M2002-flow-callback-body', "a finding in a callback's body is tied to the call the callback is handed to", 'jh_flowwire.py', '    return not _FUNCTION_STARTS.search("\\n".join(code))', '    return True', 'test_flow_wiring.py'),
+    ('M2003-flow-every-line-of-a-call', "every line of a call over several lines counts as the call's text", 'jh_flowwire.py', '    return first is not None and last is not None and first <= line <= last', '    return True', 'test_flow_wiring.py'),
+    ('M2004-flow-no-word-check', 'a file with no pattern finding is never read', 'jh_flowwire.py', '    if kind is None or not (findings or (NEW_FINDINGS and may_hold_sink(sf))):', '    if kind is None or not findings:', 'test_flow_wiring.py'),
+    ('M2005-flow-every-file-read', 'every file is read whatever words it holds', 'jh_flowwire.py', '    if kind is None or not (findings or (NEW_FINDINGS and may_hold_sink(sf))):', '    if kind is None:', 'test_flow_wiring.py'),
+    ('M2006-flow-read-per-rule', 'a file is read again for each rule', 'jh_flowwire.py', '    sf.__dict__["_flow_reading"] = got\n', '', 'test_flow_wiring.py'),
+    ('M2007-flow-line-ends', 'a file whose lines the reading counts differently is read', 'jh_flowwire.py', '    return not _OTHER_LINE_END[sf.lang].search(text)', '    return True', 'test_flow_wiring.py'),
+    ('M2008-flow-another-expression', 'a finding in another expression after the fixed call is taken off the list', 'jh_flowwire.py', '        elif depth == 0 and not (ch.isalnum() or ch in "_$.?!"):', '        elif False:', 'test_flow_wiring.py'),
+    ('M2009-flow-before-the-call', 'a finding before the fixed call on its line is taken off the list', 'jh_flowwire.py', '    if start is None or column < start:\n        return False\n    depth = 0', '    if start is None:\n        return False\n    depth = 0', 'test_flow_wiring.py'),
+    ('M2010-flow-another-call', 'a finding on another call inside the fixed one is taken off the list', 'jh_flowwire.py', '    return depth == (1 if re.match(r"shell\\s*=", code[column:]) else 0)', '    return True', 'test_flow_wiring.py'),
+    ('M2011-flow-build-untied', 'fixed text built apart from any call is taken off the list', 'jh_flowwire.py', '    return bool(tied) and all(_high(s, proofs) for s in tied)', '    return True', 'test_flow_wiring.py'),
+    ('M2012-flow-one-doubt', 'a second, unproven sink or build on the line does not keep the finding', 'jh_flowwire.py', '    if not all(_high(x, proofs) for x in sinks + builds):', '    if not any(_high(x, proofs) for x in sinks + builds):', 'test_flow_wiring.py'),
+    ('M2014-flow-test-code-rating', 'a new finding in test code is rated as outside it', 'jh_flowwire.py', '    if rule.id in TEST_NOTE and ("test" in sf.kinds or is_test_path(sf.rel)):', '    if False:', 'test_flow_wiring.py'),
+    ('M2015-flow-sentence-lines', 'the sentence names the lines unsorted and repeated', 'jh_flowwire.py', '    lines = sorted(set(_trace_lines(item)) or {item.line})', '    lines = _trace_lines(item) or [item.line]', 'test_flow_wiring.py'),
+    ('M2016-flow-trace-secret', 'a secret on a traced line is repeated in the trace', 'jh_flowwire.py', 'trim(visible_text(redact_secrets(str(text))), TRACE_TEXT)', 'trim(visible_text(str(text)), TRACE_TEXT)', 'test_flow_wiring.py'),
+    ('M2017-flow-neighbour-borrows', 'a finding beside a build another finding stands for borrows its proof', 'jh_flowwire.py', '            if item is None or id(item) in stood_for or any(o is item for o in own):', '            if item is None:', 'test_flow_wiring.py'),
+    ('M2018-flow-check-rule-unwired', 'JH102 is not handed to the reading', 'jh_rules.py', '                    found = _flow_findings(sf, rule, found)', '                    pass', 'test_flow_wiring.py'),
+    ('M2019-flow-pattern-rules-unwired', 'JH103 and JH104 are not handed to the reading', 'jh_rules.py', '                for f in _flow_findings(sf, rule, flow_pending):', '                for f in flow_pending:', 'test_flow_wiring.py'),
+    ('M2021-flow-mark-any-rule', 'a fixed mark on a finding of any rule holds it back', 'jh_rules.py', 'if finding.rule in FLOW_RULES and isinstance(finding.extra, dict) else None', 'if isinstance(finding.extra, dict) else None', 'test_flow_wiring.py'),
+    ('M2022-flow-past-bound-count', "a fixed finding past a check's bound counts as capped", 'jh_rules.py', '        if not self.opts.include_fixed_text and _flow_fixed(finding):', '        if False:', 'test_flow_wiring.py'),
+    ('M2023-flow-ledger-count', 'the ledger line counts rules, not findings', 'jh_render.py', '% (sum(fixed.values()), ", ".join("%s ×%d" % (safe_text(r), n) for r, n in sorted(fixed.items())))))', '% (len(fixed), ", ".join("%s ×%d" % (safe_text(r), n) for r, n in sorted(fixed.items())))))', 'test_flow_wiring.py'),
+    ('M2024-flow-scan-switch', 'scan --include-fixed-text is accepted and does nothing', 'jankhunt42', '        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),', '        include_fixed_text=False,', 'test_flow_wiring.py'),
+    ('M2025-flow-review-switch', 'review --include-fixed-text is accepted and does nothing', 'jh_review.py', '        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),', '        include_fixed_text=False,', 'test_flow_wiring.py'),
+    ('M2026-flow-literal-note-removed', 'a fixed-text proof takes off a finding the pattern already rates as a fixed literal', 'jh_flowwire.py', 'if not proofs or LITERAL_NOTE in finding.message:', 'if not proofs:', 'test_flow_wiring.py'),
+    ('M2027-flow-js-read-by-the-scan', 'the scan asks the reading about JavaScript and TypeScript files', 'jh_rules.py', 'FLOW_LANGS = frozenset(("python",))', 'FLOW_LANGS = frozenset(("python", "js", "ts"))', 'test_flow_wiring.py'),
+    ('M2352-flow-scan-sarif-no-path', "scan's SARIF leaves out request input's path", 'jankhunt42', '            **({"codeFlows": flows} if flows else {}),', '            **{},', 'test_flow_wiring.py'),
+    ('M2353-flow-review-sarif-no-path', "review's SARIF leaves out request input's path", 'jh_review.py', '            **({"codeFlows": flows} if flows else {}),', '            **{},', 'test_flow_wiring.py'),
+    ('M2354-flow-review-record-drops', 'the review record drops what the reading found', 'jh_review.py', '    if isinstance(flow, dict) and flow.get("verdict"):', '    if False:', 'test_flow_wiring.py'),
+    ('M2355-flow-path-any-verdict', 'a sanitised or unknown flow is shown as a path of request input', 'jh_review.py', 'if not isinstance(flow, dict) or flow.get("verdict") != "request" or not isinstance(flow.get("trace"), list):', 'if not isinstance(flow, dict) or not isinstance(flow.get("trace"), list):', 'test_flow_wiring.py'),
+    ('M2356-flow-path-of-one-line', 'a path of one line is shown as a code flow', 'jh_review.py', '    if len(lines) < 2:', '    if not lines:', 'test_flow_wiring.py'),
+    ('M2357-flow-dash-made-a-finding', 'input only as a possible option is reported as shell construction', 'jh_flowwire.py', 'getattr(sink, "dash", False) is True):', 'getattr(sink, "dash", False) is None):', 'test_flow_wiring.py'),
+    ('M2358-flow-command-held-back', 'every command call the reading proves held back', 'jh_flowwire.py', 'getattr(sink, "dash", False) is True):', 'getattr(sink, "dash", False) is not None):', 'test_flow_wiring.py'),
+    ('M2359-flow-new-findings-shipped', 'a call the patterns miss reported from the reading alone', 'jh_flowwire.py', 'NEW_FINDINGS = False', 'NEW_FINDINGS = True', 'test_flow_wiring.py'),
+    ('M2375-flow-enclosing-build-counted', 'text built around a code or command call keeps its fixed finding', 'jh_flowwire.py', '    if kind in CALL_KINDS:\n        named = [s for s', '    if False:\n        named = [s for s', 'test_flow_wiring.py'),
+    ('M2376-flow-enclosing-starts-anywhere', 'a build that begins at the call is taken for one around it', 'jh_flowwire.py', 'return (build.line, build.col) < (sink.line, sink.col) and', 'return (build.line, build.col) <= (sink.line, sink.col) and', 'test_flow_wiring.py'),
+    ('M2377-flow-read-for-words-as-shipped', 'a file with no finding is read when no finding can come of it', 'jh_flowwire.py', '(findings or (NEW_FINDINGS and may_hold_sink(sf)))', '(findings or may_hold_sink(sf))', 'test_flow_wiring.py'),
     ('M2334-cookie-any-secure', 'JH164 reports set_cookie whatever secure is', 'jh_checks.py', 'if name in _COOKIE_SETTERS and _constant_keyword(node, ("secure",), False):', 'if name in _COOKIE_SETTERS:', 'test_secure_cookie.py'),
     ('M2335-cookie-keyword-true', 'JH164 reports a setting keyword set to True', 'jh_checks.py', 'if kw.arg and setting(ast.Constant(kw.arg)) and is_false(kw.value):', 'if kw.arg and setting(ast.Constant(kw.arg)):', 'test_secure_cookie.py'),
     ('M2336-cookie-annotated', 'JH164 misses an annotated assignment', 'jh_checks.py', 'elif isinstance(node, (ast.Assign, ast.AnnAssign)) and is_false(node.value):', 'elif isinstance(node, ast.Assign) and is_false(node.value):', 'test_secure_cookie.py'),
@@ -2467,6 +2518,9 @@ def _rel_cmd(cmd: Sequence[str]) -> str:
     return " ".join(out)
 
 
+UNIT_TESTS_TIMEOUT = 2700        # seconds for the whole unittest suite on one Python (it runs 5,000 tests and more)
+
+
 def _run(check: Check, cmd: Sequence[str], timeout: int = 900, cwd: Optional[str] = None,
          env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
     e = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -2493,7 +2547,7 @@ def check_unit_tests() -> Check:
     if not os.path.isdir(TESTS):
         c.detail = "tests/ directory not present in this installation"
         return c
-    proc = _run(c, [sys.executable, "-m", "unittest", "discover", "-s", TESTS])
+    proc = _run(c, [sys.executable, "-m", "unittest", "discover", "-s", TESTS], timeout=UNIT_TESTS_TIMEOUT)
     summary = _tail(proc.stderr, 3)
     m = re.search(r"Ran (\d+) tests?", proc.stderr or "")
     skipped = re.search(r"skipped=(\d+)", proc.stderr or "")
@@ -2656,6 +2710,27 @@ def _shipped_files() -> List[str]:
     return found
 
 
+def _emails_in(text: str) -> List[str]:
+    """Email-like strings in a file's text that are not on an allowed domain: not URL userinfo (user:pass@host), and
+    not an escape's letter before a decorator in code written as text (`"...\\n@app.route(...)"`); an address that
+    follows an escape is still found, without the escape's letter."""
+    out = []
+    for m in _EMAIL_RE.finditer(text):
+        found = m.group(0)
+        if m.start() > 0 and text[m.start() - 1] == "\\":
+            found = found[1:]               # the letter of an escape like \\n is not part of a local part
+            if found.startswith("@"):
+                continue
+        before = text[max(0, m.start() - 80):m.start()].split()[-1:] or [""]
+        if "://" in before[0] or text[max(0, m.start() - 3):m.start()].endswith("://"):
+            continue  # URL userinfo (user:pass@host) in a test fixture, not an email address
+        dom = found.split("@", 1)[1].lower()
+        if not any(dom == d or dom.endswith("." + d) for d in _ALLOWED_EMAIL_DOMAINS) and not found.startswith("noreply@"):
+            if not re.match(r"^[\w.\-]+@\d", found):
+                out.append(found)
+    return out
+
+
 def check_privacy() -> Check:
     c = Check("privacy", "shipped files and generated artifacts: no emails, tokens, keys, home paths, or PascalCase name")
     problems: List[str] = []
@@ -2668,14 +2743,8 @@ def check_privacy() -> Check:
                 text = fh.read()
         except OSError:
             continue
-        for m in _EMAIL_RE.finditer(text):
-            before = text[max(0, m.start() - 80):m.start()].split()[-1:] or [""]
-            if "://" in before[0] or text[max(0, m.start() - 3):m.start()].endswith("://"):
-                continue  # URL userinfo (user:pass@host) in a test fixture, not an email address
-            dom = m.group(0).split("@", 1)[1].lower()
-            if not any(dom == d or dom.endswith("." + d) for d in _ALLOWED_EMAIL_DOMAINS) and not m.group(0).startswith("noreply@"):
-                if "@" in m.group(0) and not re.match(r"^[\w.\-]+@\d", m.group(0)):
-                    problems.append("%s: email-like string %s" % (rel, m.group(0)))
+        for found in _emails_in(text):
+            problems.append("%s: email-like string %s" % (rel, found))
         for name, rx in _SECRET_PATTERNS:
             if rx.search(text):
                 problems.append("%s: %s pattern" % (rel, name))
@@ -2722,7 +2791,7 @@ def check_python_matrix() -> Check:
             continue
         proc = _run(c, [docker, "run", "--rm", "--pull", "never", "--network", "none", "-v", "%s:/src:ro" % ROOT,
                         "-w", "/src", "-e", "PYTHONDONTWRITEBYTECODE=1", image,
-                        "python", "-m", "unittest", "discover", "-s", "tests"], timeout=900)
+                        "python", "-m", "unittest", "discover", "-s", "tests"], timeout=UNIT_TESTS_TIMEOUT)
         ran.append({"image": image, "status": "pass" if proc.returncode == 0 else "fail",
                     "detail": _tail(proc.stderr, 2)})
     c.data = {"images": ran}

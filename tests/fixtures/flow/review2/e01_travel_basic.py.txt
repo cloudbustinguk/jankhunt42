@@ -1,0 +1,55 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def where(name):
+    return "name = '%s'" % name
+
+def run(sql):
+    return conn.execute(sql).fetchall()
+
+async def arun(sql):
+    return conn.execute(sql).fetchall()
+
+def gen(names):
+    for n in names:
+        yield "name = '%s'" % n
+
+@app.route("/a")
+async def a():
+    q = request.args["q"]
+    conn.execute("SELECT * FROM t WHERE " + where(q))
+    run("SELECT * FROM t WHERE name = '" + q + "'")
+    await arun("SELECT * FROM t WHERE name = '" + q + "'")
+    conn.execute("SELECT * FROM t WHERE " + " OR ".join(gen([q])))
+    parts = [q, "x"]
+    first, second = parts
+    conn.execute("SELECT '" + first + "'")
+    d = {"q": q}
+    conn.execute("SELECT '%(q)s'" % d)
+    conn.execute("SELECT '{q}'".format(**d))
+    conn.execute("SELECT '{0[q]}'".format(d))
+    conn.execute("SELECT '{q}'".format_map(d))
+    conn.execute("SELECT '" + q.strip().lower()[:10] + "'")
+    conn.execute(f"SELECT '{q:>10}'")
+    conn.execute(f"SELECT '{q!r:>{10}}'")
+    conn.execute("SELECT " + ",".join("'%s'" % p for p in q.split(",")))
+    sql = "SELECT * FROM t WHERE 1=1"
+    for key in ("a", "b"):
+        if key in request.args:
+            sql += " AND %s = '%s'" % (key, request.args[key])
+    conn.execute(sql)
+    if (v := request.args.get("v")):
+        conn.execute("SELECT '" + v + "'")
+    match request.args.get("m"):
+        case str() as mm:
+            conn.execute("SELECT '" + mm + "'")
+    try:
+        t = request.args["t"]
+    except KeyError:
+        t = "x"
+    finally:
+        pass
+    conn.execute("SELECT '" + t + "'")
+    return "ok"

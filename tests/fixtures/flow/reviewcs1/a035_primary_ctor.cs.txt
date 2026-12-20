@@ -1,0 +1,28 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocQuery(string where)
+{
+    public string Sql => "SELECT Body FROM Docs WHERE " + where;
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        var q = new DocQuery("Title = '" + title + "'");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(q.Sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+
+    [HttpGet("/docs/recent")]
+    public IActionResult Recent()
+    {
+        var q = new DocQuery("Created > GETDATE() - 7");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(q.Sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

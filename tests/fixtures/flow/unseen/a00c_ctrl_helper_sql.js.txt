@@ -1,0 +1,3 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+const ok = (v) => /^[a-z]+$/.test(v);
+app.get('/x', (req, res) => { const x = req.query.x; if (!ok(x)) return; pool.query('SELECT ' + x); });

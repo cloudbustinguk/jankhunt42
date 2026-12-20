@@ -1,0 +1,25 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class TenantFormatter : IFormatProvider, ICustomFormatter
+{
+    private readonly string _tenant;
+    public TenantFormatter(string tenant) { _tenant = tenant; }
+    public object? GetFormat(Type? t) => t == typeof(ICustomFormatter) ? this : null;
+    public string Format(string? fmt, object? arg, IFormatProvider? p) => fmt == "t" ? _tenant + "_Docs" : arg?.ToString() ?? "";
+}
+
+[ApiController]
+public class FsController : ControllerBase
+{
+    [HttpGet("/fs/docs")]
+    public IActionResult Get(int id, string tenant)
+    {
+        FormattableString fs = $"SELECT Body FROM {id:t} WHERE Id = {id}";
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(fs.ToString(new TenantFormatter(tenant)), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

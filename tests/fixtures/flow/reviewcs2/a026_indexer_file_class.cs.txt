@@ -1,0 +1,32 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+file sealed class Lookup
+{
+    private readonly SqlConnection _conn;
+    public Lookup(SqlConnection conn) { _conn = conn; }
+
+    public object? this[string code]
+    {
+        get
+        {
+            using var cmd = new SqlCommand("SELECT Name FROM Countries WHERE Code = '" + code + "'", _conn);
+            return cmd.ExecuteScalar();
+        }
+    }
+
+    public object? Home() => this["GB"];
+}
+
+[ApiController]
+public class CountryController : ControllerBase
+{
+    [HttpGet("/country")]
+    public IActionResult Get(string code)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        var lookup = new Lookup(conn);
+        return Ok(lookup[code]);
+    }
+}

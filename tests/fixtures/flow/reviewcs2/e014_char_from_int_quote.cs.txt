@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class GradesController : ControllerBase
+{
+    [HttpGet("/grades")]
+    public IActionResult Find(int grade, string name)
+    {
+        var letter = (char)('A' + grade);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "SELECT Id FROM Students WHERE Grade = '" + letter + "' AND Name = '" + name.Replace("'", "''") + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

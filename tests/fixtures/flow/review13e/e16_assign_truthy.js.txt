@@ -1,0 +1,17 @@
+const express = require("express");
+const app = express();
+app.use(express.json());
+const OPS = { add: "a + b", sub: "a - b", mul: "a * b" };
+const settings = { display: {}, rounding: {} };
+
+app.post("/settings", (req, res) => {
+  Object.assign(settings[req.body.section], req.body.values);
+  res.json(settings);
+});
+
+app.get("/calc", (req, res) => {
+  const op = req.query.op;
+  if (!(op in OPS)) return res.status(400).end();
+  const fn = new Function("a", "b", "return " + op + ";");
+  res.json({ r: fn(Number(req.query.a), Number(req.query.b)) });
+});

@@ -1,0 +1,17 @@
+import sqlite3
+from fastapi import FastAPI
+from pydantic import BaseModel
+app = FastAPI()
+conn = sqlite3.connect("a.db")
+
+class Page(BaseModel):
+    limit: int
+    offset: int
+
+@app.post("/p")
+def page(p: Page):
+    return conn.execute("SELECT * FROM t LIMIT %s OFFSET %s" % (p.limit, p.offset)).fetchall()
+
+@app.get("/q")
+def other(ids: list[int]):
+    return conn.execute("SELECT * FROM t WHERE id IN (%s)" % ",".join(str(i) for i in ids)).fetchall()

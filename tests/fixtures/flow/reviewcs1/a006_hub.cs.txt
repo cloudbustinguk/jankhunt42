@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
+
+public class ChatHub : Hub
+{
+    public async Task Lookup(string user)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Nick FROM Users WHERE Name = '" + user + "'", conn);
+        var nick = cmd.ExecuteScalar();
+        await Clients.Caller.SendAsync("nick", nick);
+    }
+
+    public override async Task OnConnectedAsync()
+    {
+        await Lookup("guest");
+    }
+}

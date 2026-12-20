@@ -1,0 +1,63 @@
+# id	input	line	want (R: request)	why it is left, when it is (pinned in expected.tsv)
+a002	a002_suffix_filebase.cs.txt	15	R	
+a003	a003_lowercase_suffix.cs.txt	10	R	
+a004	a004_controller_attr_base.cs.txt	17	R	
+a055	a055_inherited_action_plainbase.cs.txt	10	R	
+a062	a062_otherfile_base_nosuffix.cs.txt	14	R	
+a007	a007_pagemodel_attr.cs.txt	12	R	
+a067	a067_pagemodel_attr_base.cs.txt	17	R	
+a022	a022_pagebase_otherfile_bind.cs.txt	17	R	
+a023	a023_pagebase_otherfile_handler.cs.txt	13	R	
+a059	a059_page_twolevel_otherbase.cs.txt	21	R	
+a025	a025_page_custom_verb.cs.txt	12	R	
+a054	a054_page_search_verb.cs.txt	13	R	
+a006	a006_hub.cs.txt	9	R	
+a051	a051_hub_filebase.cs.txt	14	R	
+a052	a052_hub_typed.cs.txt	11	R	
+a064	a064_hub_method_name.cs.txt	10	R	
+a018	a018_blazor_query.cs.txt	15	R	
+a047	a047_blazor_form_model.cs.txt	22	R	
+a056	a056_blazor_route_param.cs.txt	15	R	
+a053	a053_jsinvokable.cs.txt	11	R	
+a015	a015_bindprop_backing.cs.txt	21	R	
+a019	a019_bindproperties_init.cs.txt	15	R	
+a042	a042_bindproperties_inherited.cs.txt	19	R	
+a044	a044_modelbinder_page.cs.txt	15	R	
+a030	a030_dim_caller.cs.txt	16	R	
+a034	a034_external_interface.cs.txt	14	R	an interface declared in another file: no entry point in sight, so not known (never the constant of the file's own call)
+a046	a046_blazor_partial_codebehind.cs.txt	17	R	a partial component whose markup part is not in sight: not known (never the constant of the file's own call)
+b001	b001_alias_guid_handler.cs.txt	11	R	
+b023	b023_alias_list_elem.cs.txt	11	R	
+b039	b039_alias_datetime_handler_minimal.cs.txt	8	R	
+b040	b040_alias_bool_page_handler.cs.txt	12	R	
+b024	b024_typeparam_named_datetime.cs.txt	16	R	
+b026	b026_typeparam_named_int.cs.txt	10	R	
+b041	b041_typeparam_guid_helper.cs.txt	15	R	
+b013	b013_iformattable.cs.txt	22	R	
+b014	b014_custom_formatprovider.cs.txt	20	R	
+b017	b017_iformatprovider_var.cs.txt	21	R	
+b015	b015_new_tostring.cs.txt	25	R	
+b027	b027_tryparse_after_dash.cs.txt	12	R	
+b031	b031_enum_tryparse_dash.cs.txt	14	R	
+b032	b032_long_tryparse_dash_interp.cs.txt	14	R	
+c004	c004_sp_executesql_ado.cs.txt	10	R	
+c005	c005_sp_executesql_ef.cs.txt	15	R	
+c006	c006_sp_executesql_dapper.cs.txt	12	R	
+c008	c008_exec_param_dynamic.cs.txt	15	R	
+c007	c007_ef_namespace_shim.cs.txt	22	R	an extension method of the file's own namespace declared in another file: one file cannot see it
+d006	d006_environment.cs.txt	13	R	
+d007	d007_process_env_inherit.cs.txt	10	R	
+d008	d008_bat_argumentlist.cs.txt	11	R	
+d009	d009_bat_argv_start.cs.txt	9	R	
+d014	d014_ref_local.cs.txt	13	R	the program changes through a ref alias the reading does not follow: the argument is not known, as the start is
+d016	d016_helper_sets_shell_simple.cs.txt	13	R	a helper changes the program: the argument is not known, as the start is
+d017	d017_launch_helper.cs.txt	20	R	a helper changes the program and starts it: the argument is not known, as the start is
+f003	f003_regex_instance_opts.cs.txt	16	R	
+g001	g001_if_not_debug_check.cs.txt	16	R	
+g003	g003_net8_check.cs.txt	16	R	
+g002	g002_two_groups.cs.txt	17	R	
+g008	g008_nested_if.cs.txt	16	R	
+a031	a031_dim_sink.cs.txt	10	R	
+h001	h001_dataadapter.cs.txt	11	R	
+h003	h003_npgsql_datasource.cs.txt	12	R	
+h004	h004_npgsql_copy.cs.txt	11	R	

@@ -1,0 +1,17 @@
+import sqlite3
+from flask import Flask, request, g
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+last = None
+
+@app.before_request
+def remember():
+    global last
+    last = request.args.get("name")
+    g.name = request.args.get("name")
+
+@app.route("/a")
+def a():
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % last)
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % g.name)
+    return "ok"

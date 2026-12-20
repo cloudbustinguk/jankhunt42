@@ -1,0 +1,10 @@
+using Microsoft.Data.SqlClient;
+using DateTime = System.String;
+
+var app = WebApplication.CreateBuilder(args).Build();
+app.MapGet("/posts", (DateTime since) =>
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    return new SqlCommand("SELECT Title FROM Posts WHERE Published >= '" + since + "'", conn).ExecuteScalar()?.ToString();
+});
+app.Run();

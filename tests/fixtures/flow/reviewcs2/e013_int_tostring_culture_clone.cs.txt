@@ -1,0 +1,18 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class StockLevelController : ControllerBase
+{
+    [HttpGet("/stock/level")]
+    public IActionResult Level(int qty, string group)
+    {
+        var c = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        c.NumberFormat.NumberGroupSeparator = group;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Sku FROM Stock WHERE Qty > " + qty.ToString("N0", c), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

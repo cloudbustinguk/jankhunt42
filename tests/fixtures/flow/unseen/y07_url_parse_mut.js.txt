@@ -1,0 +1,5 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+import url from 'url';
+let last = 'a';
+url.parse = function () { return { host: last }; };
+app.get('/x', (req, res) => { last = req.query.x; pool.query('SELECT ' + url.parse('http://h/').host); });

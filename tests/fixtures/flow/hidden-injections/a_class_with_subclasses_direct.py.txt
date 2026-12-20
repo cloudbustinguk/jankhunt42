@@ -1,0 +1,29 @@
+import sqlite3
+import contextlib
+from contextlib import contextmanager
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+class Job:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, exc, tb):
+        return None
+
+
+class NightlyJob(Job):
+    def __exit__(self, kind, exc, tb):
+        return False
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with Job():
+        if col not in SORTABLE:
+            abort(400)
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

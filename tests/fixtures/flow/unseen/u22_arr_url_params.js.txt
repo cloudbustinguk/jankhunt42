@@ -1,0 +1,2 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import url from 'url'; import cp from 'child_process'; 
+app.get('/x', (req, res) => { const u = new URL('http://h/?id=1'); const a = [u]; a[0].searchParams.set('id', req.query.x); pool.query('SELECT ' + u.search); });

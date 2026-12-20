@@ -1,0 +1,18 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+class Query:
+    def __init__(self, name):
+        self.name = name
+
+    def sql(self):
+        return "SELECT * FROM t WHERE name = '%s'" % self.name
+
+@app.route("/a")
+def a():
+    q = Query(request.args["name"])
+    conn.execute("SELECT * FROM t WHERE name = '%s'" % q.name)
+    conn.execute(q.sql())
+    return "ok"

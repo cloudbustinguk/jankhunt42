@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class InvoiceRangeController : ControllerBase
+{
+    [HttpGet("/invoices/under")]
+    public IActionResult Under(string max)
+    {
+        _ = decimal.Parse(max);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "SELECT Id FROM Invoices WHERE Total <= " + max + "-0.01 AND Customer = SUSER_SNAME()", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

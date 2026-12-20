@@ -1,0 +1,31 @@
+using System;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ReportController : ControllerBase
+{
+    [HttpGet("/report")]
+    public IActionResult Report(string region)
+    {
+        var r = (SalesReport)Activator.CreateInstance(typeof(SalesReport), region)!;
+        return Ok(r.Total());
+    }
+
+    [HttpGet("/report/eu")]
+    public IActionResult Europe() => Ok(new SalesReport("EU").Total());
+
+    private sealed class SalesReport
+    {
+        private readonly string _region;
+        public SalesReport(string region) { _region = region; }
+
+        public decimal Total()
+        {
+            using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+            conn.Open();
+            using var cmd = new SqlCommand("SELECT SUM(Amount) FROM Sales WHERE Region = '" + _region + "'", conn);
+            return (decimal)cmd.ExecuteScalar();
+        }
+    }
+}

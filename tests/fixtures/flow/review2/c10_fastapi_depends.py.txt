@@ -1,0 +1,17 @@
+import sqlite3
+from fastapi import Depends, FastAPI
+from fastapi.security import OAuth2PasswordBearer
+app = FastAPI()
+conn = sqlite3.connect("a.db")
+oauth2 = OAuth2PasswordBearer(tokenUrl="token")
+
+def common(q: str = "", sort: str = "id"):
+    return {"q": q, "sort": sort}
+
+@app.get("/items")
+def items(commons: dict = Depends(common)):
+    return conn.execute("SELECT * FROM item ORDER BY " + commons["sort"]).fetchall()
+
+@app.get("/me")
+def me(token: str = Depends(oauth2)):
+    return conn.execute("SELECT * FROM session WHERE token = '%s'" % token).fetchall()

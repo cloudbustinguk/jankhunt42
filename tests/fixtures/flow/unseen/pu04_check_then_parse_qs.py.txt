@@ -1,0 +1,13 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+from urllib.parse import urlparse, urlsplit, parse_qs, parse_qsl, unquote, unquote_plus, urljoin, urlunparse, urldefrag, quote
+import urllib.parse
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    x = request.args['x']
+    if not re.fullmatch(r'[a-z0-9=]+', x):
+        abort(400)
+    q = parse_qs(x, keep_blank_values=True)
+    os.system('ls ' + q['a'][0])

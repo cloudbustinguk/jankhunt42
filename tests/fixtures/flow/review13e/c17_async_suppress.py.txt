@@ -1,0 +1,15 @@
+import contextlib
+import asyncpg
+from fastapi import FastAPI, HTTPException
+
+app = FastAPI()
+SORTABLE = ("name", "created")
+
+
+@app.get("/items")
+async def items(sort: str = "name"):
+    conn = await asyncpg.connect()
+    with contextlib.suppress(HTTPException):
+        if sort not in SORTABLE:
+            raise HTTPException(400, "bad sort")
+    return await conn.fetch(f"SELECT * FROM items ORDER BY {sort}")

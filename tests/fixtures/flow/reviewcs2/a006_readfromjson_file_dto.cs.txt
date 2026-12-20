@@ -1,0 +1,23 @@
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class TicketsController : ControllerBase
+{
+    [HttpPost("/tickets/search")]
+    public async Task<IActionResult> Search()
+    {
+        var q = await Request.ReadFromJsonAsync<TicketQuery>() ?? new TicketQuery();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        await conn.OpenAsync();
+        using var cmd = new SqlCommand("SELECT Id FROM Tickets ORDER BY " + q.OrderBy, conn);
+        return Ok(await cmd.ExecuteScalarAsync());
+    }
+}
+
+file sealed class TicketQuery
+{
+    public string OrderBy { get; set; } = "Created";
+}

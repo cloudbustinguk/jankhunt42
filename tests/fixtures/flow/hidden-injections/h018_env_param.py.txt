@@ -1,0 +1,14 @@
+import os
+import subprocess
+import functools
+import contextvars
+from flask import Flask, request, session, g, abort
+
+app = Flask(__name__)
+app.secret_key = "dev"
+
+
+@app.post("/run")
+def run():
+    env = dict(os.environ, NIGHTLY_CMD=request.form["cmd"])
+    return {"r": subprocess.run("sh -c \"$NIGHTLY_CMD\"", shell=True, env=env).returncode}

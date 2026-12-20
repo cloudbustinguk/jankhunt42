@@ -1,0 +1,18 @@
+import sqlite3
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    db = sqlite3.connect("/srv/jobs.db")
+    db.execute("INSERT INTO jobs (cmd) VALUES (?)", (request.form["cmd"],))
+    db.commit()
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os, sqlite3; os.system(sqlite3.connect("/srv/jobs.db").execute("SELECT cmd FROM jobs ORDER BY id DESC").fetchone()[0])')
+    return "ran"

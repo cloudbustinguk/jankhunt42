@@ -1,0 +1,20 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+holder = {}
+class B:
+    def __enter__(self):
+        holder['ids'].append(request.args['x'])
+    def __exit__(self, *a):
+        return False
+b = B()
+@app.route('/p')
+def h():
+    ids = request.json['ids']
+    holder['ids'] = ids
+    if not all(re.fullmatch(r'[0-9]+', v) for v in ids):
+        abort(400)
+    with b:
+        pass
+    conn.execute('SELECT ' + ','.join(ids))

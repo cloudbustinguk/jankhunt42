@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class DeployController : ControllerBase
+{
+    [HttpPost("/deploy")]
+    public IActionResult Deploy(string port)
+    {
+        var psi = new ProcessStartInfo("rsync");
+        psi.ArgumentList.Add("-az");
+        psi.ArgumentList.Add("-e");
+        psi.ArgumentList.Add("ssh -p " + port);
+        psi.ArgumentList.Add("/srv/site/");
+        psi.ArgumentList.Add("deploy@web1:/var/www/site/");
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

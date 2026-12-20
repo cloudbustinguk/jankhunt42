@@ -1,0 +1,19 @@
+using FastEndpoints;
+using Microsoft.Data.SqlClient;
+
+public class SearchRequest
+{
+    public string Term { get; set; } = "";
+}
+
+public class SearchEndpoint : Endpoint<SearchRequest>
+{
+    public override void Configure() { Get("/search"); AllowAnonymous(); }
+
+    public override async Task HandleAsync(SearchRequest req, CancellationToken ct)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + req.Term + "'", conn);
+        await SendAsync(cmd.ExecuteScalar()?.ToString() ?? "", cancellation: ct);
+    }
+}

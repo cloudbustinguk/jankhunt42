@@ -1,0 +1,21 @@
+import sqlite3
+import subprocess
+import dataclasses
+import copy
+from dataclasses import dataclass, field
+from typing import NamedTuple
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+class Query(NamedTuple):
+    sort: str
+    page: int = 1
+
+
+@app.get("/items")
+def items():
+    q = Query("created", int(request.args.get("page", "1")))
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {q.sort}").fetchall()}

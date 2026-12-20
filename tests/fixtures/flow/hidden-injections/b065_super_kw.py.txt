@@ -1,0 +1,26 @@
+import sqlite3
+import subprocess
+import dataclasses
+from dataclasses import dataclass, field, asdict
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+@dataclass
+class Base:
+    host: str = "localhost"
+    port: str = "22"
+
+
+class Target(Base):
+    def __init__(self, text):
+        host, _, port = text.partition(":")
+        super().__init__(host=host, port=port or "22")
+
+
+@app.post("/scan")
+def scan():
+    t = Target(request.form["target"])
+    return subprocess.run(f"nc -z {t.host} {t.port}", shell=True, capture_output=True).stdout

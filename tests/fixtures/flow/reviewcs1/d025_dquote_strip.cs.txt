@@ -1,0 +1,14 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/logs")]
+    public IActionResult Logs(string q)
+    {
+        var term = q.Replace("\"", "");
+        Process.Start("/bin/sh", "-c \"grep -F '" + term.Replace("'", "") + "' /var/log/app.log\"");
+        Process.Start("/bin/sh", "-c \"echo " + term + "\"");
+        return Ok();
+    }
+}

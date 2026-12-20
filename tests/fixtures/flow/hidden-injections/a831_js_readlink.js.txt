@@ -1,0 +1,17 @@
+const express = require("express");
+const fs = require("fs");
+
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+
+app.post("/stage", (req, res) => {
+  fs.symlinkSync(String(req.body.target), "/srv/current");
+  res.send("staged");
+});
+
+app.get("/run", (req, res) => {
+  eval("require(\"child_process\").execSync(\"deploy \" + require(\"fs\").readlinkSync(\"/srv/current\"))");
+  res.send("ran");
+});
+
+app.listen(3000);

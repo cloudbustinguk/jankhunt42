@@ -1,0 +1,21 @@
+import express from "express";
+import mysql from "mysql";
+const app = express();
+app.use(express.json());
+const db = mysql.createConnection({});
+const SORTS: Record<string, string> = { name: "name", created: "created_at" };
+const prefs: Record<string, Record<string, unknown>> = { users: {}, teams: {} };
+
+
+const { assign } = Object;
+
+app.post("/prefs", (req, res) => {
+  assign(prefs[req.body.scope as string], req.body.values);
+  res.end();
+});
+
+app.get("/items", (req, res) => {
+  const sort = String(req.query.sort || "name");
+  if (!(sort in SORTS)) return res.status(400).end();
+  db.query(`SELECT * FROM items ORDER BY ${sort}`, (e: unknown, rows: unknown) => res.json(rows));
+});

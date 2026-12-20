@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class InitController : ControllerBase
+{
+    [HttpGet("/init")]
+    public IActionResult Get(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand { Connection = conn, CommandText = "EXEC sp_executesql @stmt" };
+        cmd.Parameters.AddWithValue("@stmt", "SELECT * FROM Orders WHERE " + where);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

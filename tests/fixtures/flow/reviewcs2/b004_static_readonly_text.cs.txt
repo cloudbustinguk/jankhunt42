@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class RunController : ControllerBase
+{
+    private static readonly string RunStatement = "EXEC sp_executesql @stmt";
+
+    [HttpPost("/run")]
+    public IActionResult Run(string orderBy)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(RunStatement, conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT Id FROM Docs ORDER BY " + orderBy);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

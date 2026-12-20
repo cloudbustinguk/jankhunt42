@@ -1,0 +1,6 @@
+import express from 'express'; const app = express(); app.use(express.json()); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+const T = {a: 'users', b: 'orders'};
+class Store { constructor() { this.data = {}; } set(path, v) { let cur = this.data; const ks = path.split('.'); const last = ks.pop(); for (const k of ks) { cur = cur[k] = cur[k] || {}; } cur[last] = v; } }
+const S = new Store();
+app.post('/cfg', (req, res) => { S.set(String(req.body.path), req.body.v); res.end(); });
+app.get('/x', (req, res) => { pool.query('SELECT * FROM ' + T[req.query.t]); });

@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class TupleController : ControllerBase
+{
+    [HttpGet("/tuple")]
+    public IActionResult Get(string sort)
+    {
+        var order = (Column: "Created", Direction: "DESC");
+        if (!string.IsNullOrEmpty(sort)) order.Column = sort;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + order.Column + " " + order.Direction, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

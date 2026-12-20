@@ -1,0 +1,28 @@
+import sqlite3
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+
+class Audit:
+    def __init__(self, what):
+        self.what = what
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, exc, tb):
+        if exc is not None:
+            app.logger.warning("%s failed: %s", self.what, exc)
+        return True
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with Audit("sort check"):
+        if col not in SORTABLE:
+            abort(400)
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

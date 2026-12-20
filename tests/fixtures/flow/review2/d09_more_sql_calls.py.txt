@@ -1,0 +1,15 @@
+import psycopg2
+from psycopg2.extras import execute_values, execute_batch
+from flask import Flask, request
+app = Flask(__name__)
+pg = psycopg2.connect("dbname=a")
+
+@app.route("/p")
+def page():
+    t = request.args["table"]
+    cur = pg.cursor()
+    execute_values(cur, "INSERT INTO " + t + " (a) VALUES %s", [(1,), (2,)])
+    execute_batch(cur, "UPDATE " + t + " SET a = %s", [(1,)])
+    cur.copy_expert("COPY " + t + " TO STDOUT", open("/tmp/o", "w"))
+    cur.callproc(t)
+    return "ok"

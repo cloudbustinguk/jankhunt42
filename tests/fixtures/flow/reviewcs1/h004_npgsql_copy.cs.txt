@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+public class ExportController : ControllerBase
+{
+    [HttpGet("/export")]
+    public async Task<IActionResult> Get(string table)
+    {
+        await using var conn = new NpgsqlConnection("Host=db;Database=x");
+        await conn.OpenAsync();
+        using var reader = await conn.BeginTextExportAsync("COPY " + table + " TO STDOUT");
+        return Content(await reader.ReadToEndAsync());
+    }
+}

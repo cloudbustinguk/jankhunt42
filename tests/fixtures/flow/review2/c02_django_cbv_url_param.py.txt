@@ -1,0 +1,10 @@
+from django.db import connection
+from django.http import JsonResponse
+from django.views import View
+
+class UserView(View):
+    def get(self, request, username, **kwargs):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM auth_user WHERE username = '%s'" % username)
+            cursor.execute("SELECT * FROM auth_user WHERE team = '%s'" % kwargs["team"])
+            return JsonResponse({"rows": cursor.fetchall()})

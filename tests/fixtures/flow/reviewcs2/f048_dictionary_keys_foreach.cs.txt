@@ -1,0 +1,20 @@
+using System.Collections.Generic;
+using System.Text;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class FlagsController : ControllerBase
+{
+    [HttpGet("/flags")]
+    public IActionResult Get([FromQuery] IDictionary<string, bool> flags)
+    {
+        var sb = new StringBuilder("SELECT COUNT(*) FROM Items WHERE 1=1");
+        foreach (var name in flags.Keys)
+            sb.Append(" AND ").Append(name).Append(" = ").Append(flags[name] ? 1 : 0);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(sb.ToString(), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

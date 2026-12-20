@@ -1,0 +1,5 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+const HOLD = {};
+app.post('/y', (req, res) => { HOLD.ids.push(req.query.x); res.end(); });
+
+app.post('/x', async (req, res) => { const ids = req.body.ids; HOLD.ids = ids; if (!ids.every((v) => /^[0-9]+$/.test(v))) return; for await (const z of [1]) {} pool.query('SELECT ' + ids.join(',')); });

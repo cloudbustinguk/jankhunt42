@@ -1,0 +1,12 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, sys, types
+import re
+re.fullmatch.__defaults__ = (re.S | re.M,)
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    x = request.args['x']
+    if not re.fullmatch(r'[0-9]+', x):
+        abort(400)
+    os.system('ls ' + x)

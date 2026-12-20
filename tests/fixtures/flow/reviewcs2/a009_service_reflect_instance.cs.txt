@@ -1,0 +1,33 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class CommandBus
+{
+    private readonly string _cs;
+    public CommandBus(string cs) { _cs = cs; }
+
+    public object? Dispatch(string action, string payload)
+    {
+        var m = GetType().GetMethod("On" + action, BindingFlags.NonPublic | BindingFlags.Instance);
+        return m?.Invoke(this, new object[] { payload });
+    }
+
+    public object? Warmup() => OnArchive("2000-01-01");
+
+    private object? OnArchive(string before)
+    {
+        using var conn = new SqlConnection(_cs);
+        conn.Open();
+        using var cmd = new SqlCommand("DELETE FROM Events WHERE At < '" + before + "'", conn);
+        return cmd.ExecuteNonQuery();
+    }
+}
+
+[ApiController]
+public class BusController : ControllerBase
+{
+    [HttpPost("/bus/{action}")]
+    public IActionResult Post(string action, [FromBody] string payload) =>
+        Ok(new CommandBus("Server=.;Database=x").Dispatch(action, payload));
+}

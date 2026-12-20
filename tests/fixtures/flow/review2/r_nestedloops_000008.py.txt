@@ -1,0 +1,26 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+@app.route('/n')
+def n():
+    a = b = request.args.get('q')
+    for i0 in range(3):
+        a, b = b, a + str(i0)
+        for i1 in range(3):
+            a, b = b, a + str(i1)
+            for i2 in range(3):
+                a, b = b, a + str(i2)
+                for i3 in range(3):
+                    a, b = b, a + str(i3)
+                    for i4 in range(3):
+                        a, b = b, a + str(i4)
+                        for i5 in range(3):
+                            a, b = b, a + str(i5)
+                            for i6 in range(3):
+                                a, b = b, a + str(i6)
+                                for i7 in range(3):
+                                    a, b = b, a + str(i7)
+                                    conn.execute('SELECT ' + a)
+    return 'ok'

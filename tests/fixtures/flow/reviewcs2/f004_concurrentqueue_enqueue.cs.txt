@@ -1,0 +1,29 @@
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class PurgeQueueController : ControllerBase
+{
+    private static readonly ConcurrentQueue<string> Pending = new(new[] { "Expired = 1" });
+
+    [HttpPost("/purge/queue")]
+    public IActionResult Queue(string where)
+    {
+        Pending.Enqueue(where);
+        return Accepted();
+    }
+
+    [HttpPost("/purge/run")]
+    public IActionResult Run()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        foreach (var w in Pending)
+        {
+            using var cmd = new SqlCommand("DELETE FROM Sessions WHERE " + w, conn);
+            cmd.ExecuteNonQuery();
+        }
+        return Ok();
+    }
+}

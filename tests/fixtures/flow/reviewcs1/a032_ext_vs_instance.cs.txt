@@ -1,0 +1,33 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocRepo
+{
+    public SqlConnection Conn { get; } = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    public object? Find(int id)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Id = @id", Conn);
+        cmd.Parameters.AddWithValue("@id", id);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public static class DocRepoExtensions
+{
+    public static object? Find(this DocRepo repo, string title)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", repo.Conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public class DocsController : ControllerBase
+{
+    private readonly DocRepo _repo = new DocRepo();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(_repo.Find(title));
+
+    [HttpGet("/docs/home")]
+    public IActionResult Home() => Ok(DocRepoExtensions.Find(_repo, "index"));
+}

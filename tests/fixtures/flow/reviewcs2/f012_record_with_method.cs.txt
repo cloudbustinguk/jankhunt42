@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed record Paging(string Sort, int Size)
+{
+    public static Paging Default { get; } = new("Created", 20);
+    public string Sql() => "ORDER BY " + Sort + " OFFSET 0 ROWS FETCH NEXT " + Size + " ROWS ONLY";
+}
+
+[ApiController]
+public class FeedController : ControllerBase
+{
+    [HttpGet("/feed")]
+    public IActionResult Get(string sort)
+    {
+        var p = Paging.Default with { Sort = sort };
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT * FROM Posts " + p.Sql(), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

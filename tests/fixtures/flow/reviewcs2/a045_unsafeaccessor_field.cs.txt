@@ -1,0 +1,34 @@
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class ExportJob
+{
+    private string _filter = "Status = 'done'";
+
+    public object? Run()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT * FROM Orders WHERE " + _filter, conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public static class ExportJobAccess
+{
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_filter")]
+    public static extern ref string Filter(ExportJob job);
+}
+
+[ApiController]
+public class ExportController : ControllerBase
+{
+    [HttpPost("/export")]
+    public IActionResult Export(string filter)
+    {
+        var job = new ExportJob();
+        ExportJobAccess.Filter(job) = filter;
+        return Ok(job.Run());
+    }
+}

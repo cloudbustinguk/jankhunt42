@@ -1,0 +1,20 @@
+import subprocess
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+
+
+def disk_usage(path):
+    return subprocess.run("du -sh " + path, shell=True, capture_output=True).stdout
+
+
+@app.get("/tool")
+def tool():
+    path = request.args.get("path", ".")
+    action = request.args["action"]
+    match action:
+        case "disk_usage(path)" | "len(path)":
+            pass
+        case _:
+            abort(400)
+    return {"r": str(eval(action))}

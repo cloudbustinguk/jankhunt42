@@ -1,0 +1,20 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+
+function diskUsage(dir) {
+  return execSync("du -sh " + dir).toString();
+}
+
+app.get("/tool", (req, res) => {
+  const dir = req.query.dir || ".";
+  const action = req.query.action;
+  switch (action) {
+    case "diskUsage(dir)":
+    case "process.uptime()":
+      break;
+    default:
+      return res.status(400).end();
+  }
+  res.send(String(eval(action)));
+});

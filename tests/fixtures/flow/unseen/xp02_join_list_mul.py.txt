@@ -1,0 +1,9 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys, itertools
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    n = int(request.args['n'])
+    y = ''.join(['-'] * n)
+    conn.execute('SELECT a ' + y + ' FROM t WHERE owner = 1')

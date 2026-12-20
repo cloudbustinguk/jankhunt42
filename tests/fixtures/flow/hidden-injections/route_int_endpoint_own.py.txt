@@ -1,0 +1,11 @@
+import sqlite3
+from flask import Blueprint, Flask, url_for
+
+app = Flask(__name__)
+
+
+@app.route("/items/<int:item_id>", endpoint="item")
+def item(item_id):
+    db = sqlite3.connect("app.db")
+    row = db.execute(f"SELECT * FROM items WHERE id = {item_id}").fetchone()
+    return {"row": row}

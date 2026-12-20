@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+[ApiController]
+public class ReplicaController : ControllerBase
+{
+    [HttpPost("/replica/clear")]
+    public IActionResult Clear(string table)
+    {
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        conn.Open();
+        using var cmd = new NpgsqlCommand("SELECT dblink_exec('dbname=replica', @stmt)", conn);
+        cmd.Parameters.AddWithValue("stmt", "DELETE FROM " + table);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

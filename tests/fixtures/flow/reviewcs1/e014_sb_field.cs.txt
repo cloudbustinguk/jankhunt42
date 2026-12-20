@@ -1,0 +1,19 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private readonly StringBuilder _where = new StringBuilder();
+    private void Filter(string f) => _where.Append(" AND ").Append(f);
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string extra)
+    {
+        Filter("Published = 1");
+        Filter(extra);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs WHERE 1 = 1" + _where, conn).ExecuteScalar());
+    }
+}

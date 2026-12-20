@@ -1,0 +1,24 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class DumpController : ControllerBase
+{
+    [HttpGet("/dump")]
+    public IActionResult Dump(string table)
+    {
+        var psi = new ProcessStartInfo("sqlite3")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+        };
+        psi.ArgumentList.Add("-csv");
+        psi.ArgumentList.Add("/data/app.db");
+        using var p = Process.Start(psi)!;
+        p.StandardInput.WriteLine("SELECT * FROM " + table + ";");
+        p.StandardInput.Close();
+        var csv = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Content(csv, "text/csv");
+    }
+}

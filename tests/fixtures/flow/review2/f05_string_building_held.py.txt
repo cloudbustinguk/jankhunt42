@@ -1,0 +1,39 @@
+import sqlite3
+import string
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+T = "users"
+COLS = ("id", "name")
+
+class P:
+    x = "users"
+
+@app.route("/p")
+def page():
+    q = request.args["q"]
+    p = P()
+    p.x = q
+    conn.execute("SELECT * FROM {0.x}".format(p))
+    conn.execute("SELECT * FROM {t}".format_map({"t": q}))
+    conn.execute("SELECT * FROM %(t)s" % {"t": q})
+    conn.execute(string.Template("SELECT * FROM $t").substitute(t=q))
+    conn.execute("SELECT * FROM " "t WHERE a = '" + q + "'")
+    conn.execute(b"SELECT * FROM ".decode() + q)
+    conn.execute(", ".join(["SELECT 1", q]))
+    sql = "SELECT * FROM t"
+    for part in request.args.getlist("w"):
+        sql += " AND " + part
+    conn.execute(sql)
+    conn.execute("SELECT * FROM " + (q if q else "t"))
+    conn.execute("SELECT * FROM " + (q or "t"))
+    conn.execute(f"SELECT * FROM {q!r}")
+    conn.execute(f"SELECT * FROM {T:{q}}")
+    conn.execute("SELECT * FROM {}".format(*[q]))
+    conn.execute("SELECT %s FROM t WHERE id = ?" % q, (1,))
+    conn.executemany("INSERT INTO " + q + " VALUES (?)", [(1,)])
+    conn.execute("SELECT * FROM t WHERE id = %d" % int(q))
+    conn.execute("SELECT * FROM " + T + " WHERE " + COLS[0] + " = ?", (q,))
+    conn.execute("SELECT * FROM " + T)
+    conn.execute("SELECT * FROM t WHERE id IN (%s)" % ",".join("?" * len(q)), tuple(q))
+    return "ok"

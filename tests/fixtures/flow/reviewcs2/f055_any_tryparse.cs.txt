@@ -1,0 +1,17 @@
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class AnyIdsController : ControllerBase
+{
+    [HttpGet("/anyids")]
+    public IActionResult Get([FromQuery] string[] ids)
+    {
+        if (!ids.Any(x => int.TryParse(x, out _))) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Items WHERE Id IN (" + string.Join(",", ids) + ")", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace App;
+
+public class User { public int Id { get; set; } public string Name { get; set; } = ""; }
+public class AppDb : DbContext { public DbSet<User> Users => Set<User>(); }
+
+public static class SqlShortcuts
+{
+    public static IQueryable<T> FromSql<T>(this DbSet<T> set, string sql) where T : class => set.FromSqlRaw(sql);
+}
+
+public class UsersController : ControllerBase
+{
+    private readonly AppDb _db;
+    public UsersController(AppDb db) { _db = db; }
+
+    [HttpGet("/users")]
+    public IActionResult Find(string name)
+    {
+        return Ok(_db.Users.FromSql($"SELECT * FROM Users WHERE Name = '{name}'").ToList());
+    }
+}

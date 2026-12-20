@@ -1,0 +1,30 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.MapGet("/sales/{region}", (Region region) =>
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    conn.Open();
+    using var cmd = new SqlCommand("SELECT SUM(Amount) FROM Sales WHERE " + region.Where(), conn);
+    return cmd.ExecuteScalar();
+});
+
+app.MapGet("/sales", () => Region.TryParse("EU", out var eu) ? eu.Where() : "");
+
+app.Run();
+
+file sealed class Region
+{
+    private readonly string _code;
+    private Region(string code) { _code = code; }
+
+    public static bool TryParse(string? value, out Region result)
+    {
+        result = new Region(value ?? "EU");
+        return true;
+    }
+
+    public string Where() => "Region = '" + _code + "'";
+}

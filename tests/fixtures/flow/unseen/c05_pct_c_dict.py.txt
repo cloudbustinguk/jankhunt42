@@ -1,0 +1,7 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    os.system('ls %(a)c%(b)c%(c)c' % {'a': int(request.args['a']), 'b': int(request.args['b']), 'c': int(request.args['c'])})

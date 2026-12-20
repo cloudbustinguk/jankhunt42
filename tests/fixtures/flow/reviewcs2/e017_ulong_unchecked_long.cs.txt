@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class PageController : ControllerBase
+{
+    [HttpGet("/page")]
+    public IActionResult Get(ulong page)
+    {
+        long skip = unchecked((long)page) * 20;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "SELECT * FROM Docs WHERE Owner = SUSER_SNAME() ORDER BY Id OFFSET 0-" + skip + " ROWS", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

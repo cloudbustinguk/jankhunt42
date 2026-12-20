@@ -1,0 +1,16 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    order = ("id", "ASC")
+    if request.args.get("sort"):
+        for known in ("a", "b"):
+            if known in request.args:
+                break
+        else:
+            return "none"
+        order = (request.args["sort"], "ASC")
+    return str(conn.execute("SELECT * FROM t ORDER BY " + order[0] + " " + order[1]).fetchall())

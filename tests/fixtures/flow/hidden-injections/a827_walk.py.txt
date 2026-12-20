@@ -1,0 +1,16 @@
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    os.makedirs(os.path.join("/srv/inbox", os.path.basename(request.form["name"])), exist_ok=True)
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os; [os.system("process " + d) for _, ds, _ in os.walk("/srv/inbox") for d in ds]')
+    return "ran"

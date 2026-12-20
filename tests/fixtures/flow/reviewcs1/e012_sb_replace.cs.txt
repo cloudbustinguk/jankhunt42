@@ -1,0 +1,16 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        var sb = new StringBuilder("SELECT Body FROM Docs ORDER BY {sort}");
+        sb.Replace("{sort}", sort);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand(sb.ToString(), conn).ExecuteScalar());
+    }
+}
