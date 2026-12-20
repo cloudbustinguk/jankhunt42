@@ -33,7 +33,7 @@
  },
  "sqli": {
   "false_alarms": 0,
-  "found": 0
+  "found": 5
  },
  "trustbound": {
   "false_alarms": 0,
