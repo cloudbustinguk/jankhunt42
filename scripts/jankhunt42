@@ -191,6 +191,23 @@ def ignored_rules(args: argparse.Namespace) -> Set[str]:
     return set(getattr(args, "ignore_rule_ids", None) or ())
 
 
+def rule_filter_problem(args: argparse.Namespace) -> Optional[str]:
+    """--rule keeps only the rules it names. An id no rule has would list nothing and look like a clean run, so it
+    is refused; ids are read as --ignore-rule reads them (any case, comma-separated). The error, or None."""
+    given = getattr(args, "rule", None)
+    if not given:
+        return None
+    # an imported id (tool/ruleId) is kept as written and known only once the import is read
+    ids = {r.strip() if "/" in r else r.strip().upper() for v in given for r in v.split(",") if r.strip()}
+    if not ids:
+        return "--rule: expected a rule id such as JH104"
+    unknown = sorted(i for i in ids - {r.id for r in RULES} if "/" not in i)
+    if unknown:
+        return "--rule: no such rule: %s" % ", ".join(unknown)
+    args.rule = sorted(ids)
+    return None
+
+
 def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     """Load --ruleset files into this run's engine and settle what is ignored or re-rated. Two answers: one for
     the main scan, and one for the citizen governance scans, which take only the operator's own say (--ignore-rule
@@ -203,7 +220,7 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     if getattr(args, "ignore_ci", False):
         flags |= ci_rule_ids()
     if not paths and not flags:
-        return None
+        return rule_filter_problem(args)
     given = getattr(args, "paths", None) or [getattr(args, "path", None) or "."]
     root = os.path.abspath(given[0] if os.path.isdir(given[0]) else os.path.dirname(os.path.abspath(given[0])))
     try:
@@ -215,6 +232,9 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     unknown = sorted(f for f in flags - {r.id for r in RULES} if "/" not in f)    # imported ids are known later
     if unknown:
         return "--ignore-rule: no such rule: %s" % ", ".join(unknown)
+    problem = rule_filter_problem(args)               # after the rulesets: a rule one of them adds can be named
+    if problem:
+        return problem
     args.rulesets = [rs.summary() for rs in rulesets]
     args.ignore_rule_ids = flags.union(*(rs.ignore for rs in rulesets))
     # which switch set each rule aside, so the report can say so rather than list names alone
