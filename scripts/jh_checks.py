@@ -213,9 +213,8 @@ def _cleanup_handlers(sf: SourceFile) -> Dict[int, str]:
                     actions[line] = "unregistering the listener"
     if sf.lang != "python" or "NamedTemporaryFile" not in sf.text:
         return actions
-    try:
-        tree = ast.parse(sf.text)
-    except (SyntaxError, ValueError, RecursionError):
+    tree = _python_tree(sf)
+    if tree is None:
         return actions
     for function in ast.walk(tree):
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or len(function.body) < 2:
@@ -593,9 +592,8 @@ def _return_in_finally_regex(sf: SourceFile, rule: Rule) -> List[Finding]:
 @check("return_in_finally")
 def return_in_finally(sf: SourceFile, rule: Rule) -> List[Finding]:
     """Use the AST when possible so nested loops in finally are not misread."""
-    try:
-        tree = ast.parse(sf.text)
-    except (SyntaxError, ValueError):
+    tree = _python_tree(sf)
+    if tree is None:
         return _return_in_finally_regex(sf, rule)
 
     found: Dict[int, str] = {}
@@ -4451,7 +4449,11 @@ _WEIGHTS_ONLY_OFF_RE = re.compile(r"\bweights_only\s*=\s*False\s*(?=[,)])")
 
 
 def _python_tree(sf: SourceFile) -> Optional[ast.AST]:
-    """The file's syntax tree, or None when this Python cannot parse it (Python 2, a newer syntax, a template)."""
+    """The file's syntax tree, or None when this Python cannot parse it (Python 2, a newer syntax, a template).
+    The compiler's warnings about the scanned code (an invalid escape, `is` with a literal) are neither printed nor
+    raised: printed, they are the scanned file's text on our error stream; raised, as they are when the caller runs
+    Python with warnings as errors, the file would count as unparseable and the findings would follow the caller's
+    settings."""
     import warnings
     try:
         with warnings.catch_warnings():
