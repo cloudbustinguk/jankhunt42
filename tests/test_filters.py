@@ -1,5 +1,5 @@
-"""--rule keeps only the rules it names. An id no rule has is refused: a filter that matches nothing lists nothing,
-and a run that lists nothing reads as clean. Ids are read as --ignore-rule reads them."""
+"""--rule and --category keep only what they name. A name nothing has is refused: a filter that matches nothing
+lists nothing, and a run that lists nothing reads as clean. Names are read as --ignore-rule reads ids."""
 import json
 import os
 import shutil
@@ -15,7 +15,7 @@ RULESET = {"schema_version": "jankhunt.ruleset.v1", "name": "acme-site-policy", 
      "examples": {"match": ['host = "db1.corp.acme.internal"'], "no_match": ["see acme.com"]}}]}
 
 
-class RuleFilter(unittest.TestCase):
+class Filters(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp(prefix="jh-rulefilter-")
@@ -37,6 +37,11 @@ class RuleFilter(unittest.TestCase):
         r = run_cli("scan", self.root, "--json", *extra)
         self.assertEqual(r.returncode, 0, r.stderr)
         return sorted({f["rule"] for f in json.loads(r.stdout)["findings"]})
+
+    def categories(self, *extra):
+        r = run_cli("scan", self.root, "--json", *extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return sorted({f["category"] for f in json.loads(r.stdout)["findings"]})
 
     def refused(self, why, *args):
         r = run_cli(*args)
@@ -78,6 +83,24 @@ class RuleFilter(unittest.TestCase):
 
     def test_review_refuses_it_too(self):
         self.refused("--rule: no such rule: JH999", "review", self.root, "--rule", "JH999")
+
+    def test_a_category_keeps_its_findings_in_any_case_and_from_a_comma_list(self):
+        self.assertEqual(self.categories("--category", "security"), ["security"])
+        self.assertEqual(self.categories("--category", "Security"), ["security"])
+        self.assertEqual(self.categories("--category", "tests, SECURITY"), ["security"])
+        self.assertEqual(self.rules("--category", "security", "--rule", "jh104"), ["JH104"])
+
+    def test_a_category_no_rule_has_is_refused(self):
+        self.refused("--category: no such category: nope (there are: ", "scan", self.root, "--json", "--category", "nope")
+        self.refused("--category: no such category: nope", "scan", self.root, "--category", "security,nope")
+        self.refused("--category: no such category: nope", "scan", self.root, "--ruleset", self.ruleset,
+                     "--category", "nope")
+        self.refused("--category: no such category: nope", "review", self.root, "--category", "nope")
+        self.refused("--category: no such category: nope", "rules", "--category", "nope")
+        self.refused("--category: expected a category", "scan", self.root, "--json", "--category", ",")
+
+    def test_the_category_of_imported_findings_is_known(self):
+        self.assertEqual(self.categories("--category", "imported"), [])           # nothing imported here: none listed
 
 
 if __name__ == "__main__":
