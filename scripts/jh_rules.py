@@ -1198,6 +1198,21 @@ RULES: List[Rule] = [
 
 ]
 
+# JH113 (path traversal in Python), which the value-flow reading alone makes (jh_flowwire.READING_RULES), is not
+# shipped: it is in no rule table, so no scan runs it and no report or gate knows it. Judged before release on fresh
+# samples of real web code, more than one in ten of its findings was wrong each time; on the last (21 December,
+# every finding of 1,176 projects judged) 11 of the 69 that would fail a gate. Most often the reading took for the
+# request's a value a FastAPI dependency (`Depends`) hands the function, or did not read as a proof a test the code
+# makes of the name (its extension in a fixed set, a full-match pattern with `..` refused, the name equal to its own
+# last part). It returns once a fresh judged sample holds up. Tests add it to RULES, so the code stays tested.
+PATH_TRAVERSAL = R("JH113", "Path traversal", "major", "security",
+                   "Request input reaches the path of a file the code opens, writes, deletes, lists, moves or sends: a name with "
+                   "`../` or an absolute path in it reaches a file outside the folder meant.",
+                   "Take the file's own name only (secure_filename), choose the file by a fixed key, or resolve the path and refuse "
+                   "it unless it lies inside the folder (Path.resolve() and is_relative_to; realpath and startswith of the folder "
+                   "plus a separator).",
+                   confidence="high", langs=PY, check="flow_path")
+
 
 # ---------------------------------------------------------------------------
 # Scanning
@@ -1677,7 +1692,8 @@ def _identity(finding: Finding) -> Tuple[object, ...]:
 # file): eval and exec, a command run from text, SQL built from text. Python only for now: on a corpus the
 # JavaScript and TypeScript readings' request proofs were judged right too rarely (most wrongly read checks that
 # throw, such as `assert.equal`, as no check); they join here only after a fresh judged sample holds up.
-FLOW_RULES = frozenset(("JH102", "JH103", "JH104"))
+# (JH113 is named here for the day it ships and for its tests: see PATH_TRAVERSAL, which is not in RULES)
+FLOW_RULES = frozenset(("JH102", "JH103", "JH104", "JH113"))
 FLOW_LANGS = frozenset(("python",))
 
 

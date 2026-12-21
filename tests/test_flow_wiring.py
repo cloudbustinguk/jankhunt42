@@ -37,21 +37,57 @@ RULES = ("JH102", "JH103", "JH104")
 # kept and tested here with the gate opened, so it is ready when those readings pass a judged sample.
 _SHIPPED_LANGS = jh_rules.FLOW_LANGS
 _SHIPPED_NEW = jh_flowwire.NEW_FINDINGS
+# Path traversal (JH113) is not shipped: its rule is in no rule table (jh_rules.PATH_TRAVERSAL says why). It is
+# added here so the rule and its wiring stay tested, and taken out again after.
+_SHIPPED_IDS = tuple(r.id for r in jh_rules.RULES)
 
 
 def setUpModule():
     jh_rules.FLOW_LANGS = frozenset(("python", "js", "ts"))
     jh_flowwire.NEW_FINDINGS = True
+    jh_rules.RULES.append(jh_rules.PATH_TRAVERSAL)
 
 
 def tearDownModule():
     jh_rules.FLOW_LANGS = _SHIPPED_LANGS
     jh_flowwire.NEW_FINDINGS = _SHIPPED_NEW
+    jh_rules.RULES.remove(jh_rules.PATH_TRAVERSAL)
 
 
 class ShippedGate(unittest.TestCase):
     def test_only_python_is_read_by_the_scan(self):
         self.assertEqual(_SHIPPED_LANGS, frozenset(("python",)))
+
+    def test_path_traversal_is_not_shipped(self):
+        # in no rule table, so no scan runs it: not in process, and not from the command line
+        self.assertNotIn("JH113", _SHIPPED_IDS)
+        self.assertEqual(jh_rules.PATH_TRAVERSAL.id, "JH113")
+        self.assertEqual(len(set(_SHIPPED_IDS)), len(_SHIPPED_IDS))
+        text = ("import os\nfrom flask import Flask, request\napp = Flask(__name__)\nBASE = '/srv/files'\n\n"
+                "@app.route('/f')\ndef f():\n    return open(os.path.join(BASE, request.args['name'])).read()\n")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "app.py").write_text(text, encoding="utf-8")
+            sources = [jh_core.load_source(p, root) for p in sorted(root.rglob("*")) if p.is_file()]
+            on = jh_rules.scan_sources(sources, jh_rules.ScanOptions(min_severity="info"))
+            self.assertEqual([(f.rule, f.line) for f in on.findings if f.rule == "JH113"], [("JH113", 8)])
+            jh_rules.RULES.remove(jh_rules.PATH_TRAVERSAL)
+            try:
+                shipped = jh_rules.scan_sources(sources, jh_rules.ScanOptions(min_severity="info"))
+            finally:
+                jh_rules.RULES.append(jh_rules.PATH_TRAVERSAL)
+            self.assertEqual([f.rule for f in shipped.findings if f.rule == "JH113"], [])
+            self.assertEqual([dataclasses.asdict(f) for f in shipped.findings],
+                             [dataclasses.asdict(f) for f in on.findings if f.rule != "JH113"])
+            proc = run_cli("scan", str(root), "--no-config", "--min-severity", "info", "--json")
+            self.assertNotIn("JH113", proc.stdout)
+            self.assertEqual(sorted(f["rule"] for f in json.loads(proc.stdout)["findings"]),
+                             sorted(f.rule for f in shipped.findings))
+            named = run_cli("scan", str(root), "--no-config", "--rule", "JH113", "--json")
+            self.assertNotIn('"rule": "JH113"', named.stdout)
+        listed = run_cli("rules", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertNotIn("JH113", listed.stdout)
 
     def test_a_call_the_patterns_miss_is_not_reported_as_shipped(self):
         self.assertIs(_SHIPPED_NEW, False)
@@ -82,9 +118,9 @@ class ShippedGate(unittest.TestCase):
         calls = []
         real = jh_flow.analyse_python
 
-        def python(source, path=""):
+        def python(source, path="", **kw):          # (in a scan of more than one file it is told the project's names)
             calls.append(path)
-            return real(source, path)
+            return real(source, path, **kw)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "only_new.py").write_text(text, encoding="utf-8")
@@ -318,13 +354,13 @@ class Folder(unittest.TestCase):
         calls = []
         real = jh_flow.analyse_python, jh_flow.analyse_js
 
-        def python(source, path=""):
+        def python(source, path="", **kw):
             calls.append(path)
-            return real[0](source, path)
+            return real[0](source, path, **kw)
 
-        def js(source, path=""):
+        def js(source, path="", **kw):
             calls.append(path)
-            return real[1](source, path)
+            return real[1](source, path, **kw)
         jh_flow.analyse_python, jh_flow.analyse_js = python, js
         self.addCleanup(lambda: setattr(jh_flow, "analyse_python", real[0]))
         self.addCleanup(lambda: setattr(jh_flow, "analyse_js", real[1]))
@@ -642,11 +678,11 @@ class NotRead(Folder):
         real = jh_flow.analyse_python(PY, "app.py"), jh_flow.analyse_js(JS, "app.js")
         half = [jh_flowcore.Result(False, "half done", r.sinks, r.builds) for r in real]
 
-        def boom(source, path=""):
+        def boom(source, path="", **kw):
             raise RuntimeError("the reading broke")
         for lang, (name, text, lines) in CASES.items():
-            for label, stand_in in (("refused", lambda s, p="": refused),
-                                    ("half", lambda s, p="", lang=lang: half[0 if lang == "python" else 1]),
+            for label, stand_in in (("refused", lambda s, p="", **kw: refused),
+                                    ("half", lambda s, p="", lang=lang, **kw: half[0 if lang == "python" else 1]),
                                     ("raises", boom)):
                 with self.subTest(lang=lang, how=label):
                     for path in self.root.iterdir():
@@ -820,7 +856,7 @@ class Matching(Folder):
         self.write(name, text)
         answer = jh_flowcore.Result(True, "", sinks, builds)
         saved = jh_flow.analyse_python, jh_flow.analyse_js
-        jh_flow.analyse_python = jh_flow.analyse_js = lambda source, path="": answer
+        jh_flow.analyse_python = jh_flow.analyse_js = lambda source, path="", **kw: answer
         try:
             return self.today(**options), self.scan(**options)
         finally:
@@ -1126,7 +1162,7 @@ class Sentence(Folder):
         self.write("app.py", text)
         answer = jh_flowcore.Result(True, "", [sink], [])
         saved = jh_flow.analyse_python
-        jh_flow.analyse_python = lambda source, path="": answer
+        jh_flow.analyse_python = lambda source, path="", **kw: answer
         try:
             now = self.scan()
         finally:
@@ -1163,7 +1199,7 @@ class DashOnly(Folder):
         self.write("app.py", text)
         answer = jh_flowcore.Result(True, "", [sink], [])
         saved = jh_flow.analyse_python
-        jh_flow.analyse_python = lambda source, path="": answer
+        jh_flow.analyse_python = lambda source, path="", **kw: answer
         try:
             return self.today(), self.scan()
         finally:
@@ -1323,6 +1359,118 @@ class ThroughTheScan(Folder):
         for verdict in ("request", "bound", "sanitised", "unknown"):
             mine.extra = {"flow": {"verdict": verdict}}
             self.assertFalse(jh_rules._flow_fixed(mine), verdict)
+
+
+class PathTraversal(Folder):
+    """JH113: what the request chose reaches a call that opens, writes, lists or removes files. The reading alone
+    reports it (there is no pattern of it to mark), with the reading's other new findings off as shipped. The rule
+    itself is not shipped: this module adds it to the rule table (see setUpModule)."""
+
+    HEAD = ("import os, shutil\nfrom pathlib import Path\nfrom flask import Flask, request, abort, send_file\n"
+            "from werkzeug.security import safe_join\napp = Flask(__name__)\nBASE = '/srv/files'\n\n"
+            "@app.route('/f')\ndef f():\n    name = request.args['name']\n")
+
+    def shipped(self, **options):
+        saved = jh_flowwire.NEW_FINDINGS
+        jh_flowwire.NEW_FINDINGS = _SHIPPED_NEW
+        try:
+            options.setdefault("rule_ids", {"JH113"})
+            return self.scan(**options)
+        finally:
+            jh_flowwire.NEW_FINDINGS = saved
+
+    def found(self, body, **options):
+        self.write("app.py", self.HEAD + body)
+        return [(f.rule, f.line) for f in self.shipped(**options).findings]
+
+    def test_a_request_path_opened_is_reported_with_its_path(self):
+        self.write("app.py", self.HEAD + "    return open(os.path.join(BASE, name)).read()\n")
+        found = self.shipped().findings
+        self.assertEqual([(f.rule, f.line, f.severity) for f in found], [("JH113", 11, "major")])
+        self.assertTrue(flow_of(found[0]))
+
+    def test_past_a_test_not_proved_it_is_listed_lower_and_says_so(self):
+        head = self.HEAD.replace("app = Flask(__name__)\n", "from .shelf import known, label_fits\napp = Flask(__name__)\n")
+        self.write("app.py", head + "    if not label_fits(name):\n        abort(400)\n"
+                   "    return open(os.path.join(BASE, name)).read()\n")
+        found = self.shipped().findings
+        self.assertEqual([(f.rule, f.line, f.severity, f.confidence) for f in found], [("JH113", 14, "minor", "low")])
+        self.assertIn("cannot prove", found[0].message)
+        self.assertIn("not proved to work", found[0].message)
+        self.assertIs(flow_of(found[0]).get("unproved"), True)
+        # a gate on the rule's own rating does not count it; one that asks for minor findings does
+        # (the gate's own test, jh_core.sev_at_least on each finding's rating: the rule is in no shipped table for
+        # a command line to run)
+        self.assertFalse(jh_core.sev_at_least(found[0].severity, "major"))
+        self.assertTrue(jh_core.sev_at_least(found[0].severity, "minor"))
+        # with no test, or a test known to prove nothing, the finding is as before
+        for body in ("    return open(os.path.join(BASE, name)).read()\n",
+                     "    if not name.endswith('.txt'):\n        abort(400)\n"
+                     "    return open(os.path.join(BASE, name)).read()\n"):
+            with self.subTest(body=body):
+                self.write("app.py", head + body)
+                found = self.shipped().findings
+                self.assertEqual([(f.rule, f.severity, f.confidence) for f in found], [("JH113", "major", "high")])
+                self.assertNotIn("unproved", flow_of(found[0]))
+                self.assertNotIn("cannot prove", found[0].message)
+
+    def test_each_kind_of_call(self):
+        for body in ("    shutil.rmtree(os.path.join(BASE, name))\n", "    os.remove(BASE + '/' + name)\n",
+                     "    (Path(BASE) / name).write_text('x')\n", "    return send_file(os.path.join(BASE, name))\n",
+                     "    return os.listdir(os.path.join(BASE, name))\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.found(body), [("JH113", 11)])
+
+    def test_a_probe_or_a_change_of_mode_is_not_reported(self):
+        # it asks of a path, or changes its mode: none of these reads, writes or removes what is in a file
+        for body in ("    return str(os.path.exists(os.path.join(BASE, name)))\n",
+                     "    return str(os.path.getsize(os.path.join(BASE, name)))\n",
+                     "    os.chmod(os.path.join(BASE, name), 0o644)\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.found(body), [])
+
+    def test_kept_in_its_folder_or_not_known_is_not_reported(self):
+        for body in ("    p = safe_join(BASE, name)\n    if p is None:\n        abort(404)\n    return open(p).read()\n",
+                     "    p = os.path.realpath(os.path.join(BASE, name))\n    if not p.startswith(BASE + os.sep):\n"
+                     "        abort(403)\n    return open(p).read()\n",
+                     "    return open(os.path.join(os.environ['ROOT'], helper(name))).read()\n"):
+            with self.subTest(body=body[:40]):
+                self.assertEqual(self.found(body), [])
+
+    def test_only_where_the_request_is_read_in_the_calling_function(self):
+        # the request handed to a helper that opens the path, or kept between requests and opened by another
+        # handler, or read in an inner function: none is reported; read and opened in one function, it is
+        helper = (self.HEAD + "    return show(name)\n\ndef show(n):\n    return open(os.path.join(BASE, n)).read()\n")
+        self.write("app.py", helper)
+        self.assertEqual([(f.rule, f.line) for f in self.shipped().findings], [])
+        kept = (self.HEAD + "    STATE['p'] = os.path.join(BASE, name)\n    return ''\n\nSTATE = {}\n\n"
+                "@app.route('/g')\ndef g():\n    return open(STATE['p']).read()\n")
+        self.write("app.py", kept)
+        self.assertEqual([(f.rule, f.line) for f in self.shipped().findings], [])
+        inner = (self.HEAD + "    def go():\n        return open(os.path.join(BASE, name)).read()\n    return go()\n")
+        self.write("app.py", inner)
+        self.assertEqual([(f.rule, f.line) for f in self.shipped().findings], [])
+        self.write("app.py", self.HEAD + "    p = os.path.join(BASE, name)\n    q = p + '.txt'\n"
+                                         "    return open(q).read()\n")
+        self.assertEqual([(f.rule, f.line) for f in self.shipped().findings], [("JH113", 13)])
+
+    def test_selected_like_any_rule(self):
+        body = "    return open(os.path.join(BASE, name)).read()\n"
+        self.assertEqual(self.found(body, rule_ids={"JH104"}), [])
+        self.assertEqual(self.found(body, ignore_rule_ids={"JH113"}), [])
+        self.write("app.py", self.HEAD + body.rstrip("\n") + "  # jankhunt42: ignore JH113\n")
+        self.assertEqual(self.shipped().set_aside.get("inline_ignore"), 1)
+
+    def test_javascript_is_not_read_for_it(self):
+        self.write("app.js", "const fs = require('fs');\nconst express = require('express');\n"
+                             "const app = express();\napp.get('/f', (req, res) => {\n"
+                             "  res.send(fs.readFileSync('/srv/' + req.query.name));\n});\n")
+        saved = jh_rules.FLOW_LANGS
+        jh_rules.FLOW_LANGS = frozenset(("python", "javascript", "typescript"))
+        try:
+            self.assertEqual(self.shipped().findings, [])
+        finally:
+            jh_rules.FLOW_LANGS = saved
 
 
 class Ledger(unittest.TestCase):

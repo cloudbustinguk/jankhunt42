@@ -55,6 +55,11 @@ semantic versioning.
 
 ### Fixed
 
+- Python value flow: a file where a generated constructor's field (a dataclass, say) was handed values whose
+  shapes went round no longer reads again and again to the end of its budget; past three changes only what
+  the request put in is kept. One such file in a corpus sample took 12 seconds; it now settles in three
+  readings. Where the budget ran out first, verdicts were left unknown: a request that reaches a command or SQL
+  text through such a field is now found.
 - JH104 reads a Python f-string to its own closing quote, not to one escaped with a backslash:
   `f'SELECT ... WHERE name = \'{name}\''` puts a value inside quoted SQL text, as `f"... '{name}'"` does, and is
   reported as that one is. The escaped quote used to be taken for the end of the string, and only a value read
@@ -103,6 +108,15 @@ semantic versioning.
   - Text built apart and put after other text later (`t = "x; " + name` then `"echo " + t`, or through a function) is
     read from where that other text leaves the shell, not only from the start of a command line; a slice or a `strip`
     or `split` piece of such a value stands where a program's name goes as the value does.
+
+### Measured
+
+- Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
+  code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
+  on fresh real web code and held back: more than one in ten of its findings was judged wrong each time (on the
+  last sample, 11 of 69). It is in no rule table, and no scan, report or gate runs it; the reading's support for
+  file paths is in the code and its tests, unused by a scan. A scan that reports nothing says nothing about path
+  traversal.
 
 ## [4.24.0] — 2026-12-08
 

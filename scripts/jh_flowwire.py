@@ -59,6 +59,7 @@ the scan and the reading would count differently are not read.
 Standard library only. Nothing here runs a file."""
 from __future__ import annotations
 
+import ast
 import re
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
@@ -66,7 +67,16 @@ import jh_flow
 import jh_flowcore
 from jh_core import Finding, Rule, SourceFile, is_test_path, make_finding, redact_secrets, trim, visible_text
 
-RULE_KIND = {"JH102": "code", "JH103": "command", "JH104": "sql"}
+RULE_KIND = {"JH102": "code", "JH103": "command", "JH104": "sql", "JH113": "path"}
+# The rules no pattern stands for: every sink of the rule's kind the reading proves request input reaches is a finding
+# of the rule (see apply), whatever NEW_FINDINGS says; for a path, only a call that opens, reads, writes, deletes,
+# lists, moves or sends a file or a folder (jh_flow.PATH_FINDING_CALLS), never one that only asks whether it is there,
+# and only where the request is read and the path built in the function that makes the call (see _one_function).
+# JH113 itself is not shipped (jh_rules.PATH_TRAVERSAL is in no rule table, and says why), so as shipped no scan asks
+# for it; this is the wiring it runs on in the tests and on the day it returns.
+READING_RULES = frozenset(("JH113",))
+# the kinds of sink a reading records: those of the rules here
+KINDS = frozenset(RULE_KIND.values())
 LANGS = ("python", "js", "ts")
 MAX_BYTES = 1_000_000           # a larger file is not read, and neither is a minified one
 # The verdicts that take a finding off the list, by the file's language. A verdict joins a language's tuple only
@@ -152,7 +162,8 @@ def reading(sf: SourceFile) -> Optional[Reading]:
     if wanted(sf):
         try:
             path = sf.fs_rel or sf.rel
-            result = jh_flow.analyse_python(sf.text, path) if sf.lang == "python" else jh_flow.analyse_js(sf.text, path)
+            result = (jh_flow.analyse_python(sf.text, path, kinds=KINDS) if sf.lang == "python"
+                      else jh_flow.analyse_js(sf.text, path))
             if result.analysed:
                 got = Reading(result)
         except Exception:               # it should not raise; if it does, the file is left as the patterns read it
@@ -270,6 +281,13 @@ def sink_requirements(lang: str) -> List[Tuple[str, str, Optional[Tuple[FrozenSe
                 out.append(("SINK_FUNCS %s (as %s)" % (ref, a), _last_word(a), modules(ref)))
     for typ, method in t.SINK_METHODS:
         out.append(("SINK_METHODS %s.%s" % (typ, method), method, makers(typ)))
+    objects = sorted(getattr(t, "PATH_OBJECTS", ()) or ())
+    for method, how in sorted(_dict(t, "PATH_METHODS").items()):    # a path object's: whatever makes one
+        if isinstance(how, dict) and how.get("kind") in read and objects:
+            groups = set()
+            for ref in objects:
+                groups.update(modules(ref) or ())
+            out.append(("PATH_METHODS %s" % method, method, tuple(sorted(groups, key=sorted)) or None))
     for key, how in _dict(t, "TAG_TYPES").items():
         if not (isinstance(how, tuple) and len(how) == 3 and how[2]):
             continue                        # a tag that runs nothing
@@ -348,6 +366,36 @@ def _holds(item: Any, line: int) -> bool:
 
 def _trace_lines(item: Any) -> List[int]:
     return [step[0] for step in item.trace or ()]
+
+
+def _function_spans(sf: SourceFile) -> Tuple[Tuple[int, int], ...]:
+    """(first line, last line) of each function of the file, from its own syntax tree; read once a file."""
+    got = sf.__dict__.get("_flow_spans")
+    if got is None:
+        try:
+            tree = ast.parse(sf.text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            tree = None
+        got = tuple(sorted((n.lineno, n.end_lineno or n.lineno) for n in ast.walk(tree)
+                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))) if tree is not None else ()
+        sf.__dict__["_flow_spans"] = got
+    return got
+
+
+def _one_function(sf: SourceFile, sink: Any) -> bool:
+    """Does every line the request passes on its way to the sink lie in the innermost function that holds the sink?
+    Judged on real code, a path the request reaches through other functions (a helper's parameter, a value kept
+    between requests, what another module's call hands back) was too often not the request's at all."""
+    spans = _function_spans(sf)
+
+    def inner(line: int) -> Optional[Tuple[int, int]]:
+        best = None
+        for span in spans:
+            if span[0] <= line <= span[1] and (best is None or span[0] > best[0]):
+                best = span
+        return best
+    home = inner(sink.line)
+    return all(inner(line) == home for line in _trace_lines(sink))
 
 
 def _ccol(sf: SourceFile, line: int, col: int) -> Optional[int]:
@@ -534,6 +582,15 @@ def sentence(item: Any) -> str:
     return SENTENCE % shown
 
 
+# A finding of a reading rule whose text passed, on every way to the call, a test the reading proves nothing of
+# (jh_flowcore.UNPROVED_T): the same finding, said to be so and rated where a gate on the rule's own rating does
+# not count it. It is never taken off the list: the test may be no check at all.
+UNPROVED_NOTE = {
+    "JH113": " The code tests this text on the way to the call, in a way jankhunt42 cannot prove keeps `..` and "
+             "absolute paths out. Listed at a lower rating for that reason alone: the test is not proved to work.",
+}
+
+
 def _request_mark(item: Any) -> Tuple[Dict[str, object], str]:
     return {"verdict": "request", "trace": _trace(item)}, sentence(item)
 
@@ -549,13 +606,20 @@ def _new_finding(rule: Rule, sf: SourceFile, sink: Any) -> Finding:
     and fix, and what the rule's patterns say of test code."""
     severity = confidence = None
     message = rule.message
+    unproved = rule.id in UNPROVED_NOTE and getattr(sink, "unproved", False)
+    if unproved:
+        severity, confidence = "minor", "low"
+        message += UNPROVED_NOTE[rule.id]
     if rule.id in TEST_NOTE and ("test" in sf.kinds or is_test_path(sf.rel)):
         severity, confidence = "minor", "low"
         message += TEST_NOTE[rule.id]
     f = make_finding(rule, sf, sink.line, column=(_ccol(sf, sink.line, sink.col) or 0) + 1, severity=severity,
                      confidence=confidence,
                      message=message)
-    _mark(f, *_request_mark(sink))
+    flow, said = _request_mark(sink)
+    if unproved:
+        flow["unproved"] = True
+    _mark(f, flow, said)
     return f
 
 
@@ -564,7 +628,8 @@ def apply(sf: SourceFile, rule: Rule, findings: Sequence[Finding]) -> List[Findi
     with any new ones among them. With no reading, or nothing to say, the same findings in the same order."""
     kind = RULE_KIND.get(rule.id)
     findings = list(findings)
-    if kind is None or not (findings or (NEW_FINDINGS and may_hold_sink(sf))):
+    new = NEW_FINDINGS or rule.id in READING_RULES
+    if kind is None or not (findings or (new and may_hold_sink(sf))):
         return findings
     rd = reading(sf)
     if rd is None:
@@ -576,7 +641,8 @@ def apply(sf: SourceFile, rule: Rule, findings: Sequence[Finding]) -> List[Findi
     stood_for = set()                               # id() of each sink and build some finding carries the proof of
     waiting = []
     for sink in rd.sinks[kind]:
-        if not _high(sink, ("request",)):
+        if not _high(sink, ("request",)) or (kind == "path" and (
+                sink.callee not in jh_flow.PATH_FINDING_CALLS or not _one_function(sf, sink))):
             continue
         on = [i for i, item in enumerate(own) if item is sink]
         for i in on:                                # a finding on the sink's own call carries the sink's proof
@@ -601,7 +667,7 @@ def apply(sf: SourceFile, rule: Rule, findings: Sequence[Finding]) -> List[Findi
         free = [i for i in same_text + on_trace if i not in carried]
         if free:
             carried[min(free, key=lambda i: (abs(findings[i].line - sink.line), findings[i].line))] = sink
-        elif not same_text and NEW_FINDINGS and not (kind == "command" and getattr(sink, "dash", False) is True):
+        elif not same_text and new and not (kind == "command" and getattr(sink, "dash", False) is True):
             added.append(_new_finding(rule, sf, sink))      # no finding stands for it: it becomes one
     stood_for.update(id(item) for item in carried.values())
     for i, item in enumerate(own):                  # then each finding left, by the text built on its line

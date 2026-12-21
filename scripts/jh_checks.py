@@ -4326,6 +4326,13 @@ def _shutil_unpack_call(text: str) -> "re.Pattern[str]":
     return re.compile("|".join(calls))
 
 
+@check("flow_path")
+def flow_path(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH113 has no pattern: the value-flow reading makes each of its findings (jh_flowwire, READING_RULES), a call
+    the reading proves request input reaches the path of. (The rule is not shipped: jh_rules.PATH_TRAVERSAL.)"""
+    return []
+
+
 @check("unsafe_extract")
 def unsafe_extract(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
