@@ -1337,7 +1337,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-progress", action="store_true")
         sp.add_argument("--min-severity", choices=SEVERITIES, default="minor")
         sp.add_argument("--category", action="append", help="filter category (repeatable)")
-        sp.add_argument("--rule", action="append", help="filter rule id (repeatable)")
+        sp.add_argument("--rule", action="append", metavar="JHxxx",
+                        help="report only this rule (repeatable, or comma-separated); an id no rule has is refused")
         sp.add_argument("--ignore-rule", action="append", metavar="JHxxx", type=_rule_list,
                         help="set a rule aside for this run (repeatable, or comma-separated): its findings are not "
                              "reported, scored or gated on, and the report lists it as ignored")
@@ -1429,7 +1430,8 @@ def build_parser() -> argparse.ArgumentParser:
     out.add_argument("--max-findings", type=int, default=300, help="display cap (JSON/SARIF keep all)")
     filters.add_argument("--min-severity", choices=SEVERITIES, default="minor")
     filters.add_argument("--category", action="append", help="filter category (repeatable)")
-    filters.add_argument("--rule", action="append", help="filter rule id (repeatable)")
+    filters.add_argument("--rule", action="append", metavar="JHxxx",
+                        help="report only this rule (repeatable, or comma-separated); an id no rule has is refused")
     filters.add_argument("--ignore-rule", action="append", metavar="JHxxx", type=_rule_list,
                          help="set a rule aside (repeatable, or comma-separated): not reported or gated on")
     filters.add_argument("--no-inline-ignore", action="store_true",
