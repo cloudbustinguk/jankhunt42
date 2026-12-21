@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using System.Security;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class RunAsController : ControllerBase
+{
+    private static readonly SecureString Password = new();
+
+    [HttpPost("/runas")]
+    public IActionResult Run(string target)
+    {
+        using var p = Process.Start("cmd.exe", "/c robocopy D:\\data " + target + " /MIR", "svc-backup", Password, "CORP")!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

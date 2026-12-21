@@ -1,0 +1,8 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    a, b = int(request.args['a']), int(request.args['b'])
+    eval(f'{a:c}{b:c}')

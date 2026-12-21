@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public struct SortSpec
+{
+    public string Column { get; private set; }
+    public SortSpec() { Column = "Id"; }
+    public void Use(string column) { Column = column; }
+}
+
+[ApiController]
+public class StructMethodController : ControllerBase
+{
+    [HttpGet("/structmethod")]
+    public IActionResult Get(string column)
+    {
+        var spec = new SortSpec();
+        spec.Use(column);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + spec.Column, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

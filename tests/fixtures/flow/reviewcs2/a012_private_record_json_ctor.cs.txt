@@ -1,0 +1,23 @@
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SearchController : ControllerBase
+{
+    private sealed record Sorting(string Column)
+    {
+        public string Clause() => "ORDER BY " + Column;
+    }
+
+    [HttpPost("/search")]
+    public async Task<IActionResult> Search()
+    {
+        var s = await JsonSerializer.DeserializeAsync<Sorting>(Request.Body) ?? new Sorting("Id");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        await conn.OpenAsync();
+        using var cmd = new SqlCommand("SELECT TOP 10 * FROM Items " + s.Clause(), conn);
+        return Ok(await cmd.ExecuteScalarAsync());
+    }
+}

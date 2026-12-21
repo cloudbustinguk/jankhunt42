@@ -1,0 +1,18 @@
+import subprocess
+from dataclasses import dataclass
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@dataclass
+class Job:
+    host: str = "localhost"
+    port: str = "22"
+
+
+@app.post("/scan")
+def scan():
+    job = Job(*request.form["target"].split(":", 1))
+    out = subprocess.run(f"nc -zv {job.host} {job.port}", shell=True, capture_output=True)
+    return out.stdout

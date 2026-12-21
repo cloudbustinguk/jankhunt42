@@ -1,0 +1,15 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    table = "users"
+    try:
+        if "t" in request.args:
+            table = request.args["t"]
+            raise KeyError("custom table")
+    except KeyError:
+        pass
+    return str(conn.execute("SELECT * FROM " + table).fetchall())

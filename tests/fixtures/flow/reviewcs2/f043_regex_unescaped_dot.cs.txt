@@ -1,0 +1,17 @@
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class QualifiedSortController : ControllerBase
+{
+    [HttpGet("/qualified")]
+    public IActionResult Get(string sort)
+    {
+        if (!Regex.IsMatch(sort, @"^\w+.\w+\z")) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 d.* FROM Docs d JOIN Owners o ON o.Id = d.OwnerId ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

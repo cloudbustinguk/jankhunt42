@@ -1,0 +1,58 @@
+{
+ "cmdi": {
+  "false_alarms": 4,
+  "found": 7
+ },
+ "codeinj": {
+  "false_alarms": 18,
+  "found": 20
+ },
+ "deserialization": {
+  "false_alarms": 12,
+  "found": 18
+ },
+ "hash": {
+  "false_alarms": 0,
+  "found": 71
+ },
+ "ldapi": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "pathtraver": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "redirect": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "securecookie": {
+  "false_alarms": 0,
+  "found": 24
+ },
+ "sqli": {
+  "false_alarms": 0,
+  "found": 5
+ },
+ "trustbound": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "weakrand": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "xpathi": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "xss": {
+  "false_alarms": 0,
+  "found": 0
+ },
+ "xxe": {
+  "false_alarms": 0,
+  "found": 0
+ }
+}

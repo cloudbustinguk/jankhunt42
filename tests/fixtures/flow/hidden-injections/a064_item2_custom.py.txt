@@ -1,0 +1,30 @@
+import sqlite3
+import contextlib
+from contextlib import suppress, contextmanager, asynccontextmanager, ExitStack
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+SORTABLE = ("name", "created")
+
+
+@contextmanager
+def reporting(what):
+    try:
+        yield
+    except Exception as e:
+        app.logger.warning("%s failed: %s", what, e)
+
+
+def ensure_sortable(col):
+    if col not in SORTABLE:
+        abort(400)
+    return col
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with reporting("sort"), contextlib.nullcontext(ensure_sortable(col)):
+        pass
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

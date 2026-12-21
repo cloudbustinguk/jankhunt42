@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Controllers;
+
+// DocsController.Search.cs holds the search actions; they call RunFilter(filter) with the query text.
+public class DocsController : ControllerBase
+{
+    private object? RunFilter(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + where, conn);
+        return cmd.ExecuteScalar();
+    }
+
+    [HttpGet("/docs/published")]
+    public IActionResult Published() => Ok(RunFilter("Published = 1"));
+}

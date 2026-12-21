@@ -1,0 +1,19 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class PickController : ControllerBase
+{
+    [HttpGet("/pick")]
+    public IActionResult Get(string extra)
+    {
+        var chosen = new List<string> { extra };
+        var cols = new[] { "Id", "Name" };
+        chosen.CopyTo(cols, 1);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM People", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

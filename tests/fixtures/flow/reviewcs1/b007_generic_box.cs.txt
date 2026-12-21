@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class Box<T>
+{
+    public T Value { get; }
+    public Box(T value) { Value = value; }
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        var pageBox = new Box<int>(3);
+        var titleBox = new Box<string>(title);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + titleBox.Value + "' OFFSET " + pageBox.Value, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

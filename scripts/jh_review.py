@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from jh_core import (  # noqa: F401
@@ -505,12 +506,26 @@ def _index_text(root: str, rel: str) -> Optional[str]:
     return proc.stdout.decode("utf-8", "replace")
 
 
+def _reads_working_tree(scope: DiffScope, status: str) -> bool:
+    return status == "untracked" or not (scope.index or scope.revision)
+
+
+def _leaves_root(root: str, rel: str) -> bool:
+    """Whether a changed path in the working tree is, or lies under, a link to somewhere outside the repository.
+    The committed and staged reviews read git's own record of a link (its target's name), never the target."""
+    top = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(root, rel))
+    return full != top and os.path.commonpath([full, top]) != top
+
+
 def load_review_source(root: str, rel: str, scope: DiffScope, status: str = ""):
     text: Optional[str] = None
     if scope.index and status != "untracked":
         text = _index_text(root, rel)
     elif scope.revision and status != "untracked":
         text = _git_show(root, scope.revision, rel)
+    elif _leaves_root(root, rel):
+        return None
     else:
         try:
             raw = (Path(root) / rel).read_bytes()
@@ -593,6 +608,9 @@ def build_review_scope(root: str, scope: DiffScope, args: Any) -> Tuple[List[Any
         if GENERATED_RE.search(rel) or folder_why:
             skipped.append({"path": rel, "reason": "generated/vendor" if not folder_why else folder_why})
             continue
+        if _reads_working_tree(scope, df.status) and _leaves_root(root, rel):
+            skipped.append({"path": rel, "reason": "link outside the repository"})
+            continue
         sf = load_review_source(root, rel, scope, df.status)
         if sf is None:
             skipped.append({"path": rel, "reason": "binary or unreadable"})
@@ -650,9 +668,12 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         max_per_file_rule=10 ** 9,
         max_per_rule=10 ** 9,
         own_organisations=getattr(args, "own_organisations", None),
+        # --no-inline-ignore: report what `jankhunt42: ignore` comments would hide, each marked with the comment's line
+        honor_suppressions=not getattr(args, "no_inline_ignore", False),
         # other tools' findings, classed against the diff and the baseline like the shipped ones
         imported=jh_import.findings(args.imports, root or ".", sources, int(getattr(args, "max_file_bytes", 1500000)))
         if getattr(args, "imports", None) else None,
+        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),
     )
     import jh_checks
     if scope is not None:
@@ -677,6 +698,103 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
     for f in result.findings:                  # a ruleset's severity changes (prepare_rules)
         f.severity = (getattr(args, "severity_map", None) or {}).get(f.rule, f.severity)
     return result
+
+
+def _base_revision(root: str, scope: DiffScope) -> Optional[str]:
+    """The commit the change starts from: the merge base for --base and --pr (their diff is base...HEAD), the parent
+    for --commit, HEAD for staged and working-tree changes. None when there is none (a first commit)."""
+    if scope.mode in ("base", "pr") and scope.base:
+        proc = _run_git(root, ["merge-base", scope.base, "HEAD"])
+        sha = proc.stdout.strip() if proc.returncode == 0 else ""
+        return sha or None
+    if scope.mode == "commit" and scope.commit:
+        return scope.commit + "^"
+    return "HEAD" if scope.head else None
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _hidden_key(f: Finding, raw: Sequence[str]) -> Optional[Tuple[str, str, str, str]]:
+    """What a finding an ignore comment hides is, apart from where it is: its rule and level, the text of the code it
+    is on and the text of the comment, each text with its spacing collapsed (so code that is moved or indented again
+    is the same). The level is part of it: a line moved to where the review rates it higher is a new finding."""
+    mark = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
+    line = mark.get("line") if isinstance(mark, dict) else None
+    if type(line) is not int or not 0 < line <= len(raw) or not 0 < f.line <= len(raw):
+        return None
+    end = min(max(f.end_line or f.line, f.line), len(raw))
+    code = _flat("\n".join(raw[f.line - 1:end]))
+    return f.rule, f.severity, code, _flat(raw[line - 1])
+
+
+def ignore_comment_fingerprints(sources: Sequence[Any], candidates: Sequence[Finding]) -> Dict[int, str]:
+    """A name for each candidate that holds while the finding does: a digest of its file, its rule and level, the text
+    of its code and of its comment (spacing aside), and which occurrence of all that it is among the candidates in the
+    file, counted from the top. An acceptance in a pull request names it, so it reaches neither a different finding
+    nor a copy added later beyond the occurrences there were. Returns ids of findings mapped to their names."""
+    head = {display_path(s.rel): s for s in sources}
+    seen: Dict[Tuple[Any, ...], int] = {}
+    out: Dict[int, str] = {}
+    for f in sorted(candidates, key=lambda f: (f.path, f.line, f.column, f.rule)):
+        sf = head.get(f.path)
+        key = _hidden_key(f, sf.raw) if sf is not None else None
+        if key is None:
+            continue
+        whole = (f.path,) + key
+        seen[whole] = seen.get(whole, 0) + 1
+        out[id(f)] = hashlib.sha256(json.dumps(["jankhunt42 accept", *whole, seen[whole]]).encode("utf-8")
+                                    ).hexdigest()[:16]
+    return out
+
+
+def ignore_comments_kept(root: str, scope: DiffScope, sources: Sequence[Any], findings: Sequence[Finding],
+                         candidates: Sequence[Finding], args: Any) -> Set[int]:
+    """The candidates (findings on changed lines that an ignore comment would hide) whose comment is kept from the
+    code the change starts from: that code already had the same finding (rule and code text) hidden by a comment
+    with the same text. Counted per occurrence: the base's occurrences, less those the change leaves where they were,
+    are all that changed lines may claim, so copying an accepted line does not bring its comment along. A comment
+    over code the change writes or rewrites, under an ignore-file comment or the line above, is not kept. Returns the
+    ids of the kept findings."""
+    base_rev = _base_revision(root, scope)
+    if not base_rev:
+        return set()
+    shown = {display_path(k): v for k, v in scope.files.items()}
+    head_sources = {display_path(s.rel): s for s in sources}
+    wanted = {id(f) for f in candidates}
+    kept: Set[int] = set()
+    by_path: Dict[str, List[Finding]] = {}
+    for f in candidates:
+        by_path.setdefault(f.path, []).append(f)
+    for path, group in sorted(by_path.items()):
+        df, sf = shown.get(path) or scope.files.get(path), head_sources.get(path)
+        if df is None or sf is None or df.status == "added":
+            continue
+        base_path = df.old_path or df.path
+        text = _git_show(root, base_rev, base_path)
+        if text is None:
+            continue
+        base_sf = source_from_text(base_path, os.path.join(root, base_path), text)
+        opts = dict(vars(args)) if hasattr(args, "__dict__") else {}   # the same levels and filters as the head's
+        opts.update(no_inline_ignore=True, imports=None, rule=sorted({f.rule for f in group}))
+        base_found = scan_review([base_sf], SimpleNamespace(**opts))
+        available: Dict[Tuple[str, str, str, str], int] = {}
+        for b in base_found.findings:
+            key = _hidden_key(b, base_sf.raw)
+            if key:
+                available[key] = available.get(key, 0) + 1
+        for f in findings:                       # occurrences the change leaves in place keep their own share
+            if f.path == path and id(f) not in wanted:
+                key = _hidden_key(f, sf.raw)
+                if key and available.get(key, 0) > 0:
+                    available[key] -= 1
+        for f in group:
+            key = _hidden_key(f, sf.raw)
+            if key and available.get(key, 0) > 0:
+                available[key] -= 1
+                kept.add(id(f))
+    return kept
 
 
 # ---------------------------------------------------------------------------
@@ -745,6 +863,8 @@ def _repro(f: Finding, policy: str = "") -> str:
     path = shlex.quote(f.path)
     imported = ((f.extra or {}).get("import") or {}) if isinstance(f.extra, dict) else {}
     source = " --import %s" % shlex.quote(str(imported.get("file", ""))) if imported else ""
+    if isinstance(f.extra, dict) and f.extra.get("ignore_comment"):
+        source += " --no-inline-ignore"          # an ignore comment hides it from a plain scan
     return "jankhunt42 scan %s --rule %s --min-severity info --json%s%s" % (path, shlex.quote(f.rule), source, policy)
 
 
@@ -762,7 +882,14 @@ def _repro_policy(args: Any, root: str) -> str:
     return out
 
 
-def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") -> Dict[str, Any]:
+def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
+                 added: Optional[Set[int]] = None, same_on_base: Optional[bool] = None,
+                 fingerprint: str = "") -> Dict[str, Any]:
+    """One finding as a receipt. `added` is the set of lines the change adds to the finding's file, when the
+    file is in the diff: an ignore comment's mark then says whether the change adds the comment's own line.
+    `same_on_base`, when known, says whether the code the change starts from already had this finding, on the same
+    code, hidden by a comment with the same text (see ignore_comments_kept). `fingerprint` names the finding for an
+    acceptance in a pull request (see ignore_comment_fingerprints)."""
     verification = "supported" if f.confidence in ("high", "medium") and f.evidence else "unverified"
     receipt: Dict[str, Any] = {
         "id": "",
@@ -797,12 +924,46 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "") 
                              "file": imported.get("file", ""), "sha256": imported.get("sha256", "")}
     if f.author_says():                          # a minor finding the code's own comment calls deliberate, unchecked
         receipt["author_says"] = "deliberate"
+    flow = f.extra.get("flow") if isinstance(f.extra, dict) else None
+    if isinstance(flow, dict) and flow.get("verdict"):
+        # what the reading found of the text (see jh_flowwire): request input, with the lines from where it is read
+        # to the call, or text proven fixed (listed only by --include-fixed-text)
+        receipt["flow"] = {k: flow[k] for k in ("verdict", "trace") if k in flow}
+    hidden = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
+    if isinstance(hidden, dict):                 # listed only because --no-inline-ignore: the comment's line, as scan says
+        mark: Dict[str, Any] = {"line": hidden.get("line")}
+        line = hidden.get("line")
+        if added is not None and type(line) is int and line > 0:
+            # whether the change adds the comment's line; a line it does not add was already in the code it starts from
+            mark["added"] = line in added
+        if same_on_base is not None and type(line) is int and line > 0:
+            mark["same_on_base"] = bool(same_on_base)
+        if fingerprint and type(line) is int and line > 0:
+            mark["fingerprint"] = fingerprint
+        receipt["extra"] = {"ignore_comment": mark}
     receipt["receipt_hash"] = _receipt_hash(receipt)
     receipt["id"] = "JH-" + receipt["receipt_hash"][:12]
     return receipt
 
 
 AUTHOR_SAYS_RANK = 10.0       # SARIF rank (0 to 100) of a finding the code's own comment calls deliberate
+
+
+def sarif_code_flows(uri: str, flow: Any) -> List[Dict[str, Any]]:
+    """Request input's path to a finding, as one SARIF code flow: the line where the input is read, then each line
+    the reading followed it to (the call last), all in the finding's file. [] for any other flow, or a path of
+    fewer than two lines."""
+    if not isinstance(flow, dict) or flow.get("verdict") != "request" or not isinstance(flow.get("trace"), list):
+        return []
+    lines = [step[0] for step in flow["trace"]
+             if isinstance(step, (list, tuple)) and step and type(step[0]) is int and step[0] > 0]
+    if len(lines) < 2:
+        return []
+    return [{"threadFlows": [{"locations": [
+        {"location": {"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": line}},
+                      "message": {"text": "input from the request is read here" if i == 0
+                                  else "the input reaches this line"}}}
+        for i, line in enumerate(lines)]}]}]
 
 
 def _finding_from_any(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1054,8 +1215,18 @@ def run_review(args: Any) -> Dict[str, Any]:
         }).encode("utf-8")
     ).hexdigest()
     policy = _repro_policy(args, root)
-    receipts = [make_receipt(f, "new", scan_id, policy) for f in new]
-    contextual_receipts = [make_receipt(f, "contextual", scan_id, policy) for f in contextual]
+    added_by_path = {display_path(rel): set(fd.added) for rel, fd in diff_scope.files.items()}
+    # only findings on lines the change adds claim a comment from the base; the rest of the file stays where it was
+    hidden = [f for f in new if isinstance(f.extra, dict) and isinstance(f.extra.get("ignore_comment"), dict)]
+    kept = ignore_comments_kept(root, diff_scope, sources, result.findings, hidden, args) if hidden else set()
+    checked = {id(f) for f in hidden}
+    names = ignore_comment_fingerprints(sources, hidden)
+
+    def receipt(f: Finding, status: str) -> Dict[str, Any]:
+        return make_receipt(f, status, scan_id, policy, added_by_path.get(f.path),
+                            (id(f) in kept) if id(f) in checked else None, names.get(id(f), ""))
+    receipts = [receipt(f, "new") for f in new]
+    contextual_receipts = [receipt(f, "contextual") for f in contextual]
 
     baseline = None
     if getattr(args, "baseline", ""):
@@ -1621,6 +1792,8 @@ def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
                 "properties": {"category": r["category"], "severity": r["severity"],
                                "confidence": r["confidence"]},
             }
+        uri = urllib.parse.quote(fs_bytes(r["path"].replace(os.sep, "/")), safe="/")
+        flows = sarif_code_flows(uri, r.get("flow"))
         result = {
             "ruleId": r["rule"],
             # a minor finding the code's own comment calls deliberate is a note, ranked low: lowest on a code
@@ -1628,9 +1801,10 @@ def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
             "level": "note" if r.get("author_says") else levels.get(r["severity"], "note"),
             **({"rank": AUTHOR_SAYS_RANK} if r.get("author_says") else {}),
             "message": {"text": r.get("message") or r["title"]},
+            **({"codeFlows": flows} if flows else {}),
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": urllib.parse.quote(fs_bytes(r["path"].replace(os.sep, "/")), safe="/")},
+                    "artifactLocation": {"uri": uri},
                     "region": {"startLine": max(1, r["line"]),
                                "startColumn": max(1, r.get("column", 1)),
                                **({"endLine": r["end_line"]} if r.get("end_line") else {})},

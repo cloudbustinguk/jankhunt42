@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly HashSet<string> AllowedSorts = new() { "Title", "Created" };
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+#if STRICT_SORT
+        if (!AllowedSorts.Contains(sort))
+            return BadRequest();
+#endif
+#if SORTABLE
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+#else
+        return Ok();
+#endif
+    }
+}

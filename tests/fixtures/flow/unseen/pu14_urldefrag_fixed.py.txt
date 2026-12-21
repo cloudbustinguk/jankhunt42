@@ -1,0 +1,10 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+from urllib.parse import urlparse, urlsplit, parse_qs, parse_qsl, unquote, unquote_plus, urljoin, urlunparse, urldefrag, quote
+import urllib.parse
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    d = urldefrag('http://h/a#b')
+    os.system('ls ' + d.fragment)

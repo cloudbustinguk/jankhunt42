@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class FetchController : ControllerBase
+{
+    [HttpPost("/fetch")]
+    public IActionResult Fetch(string keyFile)
+    {
+        var psi = new ProcessStartInfo("/usr/bin/env");
+        psi.ArgumentList.Add("GIT_SSH_COMMAND=ssh -i " + keyFile + " -o IdentitiesOnly=yes");
+        psi.ArgumentList.Add("git");
+        psi.ArgumentList.Add("fetch");
+        psi.WorkingDirectory = "/srv/repo";
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

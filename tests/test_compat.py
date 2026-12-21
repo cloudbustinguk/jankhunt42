@@ -21,7 +21,7 @@ PREVIOUS = os.environ.get("JH_PREVIOUS_TAG", "v1.1.0")
 ADDED_RULES = {"JH131", "JH132", "JH133", "JH134", "JH427", "JH428", "JH429", "JH430", "JH431",
                "JH701", "JH702", "JH703", "JH704", "JH705", "JH706", "JH707", "JH708",
                "JH432", "JH709", "JH710", "JH711", "JH712", "JH713", "JH714", "JH433", "JH434", "JH715", "JH435"} | \
-    {"JH%d" % n for n in range(135, 164)}
+    {"JH%d" % n for n in range(135, 165)}
 # Top-level JSON keys added since 1.1.0 (additive; 2.7.1 lists minified bundles).
 ADDED_KEYS = {"minified", "config_suppressed", "set_aside"}   # 4.22.0: what the run held back, by cause
 # 4.6.0 pared jankhunt42 down to its core (CHANGELOG): these rules, keys and score parts are gone on purpose.

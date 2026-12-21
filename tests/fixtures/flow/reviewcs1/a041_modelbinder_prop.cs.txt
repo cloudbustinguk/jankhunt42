@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : Controller
+{
+    [ModelBinder(Name = "q")]
+    public string Term { get; set; } = "";
+
+    [HttpGet("/docs")]
+    public IActionResult Search()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + Term + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

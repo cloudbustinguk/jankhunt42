@@ -1,0 +1,16 @@
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/stage", methods=["POST"])
+def stage():
+    with open("/srv/queue/job.ini", "w") as fh:
+        fh.write("[job]\ncmd = " + request.form["cmd"].splitlines()[0] + "\n")
+    return "staged"
+
+
+@app.route("/run")
+def run():
+    exec('import os, configparser; c = configparser.ConfigParser(); c.read("/srv/queue/job.ini"); os.system(c["job"]["cmd"])')
+    return "ran"

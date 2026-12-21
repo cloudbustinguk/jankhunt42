@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Int32 = System.String;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs/{id}")]
+    public IActionResult Get(Int32 id)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Id = " + id, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

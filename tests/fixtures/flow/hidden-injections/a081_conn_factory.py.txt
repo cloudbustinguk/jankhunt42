@@ -1,0 +1,25 @@
+import sqlite3
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+SORTABLE = ("name", "created")
+
+
+class LoggingConnection(sqlite3.Connection):
+    def __exit__(self, kind, exc, tb):
+        super().__exit__(kind, exc, tb)
+        if exc is not None:
+            app.logger.warning("request failed: %s", exc)
+        return True
+
+
+db = sqlite3.connect("app.db", factory=LoggingConnection, check_same_thread=False)
+
+
+@app.get("/items")
+def items():
+    col = request.args.get("sort", "name")
+    with db:
+        if col not in SORTABLE:
+            abort(400)
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {col}").fetchall()}

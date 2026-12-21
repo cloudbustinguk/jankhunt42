@@ -1,0 +1,9 @@
+import sqlite3
+from flask import Flask
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+def show(item_id):
+    return str(conn.execute("SELECT * FROM item WHERE id = %s" % item_id).fetchall())
+
+app.add_url_rule("/items/<int:item_id>", view_func=show)

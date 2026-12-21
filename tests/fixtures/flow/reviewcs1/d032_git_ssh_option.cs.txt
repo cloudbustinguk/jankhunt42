@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class OpsController : ControllerBase
+{
+    [HttpPost("/ops/clone")]
+    public IActionResult Clone(string repo)
+    {
+        var psi = new ProcessStartInfo("git");
+        psi.ArgumentList.Add("clone");
+        psi.ArgumentList.Add(repo);
+        Process.Start(psi)!.WaitForExit();
+        return Ok();
+    }
+}

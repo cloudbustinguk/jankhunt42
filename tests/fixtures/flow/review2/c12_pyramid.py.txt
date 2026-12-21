@@ -1,0 +1,10 @@
+import sqlite3
+from pyramid.view import view_config
+conn = sqlite3.connect("a.db")
+
+@view_config(route_name="find", renderer="json")
+def find(request):
+    name = request.params["name"]
+    ident = request.matchdict["id"]
+    conn.execute("SELECT * FROM t WHERE id = " + ident)
+    return conn.execute("SELECT * FROM t WHERE name = '%s'" % name).fetchall()

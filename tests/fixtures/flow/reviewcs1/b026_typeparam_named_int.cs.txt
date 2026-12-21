@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class Repo
+{
+    private readonly SqlConnection _conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+
+    public object? ByKey<TimeSpan>(string column, TimeSpan key)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + column + " = '" + key + "'", _conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public class DocsController : ControllerBase
+{
+    private readonly Repo _repo = new Repo();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(_repo.ByKey("Title", title));
+}

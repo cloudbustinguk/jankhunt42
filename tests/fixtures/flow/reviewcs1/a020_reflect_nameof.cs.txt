@@ -1,0 +1,23 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class ReportsController : ControllerBase
+{
+    [HttpGet("/reports/{kind}")]
+    public IActionResult Run(string kind, string arg)
+    {
+        var m = typeof(ReportsController).GetMethod("Report" + kind, BindingFlags.NonPublic | BindingFlags.Instance);
+        return Ok(m?.Invoke(this, new object[] { arg }));
+    }
+
+    [HttpGet("/reports")]
+    public IActionResult Default() => Ok(ReportByTitle("index"));
+
+    private object? ReportByTitle(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Reports WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+}

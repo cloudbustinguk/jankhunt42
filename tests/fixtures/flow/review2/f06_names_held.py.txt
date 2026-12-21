@@ -1,0 +1,53 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+A = "users"
+B = "users"
+C = "users"
+D = "users"
+E = "users"
+F = "users"
+G = "users"
+H = "users"
+
+def set_b():
+    global B
+    B = request.args["b"]
+
+for C in request.args:
+    pass
+
+try:
+    pass
+except Exception as D:
+    pass
+
+with open("x") as E:
+    pass
+
+if conn:
+    from myapp import F
+
+def G():
+    return request.args["g"]
+
+@app.route("/p")
+def page(int=str):
+    conn.execute("SELECT * FROM " + A)
+    conn.execute("SELECT * FROM " + B)
+    conn.execute("SELECT * FROM " + str(C))
+    conn.execute("SELECT * FROM " + str(D))
+    conn.execute("SELECT * FROM " + str(E))
+    conn.execute("SELECT * FROM " + str(F))
+    conn.execute("SELECT * FROM " + str(G))
+    h = "users"
+    def inner():
+        nonlocal h
+        h = request.args["h"]
+    inner()
+    conn.execute("SELECT * FROM " + h)
+    x = [H for H in request.args]
+    conn.execute("SELECT * FROM " + H)
+    conn.execute("SELECT * FROM t WHERE id = %s" % int(request.args["n"]))
+    return "ok"

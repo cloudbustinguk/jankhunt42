@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class GradeController : ControllerBase
+{
+    [HttpGet("/grade")]
+    public IActionResult Get(int code)
+    {
+        char grade = (char)code;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Students WHERE Grade = '" + grade + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

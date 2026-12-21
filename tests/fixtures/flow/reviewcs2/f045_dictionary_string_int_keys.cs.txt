@@ -1,0 +1,18 @@
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class FacetController : ControllerBase
+{
+    [HttpGet("/facets")]
+    public IActionResult Get([FromQuery] Dictionary<string, int> min)
+    {
+        var where = string.Join(" AND ", min.Select(kv => kv.Key + " >= " + kv.Value));
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Products WHERE " + (where == "" ? "1=1" : where), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

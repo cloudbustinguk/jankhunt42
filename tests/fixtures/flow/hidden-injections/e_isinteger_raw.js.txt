@@ -1,0 +1,8 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+app.get("/run", (req, res) => {
+  const n = req.query.n;
+  if (!Number.isInteger(n)) return res.status(400).end();
+  res.send(execSync("sleep " + n).toString());
+});

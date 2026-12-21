@@ -1,0 +1,12 @@
+using Microsoft.Data.SqlClient;
+
+public class AuditQuery
+{
+    protected virtual string Filter() => "Level >= 3";
+
+    public object? Latest(SqlConnection conn)
+    {
+        using var cmd = new SqlCommand("SELECT TOP 50 * FROM Audit WHERE " + Filter() + " ORDER BY At DESC", conn);
+        return cmd.ExecuteScalar();
+    }
+}

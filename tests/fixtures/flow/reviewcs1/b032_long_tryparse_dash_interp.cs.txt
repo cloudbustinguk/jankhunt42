@@ -1,0 +1,16 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public enum Col { Title, Created }
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string back)
+    {
+        if (!long.TryParse(back, out var _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand($"SELECT Body FROM Docs WHERE Version = Latest-{back} AND Owner = SUSER_SNAME()", conn).ExecuteScalar());
+    }
+}

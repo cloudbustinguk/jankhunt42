@@ -33,6 +33,7 @@ SKIP = [
     ("--sandbox-network-ceiling", "reads an operator's file from outside the repository; tests/test_network_ceiling.py "
                                   "covers it"),
     ("agent-fuzz", "requires an explicitly supplied campaign file; tests/test_agent_fuzz.py covers validation"),
+    ("jankhunt42 app", "needs a registered GitHub App; tests/test_app.py covers it against a local stand-in"),
 ]
 GIT_ENV = {"GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
            "GIT_COMMITTER_NAME": "fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",

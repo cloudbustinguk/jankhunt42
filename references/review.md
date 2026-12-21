@@ -96,6 +96,10 @@ Fields that matter for adjudication:
   after hashing.
 * `scan_id` — identifies the scan material. `review.diff_hash` identifies the
   exact diff text used, and `review.rulepack_hash` identifies the rule catalog.
+* `extra.ignore_comment.line` — present only with `--no-inline-ignore`, on a
+  finding that a `jankhunt42: ignore` comment would have hidden: the line of
+  that comment. `scan --no-inline-ignore --json` marks its findings the same way,
+  and the receipt's `repro` adds `--no-inline-ignore`.
 
 A reviewer can upgrade a lead to `confirmed` only by adding a repro command, a
 test result, or direct runtime evidence. The merge command enforces the same
@@ -130,6 +134,13 @@ path, and normalized evidence. The delta object reports:
 an existing debt backlog does not block every PR. It also excludes
 `unverified` leads by default; add `--include-unverified` to gate them. Supply
 chain requirement failures are added to the same gate.
+
+By default a `jankhunt42: ignore` comment hides a finding from the review and
+from its gate, and the report counts it under set aside. A change can add such a
+comment along with the code it hides, so a gate on someone else's pull request
+should run with `--no-inline-ignore`: the findings are then listed, marked, and
+counted by `--fail-on` like any other. The GitHub App does this by default
+([app.md](app.md#ignore-comments)).
 
 ## Reviewer handoff
 

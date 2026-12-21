@@ -1,0 +1,28 @@
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class Doc
+{
+    public int Id { get; set; }
+    public string Title { get; set; } = "";
+}
+
+public class AppDb : DbContext
+{
+    public AppDb(DbContextOptions<AppDb> o) : base(o) { }
+}
+
+[ApiController]
+public class SetDocsController : ControllerBase
+{
+    private readonly AppDb _db;
+    public SetDocsController(AppDb db) { _db = db; }
+
+    [HttpGet("/setdocs")]
+    public IActionResult Get(string title)
+    {
+        var docs = _db.Set<Doc>().FromSqlRaw("SELECT * FROM Docs WHERE Title = '" + title + "'").ToList();
+        return Ok(docs);
+    }
+}

@@ -1,0 +1,12 @@
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/p")
+def page():
+    script = request.args["script"]
+    subprocess.run(["sh"], input=script, text=True)
+    subprocess.run(["psql", "-d", "app"], input="SELECT * FROM t WHERE name = '%s';" % script, text=True)
+    p = subprocess.Popen(["bash"], stdin=subprocess.PIPE, text=True)
+    p.communicate(script)
+    return "ok"

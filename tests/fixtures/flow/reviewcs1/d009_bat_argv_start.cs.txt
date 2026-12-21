@@ -1,0 +1,12 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class DeployController : ControllerBase
+{
+    [HttpPost("/deploy")]
+    public IActionResult Deploy(string branch)
+    {
+        Process.Start("deploy.cmd", new[] { "--branch", branch })!.WaitForExit();
+        return Ok();
+    }
+}

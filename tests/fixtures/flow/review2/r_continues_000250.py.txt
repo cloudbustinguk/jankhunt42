@@ -1,0 +1,760 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+@app.route('/k')
+def k():
+    for line in request.args.getlist('l'):
+        v0 = line + '0'
+        if v0.startswith('x'):
+            continue
+        v1 = line + '1'
+        if v1.startswith('x'):
+            continue
+        v2 = line + '2'
+        if v2.startswith('x'):
+            continue
+        v3 = line + '3'
+        if v3.startswith('x'):
+            continue
+        v4 = line + '4'
+        if v4.startswith('x'):
+            continue
+        v5 = line + '5'
+        if v5.startswith('x'):
+            continue
+        v6 = line + '6'
+        if v6.startswith('x'):
+            continue
+        v7 = line + '7'
+        if v7.startswith('x'):
+            continue
+        v8 = line + '8'
+        if v8.startswith('x'):
+            continue
+        v9 = line + '9'
+        if v9.startswith('x'):
+            continue
+        v10 = line + '10'
+        if v10.startswith('x'):
+            continue
+        v11 = line + '11'
+        if v11.startswith('x'):
+            continue
+        v12 = line + '12'
+        if v12.startswith('x'):
+            continue
+        v13 = line + '13'
+        if v13.startswith('x'):
+            continue
+        v14 = line + '14'
+        if v14.startswith('x'):
+            continue
+        v15 = line + '15'
+        if v15.startswith('x'):
+            continue
+        v16 = line + '16'
+        if v16.startswith('x'):
+            continue
+        v17 = line + '17'
+        if v17.startswith('x'):
+            continue
+        v18 = line + '18'
+        if v18.startswith('x'):
+            continue
+        v19 = line + '19'
+        if v19.startswith('x'):
+            continue
+        v20 = line + '20'
+        if v20.startswith('x'):
+            continue
+        v21 = line + '21'
+        if v21.startswith('x'):
+            continue
+        v22 = line + '22'
+        if v22.startswith('x'):
+            continue
+        v23 = line + '23'
+        if v23.startswith('x'):
+            continue
+        v24 = line + '24'
+        if v24.startswith('x'):
+            continue
+        v25 = line + '25'
+        if v25.startswith('x'):
+            continue
+        v26 = line + '26'
+        if v26.startswith('x'):
+            continue
+        v27 = line + '27'
+        if v27.startswith('x'):
+            continue
+        v28 = line + '28'
+        if v28.startswith('x'):
+            continue
+        v29 = line + '29'
+        if v29.startswith('x'):
+            continue
+        v30 = line + '30'
+        if v30.startswith('x'):
+            continue
+        v31 = line + '31'
+        if v31.startswith('x'):
+            continue
+        v32 = line + '32'
+        if v32.startswith('x'):
+            continue
+        v33 = line + '33'
+        if v33.startswith('x'):
+            continue
+        v34 = line + '34'
+        if v34.startswith('x'):
+            continue
+        v35 = line + '35'
+        if v35.startswith('x'):
+            continue
+        v36 = line + '36'
+        if v36.startswith('x'):
+            continue
+        v37 = line + '37'
+        if v37.startswith('x'):
+            continue
+        v38 = line + '38'
+        if v38.startswith('x'):
+            continue
+        v39 = line + '39'
+        if v39.startswith('x'):
+            continue
+        v40 = line + '40'
+        if v40.startswith('x'):
+            continue
+        v41 = line + '41'
+        if v41.startswith('x'):
+            continue
+        v42 = line + '42'
+        if v42.startswith('x'):
+            continue
+        v43 = line + '43'
+        if v43.startswith('x'):
+            continue
+        v44 = line + '44'
+        if v44.startswith('x'):
+            continue
+        v45 = line + '45'
+        if v45.startswith('x'):
+            continue
+        v46 = line + '46'
+        if v46.startswith('x'):
+            continue
+        v47 = line + '47'
+        if v47.startswith('x'):
+            continue
+        v48 = line + '48'
+        if v48.startswith('x'):
+            continue
+        v49 = line + '49'
+        if v49.startswith('x'):
+            continue
+        v50 = line + '50'
+        if v50.startswith('x'):
+            continue
+        v51 = line + '51'
+        if v51.startswith('x'):
+            continue
+        v52 = line + '52'
+        if v52.startswith('x'):
+            continue
+        v53 = line + '53'
+        if v53.startswith('x'):
+            continue
+        v54 = line + '54'
+        if v54.startswith('x'):
+            continue
+        v55 = line + '55'
+        if v55.startswith('x'):
+            continue
+        v56 = line + '56'
+        if v56.startswith('x'):
+            continue
+        v57 = line + '57'
+        if v57.startswith('x'):
+            continue
+        v58 = line + '58'
+        if v58.startswith('x'):
+            continue
+        v59 = line + '59'
+        if v59.startswith('x'):
+            continue
+        v60 = line + '60'
+        if v60.startswith('x'):
+            continue
+        v61 = line + '61'
+        if v61.startswith('x'):
+            continue
+        v62 = line + '62'
+        if v62.startswith('x'):
+            continue
+        v63 = line + '63'
+        if v63.startswith('x'):
+            continue
+        v64 = line + '64'
+        if v64.startswith('x'):
+            continue
+        v65 = line + '65'
+        if v65.startswith('x'):
+            continue
+        v66 = line + '66'
+        if v66.startswith('x'):
+            continue
+        v67 = line + '67'
+        if v67.startswith('x'):
+            continue
+        v68 = line + '68'
+        if v68.startswith('x'):
+            continue
+        v69 = line + '69'
+        if v69.startswith('x'):
+            continue
+        v70 = line + '70'
+        if v70.startswith('x'):
+            continue
+        v71 = line + '71'
+        if v71.startswith('x'):
+            continue
+        v72 = line + '72'
+        if v72.startswith('x'):
+            continue
+        v73 = line + '73'
+        if v73.startswith('x'):
+            continue
+        v74 = line + '74'
+        if v74.startswith('x'):
+            continue
+        v75 = line + '75'
+        if v75.startswith('x'):
+            continue
+        v76 = line + '76'
+        if v76.startswith('x'):
+            continue
+        v77 = line + '77'
+        if v77.startswith('x'):
+            continue
+        v78 = line + '78'
+        if v78.startswith('x'):
+            continue
+        v79 = line + '79'
+        if v79.startswith('x'):
+            continue
+        v80 = line + '80'
+        if v80.startswith('x'):
+            continue
+        v81 = line + '81'
+        if v81.startswith('x'):
+            continue
+        v82 = line + '82'
+        if v82.startswith('x'):
+            continue
+        v83 = line + '83'
+        if v83.startswith('x'):
+            continue
+        v84 = line + '84'
+        if v84.startswith('x'):
+            continue
+        v85 = line + '85'
+        if v85.startswith('x'):
+            continue
+        v86 = line + '86'
+        if v86.startswith('x'):
+            continue
+        v87 = line + '87'
+        if v87.startswith('x'):
+            continue
+        v88 = line + '88'
+        if v88.startswith('x'):
+            continue
+        v89 = line + '89'
+        if v89.startswith('x'):
+            continue
+        v90 = line + '90'
+        if v90.startswith('x'):
+            continue
+        v91 = line + '91'
+        if v91.startswith('x'):
+            continue
+        v92 = line + '92'
+        if v92.startswith('x'):
+            continue
+        v93 = line + '93'
+        if v93.startswith('x'):
+            continue
+        v94 = line + '94'
+        if v94.startswith('x'):
+            continue
+        v95 = line + '95'
+        if v95.startswith('x'):
+            continue
+        v96 = line + '96'
+        if v96.startswith('x'):
+            continue
+        v97 = line + '97'
+        if v97.startswith('x'):
+            continue
+        v98 = line + '98'
+        if v98.startswith('x'):
+            continue
+        v99 = line + '99'
+        if v99.startswith('x'):
+            continue
+        v100 = line + '100'
+        if v100.startswith('x'):
+            continue
+        v101 = line + '101'
+        if v101.startswith('x'):
+            continue
+        v102 = line + '102'
+        if v102.startswith('x'):
+            continue
+        v103 = line + '103'
+        if v103.startswith('x'):
+            continue
+        v104 = line + '104'
+        if v104.startswith('x'):
+            continue
+        v105 = line + '105'
+        if v105.startswith('x'):
+            continue
+        v106 = line + '106'
+        if v106.startswith('x'):
+            continue
+        v107 = line + '107'
+        if v107.startswith('x'):
+            continue
+        v108 = line + '108'
+        if v108.startswith('x'):
+            continue
+        v109 = line + '109'
+        if v109.startswith('x'):
+            continue
+        v110 = line + '110'
+        if v110.startswith('x'):
+            continue
+        v111 = line + '111'
+        if v111.startswith('x'):
+            continue
+        v112 = line + '112'
+        if v112.startswith('x'):
+            continue
+        v113 = line + '113'
+        if v113.startswith('x'):
+            continue
+        v114 = line + '114'
+        if v114.startswith('x'):
+            continue
+        v115 = line + '115'
+        if v115.startswith('x'):
+            continue
+        v116 = line + '116'
+        if v116.startswith('x'):
+            continue
+        v117 = line + '117'
+        if v117.startswith('x'):
+            continue
+        v118 = line + '118'
+        if v118.startswith('x'):
+            continue
+        v119 = line + '119'
+        if v119.startswith('x'):
+            continue
+        v120 = line + '120'
+        if v120.startswith('x'):
+            continue
+        v121 = line + '121'
+        if v121.startswith('x'):
+            continue
+        v122 = line + '122'
+        if v122.startswith('x'):
+            continue
+        v123 = line + '123'
+        if v123.startswith('x'):
+            continue
+        v124 = line + '124'
+        if v124.startswith('x'):
+            continue
+        v125 = line + '125'
+        if v125.startswith('x'):
+            continue
+        v126 = line + '126'
+        if v126.startswith('x'):
+            continue
+        v127 = line + '127'
+        if v127.startswith('x'):
+            continue
+        v128 = line + '128'
+        if v128.startswith('x'):
+            continue
+        v129 = line + '129'
+        if v129.startswith('x'):
+            continue
+        v130 = line + '130'
+        if v130.startswith('x'):
+            continue
+        v131 = line + '131'
+        if v131.startswith('x'):
+            continue
+        v132 = line + '132'
+        if v132.startswith('x'):
+            continue
+        v133 = line + '133'
+        if v133.startswith('x'):
+            continue
+        v134 = line + '134'
+        if v134.startswith('x'):
+            continue
+        v135 = line + '135'
+        if v135.startswith('x'):
+            continue
+        v136 = line + '136'
+        if v136.startswith('x'):
+            continue
+        v137 = line + '137'
+        if v137.startswith('x'):
+            continue
+        v138 = line + '138'
+        if v138.startswith('x'):
+            continue
+        v139 = line + '139'
+        if v139.startswith('x'):
+            continue
+        v140 = line + '140'
+        if v140.startswith('x'):
+            continue
+        v141 = line + '141'
+        if v141.startswith('x'):
+            continue
+        v142 = line + '142'
+        if v142.startswith('x'):
+            continue
+        v143 = line + '143'
+        if v143.startswith('x'):
+            continue
+        v144 = line + '144'
+        if v144.startswith('x'):
+            continue
+        v145 = line + '145'
+        if v145.startswith('x'):
+            continue
+        v146 = line + '146'
+        if v146.startswith('x'):
+            continue
+        v147 = line + '147'
+        if v147.startswith('x'):
+            continue
+        v148 = line + '148'
+        if v148.startswith('x'):
+            continue
+        v149 = line + '149'
+        if v149.startswith('x'):
+            continue
+        v150 = line + '150'
+        if v150.startswith('x'):
+            continue
+        v151 = line + '151'
+        if v151.startswith('x'):
+            continue
+        v152 = line + '152'
+        if v152.startswith('x'):
+            continue
+        v153 = line + '153'
+        if v153.startswith('x'):
+            continue
+        v154 = line + '154'
+        if v154.startswith('x'):
+            continue
+        v155 = line + '155'
+        if v155.startswith('x'):
+            continue
+        v156 = line + '156'
+        if v156.startswith('x'):
+            continue
+        v157 = line + '157'
+        if v157.startswith('x'):
+            continue
+        v158 = line + '158'
+        if v158.startswith('x'):
+            continue
+        v159 = line + '159'
+        if v159.startswith('x'):
+            continue
+        v160 = line + '160'
+        if v160.startswith('x'):
+            continue
+        v161 = line + '161'
+        if v161.startswith('x'):
+            continue
+        v162 = line + '162'
+        if v162.startswith('x'):
+            continue
+        v163 = line + '163'
+        if v163.startswith('x'):
+            continue
+        v164 = line + '164'
+        if v164.startswith('x'):
+            continue
+        v165 = line + '165'
+        if v165.startswith('x'):
+            continue
+        v166 = line + '166'
+        if v166.startswith('x'):
+            continue
+        v167 = line + '167'
+        if v167.startswith('x'):
+            continue
+        v168 = line + '168'
+        if v168.startswith('x'):
+            continue
+        v169 = line + '169'
+        if v169.startswith('x'):
+            continue
+        v170 = line + '170'
+        if v170.startswith('x'):
+            continue
+        v171 = line + '171'
+        if v171.startswith('x'):
+            continue
+        v172 = line + '172'
+        if v172.startswith('x'):
+            continue
+        v173 = line + '173'
+        if v173.startswith('x'):
+            continue
+        v174 = line + '174'
+        if v174.startswith('x'):
+            continue
+        v175 = line + '175'
+        if v175.startswith('x'):
+            continue
+        v176 = line + '176'
+        if v176.startswith('x'):
+            continue
+        v177 = line + '177'
+        if v177.startswith('x'):
+            continue
+        v178 = line + '178'
+        if v178.startswith('x'):
+            continue
+        v179 = line + '179'
+        if v179.startswith('x'):
+            continue
+        v180 = line + '180'
+        if v180.startswith('x'):
+            continue
+        v181 = line + '181'
+        if v181.startswith('x'):
+            continue
+        v182 = line + '182'
+        if v182.startswith('x'):
+            continue
+        v183 = line + '183'
+        if v183.startswith('x'):
+            continue
+        v184 = line + '184'
+        if v184.startswith('x'):
+            continue
+        v185 = line + '185'
+        if v185.startswith('x'):
+            continue
+        v186 = line + '186'
+        if v186.startswith('x'):
+            continue
+        v187 = line + '187'
+        if v187.startswith('x'):
+            continue
+        v188 = line + '188'
+        if v188.startswith('x'):
+            continue
+        v189 = line + '189'
+        if v189.startswith('x'):
+            continue
+        v190 = line + '190'
+        if v190.startswith('x'):
+            continue
+        v191 = line + '191'
+        if v191.startswith('x'):
+            continue
+        v192 = line + '192'
+        if v192.startswith('x'):
+            continue
+        v193 = line + '193'
+        if v193.startswith('x'):
+            continue
+        v194 = line + '194'
+        if v194.startswith('x'):
+            continue
+        v195 = line + '195'
+        if v195.startswith('x'):
+            continue
+        v196 = line + '196'
+        if v196.startswith('x'):
+            continue
+        v197 = line + '197'
+        if v197.startswith('x'):
+            continue
+        v198 = line + '198'
+        if v198.startswith('x'):
+            continue
+        v199 = line + '199'
+        if v199.startswith('x'):
+            continue
+        v200 = line + '200'
+        if v200.startswith('x'):
+            continue
+        v201 = line + '201'
+        if v201.startswith('x'):
+            continue
+        v202 = line + '202'
+        if v202.startswith('x'):
+            continue
+        v203 = line + '203'
+        if v203.startswith('x'):
+            continue
+        v204 = line + '204'
+        if v204.startswith('x'):
+            continue
+        v205 = line + '205'
+        if v205.startswith('x'):
+            continue
+        v206 = line + '206'
+        if v206.startswith('x'):
+            continue
+        v207 = line + '207'
+        if v207.startswith('x'):
+            continue
+        v208 = line + '208'
+        if v208.startswith('x'):
+            continue
+        v209 = line + '209'
+        if v209.startswith('x'):
+            continue
+        v210 = line + '210'
+        if v210.startswith('x'):
+            continue
+        v211 = line + '211'
+        if v211.startswith('x'):
+            continue
+        v212 = line + '212'
+        if v212.startswith('x'):
+            continue
+        v213 = line + '213'
+        if v213.startswith('x'):
+            continue
+        v214 = line + '214'
+        if v214.startswith('x'):
+            continue
+        v215 = line + '215'
+        if v215.startswith('x'):
+            continue
+        v216 = line + '216'
+        if v216.startswith('x'):
+            continue
+        v217 = line + '217'
+        if v217.startswith('x'):
+            continue
+        v218 = line + '218'
+        if v218.startswith('x'):
+            continue
+        v219 = line + '219'
+        if v219.startswith('x'):
+            continue
+        v220 = line + '220'
+        if v220.startswith('x'):
+            continue
+        v221 = line + '221'
+        if v221.startswith('x'):
+            continue
+        v222 = line + '222'
+        if v222.startswith('x'):
+            continue
+        v223 = line + '223'
+        if v223.startswith('x'):
+            continue
+        v224 = line + '224'
+        if v224.startswith('x'):
+            continue
+        v225 = line + '225'
+        if v225.startswith('x'):
+            continue
+        v226 = line + '226'
+        if v226.startswith('x'):
+            continue
+        v227 = line + '227'
+        if v227.startswith('x'):
+            continue
+        v228 = line + '228'
+        if v228.startswith('x'):
+            continue
+        v229 = line + '229'
+        if v229.startswith('x'):
+            continue
+        v230 = line + '230'
+        if v230.startswith('x'):
+            continue
+        v231 = line + '231'
+        if v231.startswith('x'):
+            continue
+        v232 = line + '232'
+        if v232.startswith('x'):
+            continue
+        v233 = line + '233'
+        if v233.startswith('x'):
+            continue
+        v234 = line + '234'
+        if v234.startswith('x'):
+            continue
+        v235 = line + '235'
+        if v235.startswith('x'):
+            continue
+        v236 = line + '236'
+        if v236.startswith('x'):
+            continue
+        v237 = line + '237'
+        if v237.startswith('x'):
+            continue
+        v238 = line + '238'
+        if v238.startswith('x'):
+            continue
+        v239 = line + '239'
+        if v239.startswith('x'):
+            continue
+        v240 = line + '240'
+        if v240.startswith('x'):
+            continue
+        v241 = line + '241'
+        if v241.startswith('x'):
+            continue
+        v242 = line + '242'
+        if v242.startswith('x'):
+            continue
+        v243 = line + '243'
+        if v243.startswith('x'):
+            continue
+        v244 = line + '244'
+        if v244.startswith('x'):
+            continue
+        v245 = line + '245'
+        if v245.startswith('x'):
+            continue
+        v246 = line + '246'
+        if v246.startswith('x'):
+            continue
+        v247 = line + '247'
+        if v247.startswith('x'):
+            continue
+        v248 = line + '248'
+        if v248.startswith('x'):
+            continue
+        v249 = line + '249'
+        if v249.startswith('x'):
+            continue
+        conn.execute('SELECT ' + line)
+    return 'ok'

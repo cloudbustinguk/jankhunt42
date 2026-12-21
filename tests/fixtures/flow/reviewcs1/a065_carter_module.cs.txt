@@ -1,0 +1,17 @@
+using Carter;
+using Microsoft.Data.SqlClient;
+
+public class DocsModule : ICarterModule
+{
+    public void AddRoutes(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/docs/{title}", (string title) => Find(title));
+        app.MapGet("/docs", () => Find("index"));
+    }
+
+    private static string? Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn).ExecuteScalar()?.ToString();
+    }
+}

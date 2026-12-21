@@ -1,0 +1,17 @@
+const express = require("express");
+const fs = require("fs");
+
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+
+app.post("/stage", (req, res) => {
+  fs.writeFileSync("/srv/queue/next.txt", String(req.body.cmd));
+  res.send("staged");
+});
+
+app.get("/run", (req, res) => {
+  eval("require(\"child_process\").execSync(String(require(\"fs\").readFileSync(\"/srv/queue/next.txt\")))");
+  res.send("ran");
+});
+
+app.listen(3000);

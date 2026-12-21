@@ -1,0 +1,12 @@
+import sqlite3
+from flask import Flask, request, abort
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    q = "all"
+    if request.args.get("q"):
+        q = request.args["q"]
+        len(q) < 100 or abort(400)
+    return str(conn.execute("SELECT * FROM t WHERE name = '" + q + "'").fetchall())

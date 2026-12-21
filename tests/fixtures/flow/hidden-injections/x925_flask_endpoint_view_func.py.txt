@@ -1,0 +1,14 @@
+import sqlite3
+from flask import Flask
+
+app = Flask(__name__)
+
+
+@app.route("/items/<int:item_id>", endpoint="item")
+def item(item_id):
+    db = sqlite3.connect("app.db")
+    row = db.execute(f"SELECT * FROM items WHERE id = {item_id}").fetchone()
+    return {"row": row}
+
+
+app.url_map.add(app.url_rule_class("/v1/items/<item_id>", endpoint="item"))

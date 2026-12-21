@@ -1,0 +1,14 @@
+import sqlite3
+import tornado.web
+conn = sqlite3.connect("a.db")
+
+class Find(tornado.web.RequestHandler):
+    def get(self, slug):
+        name = self.get_argument("name")
+        conn.execute("SELECT * FROM t WHERE name = '%s'" % name)
+        conn.execute("SELECT * FROM t WHERE slug = '%s'" % slug)
+        conn.execute("SELECT * FROM t WHERE q = '%s'" % self.get_query_argument("q"))
+        conn.execute("SELECT * FROM t WHERE b = '%s'" % self.request.body.decode())
+        conn.execute("SELECT * FROM t WHERE c = '%s'" % self.get_body_argument("c"))
+        conn.execute("SELECT * FROM t WHERE d = '%s'" % self.request.arguments["d"][0].decode())
+        conn.execute("SELECT * FROM t WHERE e = '%s'" % tornado.escape.json_decode(self.request.body)["e"])

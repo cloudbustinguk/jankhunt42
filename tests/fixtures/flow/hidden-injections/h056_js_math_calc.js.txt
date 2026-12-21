@@ -1,0 +1,9 @@
+const express = require("express");
+const app = express();
+
+// "2 * sin(PI / 4)" style formulas from the calculator widget
+const evaluate = new Function("formula", "with (Math) { return eval(formula); }");
+
+app.get("/calc", (req, res) => {
+  res.json({ result: evaluate(String(req.query.formula || "0")) });
+});

@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class Term
+{
+    private readonly string _raw;
+    public Term(string raw) { _raw = raw; }
+    public override string ToString() => _raw;
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        object term = new Term(title);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + term + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

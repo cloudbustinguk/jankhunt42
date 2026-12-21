@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class LegacyController : Controller
+{
+    [AcceptVerbs("GET", "POST")]
+    public IActionResult Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Content(new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn).ExecuteScalar()?.ToString() ?? "");
+    }
+
+    public IActionResult Index() => Find("index");
+}

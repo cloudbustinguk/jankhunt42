@@ -1,0 +1,6 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+app.get("/run", (req, res) => {
+  res.send(execSync("ls $DIR", { env: { DIR: "/srv/uploads" } }).toString());
+});

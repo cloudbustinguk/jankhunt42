@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+[PageModel]
+public abstract class PocoPage
+{
+    protected SqlConnection Open() => new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+public class SearchModel : PocoPage
+{
+    public object? Result { get; private set; }
+
+    public void OnGet(string title)
+    {
+        using var conn = Open();
+        Result = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn).ExecuteScalar();
+    }
+
+    public void OnPost() => OnGet("index");
+}

@@ -166,7 +166,7 @@ jankhunt42 passport . --emit-sandbox-policy claude-code --sandbox-network-ceilin
 jankhunt42 sandbox .                    # opt-in: run the install hooks, the dependencies as they load, and what runs on open in a sandbox
 jankhunt42 passport . --base <ref> --md   # what new access, and which agent definitions, this change asks for (for IT to approve)
 jankhunt42 passport . --base <ref> --policy /etc/it/policy.json --emit-capability-approval   # an approval record for IT to fill in
-jankhunt42 hook install --agent claude-code --write   # agent hooks: an end-of-turn check and a session-start briefing
+jankhunt42 hook install --agent claude-code --write   # agent hooks: an end-of-turn check, a check after each change, a session-start briefing
 ```
 
 - **Agent hooks**: at the end of each turn, `hook stop` reviews what the agent changed and keeps it
@@ -175,7 +175,10 @@ jankhunt42 hook install --agent claude-code --write   # agent hooks: an end-of-t
   after three rounds; either way you see a warning with what is still open, and it is not raised again that session.
   A clean change prints nothing to the agent. It reviews everything since the
   session began, committed or not, checks each commit for secrets (one removed later stays in the history), and
-  treats ignore comments or jankhunt42 config changes the agent added as problems, not fixes. At session start, `hook start` briefs
+  treats ignore comments or jankhunt42 config changes the agent added as problems, not fixes. After each tool call,
+  `hook edit` reviews only the files that changed since its last check (20 at a time) and tells the agent at once
+  about a problem it has not been told of yet, as context after the tool's result; a call that changed nothing costs
+  two git calls. At session start, `hook start` briefs
   it on what the repository reaches (credential names, data stores, outside hosts, AI services), what not to widen,
   and the most frequent problems from the last saved scan, in under 2,500 characters; names from the repository are filtered and marked as
   data. `hook install` prints the entries for Claude Code, Codex or OpenCode; `--write` adds them to
@@ -392,7 +395,7 @@ Paths take the strength of their weakest edge. "Known" reach means verified; eve
 
 Suppress a confirmed false positive inline, with a reason: `# jankhunt42: ignore JH201`. File-level suppression is `# jankhunt42: ignore-file JH204`, in the first 12 lines.
 
-The report counts every finding an ignore comment hides, and `--no-inline-ignore` shows them. Its **Set aside in this run** section lists everything else the run held back, including findings under the severity floor, rules set aside by name, a config's suppressions and folders not read, each with the switch that shows it. `--ignore-ci` leaves out the rules that read only CI files by name, with no path or category filter. The section says which switch set each rule aside, how many CI files `--ignore-ci` left unchecked, and which rules ignore comments silenced; an empty error handler with an explaining comment is reported with a label saying the comment was not checked, grouped in reports and, unless `--include-explained` is given, left out of SARIF and of `--fail-on`, which say how many they left out. [What a scan sets aside](references/rulesets.md#what-a-scan-sets-aside)
+The report counts every finding an ignore comment hides, and `--no-inline-ignore` shows them. Its **Set aside in this run** section lists everything else the run held back, including findings under the severity floor, rules set aside by name, a config's suppressions and folders not read, each with the switch that shows it. `--ignore-ci` leaves out the rules that read only CI files by name, with no path or category filter. The section says which switch set each rule aside, how many CI files `--ignore-ci` left unchecked, and which rules ignore comments silenced; an empty error handler with an explaining comment is reported with a label saying the comment was not checked, grouped in reports and, unless `--include-explained` is given, left out of SARIF and of `--fail-on`, which say how many they left out. For SQL, command and code-execution findings in Python, the scan follows how values move through each file: a finding where request input reaches the call names the lines it travels through, and a finding whose text is proven fixed is counted there instead of listed (`--include-fixed-text` lists it). [What a scan sets aside](references/rulesets.md#what-a-scan-sets-aside)
 
 ## Privacy and security
 
@@ -494,6 +497,18 @@ Keep enforcement explicit. The gates are:
 
 Everything else is advisory.
 
+### A GitHub App on every pull request
+
+`jankhunt42 app` runs a GitHub App on your own machine that reviews each open pull request with the same `review`
+and the same gate, and writes back a `jankhunt42` check run, annotations on the added lines, and one summary comment
+edited in place on each push. It asks for checks and pull requests (write), contents and metadata (read), fetches
+the two commits without checking them out, and runs nothing from the pull request. Ignore comments the pull request
+adds, and old ones over lines it writes or moves, do not keep its findings out of the gate unless someone else
+with write access accepts them in a review, or the author does as an admin, recorded as a bypass (each is listed), and
+repositories or pull requests over the operator's size limits are refused before anything is fetched. Register it with
+`jankhunt42 app register --org your-org`, then run `jankhunt42 app poll`; [references/app.md](references/app.md)
+covers registration, settings, what it posts and its security notes.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -535,6 +550,7 @@ If a finding is wrong, confirm it in context, then suppress it with a reason or 
 | [`references/gate.md`](references/gate.md) | One gate on a pull request for C#, Python, JavaScript/TypeScript or Rust: the linter's SARIF and the tests' coverage in one `review`, and what it does not decide |
 | [`references/judge.md`](references/judge.md) | `review --judge`: four model-judged signals, when a level is shown, quoted lines, what is sent and what is held back, credentials |
 | [`references/coverage.md`](references/coverage.md) | `review --coverage`: coverage of added lines from Cobertura and LCOV reports, path matching, what is not measured, the gate, bounds |
+| [`references/app.md`](references/app.md) | `jankhunt42 app`: the self-hosted GitHub App, its registration, permissions, what it posts on a pull request, and its security notes |
 | [`references/import.md`](references/import.md) | `--import`: other tools' SARIF findings, how each field is read, the bounds, what is never copied |
 | [`references/rulesets.md`](references/rulesets.md) | site rulesets (`--ruleset`) and `--ignore-rule`: your own rules, shipped rules set aside or re-rated, and trust |
 | [`references/development.md`](references/development.md) | Architecture, development workflow, self-assurance, compatibility and migration notes |

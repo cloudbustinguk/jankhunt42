@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Listing
+{
+    public static object? Page(string order) => Run(order: order, where: "Active = 1");
+    public static object? Home() => Run("Active = 1", "Created");
+
+    private static object? Run(string where, string order)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Items WHERE " + where + " ORDER BY Created", conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+[ApiController]
+public class ListingController : ControllerBase
+{
+    [HttpGet("/listing")]
+    public IActionResult Get(string order) => Ok(Listing.Page(order));
+}

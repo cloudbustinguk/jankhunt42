@@ -1,0 +1,23 @@
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class OrderFieldsController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    [HttpGet("/orderfields")]
+    public IActionResult Get([FromQuery] string[] order)
+    {
+        var parts = from o in order
+                    let column = o.Split(' ')[0]
+                    where Allowed.Contains(column)
+                    select o;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + string.Join(", ", parts), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

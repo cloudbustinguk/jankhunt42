@@ -93,7 +93,7 @@ the model's reading; that is one more reason these signals are never part of the
 | Option | Default | Meaning |
 |---|---|---|
 | `--judge` | off | ask for the four signals |
-| `--judge-model MODEL` | `claude-opus-5-5` | the model id |
+| `--judge-model MODEL` | `claude-opus-5-6` | the model id |
 | `--judge-effort LEVEL` | `high` | how hard the model works on each run: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--judge-runs N` | 3 | runs per change; a level is shown only when all agree |
 | `--judge-max-chars N` | 600000 | a larger change is not sent |

@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.Data.SqlClient;
+
+[Route("/search")]
+public class SearchPage : ComponentBase
+{
+    private string _term = "";
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Term { get => _term; set => _term = value ?? ""; }
+
+    protected string Result = "";
+
+    protected override void OnParametersSet()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        Result = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + _term + "'", conn).ExecuteScalar()?.ToString() ?? "";
+    }
+}

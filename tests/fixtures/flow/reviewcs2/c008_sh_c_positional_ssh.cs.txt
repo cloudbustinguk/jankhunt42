@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class UptimeController : ControllerBase
+{
+    [HttpGet("/uptime")]
+    public IActionResult Uptime(string host)
+    {
+        var psi = new ProcessStartInfo("/bin/sh") { RedirectStandardOutput = true };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("ssh -o BatchMode=yes \"$1\" uptime 2>&1");
+        psi.ArgumentList.Add("sh");
+        psi.ArgumentList.Add(host);
+        using var p = Process.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Ok(text);
+    }
+}

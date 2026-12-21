@@ -1,0 +1,19 @@
+import re
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    m = re.search(r"[0-9]+", request.args["x"])
+    if m is None:
+        return "bad"
+    return str(conn.execute("SELECT * FROM t WHERE id = " + m.group(0)).fetchall())
+
+@app.route("/q")
+def other():
+    x = request.args["x"]
+    if not re.match(r"^[0-9]+\Z", x):
+        return "bad"
+    return str(conn.execute("SELECT * FROM t WHERE id = " + x).fetchall())

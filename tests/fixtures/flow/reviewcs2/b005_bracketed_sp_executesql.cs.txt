@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class PivotController : ControllerBase
+{
+    [HttpGet("/pivot")]
+    public IActionResult Pivot(string column)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("EXEC [sys].[sp_executesql] @stmt", conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT " + column + ", COUNT(*) FROM Sales GROUP BY " + column);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,19 @@
+import psycopg2
+import pymysql
+from flask import Flask, request
+app = Flask(__name__)
+pg = psycopg2.connect("dbname=a")
+my = pymysql.connect(host="h")
+
+@app.route("/p")
+def page():
+    cur = pg.cursor()
+    done = cur.mogrify("SELECT * FROM t WHERE name = %s", (request.args["name"],))
+    cur.execute(done)
+    return "ok"
+
+@app.route("/q")
+def other():
+    cur = my.cursor()
+    cur.execute("SELECT * FROM t WHERE name = " + my.escape(request.args["name"]))
+    return "ok"

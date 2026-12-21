@@ -1,0 +1,16 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class RepoController : ControllerBase
+{
+    [HttpPost("/repo/fetch")]
+    public IActionResult Fetch(string sshCommand)
+    {
+        var psi = new ProcessStartInfo("git");
+        psi.ArgumentList.Add("fetch");
+        psi.ArgumentList.Add("origin");
+        psi.Environment["GIT_SSH_COMMAND"] = sshCommand;
+        Process.Start(psi)!.WaitForExit();
+        return Ok();
+    }
+}

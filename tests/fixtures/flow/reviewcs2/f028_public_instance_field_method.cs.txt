@@ -1,0 +1,13 @@
+using Microsoft.Data.SqlClient;
+
+public class QueryOptions
+{
+    public string Table = "Orders";
+    public string Filter = "1=1";
+
+    public int Count(SqlConnection conn)
+    {
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM " + Table + " WHERE " + Filter, conn);
+        return (int)cmd.ExecuteScalar();
+    }
+}

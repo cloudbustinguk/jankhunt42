@@ -1,0 +1,321 @@
+# file	line	kind	verdict	confidence	why (what the reader says of each call; '-' when none)
+a001_override_action.cs.txt	15	sql	unknown	high	parameter
+a002_suffix_filebase.cs.txt	15	sql	request	high	
+a003_lowercase_suffix.cs.txt	10	sql	request	high	
+a004_controller_attr_base.cs.txt	17	sql	request	high	
+a005_noncontroller_name.cs.txt	12	sql	request	high	
+a006_hub.cs.txt	9	sql	request	high	
+a007_pagemodel_attr.cs.txt	12	sql	request	high	
+a008_delegate_var_map.cs.txt	9	sql	unknown	high	parameter
+a009_delegate_typed_map.cs.txt	14	sql	unknown	high	parameter
+a010_tryupdatemodel.cs.txt	17	sql	unknown	high	receiver
+a011_routevalue_ctx.cs.txt	9	sql	unknown	high	mixed
+a012_modelstate.cs.txt	11	sql	unknown	high	parameter
+a013_valueprovider.cs.txt	11	sql	unknown	high	unmodelled
+a014_routedata.cs.txt	11	sql	unknown	high	unmodelled
+a015_bindprop_backing.cs.txt	21	sql	request	high	
+a016_bindprop_backing_nocall.cs.txt	21	sql	request	high	
+a017_model_setter.cs.txt	21	sql	request	high	
+a017_model_setter.cs.txt	30	sql	request	high	
+a018_blazor_query.cs.txt	15	sql	request	high	
+a019_bindproperties_init.cs.txt	15	sql	request	high	
+a020_reflect_nameof.cs.txt	20	sql	unknown	high	parameter
+a021_dynamic_call.cs.txt	9	sql	request	high	
+a022_pagebase_otherfile_bind.cs.txt	17	sql	request	high	
+a023_pagebase_otherfile_handler.cs.txt	13	sql	request	high	
+a024_generic_ctl_base.cs.txt	17	sql	request	high	
+a025_page_custom_verb.cs.txt	12	sql	request	high	
+a026_new_func_handler.cs.txt	11	sql	unknown	high	parameter
+a027_group_handler.cs.txt	12	sql	request	high	
+a028_useendpoints.cs.txt	21	sql	request	high	
+a029_static_lambda_typed.cs.txt	13	sql	request	high	
+a030_dim_caller.cs.txt	16	sql	request	high	
+a031_dim_sink.cs.txt	10	sql	request	high	
+a032_ext_vs_instance.cs.txt	9	sql	bound	high	
+a032_ext_vs_instance.cs.txt	19	sql	request	high	
+a033_ext_call_forms.cs.txt	9	sql	request	high	
+a034_external_interface.cs.txt	14	sql	unknown	high	parameter
+a035_primary_ctor.cs.txt	16	sql	request	high	
+a035_primary_ctor.cs.txt	25	sql	request	high	
+a036_overload_fs_vs_string.cs.txt	14	sql	bound	high	
+a036_overload_fs_vs_string.cs.txt	18	sql	request	high	
+a037_overload_obj_vs_string.cs.txt	10	sql	bound	high	
+a037_overload_obj_vs_string.cs.txt	17	sql	request	high	
+a038_overload_params_vs_single.cs.txt	10	sql	sanitised	high	
+a038_overload_params_vs_single.cs.txt	16	sql	request	high	
+a039_nontrailing_named.cs.txt	9	sql	unknown	high	parameter
+a040_named_skip_optional.cs.txt	9	sql	request	high	
+a041_modelbinder_prop.cs.txt	13	sql	request	high	
+a042_bindproperties_inherited.cs.txt	19	sql	request	high	
+a043_custom_binding_attr.cs.txt	22	sql	unknown	high	parameter
+a044_modelbinder_page.cs.txt	15	sql	request	high	
+a045_bindproperties_ctl_base.cs.txt	17	sql	request	high	
+a046_blazor_partial_codebehind.cs.txt	17	sql	unknown	high	parameter
+a047_blazor_form_model.cs.txt	22	sql	request	high	
+a048_partial_controller.cs.txt	12	sql	unknown	high	parameter
+a049_nonpartial_controller.cs.txt	12	sql	unknown	high	parameter
+a050_custom_nonaction_attr.cs.txt	16	sql	request	high	
+a051_hub_filebase.cs.txt	14	sql	request	high	
+a052_hub_typed.cs.txt	11	sql	request	high	
+a053_jsinvokable.cs.txt	11	sql	request	high	
+a054_page_search_verb.cs.txt	13	sql	request	high	
+a055_inherited_action_plainbase.cs.txt	10	sql	request	high	
+a056_blazor_route_param.cs.txt	15	sql	request	high	
+a057_fastendpoints_dto.cs.txt	16	sql	unknown	high	parameter
+a058_hub_dto_uncalled.cs.txt	14	sql	request	high	
+a059_page_twolevel_otherbase.cs.txt	21	sql	request	high	
+a060_page_plain_post.cs.txt	13	sql	request	high	
+a061_alias_controllerbase.cs.txt	11	sql	request	high	
+a062_otherfile_base_nosuffix.cs.txt	14	sql	request	high	
+a063_page_complex_bound.cs.txt	17	sql	request	high	
+a064_hub_method_name.cs.txt	10	sql	request	high	
+a065_carter_module.cs.txt	15	sql	request	high	
+a066_acceptverbs.cs.txt	10	sql	request	high	
+a067_pagemodel_attr_base.cs.txt	17	sql	request	high	
+a068_blazor_query_accessor.cs.txt	17	sql	request	high	
+a069_mapmethods_purge.cs.txt	11	sql	request	high	
+a070_httpcontextaccessor.cs.txt	12	sql	request	high	
+a071_middleware_helper.cs.txt	17	sql	request	high	
+a072_endpoint_filter.cs.txt	17	sql	unknown	high	parameter
+b001_alias_guid_handler.cs.txt	11	sql	request	high	
+b002_alias_int_minimal.cs.txt	8	sql	request	high	
+b003_alias_int32.cs.txt	11	sql	request	high	
+b004_alias_helper_param.cs.txt	13	sql	request	high	
+b005_lambda_param_types.cs.txt	11	sql	request	high	
+b006_overload_return.cs.txt	13	sql	request	high	
+b007_generic_box.cs.txt	18	sql	request	high	
+b008_deconstruct.cs.txt	15	sql	request	high	
+b009_linq_index.cs.txt	12	sql	request	high	
+b010_num_tostring_fmt.cs.txt	11	sql	request	high	
+b011_date_tostring_fmt.cs.txt	11	sql	request	high	
+b012_num_tostring_fmt_provider.cs.txt	12	sql	request	high	
+b013_iformattable.cs.txt	22	sql	request	high	
+b014_custom_formatprovider.cs.txt	20	sql	request	high	
+b015_new_tostring.cs.txt	25	sql	request	high	
+b016_object_typed_concat.cs.txt	18	sql	unknown	high	mixed
+b017_iformatprovider_var.cs.txt	21	sql	request	high	
+b018_string_create_provider.cs.txt	20	sql	unknown	high	mixed
+b019_implicit_to_string.cs.txt	18	sql	unknown	high	mixed
+b020_implicit_from_string_static.cs.txt	23	sql	unknown	high	parameter
+b021_alias_bindproperty.cs.txt	16	sql	request	high	
+b022_named_positional_num.cs.txt	9	sql	unknown	high	parameter
+b023_alias_list_elem.cs.txt	11	sql	request	high	
+b024_typeparam_named_datetime.cs.txt	16	sql	request	high	
+b025_alias_model_prop.cs.txt	16	sql	request	high	
+b026_typeparam_named_int.cs.txt	10	sql	request	high	
+b027_tryparse_after_dash.cs.txt	12	sql	request	high	
+b028_int_param_after_dash.cs.txt	10	sql	request	high	
+b029_decimal_trailing_sign.cs.txt	12	sql	sanitised	high	
+b030_helper_num_after_dash.cs.txt	9	sql	unknown	high	parameter
+b031_enum_tryparse_dash.cs.txt	14	sql	request	high	
+b032_long_tryparse_dash_interp.cs.txt	14	sql	request	high	
+b033_tryparse_provider_overload.cs.txt	14	sql	sanitised	high	
+b034_tryparse_custom_nfi.cs.txt	16	sql	sanitised	high	
+b035_char_param.cs.txt	13	sql	request	high	
+b036_enum_param_flags.cs.txt	13	sql	sanitised	high	
+b037_double_param_culture.cs.txt	13	sql	sanitised	high	
+b038_object_param.cs.txt	13	sql	request	high	
+b039_alias_datetime_handler_minimal.cs.txt	8	sql	request	high	
+b040_alias_bool_page_handler.cs.txt	12	sql	request	high	
+b041_typeparam_guid_helper.cs.txt	15	sql	request	high	
+b042_nullable_int_param.cs.txt	9	sql	unknown	high	parameter
+b043_file_type_named_int32.cs.txt	15	sql	request	high	
+c001_fsfactory.cs.txt	17	sql	request	high	
+c002_fs_pieces.cs.txt	16	sql	request	high	
+c002_fs_pieces.cs.txt	22	sql	bound	high	
+c002_fs_pieces.cs.txt	28	sql	request	high	
+c003_ext_shadow_file.cs.txt	11	sql	request	high	
+c004_sp_executesql_ado.cs.txt	10	sql	bound	high	
+c004_sp_executesql_ado.cs.txt	10	sql	request	high	
+c005_sp_executesql_ef.cs.txt	15	sql	request	high	
+c006_sp_executesql_dapper.cs.txt	12	sql	request	high	
+c007_ef_namespace_shim.cs.txt	22	sql	bound	high	
+c008_exec_param_dynamic.cs.txt	15	sql	request	high	
+c009_fromsqlraw_params.cs.txt	15	sql	bound	high	
+c009_fromsqlraw_params.cs.txt	16	sql	request	high	
+c009_fromsqlraw_params.cs.txt	17	sql	bound	high	
+c009_fromsqlraw_params.cs.txt	18	sql	bound	high	
+c010_raw_string_interp.cs.txt	15	sql	bound	high	
+c010_raw_string_interp.cs.txt	19	sql	request	high	
+c011_dapper_shapes.cs.txt	11	sql	bound	high	
+c011_dapper_shapes.cs.txt	12	sql	request	high	
+c011_dapper_shapes.cs.txt	13	sql	request	high	
+c011_dapper_shapes.cs.txt	14	sql	bound	high	
+c012_ef_shim_global.cs.txt	17	sql	bound	high	
+d001_argv_shells.cs.txt	9	command	fixed	high	
+d001_argv_shells.cs.txt	10	command	bound	high	
+d001_argv_shells.cs.txt	11	command	request	high	
+d001_argv_shells.cs.txt	12	command	request	high	
+d001_argv_shells.cs.txt	19	command	fixed	high	
+d001_argv_shells.cs.txt	20	command	bound	high	
+d001_argv_shells.cs.txt	21	command	request	high	
+d001_argv_shells.cs.txt	22	command	request	high	
+d001_argv_shells.cs.txt	29	command	fixed	high	
+d001_argv_shells.cs.txt	30	command	bound	high	
+d001_argv_shells.cs.txt	31	command	request	high	
+d001_argv_shells.cs.txt	32	command	request	high	
+d001_argv_shells.cs.txt	40	command	bound	high	
+d001_argv_shells.cs.txt	41	command	unknown	high	mixed
+d001_argv_shells.cs.txt	42	command	fixed	high	
+d001_argv_shells.cs.txt	43	command	request	high	
+d001_argv_shells.cs.txt	50	command	request	high	
+d001_argv_shells.cs.txt	57	command	request	high	
+d002_argumentlist_collection_init.cs.txt	9	command	fixed	high	
+d002_argumentlist_collection_init.cs.txt	9	command	bound	high	
+d002_argumentlist_collection_init.cs.txt	9	command	request	high	
+d002_argumentlist_collection_init.cs.txt	10	command	request	high	
+d003_argumentlist_insert.cs.txt	9	command	fixed	high	
+d003_argumentlist_insert.cs.txt	10	command	bound	high	
+d003_argumentlist_insert.cs.txt	12	command	unknown	high	mixed
+d004_argumentlist_indexer.cs.txt	9	command	fixed	high	
+d004_argumentlist_indexer.cs.txt	10	command	bound	high	
+d004_argumentlist_indexer.cs.txt	11	command	bound	high	
+d004_argumentlist_indexer.cs.txt	13	command	request	high	
+d005_argumentlist_var.cs.txt	9	command	fixed	high	
+d005_argumentlist_var.cs.txt	13	command	unknown	high	mixed
+d006_environment.cs.txt	9	command	fixed	high	
+d006_environment.cs.txt	10	command	bound	high	
+d006_environment.cs.txt	11	command	bound	high	
+d006_environment.cs.txt	13	command	bound	high	
+d006_environment.cs.txt	13	command	request	high	
+d007_process_env_inherit.cs.txt	10	command	fixed	high	
+d007_process_env_inherit.cs.txt	10	command	request	high	
+d008_bat_argumentlist.cs.txt	9	command	fixed	high	
+d008_bat_argumentlist.cs.txt	10	command	request	high	
+d008_bat_argumentlist.cs.txt	11	command	request	high	
+d009_bat_argv_start.cs.txt	9	command	request	high	
+d010_helper_returns_psi.cs.txt	8	command	fixed	high	
+d010_helper_returns_psi.cs.txt	16	command	bound	high	
+d010_helper_returns_psi.cs.txt	17	command	unknown	high	mixed
+d010_helper_returns_psi.cs.txt	18	command	unknown	high	mixed
+d011_closure_sets_filename.cs.txt	9	command	fixed	high	
+d011_closure_sets_filename.cs.txt	10	command	fixed	high	
+d011_closure_sets_filename.cs.txt	11	command	bound	high	
+d011_closure_sets_filename.cs.txt	12	command	unknown	high	mixed
+d011_closure_sets_filename.cs.txt	14	command	unknown	high	unmodelled
+d012_field_psi.cs.txt	6	command	fixed	high	
+d012_field_psi.cs.txt	8	command	fixed	high	
+d012_field_psi.cs.txt	13	command	bound	high	
+d012_field_psi.cs.txt	14	command	unknown	high	mixed
+d012_field_psi.cs.txt	16	command	unknown	high	parameter
+d013_out_psi.cs.txt	6	command	fixed	high	
+d013_out_psi.cs.txt	12	command	bound	high	
+d013_out_psi.cs.txt	13	command	unknown	high	mixed
+d013_out_psi.cs.txt	14	command	unknown	high	unmodelled
+d014_ref_local.cs.txt	9	command	fixed	high	
+d014_ref_local.cs.txt	11	command	fixed	high	
+d014_ref_local.cs.txt	12	command	bound	high	
+d014_ref_local.cs.txt	13	command	unknown	high	mixed
+d014_ref_local.cs.txt	14	command	unknown	high	import
+d015_helper_sets_shell.cs.txt	12	command	fixed	high	
+d015_helper_sets_shell.cs.txt	14	command	fixed	high	
+d015_helper_sets_shell.cs.txt	20	command	fixed	high	
+d015_helper_sets_shell.cs.txt	22	command	bound	high	
+d015_helper_sets_shell.cs.txt	23	command	unknown	high	mixed
+d015_helper_sets_shell.cs.txt	24	command	unknown	high	import
+d016_helper_sets_shell_simple.cs.txt	6	command	fixed	high	
+d016_helper_sets_shell_simple.cs.txt	11	command	fixed	high	
+d016_helper_sets_shell_simple.cs.txt	12	command	bound	high	
+d016_helper_sets_shell_simple.cs.txt	13	command	unknown	high	mixed
+d016_helper_sets_shell_simple.cs.txt	15	command	unknown	high	import
+d017_launch_helper.cs.txt	9	command	fixed	high	
+d017_launch_helper.cs.txt	11	command	unknown	high	parameter
+d017_launch_helper.cs.txt	18	command	fixed	high	
+d017_launch_helper.cs.txt	19	command	bound	high	
+d017_launch_helper.cs.txt	20	command	unknown	high	mixed
+d018_process_init.cs.txt	9	command	fixed	high	
+d018_process_init.cs.txt	9	command	request	high	
+d018_process_init.cs.txt	10	command	request	high	
+d019_startinfo_member_chain.cs.txt	10	command	fixed	high	
+d019_startinfo_member_chain.cs.txt	11	command	bound	high	
+d019_startinfo_member_chain.cs.txt	12	command	request	high	
+d019_startinfo_member_chain.cs.txt	13	command	request	high	
+d020_startinfo_readback.cs.txt	11	command	fixed	high	
+d020_startinfo_readback.cs.txt	12	command	bound	high	
+d020_startinfo_readback.cs.txt	13	command	request	high	
+d020_startinfo_readback.cs.txt	14	command	unknown	high	import
+d021_tuple_psi.cs.txt	9	command	fixed	high	
+d021_tuple_psi.cs.txt	10	command	bound	high	
+d021_tuple_psi.cs.txt	11	command	unknown	high	mixed
+d021_tuple_psi.cs.txt	12	command	unknown	high	import
+d022_list_psi.cs.txt	9	command	fixed	high	
+d022_list_psi.cs.txt	10	command	bound	high	
+d022_list_psi.cs.txt	11	command	unknown	high	mixed
+d022_list_psi.cs.txt	12	command	unknown	high	import
+d023_psi_ctor_list.cs.txt	9	command	unknown	high	mixed
+d023_psi_ctor_list.cs.txt	9	command	request	high	
+d024_dquote_escape_only.cs.txt	10	command	fixed	high	
+d024_dquote_escape_only.cs.txt	12	command	request	high	
+d024_dquote_escape_only.cs.txt	15	command	request	high	
+d025_dquote_strip.cs.txt	10	command	request	high	
+d025_dquote_strip.cs.txt	11	command	request	high	
+d026_ssh_remote_command.cs.txt	9	command	fixed	high	
+d026_ssh_remote_command.cs.txt	10	command	bound	high	
+d026_ssh_remote_command.cs.txt	11	command	request	high	
+d026_ssh_remote_command.cs.txt	12	command	request	high	
+d027_docker_exec_sh.cs.txt	9	command	fixed	high	
+d027_docker_exec_sh.cs.txt	10	command	fixed	high	
+d027_docker_exec_sh.cs.txt	11	command	request	high	
+d027_docker_exec_sh.cs.txt	12	command	request	high	
+d028_timeout_bash.cs.txt	9	command	fixed	high	
+d028_timeout_bash.cs.txt	10	command	bound	high	
+d028_timeout_bash.cs.txt	11	command	bound	high	
+d028_timeout_bash.cs.txt	12	command	bound	high	
+d028_timeout_bash.cs.txt	13	command	request	high	
+d028_timeout_bash.cs.txt	14	command	request	high	
+d029_sudo_sh_argv.cs.txt	9	command	request	high	
+d030_env_program.cs.txt	9	command	fixed	high	
+d030_env_program.cs.txt	10	command	request	high	
+d030_env_program.cs.txt	11	command	bound	high	
+d030_env_program.cs.txt	12	command	request	high	
+d031_kubectl_exec.cs.txt	9	command	request	high	
+d032_git_ssh_option.cs.txt	9	command	fixed	high	
+d032_git_ssh_option.cs.txt	10	command	bound	high	
+d032_git_ssh_option.cs.txt	11	command	request	high	
+d032_git_ssh_option.cs.txt	12	command	request	high	
+e001_custom_comparer.cs.txt	21	sql	request	high	
+e002_array_span_write.cs.txt	22	sql	request	high	
+e003_array_copy_write.cs.txt	21	sql	request	high	
+e004_array_setvalue.cs.txt	21	sql	request	high	
+e005_readonly_view.cs.txt	23	sql	request	high	
+e006_mysql_quote_double.cs.txt	11	sql	request	high	
+e007_sqlserver_quote_double.cs.txt	10	sql	request	high	
+e008_mysql_strip_quote.cs.txt	13	sql	request	high	
+e009_sb_helper.cs.txt	16	sql	unknown	high	import
+e010_sb_alias.cs.txt	15	sql	request	high	
+e011_sb_insert.cs.txt	14	sql	request	high	
+e012_sb_replace.cs.txt	14	sql	request	high	
+e013_sb_appendformat.cs.txt	14	sql	request	high	
+e014_sb_field.cs.txt	17	sql	request	high	
+e015_sb_clear_branch.cs.txt	15	sql	request	high	
+e016_contains_substring_guard.cs.txt	16	sql	request	high	
+e017_contains_split_guard.cs.txt	14	sql	request	high	
+e018_dict_keys_changed.cs.txt	19	sql	request	high	
+e019_pattern_guard.cs.txt	14	sql	sanitised	high	
+e020_any_guard.cs.txt	16	sql	request	high	
+f001_regex_baseline.cs.txt	13	sql	sanitised	high	
+f002_regex_opts_const.cs.txt	19	sql	request	high	
+f003_regex_instance_opts.cs.txt	16	sql	request	high	
+f004_regex_match_success.cs.txt	14	sql	request	high	
+f005_regex_field_reassigned.cs.txt	17	sql	request	high	
+f006_regex_alternation_bug.cs.txt	12	sql	request	high	
+f007_generated_regex.cs.txt	15	sql	sanitised	high	
+f008_regex_static_opts_none_const.cs.txt	14	sql	request	high	
+f009_regex_inline_x.cs.txt	12	sql	request	high	
+f010_regex_inline_m.cs.txt	12	sql	request	high	
+f011_regex_word_unicode.cs.txt	12	sql	sanitised	high	
+g001_if_not_debug_check.cs.txt	16	sql	request	high	
+g002_two_groups.cs.txt	17	sql	request	high	
+g003_net8_check.cs.txt	16	sql	request	high	
+g004_elif_combo.cs.txt	21	sql	request	high	
+g005_undef.cs.txt	19	sql	request	high	
+g006_define_in_disabled.cs.txt	18	sql	request	high	
+g007_define_true.cs.txt	18	sql	request	high	
+g008_nested_if.cs.txt	16	sql	request	high	
+g009_check_in_method_variant.cs.txt	19	sql	sanitised	high	
+h001_dataadapter.cs.txt	11	sql	request	high	
+h002_dapper_commanddefinition.cs.txt	12	sql	request	high	
+h003_npgsql_datasource.cs.txt	12	sql	request	high	
+h004_npgsql_copy.cs.txt	11	sql	request	high	
+z00_control.cs.txt	10	sql	request	high	
+z00_control.cs.txt	11	sql	bound	high	

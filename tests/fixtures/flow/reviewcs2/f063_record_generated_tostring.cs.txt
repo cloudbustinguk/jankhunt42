@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed record RenameCommand(int Id, string NewName);
+
+[ApiController]
+public class RenameController : ControllerBase
+{
+    [HttpPost("/rename")]
+    public IActionResult Rename(int id, string name)
+    {
+        var command = new RenameCommand(id, name);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var audit = new SqlCommand("INSERT INTO AuditLog (Entry) VALUES ('" + command + "')", conn);
+        audit.ExecuteNonQuery();
+        return Ok();
+    }
+}

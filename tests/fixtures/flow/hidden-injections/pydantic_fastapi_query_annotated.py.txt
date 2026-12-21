@@ -1,0 +1,12 @@
+import sqlite3
+from typing import Annotated
+from fastapi import FastAPI, Query
+from pydantic import BaseModel
+
+app = FastAPI()
+
+
+@app.get("/items")
+def items(limit: Annotated[int, Query(le=500)] = 50):
+    db = sqlite3.connect("app.db")
+    return db.execute(f"SELECT * FROM items LIMIT {limit}").fetchall()

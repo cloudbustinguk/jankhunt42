@@ -1,0 +1,30 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class User { public int Id { get; set; } public string Name { get; set; } = ""; }
+public class AppDb : DbContext { public DbSet<User> Users => Set<User>(); }
+
+public class UsersController : ControllerBase
+{
+    private readonly AppDb _db;
+    public UsersController(AppDb db) { _db = db; }
+
+    [HttpGet("/users")]
+    public IActionResult Find(string name, string order)
+    {
+        FormattableString sql = $"SELECT * FROM Users WHERE Name = {name} ORDER BY {order}";
+        return Ok(_db.Users.FromSql(sql).ToList());
+    }
+
+    [HttpGet("/users2")]
+    public IActionResult Find2(string order)
+    {
+        return Ok(_db.Users.FromSql($"SELECT * FROM Users ORDER BY {order}").ToList());
+    }
+
+    [HttpGet("/users3")]
+    public IActionResult Find3(string col)
+    {
+        return Ok(_db.Database.ExecuteSqlRaw("UPDATE Users SET " + col + " = {0}", 1));
+    }
+}

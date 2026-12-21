@@ -1,0 +1,14 @@
+import sqlite3
+from flask import Flask
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/post/<int:ident>")
+@app.route("/post/by-slug/<ident>")
+def post(ident):
+    return str(conn.execute("SELECT * FROM post WHERE ident = '%s'" % ident).fetchall())
+
+@app.route("/", defaults={"path": ""})
+@app.route("/<path:path>")
+def catch_all(path):
+    return str(conn.execute("SELECT * FROM page WHERE path = '%s'" % path).fetchall())

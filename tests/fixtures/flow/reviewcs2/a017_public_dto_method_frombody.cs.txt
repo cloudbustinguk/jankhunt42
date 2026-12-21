@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class PageQuery
+{
+    public string Sort { get; set; } = "Id";
+    public string OrderClause() => "ORDER BY " + Sort;
+}
+
+[ApiController]
+public class UsersController : ControllerBase
+{
+    [HttpPost("/users/page")]
+    public IActionResult Page([FromBody] PageQuery q)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Id FROM Users " + q.OrderClause(), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

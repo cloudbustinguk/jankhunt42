@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static object? Query(string where, string order)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + where + " ORDER BY " + order, conn);
+        return cmd.ExecuteScalar();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort) => Ok(Query(where: "Published = 1", sort));
+}

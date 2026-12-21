@@ -4326,6 +4326,13 @@ def _shutil_unpack_call(text: str) -> "re.Pattern[str]":
     return re.compile("|".join(calls))
 
 
+@check("flow_path")
+def flow_path(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH113 has no pattern: the value-flow reading makes each of its findings (jh_flowwire, READING_RULES), a call
+    the reading proves request input reaches the path of. (The rule is not shipped: jh_rules.PATH_TRAVERSAL.)"""
+    return []
+
+
 @check("unsafe_extract")
 def unsafe_extract(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
@@ -4475,11 +4482,13 @@ def nonsecurity_hashes(sf: SourceFile) -> Dict[int, Set[int]]:
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
                 and isinstance(call.func.value, ast.Name) and call.func.value.id == "hashlib"):
             continue
-        if call.func.attr == "new" and call.args and isinstance(call.args[0], ast.Constant):
-            algorithm = call.args[0].value
+        if call.func.attr == "new":
+            named = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "name"), None)
+            algorithm = named.value if isinstance(named, ast.Constant) else None
         else:
             algorithm = call.func.attr
-        if algorithm in ("md5", "sha1") and _constant_keyword(call, ("usedforsecurity",), False):
+        if isinstance(algorithm, str) and algorithm.lower() in ("md5", "sha1") and \
+                _constant_keyword(call, ("usedforsecurity",), False):
             raw = sf.raw[call.lineno - 1]
             # The syntax tree uses UTF-8 byte offsets and omits the initial byte order mark.
             bom = int(call.lineno == 1 and raw.startswith("\ufeff"))
@@ -5006,6 +5015,64 @@ def _litellm_default_lines(sf: SourceFile) -> List[int]:
             if "LITELLM_MASTER_KEY" in line and "LITELLM_MASTER_KEY=" + _LITELLM_DEFAULT in _command_assignments(line):
                 out.append(i + 1)
     return sorted(set(out))
+
+
+_COOKIE_SETTERS = frozenset(("set_cookie", "set_signed_cookie"))
+_COOKIE_SECURE_SETTING = re.compile(r"(?:SESSION|CSRF|REMEMBER|LANGUAGE)_COOKIE_SECURE")
+
+
+@check("cookie_not_secure")
+def cookie_not_secure(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH164: a cookie set with secure=False, or a framework's Secure setting for a cookie (Django and Flask's
+    SESSION_/CSRF_/REMEMBER_/LANGUAGE_COOKIE_SECURE) set to False, as an assignment, a dictionary entry or a keyword.
+    Only the constant False counts: a variable, an expression or a function's default parameter is not reported."""
+    if sf.lang != "python" or ("secure" not in sf.text and "SECURE" not in sf.text):
+        return []
+    tree = _python_tree(sf)
+    if tree is None:
+        return []
+    out: List[Finding] = []
+    seen: Set[Tuple[int, int]] = set()
+
+    def is_false(node: Optional[ast.AST]) -> bool:
+        return isinstance(node, ast.Constant) and node.value is False
+
+    def setting(node: Optional[ast.AST]) -> Optional[str]:
+        name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else \
+            node.slice.value if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) else \
+            node.value if isinstance(node, ast.Constant) else None
+        return name if isinstance(name, str) and _COOKIE_SECURE_SETTING.fullmatch(name) else None
+
+    def add(node: ast.AST, message: str) -> None:
+        if (node.lineno, node.col_offset) in seen:
+            return
+        seen.add((node.lineno, node.col_offset))
+        raw = sf.raw[node.lineno - 1] if 0 < node.lineno <= len(sf.raw) else ""
+        bom = int(node.lineno == 1 and raw.startswith("\ufeff"))   # the tree counts UTF-8 bytes, after any BOM
+        column = bom + len(raw[bom:].encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))
+        out.append(make_finding(rule, sf, node.lineno, column=column + 1, message=message))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+            if name in _COOKIE_SETTERS and _constant_keyword(node, ("secure",), False):
+                add(node, "This cookie is set with secure=False, so the browser also sends it over plain HTTP.")
+            for kw in node.keywords:
+                if kw.arg and setting(ast.Constant(kw.arg)) and is_false(kw.value):
+                    add(kw, "%s=False: the browser also sends this cookie over plain HTTP." % kw.arg)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and is_false(node.value):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                name = setting(target)
+                if name:
+                    add(target, "%s is set to False: the browser also sends this cookie over plain HTTP." % name)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                name = setting(key)
+                if name and is_false(value):
+                    add(key, "%s is set to False: the browser also sends this cookie over plain HTTP." % name)
+    out.sort(key=lambda f: (f.line, f.column))
+    return out
 
 
 @check("litellm_default_key")

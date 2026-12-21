@@ -1,0 +1,15 @@
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public async Task<IActionResult> Get(string title, CancellationToken ct)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var def = new CommandDefinition("SELECT Body FROM Docs WHERE Title = '" + title + "'", cancellationToken: ct);
+        var rows = await conn.QueryAsync<string>(def);
+        return Ok(rows);
+    }
+}

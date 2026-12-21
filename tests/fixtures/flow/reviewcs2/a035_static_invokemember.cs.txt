@@ -1,0 +1,27 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Maintenance
+{
+    public static object? Run(string task, string arg) =>
+        typeof(Maintenance).InvokeMember(task, BindingFlags.InvokeMethod | BindingFlags.NonPublic | BindingFlags.Static,
+                                         null, null, new object[] { arg });
+
+    public static object? Nightly() => Reindex("Orders");
+
+    private static object? Reindex(string table)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("ALTER INDEX ALL ON " + table + " REBUILD", conn);
+        return cmd.ExecuteNonQuery();
+    }
+}
+
+[ApiController]
+public class MaintenanceController : ControllerBase
+{
+    [HttpPost("/maintenance/{task}")]
+    public IActionResult Post(string task, string arg) => Ok(Maintenance.Run(task, arg));
+}

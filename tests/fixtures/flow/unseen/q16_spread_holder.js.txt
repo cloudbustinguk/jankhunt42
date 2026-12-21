@@ -1,0 +1,3 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import url from 'url'; import cp from 'child_process'; import _ from 'lodash';
+const STORE = {};
+app.get('/x', (req, res) => { const box = { ...{ q: req.query } }; if (!/^[0-9]+$/.test(req.query.id)) return; Object.assign(box.q, { id: req.headers.x }); pool.query('SELECT ' + req.query.id); });

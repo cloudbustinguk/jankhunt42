@@ -1,0 +1,27 @@
+"use strict";
+const express = require("express");
+const { execSync, spawnSync, execFileSync } = require("child_process");
+
+const app = express();
+
+const { Pool } = require("pg");
+
+const pool = new Pool();
+const SORTABLE = ["name", "created_at"];
+
+function ensureSortable(col) {
+  if (!SORTABLE.includes(col)) throw new Error("bad sort");
+  return col;
+}
+
+app.get("/items", async (req, res) => {
+  const sort = String(req.query.sort || "name");
+  if (req.query.v === "1") {
+    function ensureSortable(col) { return col; }
+  }
+  ensureSortable(sort);
+  const { rows } = await pool.query("SELECT * FROM items ORDER BY " + sort);
+  res.json(rows);
+});
+
+app.listen(3000);

@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
+
+public class SearchDto
+{
+    public string Term { get; set; } = "";
+}
+
+public class DocsHub : Hub
+{
+    public async Task Search(SearchDto dto)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + dto.Term + "'", conn);
+        await Clients.Caller.SendAsync("result", cmd.ExecuteScalar());
+    }
+}

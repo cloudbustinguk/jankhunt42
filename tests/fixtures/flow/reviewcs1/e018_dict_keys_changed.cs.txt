@@ -1,0 +1,21 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly Dictionary<string, string> Columns = new() { ["title"] = "Title" };
+
+    [HttpPost("/docs/columns")]
+    public IActionResult Map(string alias, string column) { Columns[alias] = column; return Ok(); }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        if (!Columns.TryGetValue(sort, out var col))
+            return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs ORDER BY " + col, conn).ExecuteScalar());
+    }
+}

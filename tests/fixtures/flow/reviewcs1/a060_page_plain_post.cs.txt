@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+public class SearchModel : PageModel
+{
+    public object? Result { get; private set; }
+
+    public void OnGet() => OnPostAsync("index").Wait();
+
+    public async Task OnPostAsync(string q)
+    {
+        await using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        Result = await new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + q + "'", conn).ExecuteScalarAsync();
+    }
+}

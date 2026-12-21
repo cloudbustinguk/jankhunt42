@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class Itemscontroller
+{
+    [HttpGet("/items")]
+    public string Search(string term)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT * FROM Items WHERE Name = '" + term + "'", conn);
+        return cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+
+    [HttpGet("/items/all")]
+    public string All() => Search("");
+}

@@ -1,0 +1,12 @@
+const express = require("express");
+const { spawnSync } = require("child_process");
+
+const app = express();
+
+app.get("/page", (req, res) => {
+  const env = { ...process.env, PAGE: req.query.page };
+  const out = spawnSync("bash", ["-c", "sed -n \"$(( (PAGE - 1) * 50 + 1 )),+49p\" /srv/data/items.txt"], { env });
+  res.send(String(out.stdout));
+});
+
+app.listen(3000);

@@ -306,6 +306,7 @@ def run_scan(args: argparse.Namespace, spinner: Optional[Spinner] = None,
         own_organisations=getattr(args, "own_organisations", None),
         imported=jh_import.findings(args.imports, str(root), sources, args.max_file_bytes)
         if getattr(args, "imports", None) else None,
+        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),
     )
     result = scan_sources(sources, opts)              # its set_aside carries the files a structured check could not parse
     config_suppressed = int(result.set_aside.get("config", 0)) if cfg.source else 0
@@ -459,15 +460,19 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
                     "tags": list(f.tags) + jh_frameworks.owasp(f.rule),     # OWASP risk IDs, for code scanning filters
                 },
             }
+        uri = urllib.parse.quote(fs_bytes(f.path.replace(os.sep, "/")), safe="/")
+        # request input's path, where the reading found one: viewers show it as the alert's path
+        flows = jh_review.sarif_code_flows(uri, f.extra.get("flow") if isinstance(f.extra, dict) else None)
         results.append({
             "ruleId": f.rule,
             # a minor finding the code's own comment calls deliberate is a note, ranked low (jh_review.AUTHOR_SAYS_RANK)
             "level": "note" if f.author_says() else levels.get(f.severity, "note"),
             **({"rank": jh_review.AUTHOR_SAYS_RANK} if f.author_says() else {}),
             "message": {"text": f.message or f.title},
+            **({"codeFlows": flows} if flows else {}),
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": urllib.parse.quote(fs_bytes(f.path.replace(os.sep, "/")), safe="/")},
+                    "artifactLocation": {"uri": uri},
                     "region": {
                         "startLine": max(1, f.line),
                         "startColumn": max(1, f.column),
@@ -478,7 +483,7 @@ def _sarif(result: ScanResult, notes: Sequence[str] = (), set_aside: Optional[Di
             # a rule that can fire twice on one line adds the column, so two calls on a line are two alerts; every
             # other rule keeps the identity it always had
             "partialFingerprints": {"jankhunt42": ("%s:%s:%d:%d" % (f.rule, f.path, f.line, f.column)
-                                                   if f.rule in ("JH107", "JH126", "JH204")
+                                                   if f.rule in jh_rules.PER_CALL_RULES
                                                    else "%s:%s:%d" % (f.rule, f.path, f.line))},
             "properties": {
                 "severity": f.severity,
@@ -1150,6 +1155,11 @@ def cmd_hook_stop(args: argparse.Namespace) -> int:
     return jh_hooks.stop(args)
 
 
+def cmd_hook_edit(args: argparse.Namespace) -> int:
+    import jh_hooks
+    return jh_hooks.edit(args)
+
+
 def cmd_hook_start(args: argparse.Namespace) -> int:
     import jh_hooks
     return jh_hooks.start(args)
@@ -1284,6 +1294,11 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     return jh_selftest.main(args)
 
 
+def cmd_app(args: argparse.Namespace) -> int:
+    import jh_app                      # loaded only for this command: the webhook server and HTTP client stay out
+    return jh_app.main(args)           # of every other command's start-up
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="jankhunt42",
@@ -1309,6 +1324,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-inline-ignore", action="store_true",
                         help="report findings that `jankhunt42: ignore` comments in the code would hide (the report "
                              "always counts them)")
+        sp.add_argument("--include-fixed-text", action="store_true",
+                        help="list JH102, JH103 and JH104 findings whose text was proven fixed (the report always "
+                             "counts them)")
         sp.add_argument("--ignore-ci", action="store_true",
                         help="set aside the rules that read only CI configuration (GitHub Actions, GitLab CI): listed in the report as "
                              "ignored rules, never a path filter; JH708 (an AI agent in a workflow reading untrusted text) stays")
@@ -1394,6 +1412,9 @@ def build_parser() -> argparse.ArgumentParser:
     filters.add_argument("--rule", action="append", help="filter rule id (repeatable)")
     filters.add_argument("--ignore-rule", action="append", metavar="JHxxx", type=_rule_list,
                          help="set a rule aside (repeatable, or comma-separated): not reported or gated on")
+    filters.add_argument("--no-inline-ignore", action="store_true",
+                         help="report findings that `jankhunt42: ignore` comments in the code would hide, each marked "
+                              "with the comment's line; they count in --fail-on like any other")
     filters.add_argument("--ignore-ci", action="store_true",
                          help="set aside the rules that read only CI configuration (GitHub Actions, GitLab CI): listed in the report as "
                               "ignored rules, never a path filter; JH708 (an AI agent in a workflow reading untrusted text) stays")
@@ -1401,6 +1422,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="a site ruleset (jankhunt.ruleset.v1): your own rules, and shipped rules set aside or "
                               "re-rated (repeatable; references/rulesets.md)")
     filters.add_argument("--exclude", action="append", help="glob to exclude (repeatable)")
+    filters.add_argument("--include-fixed-text", action="store_true",
+                         help="list JH102, JH103 and JH104 findings whose text was proven fixed (the report always "
+                              "counts them)")
     filters.add_argument("--import", dest="import_files", action="append", metavar="FILE.sarif",
                          help="add another tool's findings from a SARIF 2.1.0 file (repeatable; references/import.md)")
     gates.add_argument("--coverage", dest="coverage_files", action="append", metavar="FILE",
@@ -1562,8 +1586,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_sandbox_opts(sp)
     sp.set_defaults(func=cmd_sandbox)
 
-    sp = sub.add_parser("hook", help="agent hooks: an end-of-turn check and session-start guardrails "
-                                     "(Claude Code, Codex, others)")
+    sp = sub.add_parser("hook", help="agent hooks: an end-of-turn check, a check after each change, and "
+                                     "session-start guardrails (Claude Code, Codex, others)")
     hook_cmds = sp.add_subparsers(dest="hook_command", required=True, metavar="ACTION")
     hstop = hook_cmds.add_parser("stop", help="review what the agent changed; keep it working while a problem "
                                               "at or above --fail-on remains (a round cap ends loops)")
@@ -1573,6 +1597,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                                         "agent may stop anyway (default 3)")
     hstop.add_argument("--format", default="claude", choices=("claude", "codex", "plain"))
     hstop.set_defaults(func=cmd_hook_stop)
+    hedit = hook_cmds.add_parser("edit", help="after a tool call: review the files that changed since the last "
+                                              "check and tell the agent about problems it was not told of yet")
+    hedit.add_argument("path", nargs="?", default=None, help="repository (default: the agent's cwd, then .)")
+    hedit.add_argument("--fail-on", default="major", choices=("critical", "major", "minor", "info"))
+    hedit.add_argument("--format", default="claude", choices=("claude", "codex", "plain"))
+    hedit.set_defaults(func=cmd_hook_edit)
     hstart = hook_cmds.add_parser("start", help="a short briefing for the agent: what the repository reaches and "
                                                 "what not to widen (names only, never values)")
     hstart.add_argument("path", nargs="?", default=None)
@@ -1603,6 +1633,73 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--html", action="store_true", help="self-contained offline HTML report")
     evaluate.add_argument("--no-color", action="store_true")
     evaluate.set_defaults(func=cmd_agent_fuzz_evaluate)
+
+    sp = sub.add_parser("app", help="a self-hosted GitHub App: on each pull request, a check run, annotations on "
+                                    "changed lines and one comment (references/app.md)")
+    app_cmds = sp.add_subparsers(dest="app_command", required=True, metavar="ACTION")
+
+    def add_app_review(p, config_only=False):
+        p.add_argument("--config-dir", metavar="DIR",
+                       help="the App's settings, key and state (default: ~/.config/jankhunt42-app)")
+        if config_only:
+            return
+        p.add_argument("--fail-on", choices=SEVERITIES,
+                       help="severity that fails the check run (default: the config's, else major)")
+        p.add_argument("--include-withdrawn", action="store_true", default=None,
+                       help="let withdrawn readings fail the check run (they never do by default)")
+        p.add_argument("--logo-url", metavar="URL",
+                       help="an https address of the logo (default: this release's logo on GitHub)")
+        p.add_argument("--no-images", action="store_true",
+                       help="post no image, for a GitHub Enterprise Server that cannot reach github.com")
+        p.add_argument("--honour-ignore-comments", action="store_true", default=None,
+                       help="let `jankhunt42: ignore` comments keep findings on the lines a pull request adds out "
+                            "of the gate (by default none does by itself, an old comment over a moved line included: "
+                            "only an acceptance in a review does; either way the findings are listed)")
+        p.add_argument("--accept-from", choices=("write", "admin", "none"), default=None,
+                       help="who may accept, in a review of a pull request, a finding an ignore comment would hide: "
+                            "people other than its author with write access (the default) or admin access, or "
+                            "nobody")
+        p.add_argument("--author-bypass", choices=("admin", "none"), default=None,
+                       help="whether the author of a pull request may accept such a finding in a review of their own "
+                            "as an admin of the repository, recorded as a bypass (admin, the default), or never "
+                            "(none)")
+        p.add_argument("--max-repo-mb", type=_positive_int, metavar="MB",
+                       help="refuse a repository GitHub states is larger (default 2048)")
+        p.add_argument("--max-changed-files", type=_positive_int, metavar="N",
+                       help="refuse a pull request that changes more files (default 3000)")
+        p.add_argument("--max-added-lines", type=_positive_int, metavar="N",
+                       help="refuse a pull request that adds more lines (default 200000)")
+        p.set_defaults(func=cmd_app)
+
+    app = app_cmds.add_parser("poll", help="review open pull requests every few minutes; needs no public address")
+    add_app_review(app)
+    app.add_argument("--interval", type=float, default=2.0, metavar="MINUTES",
+                     help="minutes between passes (default 2)")
+    app.add_argument("--once", action="store_true", help="one pass, then exit")
+    app = app_cmds.add_parser("serve", help="receive GitHub's webhooks and review as they arrive")
+    add_app_review(app)
+    app.add_argument("--host", default="127.0.0.1",
+                     help="address to listen on (default 127.0.0.1; put a TLS proxy in front)")
+    app.add_argument("--port", type=int, default=8742, help="port to listen on (default 8742)")
+    app.add_argument("--path", default="/webhook", help="the webhook's path (default /webhook)")
+    app = app_cmds.add_parser("register", help="write a page that registers the App on GitHub, then store what "
+                                               "GitHub returns with --code")
+    add_app_review(app, config_only=True)
+    app.add_argument("--org", metavar="NAME", help="register the App for this organisation (default: your account)")
+    app.add_argument("--name", metavar="NAME", help="the App's name on GitHub (default: jankhunt42-<org>)")
+    app.add_argument("--github-url", default="https://github.com", metavar="URL",
+                     help="a GitHub Enterprise Server address (default https://github.com)")
+    app.add_argument("--webhook-url", metavar="URL",
+                     help="the public https address of `app serve` (default: none, for poll mode)")
+    app.add_argument("--redirect-url", default="http://127.0.0.1/jankhunt42-app-registered", metavar="URL",
+                     help="where GitHub sends your browser with the code (nothing needs to listen there)")
+    app.add_argument("--code", metavar="CODE", help="the code GitHub returned: store the App's id, key and secret")
+    app.set_defaults(func=cmd_app)
+    app = app_cmds.add_parser("review-once", help="review one pull request now and post the results")
+    add_app_review(app)
+    app.add_argument("--repo", required=True, metavar="OWNER/NAME")
+    app.add_argument("--pr", required=True, type=int, metavar="N")
+    app.add_argument("--dry-run", action="store_true", help="print the comment and post nothing")
 
     sp = sub.add_parser("selftest", help="self-assurance: tests, oracles, fuzzing, dogfood map/passport")
     sp.add_argument("--full", action="store_true",

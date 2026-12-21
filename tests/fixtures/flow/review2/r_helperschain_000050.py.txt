@@ -1,0 +1,256 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect('a.db')
+
+def f0(s):
+    return conn.execute(s).fetchall()
+
+def f1(s):
+    if s:
+        return f0(s + ' ')
+    return f0(s)
+
+def f2(s):
+    if s:
+        return f1(s + ' ')
+    return f0(s)
+
+def f3(s):
+    if s:
+        return f2(s + ' ')
+    return f1(s)
+
+def f4(s):
+    if s:
+        return f3(s + ' ')
+    return f2(s)
+
+def f5(s):
+    if s:
+        return f4(s + ' ')
+    return f3(s)
+
+def f6(s):
+    if s:
+        return f5(s + ' ')
+    return f4(s)
+
+def f7(s):
+    if s:
+        return f6(s + ' ')
+    return f5(s)
+
+def f8(s):
+    if s:
+        return f7(s + ' ')
+    return f6(s)
+
+def f9(s):
+    if s:
+        return f8(s + ' ')
+    return f7(s)
+
+def f10(s):
+    if s:
+        return f9(s + ' ')
+    return f8(s)
+
+def f11(s):
+    if s:
+        return f10(s + ' ')
+    return f9(s)
+
+def f12(s):
+    if s:
+        return f11(s + ' ')
+    return f10(s)
+
+def f13(s):
+    if s:
+        return f12(s + ' ')
+    return f11(s)
+
+def f14(s):
+    if s:
+        return f13(s + ' ')
+    return f12(s)
+
+def f15(s):
+    if s:
+        return f14(s + ' ')
+    return f13(s)
+
+def f16(s):
+    if s:
+        return f15(s + ' ')
+    return f14(s)
+
+def f17(s):
+    if s:
+        return f16(s + ' ')
+    return f15(s)
+
+def f18(s):
+    if s:
+        return f17(s + ' ')
+    return f16(s)
+
+def f19(s):
+    if s:
+        return f18(s + ' ')
+    return f17(s)
+
+def f20(s):
+    if s:
+        return f19(s + ' ')
+    return f18(s)
+
+def f21(s):
+    if s:
+        return f20(s + ' ')
+    return f19(s)
+
+def f22(s):
+    if s:
+        return f21(s + ' ')
+    return f20(s)
+
+def f23(s):
+    if s:
+        return f22(s + ' ')
+    return f21(s)
+
+def f24(s):
+    if s:
+        return f23(s + ' ')
+    return f22(s)
+
+def f25(s):
+    if s:
+        return f24(s + ' ')
+    return f23(s)
+
+def f26(s):
+    if s:
+        return f25(s + ' ')
+    return f24(s)
+
+def f27(s):
+    if s:
+        return f26(s + ' ')
+    return f25(s)
+
+def f28(s):
+    if s:
+        return f27(s + ' ')
+    return f26(s)
+
+def f29(s):
+    if s:
+        return f28(s + ' ')
+    return f27(s)
+
+def f30(s):
+    if s:
+        return f29(s + ' ')
+    return f28(s)
+
+def f31(s):
+    if s:
+        return f30(s + ' ')
+    return f29(s)
+
+def f32(s):
+    if s:
+        return f31(s + ' ')
+    return f30(s)
+
+def f33(s):
+    if s:
+        return f32(s + ' ')
+    return f31(s)
+
+def f34(s):
+    if s:
+        return f33(s + ' ')
+    return f32(s)
+
+def f35(s):
+    if s:
+        return f34(s + ' ')
+    return f33(s)
+
+def f36(s):
+    if s:
+        return f35(s + ' ')
+    return f34(s)
+
+def f37(s):
+    if s:
+        return f36(s + ' ')
+    return f35(s)
+
+def f38(s):
+    if s:
+        return f37(s + ' ')
+    return f36(s)
+
+def f39(s):
+    if s:
+        return f38(s + ' ')
+    return f37(s)
+
+def f40(s):
+    if s:
+        return f39(s + ' ')
+    return f38(s)
+
+def f41(s):
+    if s:
+        return f40(s + ' ')
+    return f39(s)
+
+def f42(s):
+    if s:
+        return f41(s + ' ')
+    return f40(s)
+
+def f43(s):
+    if s:
+        return f42(s + ' ')
+    return f41(s)
+
+def f44(s):
+    if s:
+        return f43(s + ' ')
+    return f42(s)
+
+def f45(s):
+    if s:
+        return f44(s + ' ')
+    return f43(s)
+
+def f46(s):
+    if s:
+        return f45(s + ' ')
+    return f44(s)
+
+def f47(s):
+    if s:
+        return f46(s + ' ')
+    return f45(s)
+
+def f48(s):
+    if s:
+        return f47(s + ' ')
+    return f46(s)
+
+def f49(s):
+    if s:
+        return f48(s + ' ')
+    return f47(s)
+
+@app.route('/z')
+def z():
+    return str(f49('SELECT ' + request.args['q']))

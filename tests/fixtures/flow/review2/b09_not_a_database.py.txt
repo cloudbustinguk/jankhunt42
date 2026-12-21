@@ -1,0 +1,9 @@
+from flask import Flask, request
+from myapp.jobs import job_engine, worker_pool
+app = Flask(__name__)
+
+@app.route("/p")
+def page():
+    job_engine.execute(request.args["job"])
+    worker_pool.execute("resize " + request.args["size"])
+    return "ok"

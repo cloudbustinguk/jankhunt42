@@ -1,0 +1,19 @@
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class RefDictController : ControllerBase
+{
+    [HttpGet("/refdict")]
+    public IActionResult Get(string order)
+    {
+        var parts = new Dictionary<string, string> { ["select"] = "Id, Name", ["order"] = "Id" };
+        CollectionsMarshal.GetValueRefOrAddDefault(parts, "order", out _) = order;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + parts["select"] + " FROM People ORDER BY " + parts["order"], conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

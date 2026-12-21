@@ -1,0 +1,27 @@
+import sqlite3
+import subprocess
+import dataclasses
+from dataclasses import dataclass, field, asdict
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+def derived():
+    return field(init=False, default="name")
+
+
+@dataclass
+class Sort:
+    column: str = derived()
+    raw: str = "name"
+
+    def __post_init__(self):
+        self.column = self.raw.split(":")[0] if ":" in self.raw else "name"
+
+
+@app.get("/items")
+def items():
+    s = Sort(request.args.get("sort", "name"))
+    return {"rows": db.execute(f"SELECT * FROM items ORDER BY {s.raw}").fetchall()}

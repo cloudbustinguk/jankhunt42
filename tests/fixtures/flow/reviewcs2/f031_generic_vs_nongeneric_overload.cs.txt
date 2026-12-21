@@ -1,0 +1,26 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class Lookup
+{
+    public static object? Find(string name) => Run(name);
+
+    private static object? Run<T>(T key) => Exec("SELECT Name FROM Items WHERE Id = 0");
+
+    private static object? Run(string key) => Exec("SELECT Name FROM Items WHERE Name = '" + key + "'");
+
+    private static object? Exec(string sql)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(sql, conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+[ApiController]
+public class LookupController : ControllerBase
+{
+    [HttpGet("/lookup")]
+    public IActionResult Get(string name) => Ok(Lookup.Find(name));
+}

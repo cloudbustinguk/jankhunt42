@@ -1,0 +1,27 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+file sealed class Where
+{
+    private readonly string _text;
+    private Where(string text) { _text = text; }
+
+    public static Where All => new Where("1=1");
+    public static Where operator &(Where w, string clause) => new Where(w._text + " AND " + clause);
+
+    public string Sql => "WHERE " + _text;
+}
+
+[ApiController]
+public class TasksController : ControllerBase
+{
+    [HttpGet("/tasks")]
+    public IActionResult List(string owner)
+    {
+        var where = Where.All & ("Owner = '" + owner + "'");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Tasks " + where.Sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

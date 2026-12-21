@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
+
+public interface IDocClient { Task Result(object? body); }
+
+public class DocsHub : Hub<IDocClient>
+{
+    public async Task Search(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        await Clients.Caller.Result(cmd.ExecuteScalar());
+    }
+
+    public override Task OnConnectedAsync() => Search("welcome");
+}

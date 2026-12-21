@@ -1,0 +1,24 @@
+import sqlite3
+import string
+from flask import Flask, request, abort
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+COLUMNS = {"id": 1, "name": 2}
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    if not all(c in string.digits for c in x):
+        abort(400)
+    conn.execute("SELECT * FROM t WHERE id = " + x)
+    col = request.args["col"]
+    if col not in COLUMNS.keys():
+        abort(400)
+    conn.execute("SELECT " + col + " FROM t")
+    n = request.args["n"]
+    try:
+        int(n)
+    except ValueError:
+        abort(400)
+    conn.execute("SELECT * FROM t LIMIT " + n)
+    return "ok"

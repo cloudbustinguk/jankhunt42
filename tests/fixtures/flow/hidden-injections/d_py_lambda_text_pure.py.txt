@@ -1,0 +1,14 @@
+import os
+import subprocess
+from functools import partial
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+add = eval("lambda a, b: a + b")
+
+
+@app.get("/add")
+def run():
+    return {"r": add(request.args["a"], request.args["b"])}

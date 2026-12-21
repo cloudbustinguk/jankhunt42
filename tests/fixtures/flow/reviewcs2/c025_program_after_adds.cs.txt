@@ -1,0 +1,18 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class LateProgramController : ControllerBase
+{
+    [HttpPost("/late")]
+    public IActionResult Run(string script)
+    {
+        var psi = new ProcessStartInfo();
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(script);
+        psi.FileName = "/bin/sh";
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

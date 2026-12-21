@@ -4,6 +4,120 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- JH164: a cookie sent without the Secure flag (CWE-614, minor, mapped to CD-SEC-05). A Python `set_cookie` or
+  `set_signed_cookie` call given the constant `secure=False`, and a framework's Secure setting for a cookie
+  (`SESSION_`, `CSRF_`, `REMEMBER_` or `LANGUAGE_COOKIE_SECURE`) given the constant `False`, as an assignment, a
+  dictionary entry or a keyword argument. Read from the syntax tree: a variable, an expression, `secure=True`, a
+  function's own default parameter and a name inside a string or comment are not reported. Two such calls on one line
+  are two findings and two SARIF alerts.
+- `review --no-inline-ignore`, as on `scan`: findings that `jankhunt42: ignore` comments would hide are reported and
+  counted by `--fail-on`. With the switch, `scan` and `review` both mark each such finding with the line of the
+  comment (`extra.ignore_comment.line` in the JSON report), and the receipt's `repro` command adds the switch.
+- `jankhunt42 app`: a GitHub App you register and run yourself, one per organisation. It reviews each open pull
+  request with `review` and its gate and writes back a `jankhunt42` check run (success, failure, or neutral when the
+  review could not run), annotations on the added lines in batches of 50 with none dropped unsaid, and one summary
+  comment edited in place on each push. `poll` needs no inbound connection; `serve` takes signed webhooks;
+  `register` creates the App from a manifest page and stores its key readable by your account only;
+  `review-once --repo OWNER/NAME --pr N` reviews one pull request, with `--dry-run` to post nothing. The pull
+  request's commits are fetched by id without a checkout and nothing from them runs; tokens stay in memory and out
+  of command lines and logs; text from the pull request is escaped before it is posted. On a line the pull
+  request adds, an ignore comment silences nothing by itself: not one it adds or rewrites, not an old one over code it
+  writes (the line above, or an `ignore-file` comment), and not an old one over a line it only moved or re-indented,
+  since the code around that line may have changed. The App runs `review --no-inline-ignore`, counts what they would
+  hide and lists every kind under "🙈 Hidden by an ignore comment" with the comment's line linked and a moved line
+  labelled as such. `review` marks each such finding with whether the change adds the comment's line and whether the
+  base had the same finding under the same comment (`extra.ignore_comment.added`, `extra.ignore_comment.same_on_base`;
+  rule, level and code text, spacing aside, counted occurrence by occurrence). Someone with write access other than the
+  author can accept such a finding in a review of the pull request, with a line `jankhunt42 accept <name>` naming it;
+  the name stands for the finding's file, rule, level, code and comment, so an acceptance does not reach code changed
+  later. `accept_from` (`--accept-from`) narrows that to admins or turns it off. The author may accept their own
+  pull request's findings only as an admin of the repository, for repositories one person looks after; that is
+  labelled as a bypass wherever it shows, counted on its own line under set aside, and `author_bypass`
+  (`--author-bypass none`) turns it off. The App reads each person's access at every review, re-reviews when
+  acceptances change, and subscribes to `pull_request_review` for it.
+  `--honour-ignore-comments` obeys every comment, and still lists what they hide. Before anything is fetched it refuses, with a neutral check
+  run naming the limit and both numbers, a repository over `--max-repo-mb` (2048), a pull request over
+  `--max-changed-files` (3000) or `--max-added-lines` (200000), and a work folder with less free space than twice
+  the repository's size. [references/app.md](references/app.md) covers setup, permissions, what it posts, the
+  ignore-comment policy, the size limits and its security notes.
+- `jankhunt42 hook edit`: a check after each tool call. It reviews only the files whose content changed since its
+  last check, whichever tool changed them (an edit, a patch, a shell command), and tells the agent at once about a
+  problem it has not been told of in this session, as context after the tool's result, which stays as it was. A call
+  that changed nothing costs two git calls; at most 20 files are reviewed per call and the rest at the next one, with
+  the agent told how many are waiting. Files already changed when the session began are not taken for the agent's
+  work until it changes them. The end-of-turn check still holds the agent to every problem. `hook install` adds it
+  for Claude Code (after Edit, Write, MultiEdit, NotebookEdit and Bash) and Codex (after every tool it reports;
+  Codex runs a new hook only once you trust it in `/hooks`); `--format plain` exits 1 with the problems on stdout.
+
+### Fixed
+
+- Python value flow: a file where a generated constructor's field (a dataclass, say) was handed values whose
+  shapes went round no longer reads again and again to the end of its budget; past three changes only what
+  the request put in is kept. One such file in a corpus sample took 12 seconds; it now settles in three
+  readings. Where the budget ran out first, verdicts were left unknown: a request that reaches a command or SQL
+  text through such a field is now found.
+- JH104 reads a Python f-string to its own closing quote, not to one escaped with a backslash:
+  `f'SELECT ... WHERE name = \'{name}\''` puts a value inside quoted SQL text, as `f"... '{name}'"` does, and is
+  reported as that one is. The escaped quote used to be taken for the end of the string, and only a value read
+  from the request on the line above was reported. Where the SQL is itself quoted inside the text an f-string
+  builds (code that builds code: `f"c.execute(\"DELETE ... = ?\", ({name!r},))"`), only a value inside those
+  quotes is in the SQL; one outside them is not reported.
+- A review of the working tree read a changed file that is a link to somewhere outside the repository, so it
+  reported findings in a file the repository does not hold. Such a path, or one under a folder link that leads out,
+  is now set aside as "link outside the repository" (listed in `review.scope.skipped_files`), as the scan does. A link
+  inside the repository is read as before, and the committed and staged reviews read git's record of a link (the name
+  it points to), as they did.
+- JH107 reports a weak digest named to `hashlib.new`, as it does `hashlib.md5` and `hashlib.sha1`:
+  `hashlib.new("md5")`, `hashlib.new(name="sha1")`, in any case (`"MD5"`), unless `usedforsecurity=False` is given.
+- JH101 reports a credential written as the fallback of an environment read: `os.environ.get("KEY", "<key>")`,
+  `os.getenv("KEY", default=...)`, `process.env.KEY || "<key>"` (or `??`), `const {KEY = "<key>"} = process.env`,
+  `getenv('KEY') ?: '<key>'`, `ENV['KEY'] || '<key>'`, `GetEnvironmentVariable("KEY") ?? "<key>"`, a
+  `getEnv("KEY", "<key>")` helper, `System.getenv().getOrDefault` and `${KEY:-<key>}` in a shell or Compose file. A
+  line that reads the environment used to be skipped whole; now its fallbacks alone are read, so the read, a comment
+  beside it and the variable's name still are not, and a placeholder word on the line still keeps it quiet. The
+  finding says that the value is a fallback, used wherever the variable is not set; in commented-out code it says
+  that the line does not run, but that anyone with access to the repository has the value.
+- SQL, command and code-execution findings (`JH104`, `JH103`, `JH102`) in Python files follow how values move through
+  each file. The reading covers one file at a time.
+  - A finding where a value from an HTTP request reaches the call's text names the lines it travels through
+    (`extra.flow` in JSON). In SARIF from `scan` and `review` those lines are the alert's code flow, which code
+    scanning shows as its path; `review`'s JSON record carries the same as `flow`.
+  - A finding whose text is proven fixed is counted in **Set aside in this run** (`set_aside.flow_fixed`) instead of
+    listed, and `--include-fixed-text` on `scan` and `review` lists it.
+  - For `JH102` and `JH103`, which name a call, the call's own text decides: what the call returns, joined to other
+    text around it (`out += eval(src)`), does not keep a call whose text is proven fixed listed; a `JH103` finding on
+    the `shell=True` line of a call written over several lines is that call's, where the keyword is the call's own.
+  - A path joined from fixed text (`os.path.join`, `normpath`, `dirname`) is fixed text, but not one from `abspath` or
+    `realpath`, which read the working folder or follow links; a dict made empty and given values under constant keys
+    is read key by key, as one written out with its keys is, and a list after `pop(i)`, `pop()`, `insert(i, x)` or
+    `reverse()`, with `i` written out, still known item by item.
+  - A value that passed a full match of a pattern made of letters, digits and `_ . @ + :`, with dashes only after the
+    first character, is no longer said to carry a request into a shell command: a shell reads it as one word, and it
+    cannot begin an option. It still is for SQL and code, where a dot reaches another table or object.
+  - A value checked to be letters and digits still carries a request into a shell command where the shell may read it
+    as the program's name: at the start of the command line or after `;`, `&&`, `|`, `if`, `!` or `{`, after `sh -c`,
+    `eval`, `ssh` or `watch`, inside backquotes, after find's `-exec`, after a wrapper's own options and operands
+    (`sudo -u root`, `timeout 5`, `nice -n 5`, `env -i`, read as argument lists are), and joined to a path there
+    (`/usr/bin/` + value, `./` + value) or quoted there. Where which word is the program's is not read (a long option,
+    an option whose value is still to come), the check is not counted. In argument lists, `stdbuf`'s `-i`, `-o` and
+    `-e` take a value.
+  - Text built apart and put after other text later (`t = "x; " + name` then `"echo " + t`, or through a function) is
+    read from where that other text leaves the shell, not only from the start of a command line; a slice or a `strip`
+    or `split` piece of such a value stands where a program's name goes as the value does.
+
+### Measured
+
+- Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
+  code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
+  on fresh real web code and held back: more than one in ten of its findings was judged wrong each time (on the
+  last sample, 11 of 69). It is in no rule table, and no scan, report or gate runs it; the reading's support for
+  file paths is in the code and its tests, unused by a scan. A scan that reports nothing says nothing about path
+  traversal.
+
 ## [4.24.0] — 2026-12-08
 
 One gate for other analysers' findings and for the test coverage of the lines a change adds; pinning findings on one

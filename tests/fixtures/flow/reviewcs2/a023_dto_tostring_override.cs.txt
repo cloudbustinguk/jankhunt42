@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class Range
+{
+    public string From { get; set; } = "2000-01-01";
+    public string To { get; set; } = "2100-01-01";
+    public override string ToString() => "Created BETWEEN '" + From + "' AND '" + To + "'";
+}
+
+[ApiController]
+public class AuditController : ControllerBase
+{
+    [HttpGet("/audit")]
+    public IActionResult Get([FromQuery] Range range)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand($"SELECT COUNT(*) FROM Audit WHERE {range}", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

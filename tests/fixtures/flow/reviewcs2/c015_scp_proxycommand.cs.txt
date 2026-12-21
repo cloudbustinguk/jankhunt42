@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class PushController : ControllerBase
+{
+    [HttpPost("/push")]
+    public IActionResult Push(string jumpHost)
+    {
+        var psi = new ProcessStartInfo("scp");
+        psi.ArgumentList.Add("-o");
+        psi.ArgumentList.Add("ProxyCommand=ssh -W %h:%p " + jumpHost);
+        psi.ArgumentList.Add("/srv/out/report.pdf");
+        psi.ArgumentList.Add("files@archive:/reports/");
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

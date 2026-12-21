@@ -1,0 +1,34 @@
+import sqlite3
+import urllib.request as request2
+from urllib import request as urlreq
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+class Fake:
+    args = {"q": "x"}
+
+def helper(request):
+    conn.execute("SELECT * FROM t WHERE a = '%s'" % request.args["q"])
+
+@app.route("/p")
+def page():
+    conn.execute("SELECT * FROM t WHERE a = '%s'" % urlreq.args)
+    q = request.args["q"]
+    q = "fixed"
+    conn.execute("SELECT * FROM t WHERE a = '%s'" % q)
+    r = request.args["r"]
+    if r:
+        r = "a"
+    else:
+        r = "b"
+    conn.execute("SELECT * FROM t WHERE a = '%s'" % r)
+    n = str(int(request.args["n"]))
+    conn.execute("SELECT * FROM t WHERE a = " + n)
+    conn.execute("SELECT * FROM t WHERE a = %d" % len(request.args["n"]))
+    conn.execute("SELECT * FROM t WHERE a = %s" % (request.args["n"] == "x"))
+    return "ok"
+
+def local_shadow():
+    request = Fake()
+    conn.execute("SELECT * FROM t WHERE a = '%s'" % request.args["q"])

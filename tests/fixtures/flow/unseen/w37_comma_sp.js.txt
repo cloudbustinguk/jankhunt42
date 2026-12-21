@@ -1,0 +1,2 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+app.get('/x', (req, res) => { const u = new URL('http://h/a?k=1'); const s = (0, u.searchParams); s.set('k', req.query.x); cp.exec('cat ' + u.searchParams.get('k')); });

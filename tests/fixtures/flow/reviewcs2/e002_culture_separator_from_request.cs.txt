@@ -1,0 +1,20 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ScoresController : ControllerBase
+{
+    [HttpGet("/scores")]
+    public IActionResult Above(double min)
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NumberDecimalSeparator = Request.Cookies["dec"] ?? ".";
+        CultureInfo.CurrentCulture = culture;
+
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Scores WHERE Value >= " + min, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

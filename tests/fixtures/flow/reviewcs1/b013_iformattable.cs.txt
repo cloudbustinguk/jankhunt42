@@ -1,0 +1,25 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public readonly struct SearchTerm : IFormattable
+{
+    private readonly string _raw;
+    public SearchTerm(string raw) { _raw = raw; }
+
+    // log-safe form for diagnostics
+    public override string ToString() => "[term]";
+
+    public string ToString(string? format, IFormatProvider? provider) => _raw;
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        var term = new SearchTerm(title);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand($"SELECT Body FROM Docs WHERE Title = '{term}'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

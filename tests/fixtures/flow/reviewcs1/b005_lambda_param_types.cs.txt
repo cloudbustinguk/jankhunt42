@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title, int page)
+    {
+        Func<int, string, string> build = (p, t) => "SELECT Body FROM Docs WHERE Title = '" + t + "' OFFSET " + p;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(build(page, title), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

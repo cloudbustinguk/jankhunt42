@@ -1,0 +1,20 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class SliceController : ControllerBase
+{
+    [HttpGet("/slice")]
+    public IActionResult Get(string sort)
+    {
+        var clause = sort switch
+        {
+            ['-', .. var column] => column + " DESC",
+            _ => "Created",
+        };
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + clause, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

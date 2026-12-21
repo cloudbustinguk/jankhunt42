@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+public class AppDb : DbContext { }
+
+public class AdminController : ControllerBase
+{
+    private readonly AppDb _db;
+    public AdminController(AppDb db) { _db = db; }
+
+    [HttpPost("/admin/purge")]
+    public IActionResult Purge(string table)
+    {
+        var stmt = "TRUNCATE TABLE " + table;
+        return Ok(_db.Database.ExecuteSqlInterpolated($"EXEC({stmt})"));
+    }
+}

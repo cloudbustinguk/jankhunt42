@@ -1,0 +1,19 @@
+import sqlite3
+from dataclasses import dataclass
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+@dataclass
+class Page:
+    limit: int = 20
+    offset: int = 0
+
+
+@app.get("/items")
+def items():
+    page = Page(**request.args.to_dict())
+    rows = db.execute(f"SELECT * FROM items LIMIT {page.limit} OFFSET {page.offset}").fetchall()
+    return {"rows": rows}

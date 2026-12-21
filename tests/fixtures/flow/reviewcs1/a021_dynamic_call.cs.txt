@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class ReportStore
+{
+    public object? ByTitle(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Reports WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public class ReportsController : ControllerBase
+{
+    [HttpGet("/reports")]
+    public IActionResult Get(string title)
+    {
+        dynamic store = new ReportStore();
+        var home = new ReportStore().ByTitle("index");
+        return Ok(store.ByTitle(title) ?? home);
+    }
+}

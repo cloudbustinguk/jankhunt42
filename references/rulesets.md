@@ -61,6 +61,25 @@ same facts in `set_aside`:
 | findings over a per-file or per-rule limit you set (there is none by default) | drop `--max-per-file-rule`, `--max-per-rule` |
 | folders not read: dependencies, build output, caches | scan the folder by its path |
 | files over the size limit, or past the file limit | `--max-file-bytes`, `--max-files` |
+| Python SQL, command and code-execution findings whose text is proven fixed (`set_aside.flow_fixed`, per rule) | `--include-fixed-text` |
+
+For SQL, command and code-execution findings (`JH104`, `JH103`, `JH102`)
+in Python files, the scan also follows how values move through each file. Where a value from an HTTP request reaches
+the text of the call, the finding's message names the lines it travels
+through and the JSON finding carries `extra.flow` (`verdict: "request"`
+and the trace). A call the patterns missed is not reported from the reading alone: judged on real code, such
+findings were too often wrong. A finding whose text is proven fixed is counted under `set_aside.flow_fixed` and not listed;
+`--include-fixed-text` lists it again with `extra.flow.verdict: "fixed"`.
+A finding the pattern already rates as a fixed literal stays listed. Values
+passed separately from the text do not take a finding off the list. The
+reading covers one file at a time: a value that comes from another file is
+not followed, and the finding is reported as before. JavaScript and
+TypeScript findings are reported as before.
+
+Path traversal is not checked. A Python rule for it built on the reading (request input that reaches the path of a
+file the code opens, writes, deletes, lists, moves or sends) was measured on fresh real web code before release
+and held back: more than one in ten of its findings was judged wrong each time. It is in no rule table, and no
+scan, report or gate runs it. A scan that reports nothing says nothing about path traversal.
 
 What the code's author says is labelled, never taken as proof. An
 inline ignore comment hides its findings, and the report names the rules

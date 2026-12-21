@@ -1,0 +1,18 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class BundleController : ControllerBase
+{
+    [HttpPost("/bundle")]
+    public IActionResult Bundle(string folder)
+    {
+        var psi = new ProcessStartInfo("tar") { WorkingDirectory = "/srv/uploads" };
+        psi.ArgumentList.Add("-czf");
+        psi.ArgumentList.Add("/srv/bundles/out.tgz");
+        psi.ArgumentList.Add(folder);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

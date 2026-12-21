@@ -62,7 +62,7 @@ class RealPackage(unittest.TestCase):
         return jh_judge.judge(DIFF, "", "", model=model, runs=runs, client_factory=factory), seen
 
     def test_the_request_the_package_sends(self):
-        section, seen = self.run_judge("claude-opus-5-5", lambda m: message(m, text=json.dumps(ANSWER)), runs=3)
+        section, seen = self.run_judge("claude-opus-5-6", lambda m: message(m, text=json.dumps(ANSWER)), runs=3)
         self.assertEqual(len(seen), 3)
         url, beta, body = seen[-1]
         self.assertTrue(url.split("?")[0].endswith("/v1/messages"), url)
@@ -72,7 +72,7 @@ class RealPackage(unittest.TestCase):
                                                                              "schema": jh_judge.SCHEMA}})
         self.assertEqual(body["cache_control"], {"type": "ephemeral"})
         self.assertEqual((body["model"], body["max_tokens"], body["system"]),
-                         ("claude-opus-5-5", jh_judge.MAX_TOKENS, jh_judge.SYSTEM))
+                         ("claude-opus-5-6", jh_judge.MAX_TOKENS, jh_judge.SYSTEM))
         self.assertFalse({"temperature", "top_p", "top_k", "thinking"} & set(body))
         self.assertEqual(section["signals"]["jank"]["result"], "low")
         self.assertEqual(len(section["signals"]["jank"]["lines"]), 1)
@@ -83,19 +83,19 @@ class RealPackage(unittest.TestCase):
     def test_replies_read_through_the_packages_models(self):
         fell = [{"type": "message", "input_tokens": 1, "output_tokens": 0},
                 {"type": "fallback_message", "input_tokens": 1, "output_tokens": 40, "model": "claude-opus-4-8"}]
-        section, _ = self.run_judge("claude-opus-5-5", lambda m: message("claude-opus-4-8", text=json.dumps(ANSWER),
+        section, _ = self.run_judge("claude-opus-5-6", lambda m: message("claude-opus-4-8", text=json.dumps(ANSWER),
                                                                          iterations=fell))
         self.assertEqual((section["fell_back_runs"], section["served_by"]), (1, ["claude-opus-4-8"]))
-        section, _ = self.run_judge("claude-opus-5-5", lambda m: message(m, stop="refusal",
+        section, _ = self.run_judge("claude-opus-5-6", lambda m: message(m, stop="refusal",
                                                                          details={"type": "refusal", "category": "cyber"}))
         self.assertIn("the model declined (cyber)", section["not_run"])
-        section, _ = self.run_judge("claude-opus-5-5", lambda m: message(m, stop="max_tokens", text='{"jank": '))
+        section, _ = self.run_judge("claude-opus-5-6", lambda m: message(m, stop="max_tokens", text='{"jank": '))
         self.assertIn("cut off", section["not_run"])
 
     def test_errors_read_through_the_packages_classes(self):
         for status, words in ((401, "authentication"), (403, "permission"), (404, "no such model"),
                               (429, "rate limited"), (400, "rejected the request"), (500, "the API answered 500")):
-            section, _ = self.run_judge("claude-opus-5-5", lambda m: {}, status=status)
+            section, _ = self.run_judge("claude-opus-5-6", lambda m: {}, status=status)
             self.assertIn(words, section["not_run"], status)
 
     def test_no_credentials_are_said_as_such(self):

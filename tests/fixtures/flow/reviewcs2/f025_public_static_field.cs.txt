@@ -1,0 +1,17 @@
+using Microsoft.Data.SqlClient;
+
+public static class Defaults
+{
+    public static string OrderBy = "Created";
+}
+
+public static class Feed
+{
+    public static object? Latest()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Posts ORDER BY " + Defaults.OrderBy, conn);
+        return cmd.ExecuteScalar();
+    }
+}

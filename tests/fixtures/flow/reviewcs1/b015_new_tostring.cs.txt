@@ -1,0 +1,28 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class Term
+{
+    protected readonly string Raw;
+    public Term(string raw) { Raw = raw; }
+    public override string ToString() => Raw;
+}
+
+public class LoggedTerm : Term
+{
+    public LoggedTerm(string raw) : base(raw) { }
+    // shown in logs only
+    public new string ToString() => "[term]";
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        var term = new LoggedTerm(title);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + term + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

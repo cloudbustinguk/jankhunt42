@@ -1,0 +1,21 @@
+using Microsoft.Data.SqlClient;
+
+public class AuditMiddleware
+{
+    private readonly RequestDelegate _next;
+    public AuditMiddleware(RequestDelegate next) { _next = next; }
+
+    public async Task InvokeAsync(HttpContext ctx)
+    {
+        Audit(ctx.Request.Path.Value ?? "");
+        await _next(ctx);
+    }
+
+    private static void Audit(string path)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        new SqlCommand("INSERT INTO Audit(Path) VALUES ('" + path + "')", conn).ExecuteNonQuery();
+    }
+
+    public static void Startup() => Audit("/startup");
+}

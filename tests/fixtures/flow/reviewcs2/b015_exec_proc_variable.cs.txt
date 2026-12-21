@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ProcController : ControllerBase
+{
+    [HttpPost("/proc")]
+    public IActionResult Run(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("EXEC @proc @stmt", conn);
+        cmd.Parameters.AddWithValue("@proc", "sys.sp_executesql");
+        cmd.Parameters.AddWithValue("@stmt", "SELECT COUNT(*) FROM Jobs WHERE " + where);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

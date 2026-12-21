@@ -1,0 +1,31 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class SortSpec
+{
+    public string Column { get; }
+
+    [JsonConstructor]
+    private SortSpec(string column) { Column = column; }
+
+    public static SortSpec Default { get; } = new SortSpec("Created");
+
+    public string Clause() => "ORDER BY " + Column;
+}
+
+[ApiController]
+public class FeedController : ControllerBase
+{
+    [HttpPost("/feed")]
+    public async Task<IActionResult> Feed()
+    {
+        var spec = await JsonSerializer.DeserializeAsync<SortSpec>(Request.Body) ?? SortSpec.Default;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        await conn.OpenAsync();
+        using var cmd = new SqlCommand("SELECT TOP 50 * FROM Posts " + spec.Clause(), conn);
+        return Ok(await cmd.ExecuteScalarAsync());
+    }
+}

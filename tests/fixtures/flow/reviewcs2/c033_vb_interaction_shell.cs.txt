@@ -1,0 +1,13 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.VisualBasic;
+
+[ApiController]
+public class LegacyController : ControllerBase
+{
+    [HttpPost("/legacy/run")]
+    public IActionResult Run(string tool)
+    {
+        var pid = Interaction.Shell("C:\\tools\\" + tool, AppWinStyle.Hide);
+        return Ok(pid);
+    }
+}

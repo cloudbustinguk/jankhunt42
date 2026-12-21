@@ -1,0 +1,2 @@
+import express from 'express'; const app = express(); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+app.get('/x', (req, res) => { const x = req.query.x; if (!/^[a-z]+$/.test(x)) return; const y = x.replaceAll('a', ';'); cp.exec('ls ' + y); });

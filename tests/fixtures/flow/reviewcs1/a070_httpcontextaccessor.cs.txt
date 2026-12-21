@@ -1,0 +1,14 @@
+using Microsoft.Data.SqlClient;
+
+public class TenantSql
+{
+    private readonly IHttpContextAccessor _http;
+    public TenantSql(IHttpContextAccessor http) { _http = http; }
+
+    public object? Docs()
+    {
+        var tenant = _http.HttpContext!.Request.Headers["X-Tenant"].ToString();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return new SqlCommand("SELECT Body FROM [" + tenant + "].Docs", conn).ExecuteScalar();
+    }
+}

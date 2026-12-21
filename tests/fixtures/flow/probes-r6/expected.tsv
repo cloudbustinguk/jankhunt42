@@ -1,0 +1,10 @@
+# file	line	kind	verdict	confidence	why (what the reader says of each call; '-' when none)
+q01_fetch_result.js	5	code	unknown	high	import
+q02_fallback_object.ts	7	command	unknown	high	unmodelled
+q03_fields_col_val.ts	10	sql	request	high	
+q04_helper_object_pair.ts	11	sql	fixed	high	
+q05_unknown_tag.ts	5	sql	unknown	medium	import
+q06_registry_lookup.ts	9	command	unknown	high	mixed
+q07_assert_guards.js	10	sql	unknown	high	check
+q08_psql_dash_c.js	5	command	request	high	
+q09_psql_dash_c.py.txt	7	command	request	high	

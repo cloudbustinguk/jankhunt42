@@ -1,0 +1,26 @@
+using System.Collections.ObjectModel;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly List<string> Columns = new() { "Title", "Created" };
+    private static readonly ReadOnlyCollection<string> SortColumns = Columns.AsReadOnly();
+
+    [HttpPost("/docs/columns")]
+    public IActionResult Add(string column)
+    {
+        Columns.Add(column);
+        return Ok();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        if (!SortColumns.Contains(sort))
+            return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

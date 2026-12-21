@@ -24,7 +24,7 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-6"
 DEFAULT_EFFORT = "high"
 DEFAULT_RUNS = 3
 DEFAULT_MAX_CHARS = 600_000            # about 150k tokens of change; a larger change is not judged (never cut short)
@@ -32,8 +32,8 @@ MAX_TOKENS = 16_000
 QUOTES_MAX = 5
 # models that take the server-side fallback: a run the model declines is re-run on a fallback model in the same
 # call, and the report names the model that answered
-FALLBACK_MODELS = frozenset(("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5",
-                             "claude-sonnet-5-5"))
+FALLBACK_MODELS = frozenset(("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5",
+                             "claude-opus-5", "claude-sonnet-5-5"))
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 NO_CREDENTIALS = "no credentials found (set ANTHROPIC_API_KEY, or sign in with: ant auth login)"
 NO_CREDITS = "the API organization has no credits left (add them under Billing in the Console)"

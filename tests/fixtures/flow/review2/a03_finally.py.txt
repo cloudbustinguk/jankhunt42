@@ -1,0 +1,13 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    x = request.args["x"]
+    try:
+        x = int(x)
+    finally:
+        conn.execute("INSERT INTO log VALUES ('%s')" % x)
+    return "ok"

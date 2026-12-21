@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static int Norm(int page) => page < 0 ? 0 : page;
+    private static string Norm(string title) => title.Trim();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + Norm(title) + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

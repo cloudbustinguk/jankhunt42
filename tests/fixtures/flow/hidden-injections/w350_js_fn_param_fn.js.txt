@@ -1,0 +1,12 @@
+const express = require("express");
+const { execSync } = require("child_process");
+
+const app = express();
+
+const runStep = new Function("step", "run", "return run(step, { timeout: 5000 }).toString();");
+
+app.get("/step", (req, res) => {
+  res.send(runStep(req.query.step, execSync));
+});
+
+app.listen(3000);

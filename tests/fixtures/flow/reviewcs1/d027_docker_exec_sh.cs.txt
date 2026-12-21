@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class OpsController : ControllerBase
+{
+    [HttpGet("/ops/exec")]
+    public IActionResult Exec(string cmd)
+    {
+        var psi = new ProcessStartInfo("docker");
+        foreach (var a in new[] { "exec", "app", "sh", "-c" }) psi.ArgumentList.Add(a);
+        psi.ArgumentList.Add(cmd);
+        Process.Start(psi)!.WaitForExit();
+        return Ok();
+    }
+}

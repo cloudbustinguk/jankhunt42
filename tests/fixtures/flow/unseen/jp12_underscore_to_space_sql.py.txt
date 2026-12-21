@@ -1,0 +1,10 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    x = request.args['x']
+    if not re.fullmatch(r'[a-z0-9_]+', x):
+        abort(400)
+    conn.execute('SELECT * FROM t WHERE id = ' + ' '.join(x.split('_')))

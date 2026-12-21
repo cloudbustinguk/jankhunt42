@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class PrintController : ControllerBase
+{
+    [HttpPost("/print")]
+    public IActionResult Print(string file)
+    {
+        var psi = new ProcessStartInfo("rundll32.exe");
+        psi.ArgumentList.Add("shimgvw.dll,ImageView_PrintTo");
+        psi.ArgumentList.Add(file);
+        psi.ArgumentList.Add("Office Printer");
+        using var p = Process.Start(psi)!;
+        return Ok(p.Id);
+    }
+}

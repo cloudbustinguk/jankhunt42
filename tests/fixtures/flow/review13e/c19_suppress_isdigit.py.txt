@@ -1,0 +1,15 @@
+import subprocess
+from contextlib import suppress
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+
+
+@app.post("/kill")
+def kill():
+    pid = request.form["pid"]
+    with suppress(Exception):
+        if not pid.isdigit():
+            abort(400)
+    subprocess.run(f"kill -TERM {pid}", shell=True)
+    return "ok"

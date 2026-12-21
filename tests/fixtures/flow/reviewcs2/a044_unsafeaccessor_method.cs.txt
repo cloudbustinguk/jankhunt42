@@ -1,0 +1,29 @@
+using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class ArchiveStore
+{
+    public object? Nightly() => Purge("Expired = 1");
+
+    private object? Purge(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("DELETE FROM Archive WHERE " + where, conn);
+        return cmd.ExecuteNonQuery();
+    }
+}
+
+public static class ArchiveAccess
+{
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Purge")]
+    public static extern object? Purge(ArchiveStore store, string where);
+}
+
+[ApiController]
+public class ArchiveController : ControllerBase
+{
+    [HttpPost("/archive/purge")]
+    public IActionResult Purge(string where) => Ok(ArchiveAccess.Purge(new ArchiveStore(), where));
+}

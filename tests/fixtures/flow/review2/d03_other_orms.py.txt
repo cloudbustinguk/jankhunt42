@@ -1,0 +1,27 @@
+import asyncpg
+import peewee
+from databases import Database
+from flask import Flask, request
+app = Flask(__name__)
+pw = peewee.SqliteDatabase("a.db")
+database = Database("sqlite:///a.db")
+
+class Person(peewee.Model):
+    class Meta:
+        database = pw
+
+@app.route("/a")
+async def a():
+    q = request.args["q"]
+    pw.execute_sql("SELECT '%s'" % q)
+    Person.raw("SELECT * FROM person WHERE name = '%s'" % q)
+    Person.select().where(peewee.SQL("name = '%s'" % q))
+    conn = await asyncpg.connect("x")
+    await conn.fetch("SELECT '%s'" % q)
+    await conn.fetchrow("SELECT $1", q)
+    pool = await asyncpg.create_pool("x")
+    async with pool.acquire() as c2:
+        await c2.execute("SELECT '%s'" % q)
+    await database.fetch_all("SELECT '%s'" % q)
+    await database.fetch_all(query="SELECT '%s'" % q)
+    return "ok"

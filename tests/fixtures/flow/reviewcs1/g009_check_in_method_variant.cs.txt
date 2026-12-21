@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+#if RELEASE
+    private static string Column(string s) => Allowed.Contains(s) ? s : "Id";
+#else
+    private static string Column(string s) => Allowed.Contains(s) ? s : "Id";
+#endif
+
+#if REPORTING
+    [HttpGet("/docs/raw")]
+    public IActionResult Raw(string sort)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs ORDER BY " + Column(sort), conn).ExecuteScalar());
+    }
+#endif
+}

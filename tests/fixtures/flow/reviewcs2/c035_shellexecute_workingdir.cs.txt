@@ -1,0 +1,21 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class ConvertController : ControllerBase
+{
+    [HttpPost("/convert")]
+    public IActionResult Convert(string folder)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "convert.exe",
+            Arguments = "--all",
+            UseShellExecute = true,
+            WorkingDirectory = folder,
+        };
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

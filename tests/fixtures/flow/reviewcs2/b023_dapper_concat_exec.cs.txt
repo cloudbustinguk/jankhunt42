@@ -1,0 +1,17 @@
+using Dapper;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class DapperRunController : ControllerBase
+{
+    [HttpGet("/dapper/count")]
+    public IActionResult Count(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var stmt = "SELECT COUNT(*) FROM Docs WHERE " + where;
+        var n = conn.ExecuteScalar<int>("SET NOCOUNT ON; " +
+                                        "EXEC sp_executesql @stmt;", new { stmt });
+        return Ok(n);
+    }
+}

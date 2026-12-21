@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        var (page, name) = (1, title);
+        var lookup = new Dictionary<int, string> { [page] = name };
+        var sql = "";
+        foreach (var (k, v) in lookup)
+            sql = "SELECT Body FROM Docs WHERE Title = '" + v + "' AND Page = " + k;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

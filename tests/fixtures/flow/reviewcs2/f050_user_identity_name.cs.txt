@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class MyDocsController : ControllerBase
+{
+    [HttpGet("/mydocs")]
+    public IActionResult Get()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Docs WHERE Owner = '" + User.Identity!.Name + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

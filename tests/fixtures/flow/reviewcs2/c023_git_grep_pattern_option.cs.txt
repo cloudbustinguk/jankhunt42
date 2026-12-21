@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class CodeSearchController : ControllerBase
+{
+    [HttpGet("/code/search")]
+    public IActionResult Search(string pattern)
+    {
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = "/srv/repos/main", RedirectStandardOutput = true };
+        psi.ArgumentList.Add("grep");
+        psi.ArgumentList.Add("-n");
+        psi.ArgumentList.Add(pattern);
+        using var p = Process.Start(psi)!;
+        var hits = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return Ok(hits);
+    }
+}

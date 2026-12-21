@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public abstract class CrudController<T> : ControllerBase where T : class
+{
+    protected SqlConnection Open() => new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+public class Item { public string Name { get; set; } = ""; }
+
+public class ItemsController : CrudController<Item>
+{
+    [HttpGet("/items")]
+    public IActionResult Search(string term)
+    {
+        using var conn = Open();
+        var cmd = new SqlCommand("SELECT * FROM Items WHERE Name = '" + term + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+
+    [HttpGet("/items/all")]
+    public IActionResult All() => Search("");
+}

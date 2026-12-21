@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public static class TitleQueries
+{
+    public static object? FindDoc(this string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(title.FindDoc());
+
+    [HttpGet("/docs/home")]
+    public IActionResult Home() => Ok(TitleQueries.FindDoc("index"));
+}

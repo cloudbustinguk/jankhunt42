@@ -1,0 +1,6 @@
+const express = require('express');
+const app = express();
+app.get('/a', (req, res) => {
+  eval("require('child_process').execSync('echo $SECRET')");
+  res.send('ok');
+});

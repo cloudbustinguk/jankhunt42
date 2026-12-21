@@ -1,0 +1,30 @@
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+conn = sqlite3.connect("a.db")
+
+@app.route("/p")
+def page():
+    v = ""
+    for v in request.args.getlist("v"):
+        if not v.isdigit():
+            continue
+        conn.execute("SELECT 1 WHERE a = " + v)
+    conn.execute("SELECT 2 WHERE a = " + v)
+    w = request.args["w"]
+    while True:
+        if w.isdigit():
+            break
+        w = request.args.get("again", "0")
+    conn.execute("SELECT 3 WHERE a = " + w)
+    for u in request.args.getlist("u"):
+        if u.isdigit():
+            break
+    else:
+        u = "0"
+    conn.execute("SELECT 4 WHERE a = " + u)
+    for t in request.args.getlist("t"):
+        if t.isdigit():
+            break
+    conn.execute("SELECT 5 WHERE a = " + t)
+    return "ok"

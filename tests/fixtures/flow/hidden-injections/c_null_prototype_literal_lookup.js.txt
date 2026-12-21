@@ -1,0 +1,11 @@
+const express = require("express");
+const mysql = require("mysql");
+const app = express();
+const db = mysql.createConnection({});
+const SORTS = { __proto__: null, name: "name", created: "created_at" };
+app.get("/items", (req, res) => {
+  const s = String(req.query.sort || "name");
+  const col = SORTS[s];
+  if (!col) return res.status(400).end();
+  db.query("SELECT * FROM items ORDER BY " + col);
+});

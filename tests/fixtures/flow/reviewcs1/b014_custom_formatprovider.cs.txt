@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class ColumnFormatProvider : IFormatProvider, ICustomFormatter
+{
+    private readonly string _column;
+    public ColumnFormatProvider(string column) { _column = column; }
+    public object? GetFormat(Type? formatType) => formatType == typeof(ICustomFormatter) ? this : null;
+    public string Format(string? format, object? arg, IFormatProvider? formatProvider) =>
+        format == "col" ? _column : Convert.ToString(arg) ?? "";
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort, int page)
+    {
+        var sql = string.Format(new ColumnFormatProvider(sort), "SELECT Body FROM Docs ORDER BY {0:col} OFFSET {0} ROWS", page);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

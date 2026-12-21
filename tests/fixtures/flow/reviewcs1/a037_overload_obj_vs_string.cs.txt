@@ -1,0 +1,30 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocQueries
+{
+    private readonly SqlConnection _conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+
+    public object? Find(object key)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Id = @k", _conn);
+        cmd.Parameters.AddWithValue("@k", key);
+        return cmd.ExecuteScalar();
+    }
+
+    public object? Find(string where)
+    {
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE " + where, _conn);
+        return cmd.ExecuteScalar();
+    }
+
+    public object? Home() => Find("Title = 'index'");
+}
+
+public class DocsController : ControllerBase
+{
+    private readonly DocQueries _q = new DocQueries();
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string title) => Ok(_q.Find("Title = '" + title + "'"));
+}

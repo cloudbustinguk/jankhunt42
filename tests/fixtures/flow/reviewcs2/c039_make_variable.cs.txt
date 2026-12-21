@@ -1,0 +1,18 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class BuildController : ControllerBase
+{
+    [HttpPost("/build")]
+    public IActionResult Build(string target)
+    {
+        var psi = new ProcessStartInfo("make") { WorkingDirectory = "/srv/site" };
+        psi.ArgumentList.Add("-C");
+        psi.ArgumentList.Add("/srv/site");
+        psi.ArgumentList.Add("TARGET=" + target);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

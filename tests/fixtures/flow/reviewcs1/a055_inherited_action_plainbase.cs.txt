@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class SearchActions
+{
+    [HttpGet("search")]
+    public string Find(string title)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+
+    [HttpGet("")]
+    public string Home() => Find("index");
+}
+
+[Route("docs")]
+public class DocsController : SearchActions
+{
+}

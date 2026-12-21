@@ -1,0 +1,18 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Pages;
+
+public class SearchModel : AppPageModel
+{
+    public string Result { get; private set; } = "";
+
+    public void OnGet(string term)
+    {
+        using var conn = new SqlConnection(ConnectionString);
+        var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title = '" + term + "'", conn);
+        Result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+
+    public void OnPostClear() => OnGet("");
+}

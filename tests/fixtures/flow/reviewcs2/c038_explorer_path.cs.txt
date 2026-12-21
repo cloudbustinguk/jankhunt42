@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class ReportsOpenController : ControllerBase
+{
+    [HttpPost("/reports/open")]
+    public IActionResult Open(string path)
+    {
+        var psi = new ProcessStartInfo("explorer.exe");
+        psi.ArgumentList.Add(path);
+        using var p = Process.Start(psi)!;
+        return Ok();
+    }
+}

@@ -1,0 +1,12 @@
+import os
+import subprocess
+from functools import partial
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/run")
+def run():
+    request.form.get("cmd")
+    return {"r": subprocess.run(["sh", "-c", "$JOB"], env={"JOB": "make nightly"}).returncode}

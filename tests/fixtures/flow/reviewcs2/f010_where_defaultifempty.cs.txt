@@ -1,0 +1,20 @@
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class FieldsController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Id", "Name", "Email" };
+
+    [HttpGet("/fields")]
+    public IActionResult Get([FromQuery] string[] fields)
+    {
+        var cols = fields.Where(Allowed.Contains).DefaultIfEmpty(fields.FirstOrDefault() ?? "Id");
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT " + string.Join(", ", cols) + " FROM People", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

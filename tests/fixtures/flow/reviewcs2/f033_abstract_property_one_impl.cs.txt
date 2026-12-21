@@ -1,0 +1,17 @@
+using Microsoft.Data.SqlClient;
+
+public abstract class Report
+{
+    protected abstract string Source { get; }
+
+    public object? Run(SqlConnection conn)
+    {
+        using var cmd = new SqlCommand("SELECT * FROM " + Source, conn);
+        return cmd.ExecuteScalar();
+    }
+}
+
+public sealed class SalesReport : Report
+{
+    protected override string Source => "Sales";
+}

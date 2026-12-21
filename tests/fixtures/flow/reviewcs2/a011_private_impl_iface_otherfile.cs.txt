@@ -1,0 +1,26 @@
+using Microsoft.Data.SqlClient;
+
+public interface IDocStore
+{
+    string? Find(string title);
+}
+
+public static class DocStores
+{
+    public static IDocStore Create(string cs) => new SqlDocStore(cs);
+    public static string? Home(string cs) => new SqlDocStore(cs).Find("index");
+
+    private sealed class SqlDocStore : IDocStore
+    {
+        private readonly string _cs;
+        public SqlDocStore(string cs) { _cs = cs; }
+
+        public string? Find(string title)
+        {
+            using var conn = new SqlConnection(_cs);
+            conn.Open();
+            using var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+            return cmd.ExecuteScalar() as string;
+        }
+    }
+}

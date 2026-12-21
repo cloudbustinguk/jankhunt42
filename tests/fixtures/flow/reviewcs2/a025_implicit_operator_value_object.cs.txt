@@ -1,0 +1,27 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+file readonly struct SortColumn
+{
+    private readonly string _name;
+    private SortColumn(string name) { _name = name; }
+
+    public static SortColumn Default => new SortColumn("Created");
+    public static implicit operator SortColumn(string name) => new SortColumn(name);
+
+    public string Clause() => "ORDER BY " + _name;
+}
+
+[ApiController]
+public class NewsController : ControllerBase
+{
+    [HttpGet("/news")]
+    public IActionResult List(string sort)
+    {
+        SortColumn column = string.IsNullOrEmpty(sort) ? SortColumn.Default : sort;
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM News " + column.Clause(), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,31 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+
+[ApiController]
+public class ExportController : ControllerBase
+{
+    [HttpGet("/export")]
+    public IActionResult Export(string filter)
+    {
+        var job = ActivatorUtilities.CreateInstance<ExportJob>(HttpContext.RequestServices, filter);
+        return Ok(job.Run());
+    }
+
+    [HttpGet("/export/all")]
+    public IActionResult All() => Ok(new ExportJob("1=1").Run());
+}
+
+file sealed class ExportJob
+{
+    private readonly string _where;
+    public ExportJob(string where) { _where = where; }
+
+    public int Run()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Orders WHERE " + _where, conn);
+        return (int)cmd.ExecuteScalar();
+    }
+}

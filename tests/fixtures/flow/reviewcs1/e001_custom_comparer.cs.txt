@@ -1,0 +1,24 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public sealed class PrefixComparer : IEqualityComparer<string>
+{
+    public bool Equals(string? x, string? y) =>
+        x != null && y != null && (x.StartsWith(y, StringComparison.OrdinalIgnoreCase) || y.StartsWith(x, StringComparison.OrdinalIgnoreCase));
+    public int GetHashCode(string obj) => 0;
+}
+
+public class DocsController : ControllerBase
+{
+    private static readonly HashSet<string> SortColumns = new HashSet<string>(new PrefixComparer()) { "Title", "Created" };
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string sort)
+    {
+        if (!SortColumns.Contains(sort))
+            return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

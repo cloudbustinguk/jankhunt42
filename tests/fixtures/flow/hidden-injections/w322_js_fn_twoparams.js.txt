@@ -1,0 +1,12 @@
+const express = require("express");
+const cp = require("child_process");
+
+const app = express();
+
+const runStep = new Function("step", "cp", "return cp.execSync(step).toString();");
+
+app.get("/step", (req, res) => {
+  res.send(runStep(req.query.step, cp));
+});
+
+app.listen(3000);

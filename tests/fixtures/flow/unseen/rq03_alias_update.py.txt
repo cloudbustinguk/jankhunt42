@@ -1,0 +1,13 @@
+from flask import Flask, request, abort, g
+app = Flask(__name__)
+import sqlite3, os, re, sys
+conn = sqlite3.connect('a.db')
+HOLD = {}
+
+@app.route('/p', methods=['POST'])
+def h():
+    d = request.json
+    if not re.fullmatch(r'[0-9]+', request.json['id']):
+        abort(400)
+    d.update(id=request.args['x'])
+    conn.execute('SELECT ' + request.json['id'])

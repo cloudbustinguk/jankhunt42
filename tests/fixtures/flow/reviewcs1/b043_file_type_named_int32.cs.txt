@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public readonly record struct Int32(string Raw)
+{
+    public override string ToString() => Raw;
+}
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs/{id}")]
+    public IActionResult Get(Int32 id)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return Ok(new SqlCommand("SELECT Body FROM Docs WHERE Id = " + id, conn).ExecuteScalar());
+    }
+}

@@ -1,0 +1,15 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class OpsController : ControllerBase
+{
+    [HttpGet("/ops/tool")]
+    public IActionResult Tool(string tool)
+    {
+        var psi = new ProcessStartInfo("/usr/bin/env");
+        psi.ArgumentList.Add(tool);
+        psi.ArgumentList.Add("--version");
+        Process.Start(psi)!.WaitForExit();
+        return Ok();
+    }
+}

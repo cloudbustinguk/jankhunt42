@@ -1,0 +1,12 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const vm = require("vm");
+const app = express();
+app.use(express.json());
+
+
+const calc = new Function("expr", "return eval(expr)");
+
+app.get("/calc", (req, res) => {
+  res.json({ r: calc(req.query.expr) });
+});

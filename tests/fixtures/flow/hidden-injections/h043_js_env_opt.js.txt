@@ -1,0 +1,11 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const vm = require("vm");
+const app = express();
+app.use(express.json());
+
+
+app.post("/run", (req, res) => {
+  const env = { ...process.env, FIND_ARGS: req.body.filter };
+  res.send(execSync("find /srv/uploads -type f $FIND_ARGS", { env }).toString());
+});

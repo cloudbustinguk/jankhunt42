@@ -95,7 +95,7 @@ class FakeSDK:
         self.Anthropic = Client
 
 
-def reply(obj=None, stop="end_turn", model="claude-opus-5-5", category=None, text=None, fell_back=False):
+def reply(obj=None, stop="end_turn", model="claude-opus-5-6", category=None, text=None, fell_back=False):
     content = [types.SimpleNamespace(type="text", text=text if text is not None else json.dumps(obj))]
     iterations = [types.SimpleNamespace(type="message")] + ([types.SimpleNamespace(type="fallback_message")]
                                                               if fell_back else [])
@@ -266,7 +266,7 @@ class Requests(unittest.TestCase):
         path, kw = sdk.calls[0]
         self.assertEqual(path, "beta")                     # the default model takes the server-side fallback
         self.assertEqual((kw["betas"], kw["fallbacks"]), ([jh_judge.FALLBACK_BETA], "default"))
-        self.assertEqual(kw["model"], "claude-opus-5-5")
+        self.assertEqual(kw["model"], "claude-opus-5-6")
         self.assertEqual(kw["output_config"]["effort"], "high")
         self.assertEqual(kw["output_config"]["format"], {"type": "json_schema", "schema": jh_judge.SCHEMA})
         self.assertEqual(kw["cache_control"], {"type": "ephemeral"})
@@ -295,10 +295,10 @@ class Requests(unittest.TestCase):
     def test_the_model_that_answered_is_named(self):
         section, _ = run_judge([reply(answer(), model="claude-opus-4-8", fell_back=True), reply(answer()),
                                 reply(answer())])
-        self.assertEqual((section["served_by"], section["fell_back_runs"]), (["claude-opus-4-8", "claude-opus-5-5"], 1))
+        self.assertEqual((section["served_by"], section["fell_back_runs"]), (["claude-opus-4-8", "claude-opus-5-6"], 1))
         self.assertIn("(1 of them declined by it and answered by a fallback model; answered by: claude-opus-4-8, "
-                      "claude-opus-5-5)", jh_judge.lines_out(section)[0])
-        named, _ = run_judge([reply(answer(), model="claude-opus-5-5-snapshot") for _ in range(3)])
+                      "claude-opus-5-6)", jh_judge.lines_out(section)[0])
+        named, _ = run_judge([reply(answer(), model="claude-opus-5-6-snapshot") for _ in range(3)])
         self.assertEqual(named["fell_back_runs"], 0)              # a different name alone is not a fallback
         self.assertNotIn("fallback", jh_judge.lines_out(named)[0])
 

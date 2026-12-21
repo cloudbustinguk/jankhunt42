@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using System.IO;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class OpenController : ControllerBase
+{
+    [HttpPost("/open")]
+    public IActionResult Open(string name)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = Path.Combine(@"C:\reports", Path.GetFileName(name)),
+            UseShellExecute = true,
+        };
+        Process.Start(psi);
+        return Ok();
+    }
+}

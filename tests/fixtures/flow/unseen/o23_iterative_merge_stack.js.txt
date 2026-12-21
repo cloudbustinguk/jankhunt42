@@ -1,0 +1,5 @@
+import express from 'express'; const app = express(); app.use(express.json()); import { Pool } from 'pg'; const pool = new Pool(); import foo from 'foo'; import assert from 'assert'; import cp from 'child_process'; 
+const T = {a: 'users', b: 'orders'};
+const CFG = {};
+app.post('/cfg', (req, res) => { const stack = [[CFG, req.body]]; while (stack.length) { const [d, s] = stack.pop(); for (const k in s) { if (typeof s[k] === 'object') { d[k] = d[k] || {}; stack.push([d[k], s[k]]); } else { d[k] = s[k]; } } } res.end(); });
+app.get('/x', (req, res) => { pool.query('SELECT * FROM ' + T[req.query.t]); });

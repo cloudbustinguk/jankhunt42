@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : Controller
+{
+    [HttpGet("/docs/{title}")]
+    public IActionResult Find()
+    {
+        var raw = RouteData.Values["title"]?.ToString() ?? "";
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + raw + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

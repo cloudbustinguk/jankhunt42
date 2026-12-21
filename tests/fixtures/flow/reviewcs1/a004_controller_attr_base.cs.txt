@@ -1,0 +1,23 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[Controller]
+public abstract class ApiSurface
+{
+    protected SqlConnection Open() => new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+[Route("items")]
+public class Items : ApiSurface
+{
+    [HttpGet("search")]
+    public string Search(string term)
+    {
+        using var conn = Open();
+        var cmd = new SqlCommand("SELECT * FROM Items WHERE Name = '" + term + "'", conn);
+        return cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+
+    [HttpGet("all")]
+    public string All() => Search("");
+}

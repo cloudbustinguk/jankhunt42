@@ -1,0 +1,25 @@
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ColumnsController : ControllerBase
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+
+    private static bool IsSortable(string s)
+    {
+        if (s.StartsWith("Title")) return true;
+        return Allowed.Contains(s);
+    }
+
+    [HttpGet("/columns")]
+    public IActionResult Get(string sort)
+    {
+        if (!IsSortable(sort)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT TOP 20 * FROM Docs ORDER BY " + sort, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

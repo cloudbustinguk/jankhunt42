@@ -1,0 +1,7 @@
+import sqlite3
+from myapp.routing import router
+conn = sqlite3.connect("a.db")
+
+@router.get("/items/{name}")
+def item(name: str):
+    return conn.execute("SELECT * FROM item WHERE name = '%s'" % name).fetchall()

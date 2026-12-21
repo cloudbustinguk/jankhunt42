@@ -1,0 +1,25 @@
+import enum
+import sqlite3
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+class Sort(str, enum.Enum):
+    NAME = "name"
+    CREATED = "created_at"
+
+    @classmethod
+    def _missing_(cls, value):
+        for member in cls:
+            if member.value == str(value).lower():
+                return member
+        member = str.__new__(cls, value)
+        member._value_ = value
+        return member
+
+
+@app.get("/items")
+def items(sort: Sort = Sort.NAME):
+    db = sqlite3.connect("app.db")
+    return db.execute("SELECT * FROM items ORDER BY " + sort).fetchall()

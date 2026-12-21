@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class PhoneController : ControllerBase
+{
+    [HttpGet("/phone")]
+    public IActionResult Find(string phone)
+    {
+        if (!long.TryParse(phone.Replace("-", ""), out _)) return BadRequest();
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand(
+            "SELECT Name FROM Contacts WHERE Phone = " + phone + " AND Tenant = SUSER_SNAME()", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

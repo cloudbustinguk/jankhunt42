@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class ParenController : ControllerBase
+{
+    [HttpGet("/paren")]
+    public IActionResult Get(string where)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("EXEC/*dynamic*/(@stmt)", conn);
+        cmd.Parameters.AddWithValue("@stmt", "SELECT * FROM Orders WHERE " + where);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

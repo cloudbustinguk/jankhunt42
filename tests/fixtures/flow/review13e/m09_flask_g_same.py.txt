@@ -1,0 +1,9 @@
+from flask import Flask, g, request
+
+app = Flask(__name__)
+
+
+@app.get("/calc")
+def calc():
+    g.formula = request.args.get("formula", "1+1")
+    return {"r": eval("eval(g.formula)")}

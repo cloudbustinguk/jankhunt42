@@ -1,0 +1,17 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class BalanceController : ControllerBase
+{
+    [HttpGet("/balance")]
+    public IActionResult Find(int amount, string minus)
+    {
+        var nfi = new NumberFormatInfo { NegativeSign = minus };
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT Id FROM Accounts WHERE Balance = " + amount.ToString(nfi), conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.SqlClient;
+
+[BindProperties(SupportsGet = true)]
+public abstract class FormPage : PageModel
+{
+    protected SqlConnection Open() => new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+}
+
+public class SearchModel : FormPage
+{
+    public string Term { get; set; } = "";
+    public string Result { get; private set; } = "";
+
+    public void OnGet()
+    {
+        using var conn = Open();
+        var cmd = new SqlCommand("SELECT Title FROM Docs WHERE Title = '" + Term + "'", conn);
+        Result = cmd.ExecuteScalar()?.ToString() ?? "";
+    }
+}

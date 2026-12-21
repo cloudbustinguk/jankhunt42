@@ -258,10 +258,11 @@ RULES: List[Rule] = [
           # ${...} or #{...} after SQL text, also on a later line of a
           # template literal or heredoc whose opening quote is lines above
           r"(?i)\b(?:select\b[^\n]{0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b[^\n]*(?:\$\{|#\{)",
-          # an f-string that interpolates into SQL-shaped text (its own quote ends it; '{name}' inside an f"..." is
-          # quoted SQL text, the commonest injection shape)
-          r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
-          r"insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
+          # an f-string that interpolates into SQL-shaped text (its own quote ends it, not one escaped with a
+          # backslash; '{name}' inside an f"..." or \'{name}\' inside an f'...' is quoted SQL text, the commonest
+          # injection shape)
+          r"(?i)\bf([\"'])(?=(?:\\.|(?!\1)[^\n\\])*\{)(?:\\.|(?!\1)[^\n\\])*?\b(?:select\b"
+          r"(?:\\.|(?!\1)[^\n\\]){0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b",
           # (Rust SQL built with format! was withdrawn before release: most sampled findings were wrong)
           _SQL_CALL_PATTERN,
           # SQL built in the ways the readings above do not see (_sql_built): a format call, a string that
@@ -371,6 +372,8 @@ RULES: List[Rule] = [
       confidence="high", target="nocomment", langs=PY + JS + JVM + CLIKE + ("ruby", "php", "go"),
       patterns=(
           r"hashlib\.(?:md5|sha1)\s*\(",
+          # the same digests named to hashlib.new, as a literal (any case; hashlib accepts "MD5")
+          r"hashlib\.new\s*\(\s*(?:name\s*=\s*)?['\"](?:[mM][dD]5|[sS][hH][aA]1)['\"]",
           r"MessageDigest\.getInstance\s*\(\s*['\"](?:MD5|SHA-?1)",
           r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
           r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
@@ -851,6 +854,13 @@ RULES: List[Rule] = [
       "the provider keys the proxy holds, and keep the proxy off public networks.",
       confidence="medium", langs=("env", "yaml", "docker", "shell"), check="litellm_default_key",
       tags=("ai",)),
+    R("JH164", "Cookie sent without the Secure flag", "minor", "security",
+      "The code sets this cookie with secure=False, or turns a framework's Secure setting off for its session, CSRF "
+      "or sign-in cookie, so the browser also sends it over plain HTTP, where anyone on the network path can read it "
+      "and use it.",
+      "Set secure=True (or the framework setting to True) and serve the site over HTTPS; if a local or test setup "
+      "really needs plain HTTP, set it from configuration there and keep it True everywhere else.",
+      confidence="high", langs=PY, check="cookie_not_secure"),
     # --------------------------------------------------------------- reliability
     R("JH201", "Empty error handler", "major", "reliability",
       "The handler swallows the error and continues, hiding failures and corrupting state.",
@@ -1188,6 +1198,21 @@ RULES: List[Rule] = [
 
 ]
 
+# JH113 (path traversal in Python), which the value-flow reading alone makes (jh_flowwire.READING_RULES), is not
+# shipped: it is in no rule table, so no scan runs it and no report or gate knows it. Judged before release on fresh
+# samples of real web code, more than one in ten of its findings was wrong each time; on the last (21 December,
+# every finding of 1,176 projects judged) 11 of the 69 that would fail a gate. Most often the reading took for the
+# request's a value a FastAPI dependency (`Depends`) hands the function, or did not read as a proof a test the code
+# makes of the name (its extension in a fixed set, a full-match pattern with `..` refused, the name equal to its own
+# last part). It returns once a fresh judged sample holds up. Tests add it to RULES, so the code stays tested.
+PATH_TRAVERSAL = R("JH113", "Path traversal", "major", "security",
+                   "Request input reaches the path of a file the code opens, writes, deletes, lists, moves or sends: a name with "
+                   "`../` or an absolute path in it reaches a file outside the folder meant.",
+                   "Take the file's own name only (secure_filename), choose the file by a fixed key, or resolve the path and refuse "
+                   "it unless it lies inside the folder (Path.resolve() and is_relative_to; realpath and startswith of the folder "
+                   "plus a separator).",
+                   confidence="high", langs=PY, check="flow_path")
+
 
 # ---------------------------------------------------------------------------
 # Scanning
@@ -1222,6 +1247,9 @@ class ScanOptions:
     # findings read from other tools' SARIF (jh_import): accepted after the shipped rules, through the same selection,
     # rating, floor, names set aside and caps
     imported: Optional[Sequence[Finding]] = None
+    # --include-fixed-text: list the JH102, JH103 and JH104 findings whose text the value-flow reading proved fixed
+    # (jh_flowwire); without it they are counted (set_aside["flow_fixed"]) and not listed
+    include_fixed_text: bool = False
 
 
 SITE_BUDGET = 10.0        # seconds one site rule may spend in a run; a rule that runs over is switched off
@@ -1412,6 +1440,44 @@ def _credential_role(line: str, m: re.Match) -> str:
     return ""
 
 
+# JH101: an environment read whose fallback is a literal. The ignore list skips a line that reads the environment
+# (os.environ, getenv, process.env, ENV[...], ${...}); a fallback is still a literal in the source, used wherever the
+# variable is not set, so on such a line the fallback alone is read: os.environ.get("K", "..."), os.getenv("K",
+# default="..."), os.environ.setdefault, a getEnv("K", "...") helper, System.getenv().getOrDefault, a read followed by
+# or, ||, ??, ?: and a literal, const {K = "..."} = process.env, and ${K:-...} in a shell or Compose file.
+_ENV_READ_WORDS_RE = re.compile(r"(?i)process\.env|os\.environ|getenv|env\[|\$\{")
+_ENV_LITERAL = r"""(["'`])((?:(?!\1)[^\n\\]|\\.){1,400})\1"""
+_ENV_FALLBACK_RES = (
+    re.compile(r"(?i)(?:\bos\.environ\.(?:get|setdefault)|\benviron\.get|\b\w*getenv\w*|\bgetenv\(\)\.getOrDefault)"
+               r"""\s*\(\s*(?:["'][^"'\n]{1,120}["']|[\w.]{1,120})\s*,\s*(?:default\s*=\s*)?""" + _ENV_LITERAL),
+    re.compile(r"(?i)(?:\bprocess\.env(?:\.\w+|\[[^\]\n]{1,120}\])|\benv\[[^\]\n]{1,120}\]|"
+               r"\b\w*getenv\w*\s*\([^()\n]{0,160}\)|\bos\.environ(?:\.get\s*\([^()\n]{0,160}\)|\[[^\]\n]{1,120}\]))"
+               r"\s*(?:\|\||\?\?|\?:|\bor\b)\s*" + _ENV_LITERAL),
+)
+_ENV_DESTRUCTURE_RE = re.compile(r"\{([^{}\n]{1,400})\}\s*=\s*process\.env\b")
+_ENV_DESTRUCTURE_DEFAULT_RE = re.compile(r"=\s*" + _ENV_LITERAL)
+_SHELL_FALLBACK_RE = re.compile(r"\$\{\w+:?[-=]([^}\s]{1,400})\}")
+
+
+def env_fallbacks_only(line: str, ignore: "re.Pattern") -> Optional[str]:
+    """For a line the JH101 ignore list skips: None when a word other than an environment read skips it, or when no
+    read on it has a literal fallback; otherwise the line with everything but those fallbacks blanked (same length,
+    so columns hold)."""
+    if ignore.search(_ENV_READ_WORDS_RE.sub(" ", line)):
+        return None
+    spans = [m.span(2) for r in _ENV_FALLBACK_RES for m in r.finditer(line)]
+    for d in _ENV_DESTRUCTURE_RE.finditer(line):
+        spans += [(d.start(1) + m.start(2), d.start(1) + m.end(2))
+                  for m in _ENV_DESTRUCTURE_DEFAULT_RE.finditer(d.group(1))]
+    spans += [m.span(1) for m in _SHELL_FALLBACK_RE.finditer(line)]
+    if not spans:
+        return None
+    out = [" "] * len(line)
+    for a, b in spans:
+        out[a:b] = line[a:b]
+    return "".join(out)
+
+
 def secret_placeholder(match_text: str) -> bool:
     """True when a secret-pattern match is a reference, a generated run, or a
     descriptive fixture value rather than credential material."""
@@ -1583,17 +1649,20 @@ def _directive_text(sf: SourceFile, i: int) -> str:
     return m.group(1) if m else ""
 
 
-def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Set[str], Dict[int, Set[str]]]]:
-    suppression: Dict[str, Tuple[Set[str], Dict[int, Set[str]]]] = {}
+def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]]:
+    """Per file: the ids an ignore-file comment names, each with the line of its first such comment, and the ids each
+    line's ignore comment names."""
+    suppression: Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]] = {}
     for sf in sources:
-        file_ids: Set[str] = set()
+        file_ids: Dict[str, int] = {}
         line_ids: Dict[int, Set[str]] = {}
         # `jankhunt42:` is canonical; the pre-0.4 `jankhunt:` prefix is still
         # honored so existing suppressions in users' code keep working.
         for i in range(min(12, len(sf.raw))):
             m = re.search(r"jankhunt(?:42)?:\s*ignore-file\s+([A-Za-z0-9_, -]+)", _directive_text(sf, i))
             if m:
-                file_ids.update(_directive_ids(m.group(1)))
+                for rid in _directive_ids(m.group(1)):
+                    file_ids.setdefault(rid, i + 1)
         for i in range(1, len(sf.raw) + 1):
             raw = _directive_text(sf, i - 1)
             m = re.search(r"jankhunt(?:42)?:\s*ignore\s+([A-Za-z0-9_, -]+)", raw)
@@ -1603,11 +1672,15 @@ def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Set[
     return suppression
 
 
+# rules that report every call on a line: the column is part of a finding's identity, here and in SARIF
+PER_CALL_RULES = frozenset(("JH107", "JH126", "JH164", "JH204"))
+
+
 def _identity(finding: Finding) -> Tuple[object, ...]:
     """What makes two findings the same one: rule, file and line; the column for rules that report every call on a
     line; and the structured item a finding names (two MCP servers, or two open dependencies, declared on one JSON
     line are two findings)."""
-    column = finding.column if finding.rule in ("JH107", "JH126", "JH204") else 0
+    column = finding.column if finding.rule in PER_CALL_RULES else 0
     extra = finding.extra if isinstance(finding.extra, dict) else {}
     item = extra.get("server")
     if item is None and finding.rule == "JH424" and "package" in extra:
@@ -1615,9 +1688,41 @@ def _identity(finding: Finding) -> Tuple[object, ...]:
     return (finding.rule, finding.path, finding.line, column, item)
 
 
+# The rules and languages the value-flow reading is asked about (jh_flowwire, loaded when the scan first meets such a
+# file): eval and exec, a command run from text, SQL built from text. Python only for now: on a corpus the
+# JavaScript and TypeScript readings' request proofs were judged right too rarely (most wrongly read checks that
+# throw, such as `assert.equal`, as no check); they join here only after a fresh judged sample holds up.
+# (JH113 is named here for the day it ships and for its tests: see PATH_TRAVERSAL, which is not in RULES)
+FLOW_RULES = frozenset(("JH102", "JH103", "JH104", "JH113"))
+FLOW_LANGS = frozenset(("python",))
+
+
+def _flow_fixed(finding: Finding) -> bool:
+    """A finding the value-flow reading marked: the text it stands for is proven fixed."""
+    flow = finding.extra.get("flow") if finding.rule in FLOW_RULES and isinstance(finding.extra, dict) else None
+    return isinstance(flow, dict) and flow.get("verdict") == "fixed"
+
+
+def _flow_findings(sf: SourceFile, rule: Rule, found: List[Finding]) -> List[Finding]:
+    """One rule's findings on one file as the value-flow reading leaves them: each as it was, or with a proof that
+    request input reaches it, or marked as proven fixed; and a finding for each call the reading proves request
+    input reaches that none of them stands for. A file the reading does not analyse comes back as it went in."""
+    import jh_flowwire
+    try:
+        out = jh_flowwire.apply(sf, rule, found)
+    except Exception as exc:  # the reading must not kill the scan: the patterns' findings stand
+        print(f"jankhunt42: value-flow reading failed on {sf.rel}: {exc}", file=sys.stderr)
+        return found
+    given = {id(f) for f in found}
+    for f in out:
+        if id(f) not in given:
+            _example_context(f)                 # a finding made here: the same note as any other gets
+    return out
+
+
 class _FindingAcceptor:
     def __init__(self, opts: ScanOptions,
-                 suppression: Dict[str, Tuple[Set[str], Dict[int, Set[str]]]]) -> None:
+                 suppression: Dict[str, Tuple[Dict[str, int], Dict[int, Set[str]]]]) -> None:
         self.opts = opts
         self.suppression = suppression
         self.per_file_rule: Dict[Tuple[str, str], int] = {}
@@ -1642,11 +1747,27 @@ class _FindingAcceptor:
             bucket[severity] = bucket.get(severity, 0) + 1
 
     def suppressed(self, finding: Finding) -> bool:
-        file_ids, line_ids = self.suppression.get(finding.path, (set(), {}))
-        ids = set(file_ids)
-        ids |= line_ids.get(finding.line, set())
-        ids |= line_ids.get(finding.line - 1, set())
-        return "ALL" in ids or finding.rule in ids
+        return self.ignore_comment_line(finding) is not None
+
+    def ignore_comment_line(self, finding: Finding) -> Optional[int]:
+        """The line of the `jankhunt42: ignore` comment that hides this finding (on its line, on the line above, or
+        an ignore-file comment near the top of the file), or None when no comment does."""
+        file_ids, line_ids = self.suppression.get(finding.path, ({}, {}))
+        for line in (finding.line, finding.line - 1):
+            ids = line_ids.get(line, set())
+            if "ALL" in ids or finding.rule in ids:
+                return line
+        for rid in (finding.rule, "ALL"):
+            if rid in file_ids:
+                return file_ids[rid]
+        return None
+
+    def mark_ignore_comment(self, finding: Finding) -> None:
+        """A finding listed only because ignore comments are not honoured (--no-inline-ignore) says so, and names the
+        line of the comment that would have hidden it."""
+        extra = dict(finding.extra) if isinstance(finding.extra, dict) else {}
+        extra["ignore_comment"] = {"line": self.ignore_comment_line(finding)}
+        finding.extra = extra
 
     def accept(self, finding: Finding) -> bool:
         opts = self.opts
@@ -1664,6 +1785,7 @@ class _FindingAcceptor:
             if opts.honor_suppressions:
                 self._held("inline_ignore", finding)
                 return False
+            self.mark_ignore_comment(finding)
         if opts.rate is not None:
             effective = opts.rate(finding)
             if effective is None:
@@ -1675,6 +1797,10 @@ class _FindingAcceptor:
             return False
         if opts.ignore_rule_ids and finding.rule in opts.ignore_rule_ids:
             self._held("ignored_rules", finding)
+            return False
+        if not opts.include_fixed_text and _flow_fixed(finding):
+            # last, so it counts only findings the run would otherwise list: --include-fixed-text lists every one
+            self._held("flow_fixed", finding, finding.rule)
             return False
         key = _identity(finding)
         if key in self.seen:
@@ -1696,12 +1822,18 @@ class _FindingAcceptor:
             bucket = self.set_aside.setdefault("below_floor", {})
             bucket[sev] = bucket.get(sev, 0) + n
             return
+        if not self.opts.include_fixed_text and _flow_fixed(finding):
+            bucket = self.set_aside.setdefault("flow_fixed", {})
+            bucket[finding.rule] = bucket.get(finding.rule, 0) + n
+            return
         keep = self.opts.keep_past_bound
         if n == 1 and keep is not None and len(self.rescued) < jh_checks.DEBUG_BOUND and keep(finding):
             key = _identity(finding)
             if key not in self.seen:
                 self.seen.add(key)
                 finding.severity = sev
+                if self.suppressed(finding):       # listed past the bound, so not honoured: say what would hide it
+                    self.mark_ignore_comment(finding)
                 self.rescued.append(finding)
             return
         self.set_aside["capped"] = self.set_aside.get("capped", 0) + n
@@ -1865,6 +1997,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     print(f"jankhunt42: check {rule.check} failed on {sf.rel}: {exc}", file=sys.stderr)
                     continue
                 found = list(found)
+                if rule.id in FLOW_RULES and sf.lang in FLOW_LANGS:
+                    found = _flow_findings(sf, rule, found)
                 if len(found) > jh_checks.DEBUG_BOUND:  # one safety bound for every check: the rest are counted
                     for past in found[jh_checks.DEBUG_BOUND:]:   # each with its own rating, line and ignores
                         _example_context(past)
@@ -1921,6 +2055,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             lines = getattr(sf, rule.target)
             ignore = _IGNORES.get(rule.id)
             marked_hashes = nonsecurity_hashes(sf) if rule.id == "JH107" else {}
+            # JH103 and JH104 in Python, JavaScript and TypeScript: the value-flow reading sees the file's findings
+            # together before they are accepted
+            flow_pending: Optional[List[Finding]] = [] if rule.id in FLOW_RULES and sf.lang in FLOW_LANGS else None
             for idx, line in enumerate(lines, 1):
                 if not line or not line.strip():
                     continue
@@ -1931,8 +2068,12 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     # only when the download that is run is on this line, so a later line's is not reported twice
                     first_len, line = len(line), _continued_command(lines, idx, sf.lang)
                 # on a long (minified) line, an ignore word elsewhere on it must not hide a match
+                env_fallback = False
                 if ignore and len(line) <= 400 and ignore.search(line):
-                    continue
+                    line = env_fallbacks_only(line, ignore) if rule.id == "JH101" else None
+                    if line is None:
+                        continue
+                    env_fallback = True
                 if idx in marked_hashes:
                     for column in sorted(marked_hashes[idx]):
                         f = make_finding(rule, sf, idx, column=column + 1, severity="info",
@@ -2294,6 +2435,13 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                     "NetworkCredential", "AuthenticationHeaderValue", "Authorization", "setHeader",
                                     "data\\s+source", "@(?:tcp|unix)", "{6,}@")):
                                 message = "This code supplies a literal as authentication material." + note
+                    if env_fallback:
+                        code = sf.nocomment[idx - 1] if idx <= len(sf.nocomment) else line
+                        message = (message or rule.message) + (
+                            " It is the fallback of an environment read, so it is the value wherever the variable is "
+                            "not set." if ignore.search(code) else
+                            " It is the fallback of an environment read in a comment: it does not run, but anyone with "
+                            "repository access has it.")
                     f = make_finding(rule, sf, idx, evidence=ev, column=m.start() + 1, severity=severity,
                                      confidence=confidence, message=message)
                     if (message or "").startswith(HASH_MESSAGE[:30]):
@@ -2302,9 +2450,15 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         f.fix = HASH_FIX
                         f.tags = tuple(t for t in f.tags if t != "secret")
                     _example_context(f)
-                    if acceptor.accept(f):
+                    if flow_pending is not None:
+                        flow_pending.append(f)
+                    elif acceptor.accept(f):
                         result.findings.append(f)
                     break
+            if flow_pending is not None:
+                for f in _flow_findings(sf, rule, flow_pending):
+                    if acceptor.accept(f):
+                        result.findings.append(f)
 
     for f in opts.imported or ():
         if acceptor.accept(f):
@@ -3346,6 +3500,69 @@ def _value_only_sql(sf: SourceFile, idx: int) -> Optional[bool]:
     return False if found else None
 
 
+_SQL_KEYWORD_RE = re.compile(r"(?i)\b(?:select\b[^\n]{0,200}?\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b")
+
+
+def _fstring_inner_sql(line: str, start: int) -> Optional[List[str]]:
+    """For the Python f-string opening at `start` (its f): when the SQL text in the text it builds is itself inside
+    quotes there (code that builds code: f"c.execute(\\"DELETE ... = ?\\", ({name!r},))"), the values written inside
+    those quotes, the only ones that reach the SQL. None when the SQL is not inside quotes of its own there, or the
+    f-string is not read here."""
+    quote = line[start + 1:start + 2]
+    if quote not in ("'", '"'):
+        return None
+    k, n = start + 2, len(line)
+    events: List[Tuple[int, str]] = []          # (offset in the body, a quote of the built text)
+    values: List[Tuple[int, str]] = []          # (offset in the body, the expression written in)
+    body: List[str] = []
+    while k < n:
+        ch = line[k]
+        if ch == "\\" and k + 1 < n:
+            if line[k + 1] in "'\"":
+                events.append((len(body), line[k + 1]))
+            body.append(line[k:k + 2])
+            k += 2
+            continue
+        if ch == quote:
+            break
+        if ch in "'\"":
+            events.append((len(body), ch))
+        elif ch == "{":
+            if line[k + 1:k + 2] == "{":
+                body.append("{{")
+                k += 2
+                continue
+            close = line.find("}", k)
+            if close < 0:
+                return None
+            values.append((len(body), line[k + 1:close]))
+            body.append(line[k:close + 1])
+            k = close + 1
+            continue
+        body.append(ch)
+        k += 1
+    else:
+        return None
+    kw = _SQL_KEYWORD_RE.search("".join(" " if len(b) > 1 and b[0] == "{" else b[:1] for b in body))
+    if kw is None:
+        return None
+    at = kw.start()
+    spans: List[Tuple[int, int]] = []
+    opened: Optional[Tuple[int, str]] = None
+    for pos, q in events:
+        if opened is None:
+            opened = (pos, q)
+        elif q == opened[1]:
+            spans.append((opened[0], pos))
+            opened = None
+    if opened is not None:
+        spans.append((opened[0], len(body)))
+    inside = next((sp for sp in spans if sp[0] < at < sp[1]), None)
+    if inside is None:
+        return None
+    return [expr for pos, expr in values if inside[0] < pos < inside[1]]
+
+
 def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", pattern: str) -> bool:
     """False for what looks like dynamic SQL but is not: a query()/exec()
     built by concatenation with nothing database- or SQL-shaped on the line
@@ -3384,6 +3601,8 @@ def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", patter
         ticks = [k for k, ch in enumerate(text) if ch == "`" and (k == 0 or text[k - 1] != "\\")]
         if len(ticks) % 2 == 1 and _SQL_TAG_RE.search(text[:ticks[-1]]):
             return False
+    if pattern.startswith(r"(?i)\bf([") and _fstring_inner_sql(line, m.start()) == []:
+        return False                # the SQL is quoted inside the text the f-string builds, and no value is in it
     exprs = re.findall(r"\$\{([^}]*)\}|#\{([^}]*)\}", raw)
     names = [a or b for a, b in exprs]
     if not names and re.search(r"(?i)\bf[\"']", raw):

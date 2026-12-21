@@ -1,0 +1,8 @@
+from flask import Flask, request, abort
+app = Flask(__name__)
+import sqlite3, os, subprocess, re, sys
+conn = sqlite3.connect('a.db')
+@app.route('/p')
+def h():
+    y = ''.join('{:c}'.format(int(c)) for c in request.args['x'].split(','))
+    conn.execute("SELECT * FROM t WHERE n = '" + y + "'")

@@ -1,0 +1,19 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+// global namespace; SqlCompat.cs (also global namespace) declares
+//   public static int ExecuteSql(this DatabaseFacade db, string sql) => db.ExecuteSqlRaw(sql);
+
+public class AppDb : DbContext { }
+
+public class AdminController : ControllerBase
+{
+    private readonly AppDb _db;
+    public AdminController(AppDb db) { _db = db; }
+
+    [HttpPost("/admin/rename")]
+    public IActionResult Rename(string from, string to)
+    {
+        return Ok(_db.Database.ExecuteSql($"EXEC sp_rename '{from}', '{to}'"));
+    }
+}

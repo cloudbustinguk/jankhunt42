@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.MapPost("/export", ([FromBody] ExportRequest req) =>
+{
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    conn.Open();
+    using var cmd = new SqlCommand(req.BuildQuery(), conn);
+    return cmd.ExecuteScalar();
+});
+
+app.Run();
+
+public class ExportRequest
+{
+    public string Table { get; set; } = "Orders";
+    public string Columns { get; set; } = "*";
+    public string BuildQuery() => "SELECT " + Columns + " FROM " + Table;
+}

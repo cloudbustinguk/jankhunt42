@@ -1,0 +1,16 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+[ApiController]
+public class QuoteIdController : ControllerBase
+{
+    [HttpGet("/quoteid")]
+    public IActionResult Get(string name)
+    {
+        var quoted = new SqlCommandBuilder().QuoteIdentifier(name);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("SELECT OBJECT_ID('dbo." + quoted + "')", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

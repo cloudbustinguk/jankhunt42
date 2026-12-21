@@ -1,0 +1,11 @@
+import subprocess
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/search")
+def search():
+    pattern = request.args.get("q", "")
+    out = subprocess.run(["julia", "-e", "println(" + pattern + ")"], capture_output=True, text=True)
+    return out.stdout

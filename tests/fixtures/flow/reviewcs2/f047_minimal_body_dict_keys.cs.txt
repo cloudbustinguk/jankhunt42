@@ -1,0 +1,18 @@
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+var app = WebApplication.CreateBuilder(args).Build();
+
+app.MapPost("/totals", ([FromBody] Dictionary<string, decimal> weights) =>
+{
+    var expr = string.Join(" + ", weights.Select(kv => kv.Key + " * " + kv.Value));
+    using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+    conn.Open();
+    using var cmd = new SqlCommand("SELECT SUM(" + expr + ") FROM Scores", conn);
+    return cmd.ExecuteScalar();
+});
+
+app.Run();

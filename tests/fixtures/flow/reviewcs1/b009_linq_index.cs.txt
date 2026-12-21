@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get([FromQuery] string[] titles)
+    {
+        var parts = titles.Select((t, i) => "@p" + i + " = '" + t + "'");
+        var sql = "SELECT Body FROM Docs WHERE " + string.Join(" OR ", parts);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand(sql, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

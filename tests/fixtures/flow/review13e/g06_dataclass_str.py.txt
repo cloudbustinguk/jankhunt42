@@ -1,0 +1,19 @@
+import sqlite3
+from dataclasses import dataclass
+from flask import Flask, request
+
+app = Flask(__name__)
+db = sqlite3.connect("app.db")
+
+
+@dataclass
+class Filters:
+    status: str = "open"
+    owner: str = "me"
+
+
+@app.get("/tickets")
+def tickets():
+    f = Filters(**request.args.to_dict())
+    sql = f"SELECT * FROM tickets WHERE status = '{f.status}' AND owner = '{f.owner}'"
+    return {"rows": db.execute(sql).fetchall()}

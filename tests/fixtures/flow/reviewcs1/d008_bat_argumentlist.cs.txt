@@ -1,0 +1,14 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class DeployController : ControllerBase
+{
+    [HttpPost("/deploy")]
+    public IActionResult Deploy(string branch)
+    {
+        var psi = new ProcessStartInfo(@"C:\deploy\deploy.bat");
+        psi.ArgumentList.Add(branch);
+        Process.Start(psi)!.WaitForExit();
+        return Ok();
+    }
+}

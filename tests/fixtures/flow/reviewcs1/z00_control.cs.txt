@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class ProbeController : Controller
+{
+    [HttpGet("/probe")]
+    public IActionResult Get(string term)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT * FROM Items WHERE Name = '" + term + "'", conn);
+        var cmd2 = new SqlCommand("SELECT * FROM Items WHERE Name = @n", conn);
+        cmd2.Parameters.AddWithValue("@n", term);
+        return Ok();
+    }
+}

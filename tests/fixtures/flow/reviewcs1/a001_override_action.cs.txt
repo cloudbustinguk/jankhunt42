@@ -1,0 +1,22 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public abstract class ItemsBase : ControllerBase
+{
+    [HttpGet("/items")]
+    public abstract IActionResult Search(string term);
+}
+
+public class ItemsController : ItemsBase
+{
+    public override IActionResult Search(string term)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT * FROM Items WHERE Name = '" + term + "'", conn);
+        cmd.ExecuteReader();
+        return Ok();
+    }
+
+    [HttpGet("/items/all")]
+    public IActionResult All() => Search("");
+}

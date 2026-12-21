@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class ReportsController : ControllerBase
+{
+    [HttpGet("/reports")]
+    public IActionResult Get(string format)
+    {
+        var stamp = DateTime.UtcNow.ToString(format);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand("SELECT Body FROM Reports WHERE Day = '" + stamp + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

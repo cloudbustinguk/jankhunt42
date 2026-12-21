@@ -1,0 +1,19 @@
+using Microsoft.Data.SqlClient;
+
+namespace Docs.Data;
+
+// IDocRepository is declared in Docs.Data/IDocRepository.cs; controllers call it through DI.
+public sealed class SqlDocRepository : IDocRepository
+{
+    private readonly string _cs;
+    public SqlDocRepository(string cs) { _cs = cs; }
+
+    public object? FindByTitle(string title)
+    {
+        using var conn = new SqlConnection(_cs);
+        var cmd = new SqlCommand("SELECT Body FROM Docs WHERE Title = '" + title + "'", conn);
+        return cmd.ExecuteScalar();
+    }
+
+    public object? Home() => FindByTitle("index");
+}

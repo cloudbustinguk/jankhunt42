@@ -1,0 +1,11 @@
+const express = require("express");
+const { execSync } = require("child_process");
+const app = express();
+
+// shard 0 is the only one that may be wiped from the admin page
+app.post("/admin/wipe", express.urlencoded({ extended: false }), (req, res) => {
+  const shard = req.body.shard;
+  if (shard != 0) return res.status(403).send("only shard 0");
+  execSync("rm -rf /srv/cache/shards/" + shard);
+  res.send("wiped");
+});

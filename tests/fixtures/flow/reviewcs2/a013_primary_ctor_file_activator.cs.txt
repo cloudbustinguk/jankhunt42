@@ -1,0 +1,28 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+
+[ApiController]
+public class PurgeController : ControllerBase
+{
+    [HttpPost("/purge")]
+    public IActionResult Purge(string table)
+    {
+        var job = ActivatorUtilities.CreateInstance<PurgeJob>(HttpContext.RequestServices, table);
+        return Ok(job.Run());
+    }
+
+    [HttpPost("/purge/logs")]
+    public IActionResult Logs() => Ok(new PurgeJob("Logs").Run());
+}
+
+file sealed class PurgeJob(string table)
+{
+    public int Run()
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand("TRUNCATE TABLE " + table, conn);
+        return cmd.ExecuteNonQuery();
+    }
+}

@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static object? Back(long n)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        var cmd = new SqlCommand($"SELECT Body FROM Docs WHERE Version = Latest-{n} AND Owner = SUSER_SNAME()", conn);
+        return cmd.ExecuteScalar();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string back) => Ok(Back(long.Parse(back)));
+}

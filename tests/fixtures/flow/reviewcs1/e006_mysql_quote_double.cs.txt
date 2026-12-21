@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using MySqlConnector;
+
+public class DocsController : ControllerBase
+{
+    [HttpGet("/docs")]
+    public IActionResult Get(string title)
+    {
+        using var conn = new MySqlConnection("Server=db;Database=x");
+        conn.Open();
+        var cmd = new MySqlCommand("SELECT body FROM docs WHERE title = '" + title.Replace("'", "''") + "'", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

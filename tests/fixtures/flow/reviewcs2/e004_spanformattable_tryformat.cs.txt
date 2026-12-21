@@ -1,0 +1,34 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public readonly struct SortKey : ISpanFormattable
+{
+    private static readonly HashSet<string> Allowed = new() { "Title", "Created" };
+    private readonly string _name;
+    public SortKey(string name) { _name = name; }
+
+    public string ToString(string? format, IFormatProvider? provider) => Allowed.Contains(_name) ? _name : "Id";
+    public override string ToString() => ToString(null, null);
+
+    public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
+    {
+        charsWritten = _name.Length;
+        return _name.AsSpan().TryCopyTo(destination);
+    }
+}
+
+[ApiController]
+public class ArticlesController : ControllerBase
+{
+    [HttpGet("/articles")]
+    public IActionResult List(string sort)
+    {
+        var key = new SortKey(sort);
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        conn.Open();
+        using var cmd = new SqlCommand($"SELECT TOP 20 * FROM Articles ORDER BY {key}", conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

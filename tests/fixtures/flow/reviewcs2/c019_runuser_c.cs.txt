@@ -1,0 +1,19 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+[ApiController]
+public class SiteController : ControllerBase
+{
+    [HttpPost("/site/reload")]
+    public IActionResult Reload(string site)
+    {
+        var psi = new ProcessStartInfo("runuser");
+        psi.ArgumentList.Add("-l");
+        psi.ArgumentList.Add("www");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("cd /srv/sites/" + site + " && ./reload.sh");
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return Ok(p.ExitCode);
+    }
+}

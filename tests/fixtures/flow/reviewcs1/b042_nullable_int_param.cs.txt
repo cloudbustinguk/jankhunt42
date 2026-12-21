@@ -1,0 +1,14 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+
+public class DocsController : ControllerBase
+{
+    private static object? Page(int? page, string order)
+    {
+        using var conn = new SqlConnection("Server=.;Database=x;Trusted_Connection=True");
+        return new SqlCommand("SELECT Body FROM Docs ORDER BY " + order + " OFFSET " + page + " ROWS", conn).ExecuteScalar();
+    }
+
+    [HttpGet("/docs")]
+    public IActionResult Get(string p) => Ok(Page(int.Parse(p), "Id"));
+}

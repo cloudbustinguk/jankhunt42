@@ -1,0 +1,17 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Npgsql;
+
+[ApiController]
+public class PgTableController : ControllerBase
+{
+    [HttpGet("/pg/table")]
+    public IActionResult Count(string table)
+    {
+        var quoted = new SqlCommandBuilder().QuoteIdentifier(table);
+        using var conn = new NpgsqlConnection("Host=db;Database=app");
+        conn.Open();
+        using var cmd = new NpgsqlCommand("SELECT count(*) FROM " + quoted, conn);
+        return Ok(cmd.ExecuteScalar());
+    }
+}

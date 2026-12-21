@@ -268,6 +268,46 @@ class Interpolation(unittest.TestCase):
                                "val b = \"\"\"\n  x\n  \"\"\"\n"), [(4, "major")])
 
 
+class EscapedQuote(unittest.TestCase):
+    """A Python f-string ends at its own quote, not at one escaped with a backslash: f'... = \\'{name}\\'' puts the
+    value inside quoted SQL text, read as shipped (only a web request's input for the newer readings)."""
+
+    def setUp(self):
+        was = jh_rules.SQL_BUILT_ANY_VALUE
+        jh_rules.SQL_BUILT_ANY_VALUE = False
+        self.addCleanup(setattr, jh_rules, "SQL_BUILT_ANY_VALUE", was)
+
+    HEAD = "from flask import request\ndef view(cur):\n    param = request.form.get('q')\n    name = param\n"
+
+    def test_a_value_after_an_escaped_quote_is_reported(self):
+        self.assertEqual(found("app/views.py", self.HEAD + "    sql = f'SELECT id FROM users WHERE name = \\'{name}\\''\n"
+                                                         "    cur.execute(sql)\n"), [(5, "major")])
+        self.assertEqual(found("app/views.py", self.HEAD + "    cur.execute(f'DELETE FROM users WHERE a = \\'x\\' AND "
+                                                         "name = \\'{name}\\'')\n"), [(5, "major")])
+
+    def test_sql_quoted_inside_the_built_text(self):
+        # code that builds code: the SQL is quoted inside the text the f-string builds; a value outside those quotes
+        # is not in the SQL (a bound parameter of the code built), one inside them is
+        built = "    script = f\"c.execute(\\\"DELETE FROM t WHERE a = ?\\\", ({name!r},)); c.commit()\"\n"
+        self.assertEqual(found("app/views.py", self.HEAD + built), [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    script = f\"cur.execute('SELECT * FROM t', ({name},))\"\n"),
+                         [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    cmd = f\"psql -c \\\"SELECT * FROM t WHERE id = {name}\\\"\"\n"),
+                         [(5, "major")])
+        self.assertEqual(found("app/views.py", self.HEAD + "    sql = f\"INSERT INTO \\\"{name}\\\".t VALUES ('x')\"\n"
+                                                         "    cur.execute(sql)\n"), [(5, "major")])
+
+    def test_quiet(self):
+        # the f-string ends before the SQL text; fixed text after an escaped quote; a fixed name put in
+        self.assertEqual(found("app/views.py", self.HEAD + "    msg = f'it\\'s {name}' + ' and select from the list'\n"),
+                         [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    sql = f'SELECT id FROM users WHERE name = \\'bob\\''\n"
+                                                         "    cur.execute(sql)\n"), [])
+        self.assertEqual(found("app/views.py", self.HEAD + "    table = 'users'\n"
+                                                         "    sql = f'SELECT id FROM {table} WHERE a = \\'b\\''\n"
+                                                         "    cur.execute(sql)\n"), [])
+
+
 class Builders(unittest.TestCase):
 
     def test_appended_values(self):

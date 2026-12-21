@@ -1,0 +1,23 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+public class ToolsController : ControllerBase
+{
+    // every tool runs through the login shell so that PATH and profile are set up
+    private static string Launch(ProcessStartInfo p)
+    {
+        p.FileName = "/bin/bash";
+        p.RedirectStandardOutput = true;
+        using var proc = Process.Start(p)!;
+        return proc.StandardOutput.ReadToEnd();
+    }
+
+    [HttpGet("/grep")]
+    public IActionResult Grep(string pattern)
+    {
+        var psi = new ProcessStartInfo("grep");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(pattern);
+        return Ok(Launch(psi));
+    }
+}

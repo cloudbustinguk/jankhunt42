@@ -1,0 +1,15 @@
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+
+
+@app.get("/calc")
+def calc():
+    expr = request.args.get("expr", "1")
+    mode = request.args["mode"]
+    match mode:
+        case "eval(expr)" | "len(expr)":
+            pass
+        case _:
+            abort(400)
+    return {"r": eval(mode)}
