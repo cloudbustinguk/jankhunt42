@@ -76,6 +76,11 @@ reading covers one file at a time: a value that comes from another file is
 not followed, and the finding is reported as before. JavaScript and
 TypeScript findings are reported as before.
 
+Path traversal is not checked. A Python rule for it built on the reading (request input that reaches the path of a
+file the code opens, writes, deletes, lists, moves or sends) was measured on fresh real web code before release
+and held back: more than one in ten of its findings was judged wrong each time. It is in no rule table, and no
+scan, report or gate runs it. A scan that reports nothing says nothing about path traversal.
+
 What the code's author says is labelled, never taken as proof. An
 inline ignore comment hides its findings, and the report names the rules
 it silenced (`set_aside.inline_ignore_rules`). For rules set aside by

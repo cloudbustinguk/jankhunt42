@@ -251,6 +251,13 @@ ANNOTATED_META_SAFE = frozenset((
     "fastapi.Cookie", "fastapi.Form", "fastapi.File", "fastapi.Depends", "fastapi.Security", "pydantic.Strict",
     "typing_extensions.Doc", "sqlmodel.Field"))
 ANNOTATED_META_PREFIXES = ("annotated_types.", "fastapi.params.")
+# The FastAPI parameter calls that take a `pattern=` (or the older `regex=`) the framework checks the text against
+# before the handler runs, refusing the request where it does not match.
+# pydantic's own `StringConstraints(pattern=)` and `Field(pattern=)`, written in the parameter's `Annotated[...]`, are
+# checked the same way (FastAPI hands the parameter's metadata to pydantic).
+FASTAPI_PATTERN_PARAMS = frozenset(_p + _n for _p in ("fastapi.", "fastapi.params.")
+                                   for _n in ("Query", "Path", "Form", "Header", "Cookie")) | frozenset((
+    "pydantic.StringConstraints", "pydantic.types.StringConstraints", "pydantic.Field", "pydantic.fields.Field"))
 ANNOTATION_CONTAINERS = frozenset((
     "builtins.list", "builtins.set", "builtins.frozenset", "typing.List", "typing.Set", "typing.FrozenSet",
     "typing.Sequence", "collections.abc.Sequence"))
@@ -388,7 +395,9 @@ for _r, _names, _more in (
         ("flask.helpers.send_file", ("path_or_file", "filename_or_fp"), {"one_file": True}),
         ("flask.send_from_directory", ("directory",), {"confined": ((1, "path"), (1, "filename"))}),
         ("flask.helpers.send_from_directory", ("directory",), {"confined": ((1, "path"), (1, "filename"))}),
-        ("starlette.responses.FileResponse", ("path",), {}), ("fastapi.responses.FileResponse", ("path",), {})):
+        # (FileResponse sends a regular file only: a folder is refused when the response is sent)
+        ("starlette.responses.FileResponse", ("path",), {"one_file": True}),
+        ("fastapi.responses.FileResponse", ("path",), {"one_file": True})):
     SINK_FUNCS[_r] = dict({"kind": "path", "arg": 0, "names": _names}, **_more)
 SINK_FUNCS["urllib.request.urlretrieve"] = {"kind": "path", "arg": 1, "names": ("filename",)}
 # Calls that tell whether a file is there, or how big: they read no file, but answer for any path asked about.
@@ -396,6 +405,25 @@ for _r in ("os.path.exists", "os.path.isfile", "os.path.getsize", "os.path.getmt
            "os.stat", "os.lstat", "os.access"):
     SINK_FUNCS[_r] = {"kind": "path", "arg": 0, "names": ("path",), "one_file": True}
 SINK_FUNCS["os.path.isdir"] = {"kind": "path", "arg": 0, "names": ("s", "path")}
+# The path calls a finding of path traversal names (jh_flowwire, JH113): those that open, read, write, delete,
+# list, move or send a file or a folder. Not those that only ask whether a path is there or how big it is (os.stat,
+# Path.exists ...), nor those that change what a file is without reading or writing it (Path.chmod, symlink_to):
+# the reading follows those too, but their findings have not been measured.
+PATH_FINDING_CALLS = frozenset([
+    "builtins.open", "io.open", "os.open", "os.remove", "os.unlink", "os.rmdir", "os.mkdir", "os.makedirs",
+    "os.listdir", "os.scandir", "os.walk", "os.rename", "os.replace", "glob.glob", "glob.iglob", "shutil.copy",
+    "shutil.copyfile", "shutil.copy2", "shutil.copytree", "shutil.move", "shutil.rmtree", "tarfile.open",
+    "zipfile.ZipFile", "urllib.request.urlretrieve", "flask.send_file", "flask.helpers.send_file",
+    "flask.send_from_directory", "flask.helpers.send_from_directory", "fastapi.responses.FileResponse",
+    "starlette.responses.FileResponse"]
+    + ["pathlib.Path." + _m for _m in ("open", "read_text", "read_bytes", "write_text", "write_bytes", "touch",
+                                       "unlink", "rmdir", "mkdir", "iterdir", "glob", "rglob", "rename", "replace")])
+# Calls that make a temporary file or folder and name it themselves: the arguments that shape its name, as (keyword,
+# position). Its name (`.name`) is made of nothing else, whatever is written into the file.
+_TEMP_SHAPE = (("suffix", 4), ("prefix", 5), ("dir", 6))
+TEMP_FILES = {"tempfile.NamedTemporaryFile": _TEMP_SHAPE, "tempfile.TemporaryFile": _TEMP_SHAPE,
+              "tempfile.SpooledTemporaryFile": (("suffix", 5), ("prefix", 6), ("dir", 7)),
+              "tempfile.TemporaryDirectory": (("suffix", 0), ("prefix", 1), ("dir", 2))}
 # Calls that make a path of the paths handed to them (jh_flowcore._Engine.path_join). expanduser is not here: it
 # reads the environment.
 PATH_FUNCS = frozenset(m + "." + f for m in ("os.path", "posixpath", "ntpath")
@@ -429,8 +457,21 @@ PATH_METHODS = {
     "samefile": "truth",
 }
 COMMON_PATHS = frozenset(("os.path.commonpath", "posixpath.commonpath", "ntpath.commonpath"))
+# (root, ext) of a path: ext is what follows the last dot of the last name, with no separator and no other dot in
+# it (PATH_ATTRS "ext"). Not posixpath's: on Windows the backslash it leaves in is a separator.
+SPLIT_EXTS = frozenset(("os.path.splitext", "ntpath.splitext"))
+# Parses that raise on text they do not take (see SANITISERS): what they take holds no path separator and is never
+# `..`, so past a call the text handed to it is clean for a path, whatever is done with the result.
+RAISING_PARSES = frozenset(("builtins.int", "builtins.float", "uuid.UUID", "decimal.Decimal"))
+# A path's folder as text (a test that it is a folder of the program's: see jh_flowcore's same_folder_test).
+DIRNAMES = frozenset(("os.path.dirname", "posixpath.dirname", "ntpath.dirname"))
+# Path classes whose `.name` splits at every separator of the system the program runs on (not PurePosixPath's or
+# PosixPath's: on Windows a backslash is a separator they leave in the name).
+NAME_PATHS = frozenset(("pathlib.Path", "pathlib.PurePath", "pathlib.WindowsPath", "pathlib.PureWindowsPath"))
 SEP_REFS = frozenset(("os.sep", "os.path.sep", "posixpath.sep", "ntpath.sep"))
-PATH_ATTRS = {"name": "name", "stem": "name", "suffix": "name", "parent": "path", "parents": "list",
+# ("ext": what follows the last dot of the last name, which holds no other dot and no separator, so it is never
+# `..` either: clean for any path call)
+PATH_ATTRS = {"name": "name", "stem": "name", "suffix": "ext", "parent": "path", "parents": "list",
               "parts": "list", "suffixes": "list", "anchor": "text", "root": "text", "drive": "text"}
 PROPERTY_DECORATORS = frozenset(("builtins.property", "functools.cached_property",
                                  "django.utils.functional.cached_property", "werkzeug.utils.cached_property"))
@@ -445,6 +486,8 @@ CALLBACK_FUNCS = {
     "threading.Timer": ("pos", 1), "asyncio.to_thread": ("pos", 0), "_thread.start_new_thread": ("pos", 0),
     "atexit.register": ("pos", 0),
 }
+# ... of those, the ones that hand back what the function returns (awaited, for to_thread)
+CALLBACK_RESULTS = frozenset(("asyncio.to_thread",))
 # The same by the method's name, on whatever object: the position of the function, its arguments after it. (A
 # function of this file handed over there is the sign; nothing is made of any other call of these names.)
 CALLBACK_METHODS = {"submit": 0, "run_in_executor": 1, "call_soon": 0, "call_soon_threadsafe": 0,

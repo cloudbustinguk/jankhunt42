@@ -76,6 +76,7 @@ _BY_ATTR_REFS = frozenset(("builtins.getattr", "operator.attrgetter", "operator.
                            "_operator.methodcaller"))
 ITEMS_MAX = 64               # elements of a list or tuple kept one by one
 TEXT_KEEP = 4000             # fixed text kept as it reads, at most
+CTOR_CHANGES = 3            # changes of what a generated constructor's field was handed, before only labels are kept
 FIELD_DEPTH = 3              # constant keys a read of a field of a parameter is known by (as for places: `p.a.b.c`)
 FIELDS_KEPT = 8              # labels of one value past which the fields of a parameter stand as the parameter
 
@@ -109,6 +110,7 @@ TABLE_DEFAULTS = {
     "URL_PARAM_HANDLERS": frozenset(), "CLASS_ENTRY": {}, "ARG_DECORATORS": frozenset(), "FIELD_TYPES": {},
     "REQUEST_READERS": frozenset(), "PROPERTY_DECORATORS": frozenset(), "SHARED_OBJECTS": frozenset(),
     "BUFFERS": frozenset(), "TEXT_CLAUSE_METHODS": frozenset(), "PARTIALS": frozenset(), "CALLBACK_FUNCS": {},
+    "CALLBACK_RESULTS": frozenset(),
     "CALLBACK_METHODS": {},
     "LETTER_KINDS": frozenset(("sql", "command")),
     "REGEX_FLAVOR": "py",               # how the language's patterns are written: "py" or "js" (see PATTERNS)
@@ -183,6 +185,8 @@ TABLE_DEFAULTS = {
     # metadata of an Annotated type (ANNOTATED_REFS) that leaves the type's parsing in place: by name, and by the
     # start of a name; any other metadata may replace it (see _Engine.meta_safe)
     "ANNOTATED_REFS": frozenset(), "ANNOTATED_META_SAFE": frozenset(), "ANNOTATED_META_PREFIXES": (),
+    "FASTAPI_PATTERN_PARAMS": frozenset(), "SPLIT_EXTS": frozenset(), "RAISING_PARSES": frozenset(),
+    "DIRNAMES": frozenset(), "NAME_PATHS": frozenset(),
     # code in another language a program is handed in shell text: LOWER_LANG(language, text, path) -> a lowered
     # module ("py", "js"), or None (see _Engine.lang_read)
     "LOWER_LANG": None,
@@ -299,6 +303,8 @@ TABLE_DEFAULTS = {
     "ITER_SOURCES": frozenset(),        # types that, read piece by piece, give request text
     "PIECE_JOINS": frozenset(),         # functions that join values or pieces of statement into one piece
     "PATH_FUNCS": frozenset(),          # calls that make a path of the paths handed to them (see path_join)
+    "TEMP_FILES": {},                   # calls that make a temporary file or folder the library names: where the
+                                        # arguments that shape its name stand (see temp_file)
     "PATH_NORMS": frozenset(),          # of those, the ones whose path has no `..` left in it (see NORM_ORG)
     "PATH_READS": frozenset(),          # of those, the ones that read the working folder or the file system: what
                                         # they give is never fixed text
@@ -919,6 +925,18 @@ _PY_STD = frozenset((
     "resource sched secrets select selectors shlex shutil signal socket ssl stat statistics string struct "
     "subprocess sys sysconfig tarfile tempfile textwrap threading time token tokenize tomllib traceback types "
     "typing unicodedata urllib uuid warnings weakref xml zipfile zlib zoneinfo").split())
+# (path) the modules of the standard library, the path modules os.path stands for among them (see unknown_call)
+_PATH_STD = _PY_STD | frozenset(("posixpath", "ntpath"))
+
+
+def _req_plain(labels):
+    """Do `labels` hold the request's own text, not one handed back by a call nothing is known about (doubted
+    for a path, or for every kind by a function of another file of the project: see unknown_call)? A method of the
+    first carries the request; of the second, it is not known."""
+    if not labels or REQ not in labels:
+        return False
+    c = labels[REQ][0]
+    return not (PATH_DOUBT <= c or DOUBT <= c)
 # those that, run with -m, read their arguments as data (timeit, inspect, asyncio, pdb ... do not)
 _PY_RUN_STD = frozenset(("json", "http", "base64", "gzip", "bz2", "tarfile", "zipfile", "uuid", "calendar",
                          "platform", "sysconfig", "webbrowser", "tokenize", "ast", "dis", "filecmp", "mimetypes",
@@ -2332,11 +2350,12 @@ WHY_MAX = 6
 
 class Sink(object):
     __slots__ = ("kind", "line", "col", "end_line", "end_col", "callee", "verdict", "trace", "confidence",
-                 "text_line", "text_end_line", "text_col", "text_end_col", "why", "because", "shell", "dash")
+                 "text_line", "text_end_line", "text_col", "text_end_col", "why", "because", "shell", "dash",
+                 "unproved")
 
     def __init__(self, kind, line, col, end_line, callee, verdict, trace, confidence, text_line=None,
                  text_end_line=None, end_col=None, text_col=None, text_end_col=None, why=None, because=(),
-                 shell=None, dash=False):
+                 shell=None, dash=False, unproved=False):
         # `line`:`col` to `end_line`:`end_col` is the whole call, with every argument (a function handed to it
         # too); `text_line`:`text_col` to `text_end_line`:`text_end_col` is the argument that is the text, None
         # when it is not one argument
@@ -2363,6 +2382,9 @@ class Sink(object):
         # a command call that is "request" only because input is an element that may begin with a dash, where
         # the program it runs reads options (one of which may run a command): no shell reads the input as text
         self.dash = dash
+        # a path call that is "request" where, every time the request's text was seen to reach it, the text had
+        # passed a test the reading proves nothing of (see UNPROVED_T): still the request's, and said to be
+        self.unproved = unproved
 
     def as_dict(self):
         d = {"kind": self.kind, "line": self.line, "col": self.col, "end_line": self.end_line,
@@ -2373,6 +2395,8 @@ class Sink(object):
         if self.why is not None:
             d["why"] = self.why
             d["because"] = [dict(x) for x in self.because]
+        if self.unproved:
+            d["unproved"] = True
         return d
 
     def __repr__(self):
@@ -2447,16 +2471,72 @@ OVER = "O"      # the label that says labels were dropped: more sources than LAB
 TEXT = "T"      # the label of a value a driver puts into the statement as it stands (see TEXT_PARAMS)
 # A label's value is (kinds it is clean for, trace). Beside the kinds, two marks may be in that set:
 DOUBT = frozenset(("?",))       # the cleaning was only almost proved: neither "request" nor "sanitised"
+# (path) what a call nothing is known about handed back: for a path it may have been looked up, checked or changed
+# there, so it is not known either way (DOUBT, for a path sink only; see unknown_call)
+PATH_DOUBT = frozenset(("?path",))
+
+
+def _path_meet(c1, c2):
+    """What two labels that meet (two values, or two parts of one text) are together for a path, beyond the marks
+    both have: clean where each is clean (a path's proof, or a name with no `..` in it, see path_text), not known
+    where each is clean or not known (an object's folder handed back by a call nothing is known about, joined with a
+    name chosen from a fixed table, or with an extension: not known, not the request's own text); nothing where
+    either is neither: beside the request's own text, that text decides. A name alone is clean only for a call that
+    touches one file, which a join cannot tell."""
+    a = 1 if (PATH_ONLY <= c1 or _NAME_PROOFS <= c1) else 2 if PATH_DOUBT <= c1 else 0
+    if not a:
+        return NONE
+    b = 1 if (PATH_ONLY <= c2 or _NAME_PROOFS <= c2) else 2 if PATH_DOUBT <= c2 else 0
+    if not b:
+        return NONE
+    return PATH_ONLY if a == b == 1 else PATH_DOUBT
 SOILED = frozenset(("~",))      # the text was cut up or handed on since: quoting done before does not count
 LETTERS = frozenset(("abc",))   # beside the kinds a test proves: all it proved is "letters and digits"
 # A path object (pathlib): its labels are those of the text it stands for.
 PATHLIB = "pathlib"
+TEMP = "tempfile"               # a temporary file or folder the library names itself (see temp_file)
 # What a path whose `..` were taken out (os.path.realpath, Path.resolve) is reached by (Val.org), until anything is
 # done to it: only of such a path does a test that it starts with a folder of its own keep it in that folder.
 NORM_ORG = "\0path.norm\0"
 BASENAME = frozenset(("bn",))   # beside the kinds a call proves: the value is the last name of a path
                                 # (os.path.basename): no separator, but it may be `..`, which names the folder
                                 # above; clean only for a call that touches one file (a sink's "one_file")
+NODOTS = frozenset(("nd",))     # beside the kinds a test proves: no `..` in the text (`".." in name` refused);
+                                # with BASENAME, a name that stays in its folder for any call (see path_text)
+_NAME_PROOFS = BASENAME | NODOTS    # what the characters of the request's own text are: text put round it, or a
+                                    # replacement, may change that (soil drops both; a piece cut from it keeps both)
+_EXT_PROOFS = _NAME_PROOFS     # an extension (`.suffix`, `splitext(p)[1]`): a name with no `..`, clean for any path
+                                # call (path_text); no kind's proof, which a text method would take for quoting
+_PATH_MARKS = PATH_ONLY | PATH_DOUBT | _NAME_PROOFS     # (see _path_meet)
+# (path) beside the kinds of the request's own label, and no proof of anything: on its way here the text passed a
+# test the reading proves nothing of (a lookup in a collection that is not fixed text, a pattern it cannot read, a
+# function of other code handed the text, a containment test against a folder it cannot follow: see
+# _Engine.unproved_atom), on the test's true side (UNPROVED_T) or its false side (UNPROVED_F). Two marks, so that
+# where the two sides of a test meet again neither is left (merge_labels keeps what both hold): a mark reaches a
+# call only where one side of the test does not. A path call such text reaches is still the request's, and its
+# sink says which it was (Sink.unproved).
+UNPROVED_T = frozenset(("?tt",))
+UNPROVED_F = frozenset(("?tf",))
+_UNPROVED = UNPROVED_T | UNPROVED_F
+_UNPROVED_SHAPES = frozenset(("Compare", "Call", "Await", "Name"))
+# the methods that ask what the characters of a text are; those after which a text is still the whole of itself;
+# and those that ask nothing of a text that keeps a path in its folder (is the file there, how the text begins or
+# ends): a test by one of the last is known to prove nothing, and marks nothing
+_UNPROVED_STR_TESTS = frozenset(("isalnum", "isalpha", "isdigit", "isdecimal", "isnumeric", "isidentifier"))
+_UNPROVED_KEEP = frozenset(("replace", "lower", "upper", "casefold", "strip", "lstrip", "rstrip"))
+_UNPROVED_NOT = frozenset(("exists", "is_file", "is_dir", "isfile", "isdir", "is_symlink", "islink", "startswith",
+                           "endswith", "is_absolute", "isabs"))
+
+
+def mark_labels(labels, marks):
+    """`labels` with `marks` beside the kinds of the request's own label; the traces as they were (a mark is no
+    proof, and no step of one). The same object where nothing changes."""
+    got = labels.get(REQ) if labels else None
+    if got is None or marks <= got[0]:
+        return labels
+    out = dict(labels)
+    out[REQ] = (got[0] | marks, got[1])
+    return out
 RAWTEXT = frozenset(("&",))     # it went through a raw-text escape: wherever it lands in a statement, it is text
 DASHES = frozenset(("-",))      # beside the kinds a pattern proves: they rest on where dashes stand in the whole
                                 # text (no piece cut from it inherits them; see PATTERNS)
@@ -3619,6 +3699,8 @@ def merge_labels(a, b):
             c2 = bv[0]
             if c1 is not c2 and c1 != c2:
                 c = (c1 & c2) | ((c1 | c2) & sticky)
+                if (c1 ^ c2) & _PATH_MARKS:
+                    c = c | _path_meet(c1, c2)  # (see _path_meet)
                 c = _MEETS.setdefault(c, c)     # one object per set of kinds: joins make millions of equal ones
                 if c != c1:
                     if out is None:
@@ -3657,6 +3739,8 @@ def _fold_fields(labels):
             c1, c2 = got[0], x[0]
             if c1 is not c2 and c1 != c2:
                 c = (c1 & c2) | ((c1 | c2) & _STICKY_MEET)
+                if (c1 ^ c2) & _PATH_MARKS:
+                    c = c | _path_meet(c1, c2)
                 out[s] = (_MEETS.setdefault(c, c), got[1])
     return out if folded else labels
 
@@ -3715,6 +3799,14 @@ def clean_labels(labels, kinds, line=0, doubt=False):
             t = _cap(t + (line,))
         out[s] = (c2, t)
     return out
+
+
+def looked_up(labels, line):
+    """The labels of what a fixed table holds under a key with `labels`: one of its values, chosen by the key. The
+    key's own text does not get through, so that it was one character of a text (CUTCHAR) is no matter here."""
+    if not labels:
+        return None
+    return clean_labels({s: (labels[s][0] - CUTCHAR, labels[s][1]) for s in labels}, ALL | CHOSEN, line)
 
 
 def _numlike(c):
@@ -3978,10 +4070,10 @@ def soil(labels):
         c = labels[s][0]
         if c & REGS:
             n = undone(c)               # (a number clean for a command by where it stood: see REGAINED)
-        elif _numlike(c) or (SOILED <= c and not c & ALL):
+        elif _numlike(c) or (SOILED <= c and not c & (ALL | _NAME_PROOFS)):
             continue
         else:
-            n = (c - ALL) | SOILED
+            n = (c - ALL - _NAME_PROOFS) | SOILED
         if out is None:
             out = dict(labels)
         out[s] = (n, labels[s][1])
@@ -3989,6 +4081,7 @@ def soil(labels):
 
 
 _CUTS = frozenset(("strip", "split", "rsplit", "splitlines", "partition", "rpartition"))   # each piece is part of it
+_CASE_METHODS = frozenset(("lower", "upper", "casefold", "title", "capitalize", "swapcase"))
 _CUT_DROPS = WHOLE_SQL | RAWTEXT | _NAME_MARKS | WORDY | WHOLE      # what said where the whole text sits, or how quoted
 
 
@@ -4008,6 +4101,9 @@ def cut(labels):
             nc = (n, labels[s][1])
         else:
             nc = soil({s: labels[s]})[s]
+            keep = c & _NAME_PROOFS         # (a piece of a name holds no separator and no `..` either)
+            if keep and not keep <= nc[0]:
+                nc = (nc[0] | keep, nc[1])
             if nc is labels[s]:
                 continue
         if out is None:
@@ -6210,7 +6306,7 @@ def first_pass(module, t, max_work):
                 init_cands.append((node, sid, id(node) in callfunc))
             if ctx == 0:
                 facts.attr_loads[a] = facts.attr_loads.get(a, 0) + 1
-            if a in t.DYNAMIC_ATTRS or a in t.DYNAMIC_NAMES:
+            if a in t.DYNAMIC_ATTRS or (a in t.DYNAMIC_NAMES and not (a in _DYNAMIC_FUNCS and _held(objof.get(id(node))))):
                 facts.dynamic = True
             if a in t.REFLECT_NAMES:
                 facts.reflect = True
@@ -6581,6 +6677,17 @@ class FieldFacts(object):
 
 
 _ASKED = frozenset(("Name", "Member", "Index"))     # kinds field_facts asks the field read over (see first_pass)
+# Dynamic names (DYNAMIC_NAMES) that are functions: an attribute of one of these names that is itself indexed or
+# has a plain attribute read (`env.globals["x"] = f`, `env.globals.update(...)`, as a Jinja environment's are) is no
+# such function, which has no items and no such attribute; it changes no name of the file.
+_DYNAMIC_FUNCS = frozenset(("globals", "locals", "vars", "setattr", "delattr"))
+
+
+def _held(parent):
+    """Is `parent` (the node an attribute is the object of, see objof) an index of it, or a plain attribute of it
+    (one not named with two underscores at both ends, as `__self__` and `__call__` are)?"""
+    return parent is not None and (parent.kind == "Index" or (
+        parent.kind == "Member" and not (parent.name[:2] == "__" and parent.name[-2:] == "__")))
 
 
 
@@ -7064,11 +7171,13 @@ FIXED_NONE = Val(fixed=True, kind="none", ctx=CTX_WORD)
 #                                      dash: see _Engine.proof_kinds); "path" wherever the dashes stand
 #     a dash anywhere else, one of . ( ) , / escaped, or a comma in a class
 #                                      almost a proof (DOUBT): neither "request" nor "sanitised"; never for
-#                                      "path" where a mark is escaped (`.` makes `..`, `/` a path of its own)
+#                                      "path" where a mark is escaped (`.` makes `..`, `/` a path of its own),
+#                                      but for a dot in a name no text of which is dots alone (_rx_one_name)
 #     . @ + : in a class, with letters, digits, underscore and dashes (not \w)
 #                                      "command" only (a shell reads them as part of a word), unless a text may
 #                                      begin with a dash or one of the marks above is there too: then almost
 #                                      (DOUBT). Never "sql" (a dot picks another schema's table), "code" or "path"
+#                                      (but for a dot in a name no text of which is dots alone: _rx_one_name)
 #     anything else                    nothing (any other mark not escaped, \w beside . @ + : ...)
 _RX_MAX = 400                   # characters of a pattern read, at most
 _RX_NEST = 40                   # groups inside groups, at most
@@ -7116,7 +7225,10 @@ class Regex(object):
             return None
         got = self._sums.get(index)
         if got is None:
-            got = self._sums[index] = (_rx_kinds(_rx_sum(node)),)
+            k = _rx_kinds(_rx_sum(node))
+            if k is not None and "path" not in k and _rx_one_name(node):
+                k = k | PATH_ONLY               # (a dot in a name that is never `.` or `..`: see _rx_one_name)
+            got = self._sums[index] = (k,)
         return got[0]
 
     def texts(self, index):
@@ -7147,6 +7259,15 @@ class Regex(object):
         if how == "js":
             return not self.lines and _rx_starts(t, "^") and _rx_ends(t, "$")
         return False
+
+    def whole_but_newline(self, how):
+        """Does a successful test match the whole text but for a line break at its end, which `$` lets through
+        (Python's match with `$` at the end; search with ^ or \\A at the start too)? Of the kinds, that holds for a
+        path alone: a final line break puts no separator and no `..` into a file's name."""
+        t = self.tree
+        if self.lines or not _rx_ends(t, "$"):
+            return False
+        return how == "match" or (how == "search" and _rx_starts(t, "A^"))
 
 
 def regex_read(p, flavor="py", flags=None):
@@ -7344,6 +7465,46 @@ def _rx_then(a, b):
     """The summary of texts of `a` followed by texts of `b` (see _rx_sum)."""
     return (a[0] | b[0], a[1] and b[1], a[2] or (a[1] and b[2]), b[3] or (b[1] and a[3]),
             a[4] or b[4] or (a[3] and b[2]))
+
+
+_RX_NAME_ATOMS = frozenset(("_", "-", ".", "\\.", "\\-", _RX_D, _RX_W))
+
+
+def _rx_one_name(node):
+    """Is every text of the tree one name in a folder: no separator in it (letters, digits, `_`, `-`, `.`), and
+    none all dots (`.` names the folder itself, `..` the one above)? A dot is then nothing to a path."""
+    atoms = _rx_sum(node)[0]
+    if not atoms or not all(a in _RX_NAME_ATOMS or (len(a) == 1 and a.isascii() and a.isalnum()) for a in atoms):
+        return False
+    return not _rx_dots(node)[1]
+
+
+def _rx_dots(node):
+    """(may a text of the tree be empty, may one be dots alone and not empty)."""
+    K = node[0]
+    if K == "c":
+        a = node[1]
+        return False, "." in a or "\\." in a or _RX_BAD in a
+    if K == "s":
+        e = d = True
+        some = False
+        for x in node[1]:
+            xe, xd = _rx_dots(x)
+            e = e and xe
+            d = d and (xe or xd)
+            some = some or xd
+        return e, d and some
+    if K == "a":
+        got = [_rx_dots(x) for x in node[1]]
+        return any(g[0] for g in got), any(g[1] for g in got)
+    if K == "g":
+        return _rx_dots(node[1])
+    if K == "r":
+        e, d = _rx_dots(node[1])
+        return node[2] == 0 or e, d and (node[3] is None or node[3] >= 1)
+    if K in ("^", "$", "A", "Z"):
+        return True, False
+    return True, True
 
 
 def _rx_sum(node):
@@ -9231,10 +9392,13 @@ class _Engine(object):
         self.over_lines = set()         # lines judged with sources past LABELS_MAX
         self.why_out = None             # (see outward)
         self.why_maps = None            # (variable -> (module, name) of its import, variable -> its values)
+        self.home_defs = None           # variable -> what its one assignment gives it, None if more (see home_part)
         self.statics = ()               # places of the functions of a class that take no object
         self.evident = ()               # places of the functions known for handlers by what the file shows
         self.plain_params = set()       # labels of the parameters declared to be text, a number, a date
         self.lettered = set()           # (line of a sink, kind) judged clean on a letters-and-digits check alone
+        self.unproved_at = set()        # lines of path sinks the request's text reached past an unproved test ...
+        self.plain_at = set()           # ... and of those it reached past none (see UNPROVED_T)
         self.replaced = {}              # members of a library's object that the file stores to: the line
         self.url_memo = None            # (how many of those, whether none is of an address or query: url_ok)
         self.kept_call = None           # the call just read, when it keeps text whole
@@ -9266,6 +9430,7 @@ class _Engine(object):
         self.ctor_made = False          # an object of a class with a constructor no `def` writes was made
         self.nullproto_memo = {}        # binding -> bound once to an object that inherits nothing (null_proto)
         self.ctor_tab = {}              # (id of a class, field or "*") -> all its generated constructor was
+        self.ctor_changes = {}          # (id of a class, field) -> how often what ctor_tab holds of it changed
         #                                 handed for it, at every call read (ctor_note)
         self.displays = None            # variable bound once to a collection written out, only read -> that
         self.fold_fns = None            # the callbacks of a reduce that hand back their first parameter (see
@@ -10561,6 +10726,11 @@ class _Engine(object):
         """`v`, remembering what its truth proves, when `node` is a test (and while the names tested stay as is)."""
         if node.kind in _GUARD_SHAPES:
             t, f = self.refine(node)
+            if self.t.PATH_NORMS:
+                # proofs alone, and the value as it was where there are none: an unproved test is marked where
+                # the name its answer is kept under is tested (see unproved_atom)
+                t = [(n, k - _UNPROVED) for n, k in t if k - _UNPROVED]
+                f = [(n, k - _UNPROVED) for n, k in f if k - _UNPROVED]
             if t or f:
                 st = self.st
                 return v.but(aux=("guard", tuple((n, k, st.get(n)) for n, k in t),
@@ -10654,6 +10824,12 @@ class _Engine(object):
             truth = False
         elif val.kind == "Const":
             truth = bool(val.value) if val.type != "null" else False
+        elif (val.kind == "Dict" and self.t.REGEX_FLAVOR != "js"
+              and any(not e.spread for e in val.entries)):
+            truth = True                # `return {"ok": False, "error": ...}`: a dict with an item is true in Python
+        elif (val.kind in ("List", "Tuple", "Set") and self.t.REGEX_FLAVOR != "js"
+              and any(e.kind != "Spread" for e in val.elts)):
+            truth = True                # (`{**x}` and `[*xs]` may be empty: an item of its own makes it true)
         else:
             t, f = self.refine(val)
         ens, rtrue, rfalse = self.checks
@@ -13555,10 +13731,17 @@ class _Engine(object):
         return out
 
     def ctor_note(self, c, key, v):
-        """What a generated constructor of `c` was handed for field `key` ("*": for any), joined in."""
+        """What a generated constructor of `c` was handed for field `key` ("*": for any), joined in. Past
+        CTOR_CHANGES changes of one field, only the labels of what it was handed are kept, not its shape: joins of
+        shapes can go round (a dict, then an open container, then nothing known, then the dict again), and each
+        turn would be one more reading of the whole file, to the end of its budget."""
         k = (id(c) if c is not None else 0, key)
         old = self.ctor_tab.get(k)
         new = v if old is None else join(old, v)
+        if old is not None and new is not old and not same(new, old):
+            n = self.ctor_changes[k] = self.ctor_changes.get(k, 0) + 1
+            if n > CTOR_CHANGES:
+                new = Val(False, merge_labels(old.labels, v.labels), pure=old.pure and v.pure)
         if old is None or (new is not old and not same(new, old)):
             self.ctor_tab[k] = new
             self.heap.gen += 1
@@ -13743,6 +13926,9 @@ class _Engine(object):
                     got = self.path_attr(base, a, line)
                     if got is not None:
                         return got
+                if t == TEMP and a == "name":
+                    # (a name the library made: of what it was handed, only what shapes the name)
+                    return Val(labels=base.labels, kind="str", pure=base.pure)
                 srcs = self.t.SOURCE_ATTRS.get(t)
                 if srcs is not None and a in srcs:
                     return Val(labels={REQ: (NAMES, (line,))}, pure=True)
@@ -14895,7 +15081,7 @@ class _Engine(object):
             return Val(pure=False)
         if kv.labels and base.fixed and base.kind in _CONTAINERS and (base.mut < 2 or _keyed(r)):
             # one of the fixed values, chosen by the key: the key's value itself does not get through
-            cl = clean_labels(kv.labels, ALL | CHOSEN, node.line)
+            cl = looked_up(kv.labels, node.line)
             if _keyed(r) and r.fixed:
                 # (q06) a table of records: each member is one of theirs, chosen by the key
                 return Val(False, cl, kind="dict", pure=True, aux=r.aux, mut=r.mut,
@@ -15495,7 +15681,7 @@ class _Engine(object):
                 self.callback(node, args[how[1]], [self.elem(a) for a in args[how[1] + 1:]], {})
         elif how[0] == "pos":                   # f(fn, *arguments)
             if len(args) > how[1] and isinstance(args[how[1]].obj, Func):
-                self.callback(node, args[how[1]], args[how[1] + 1:], {})
+                return self.callback(node, args[how[1]], args[how[1] + 1:], {})
         elif how[0] == "target":                # Thread(target=fn, args=(...), kwargs={...})
             fn = kws.get("target")
             if fn is None and len(args) > how[1]:
@@ -15641,6 +15827,25 @@ class _Engine(object):
         return Val(all(a.fixed and a.mut == 0 for a in args), labels, kind="str",
                    pure=all(a.pure for a in args))
 
+    def temp_file(self, ref, shape, args, nstar, kws, extra):
+        """A temporary file or folder the library names itself (TEMP_FILES): an object (TEMP) whose name is made
+        of nothing handed to it but the arguments that shape that name (a suffix, a prefix, a folder: `shape`,
+        (keyword, position) each), whatever is written into the file after. Past a starred argument, of all."""
+        if nstar is not None or extra is not None:
+            labels = self.union(args, kws, extra)
+            pure = self.allpure(args, kws, extra)
+        else:
+            labels = None
+            pure = True
+            for word, at in shape:
+                v = kws.get(word)
+                if v is None and at is not None and at < len(args):
+                    v = args[at]
+                if v is not None:
+                    labels = merge_labels(labels, v.labels)
+                    pure = pure and v.pure
+        return Val(labels=labels, typ=TEMP, org=ref + "()", pure=pure)
+
     def path_obj(self, fixed, labels, pure, org=None):
         return Val(fixed, labels, typ=PATHLIB, pure=pure, org=org)
 
@@ -15660,8 +15865,8 @@ class _Engine(object):
             return TRUTH
         # (resolve follows links and reads the working folder, absolute that folder, expanduser a home folder:
         # what they give is never fixed text, though nothing of it comes from outside but what the labels say)
-        if how == "norm" and plain and not args and not kws:
-            return self.path_obj(False, labels, pure, org=NORM_ORG)
+        if how == "norm" and plain and not args and (not kws or (attr == "resolve" and list(kws) == ["strict"])):
+            return self.path_obj(False, labels, pure, org=NORM_ORG)     # (strict or not, no `..` is left)
         if how == "norm" or how == "read":
             return self.path_obj(False, labels, pure)
         if how == "path":
@@ -15680,6 +15885,10 @@ class _Engine(object):
         if how == "name":
             # the last name of the path: no separator in it (see BASENAME)
             return Val(base.fixed, clean_labels(base.labels, BASENAME, line), kind="str", pure=base.pure)
+        if how == "ext":
+            # what follows the last dot of the last name: no separator and no other dot, so never `..` (and so a
+            # piece of a name with no `..`, which `lower()` or a slice of it still is: see _EXT_PROOFS)
+            return Val(base.fixed, clean_labels(base.labels, _EXT_PROOFS, line), kind="str", pure=base.pure)
         if how == "list":
             return Val(base.fixed, base.labels, kind="tuple", pure=base.pure)
         return Val(base.fixed, base.labels, kind="str", pure=base.pure)
@@ -15766,6 +15975,18 @@ class _Engine(object):
             # (J-032) a function of another file of the project: it may check, bind or quote what it is handed,
             # or hand it back as it came. Not known either way
             return Val(labels={s: (labels[s][0] | ALL | DOUBT, labels[s][1]) for s in labels})
+        if ("path" in self.kinds and not _req_plain(fval.labels) and not (recv is not None and _req_plain(recv.labels))
+                and not (fval.ref is not None and fval.ref.split(".", 1)[0] in _PATH_STD
+                         and fval.ref not in self.t.CALLBACK_RESULTS)):
+            # (path) a function or a method of an object nothing is known about, handed request input: it may look
+            # it up (a table's `get(key)` hands back what the table holds), check it, or build a path of it, or hand
+            # it back as it came. For a path, not known either way (an object handed in as a parameter too). A method
+            # of a value that is itself request input gives a piece of that input, and a function of the standard
+            # library the tables do not name hands back what it was handed, as before (`posixpath.basename`, which
+            # keeps `..`), but not one that runs a function it is handed and hands back what that gives
+            # (`asyncio.to_thread(obj.method, x)`, see CALLBACK_RESULTS: the function is not known here); other
+            # kinds read what it hands back as before
+            labels = {s: (labels[s][0] | PATH_DOUBT, labels[s][1]) for s in labels}
         # A method of a value that is itself request input gives a piece of that input; anything else may add
         # what it likes. Text quoted for one kind of sink is not taken to be quoted still (nor to be unquoted:
         # the labels stay, the proof goes).
@@ -16120,6 +16341,14 @@ class _Engine(object):
         if ref in self.t.SAFE_JOINS:
             self.bless(node)
             return self.safe_join(node, args, nstar, kws, extra, trusted and plain and not kws)
+        if ref in self.t.SPLIT_EXTS and plain and not kws and len(args) == 1:
+            a = args[0]                 # (root, ext): ext is clean for a path (see PATH_ATTRS "ext")
+            # Where the file can put another thing under a name (trusted), neither part is fixed text, as for the
+            # other path calls and the sanitisers; each part keeps its proofs all the same, as theirs do
+            fx = a.fixed and trusted
+            return self.tuple_of([Val(fx, a.labels, kind="str", pure=a.pure),
+                                  Val(fx, clean_labels(a.labels, _EXT_PROOFS, node.line), kind="str",
+                                      pure=a.pure)])
         if ref in self.t.PATH_OBJECTS:
             self.bless(node)
             return self.path_obj(trusted and plain and self.allfixed(args, nstar, kws, extra),
@@ -16132,6 +16361,15 @@ class _Engine(object):
             pure = self.allpure(args, kws, extra)
             fixed = trusted and plain and bool(args) and self.allfixed(args, nstar, kws, extra)
             if full:
+                if ref in self.t.RAISING_PARSES and plain and not kws and 1 <= len(args) <= 2 and not self.ghost:
+                    # `uuid.UUID(x)`, `int(x)`: each raises on text it does not take, and what it takes (digits,
+                    # hex, a sign, dashes, braces, blanks, "urn:uuid:") has no separator and is never `..`: past
+                    # the call, `x` names nothing outside the folder it is put in
+                    cpos = self.pargs(node)
+                    key = self.tkey(cpos[0]) if cpos and cpos[0].kind != "Spread" else None
+                    if key is not None:
+                        # (no line: a command or SQL text the value reaches later did not pass a check of its own)
+                        self.apply_refs([(key, PATH_ONLY)])
                 nv = self.num(fixed, labels, pure, node.line, nonneg=ref in _NONNEG_REFS, integer=ref in _INT_REFS,
                               neg=ref in _NEG_RESULT_REFS)
                 return nv if ref.startswith(self.t.BUILTINS + ".") else nv.but(kind=None)
@@ -16183,6 +16421,9 @@ class _Engine(object):
             if self.doubting and not self.ghost and not self.nr_doubt:
                 self.nr_doubt = True             # see nr_doubt
             return UNKNOWN
+        tmp = self.t.TEMP_FILES.get(ref)
+        if tmp is not None:
+            return self.temp_file(ref, tmp, args, nstar, kws, extra)
         t = self.t.CONSTRUCTORS.get(ref)
         if t is not None and t in self.t.SECTION_STORES:
             if self.into_name is node:
@@ -16216,7 +16457,9 @@ class _Engine(object):
                        labels=self.union(args[1:], kws, extra))
         how = self.t.CALLBACK_FUNCS.get(ref)
         if how is not None:
-            self.callback_call(node, how, args, nstar, kws)
+            got = self.callback_call(node, how, args, nstar, kws)
+            if got is not None and ref in self.t.CALLBACK_RESULTS and not kws and trusted:
+                return got              # what the function hands back (see CALLBACK_RESULTS)
         if ref in self.t.ROUTE_TABLES and args and nstar is None:
             self.routes_from(args[0])
         a0 = args[0] if args and nstar != 0 else None
@@ -16539,6 +16782,24 @@ class _Engine(object):
     def call_method(self, node, f, recv, attr, args, nstar, kws, extra):
         """A method call on a receiver something is known about; None when nothing applies."""
         plain = nstar is None and extra is None
+        if (attr == "resolve" and plain and not args and (not kws or list(kws) == ["strict"]) and recv.typ is None
+                and recv.kind is None and recv.obj is None and recv.ref is None and node.func.kind == "Member"
+                and node.func.obj.kind == "BinOp" and node.func.obj.op == "/"):
+            # `(base / name).resolve()` of a `base` nothing is known about: what `/` joins and `resolve` takes the
+            # `..` out of is a path object (see path_method)
+            return self.path_obj(False, recv.labels, recv.pure, org=NORM_ORG)
+        if attr == "relative_to" and plain and not kws and len(args) == 1 and not self.ghost:
+            # `p.resolve().relative_to(BASE)` raises ValueError where the resolved path is not in the folder: past
+            # it, the path names a file in that folder (on a path with `..` still in it, a test of nothing)
+            cpos = self.pargs(node)
+            if node.func.kind == "Member" and len(cpos) == 1 and cpos[0].kind != "Spread":
+                key = self.tested_path(node.func, False)
+                if key is not None and self.folder_of(cpos[0], False):
+                    self.apply_refs([(key, PATH_ONLY)], node.line)
+                elif key is not None and self.folder_unknown(args[0]):
+                    self.apply_refs([(key, PATH_DOUBT)], node.line)
+                elif key is not None and self.folder_unread(cpos[0]):
+                    self.apply_refs([(key, UNPROVED_T)], node.line)
         if attr == "compile" and self.t.REGEX_FLAVOR == "js" and (recv.typ == "pattern" or (
                 recv.typ is None and recv.ref is None and recv.obj is None and recv.labels
                 and all(type(s) is tuple for s in recv.labels))):
@@ -16814,9 +17075,22 @@ class _Engine(object):
                 if attr in _CUTS and getattr(f, "name", None) != "normalize":   # (NFKC can make new characters)
                     labs = merge_labels(cut(recv.labels), soil(self.union(args, kws, extra, None)))
                 else:
-                    labs = soil(self.union(args, kws, extra, recv.labels))
+                    pre = self.union(args, kws, extra, recv.labels)
+                    labs = soil(pre)
                     if labs and self.adds_dash(node, f, attr, args, nstar, kws, extra):
                         labs = framed(labs)     # (`s.replace("1", "-")`, `s.padStart(2, "-")`: see FRAMED)
+                    if labs and attr == "replace" and "path" in self.kinds and self.no_sep_text(args, nstar, kws):
+                        # what a fixed text with no separator is put in for: no separator is added, but cutting
+                        # text out may join dots into `..`. A path proof is doubted, not dropped (unknown, never
+                        # sanitised); text with no proof stays the request's. A name stays a name (BASENAME), but
+                        # one with no `..` may now have one (NODOTS goes)
+                        labs = {s: (((labs[s][0] | PATH_DOUBT) if "path" in pre[s][0] else labs[s][0])
+                                    | (pre[s][0] & BASENAME), labs[s][1]) for s in labs}
+                    elif labs and attr in _CASE_METHODS and recv.labels:
+                        # a letter's case changed: no separator and no dot is made or taken out, so what the
+                        # characters of a name were (_NAME_PROOFS) still holds
+                        labs = {s: (labs[s][0] | (recv.labels[s][0] & _NAME_PROOFS), labs[s][1])
+                                if s in recv.labels else labs[s] for s in labs}
                 return Val(fixed, labs, kind="list" if listy else "str",
                            mut=1 if listy else 0, pure=recv.pure and self.allpure(args, kws, extra),
                            box=self.box_at(node) if listy else None)
@@ -16858,7 +17132,7 @@ class _Engine(object):
                 if recv.fixed and recv.mut < 2:
                     if key.labels:
                         # one of the fixed values, chosen by the key; or the default
-                        out = Val(False, clean_labels(key.labels, ALL | CHOSEN, node.line), pure=True)
+                        out = Val(False, looked_up(key.labels, node.line), pure=True)
                     else:
                         out = Val(True, None)
                     for v in args[1:]:
@@ -17429,8 +17703,9 @@ class _Engine(object):
         if len(parts) > 1:
             v = Val(all(x.fixed and x.mut == 0 for x in parts), self.union(parts, {}, None), kind="str",
                     pure=all(x.pure for x in parts))
-        if spec.get("one_file") and v.labels:
-            v = v.but(labels=dict((s, ((c | PATH_ONLY) if BASENAME <= c else c, t))
+        if v.labels:
+            one = spec.get("one_file")
+            v = v.but(labels=dict((s, ((c | PATH_ONLY) if BASENAME <= c and (one or NODOTS <= c) else c, t))
                                   for s, (c, t) in v.labels.items()))
         return v
 
@@ -18781,6 +19056,11 @@ class _Engine(object):
             named = kind == "command" and program is not False and type(program) is not frozenset
             for s in labs:
                 c, t = labs[s]
+                if kind == "path" and PATH_DOUBT <= c and not PATH_ONLY <= c:
+                    c = c | PATH_ONLY | DOUBT       # handed back by a call nothing is known about (see unknown_call)
+                    if type(s) is tuple:
+                        labs = dict(labs)
+                        labs[s] = (c, t)
                 if (kind == "command" and s != NUM and "command" in c and not CHOSEN <= c and not _numlike(c) and (
                         (named and (program is True or NAMES <= c or program == "maybe" or NAMESQ <= c))
                         or (type(program) is frozenset and c & program))):
@@ -18803,6 +19083,8 @@ class _Engine(object):
                             labs[s] = (c, t)
                 if s == REQ:
                     if kind not in c:
+                        if kind == "path":
+                            (self.unproved_at if c & _UNPROVED else self.plain_at).add(line)
                         return ["request", t + (line,), None, False, None, False]
                     if c & DOUBT:
                         doubt = True
@@ -20601,6 +20883,33 @@ class _Engine(object):
                 return False
         return True
 
+    def query_pattern(self, anode, dflt):
+        """What a FastAPI parameter's own pattern proves of its text (`Query(pattern="^(a|b)$")`, `regex=`): the
+        framework refuses a request whose text does not match. Pydantic searches for the pattern (and older
+        versions match it at the start), so only one anchored at both ends tests the whole text (see Regex.whole).
+        None without such a pattern."""
+        calls = []
+        if dflt is not None and dflt.kind == "Call":
+            calls.append(dflt)
+        if anode is not None and anode.kind == "Index" and anode.key.kind == "Tuple":
+            calls.extend(e for e in anode.key.elts[1:] if e.kind == "Call")
+        for c in calls:
+            text = dotted(c.func)
+            r = self.static_ref(text) if text is not None else None
+            if not (isinstance(r, str) and r in self.t.FASTAPI_PATTERN_PARAMS):
+                continue
+            for k in self.kwargs(c):
+                if k.name in ("pattern", "regex"):
+                    p = self.fixed_str(k.value)
+                    rx = regex_read(p, self.t.REGEX_FLAVOR, 0) if p is not None else None
+                    if rx is not None and rx.whole("search"):
+                        kinds = self.proof_of(rx.kinds())
+                        return _proof_kinds(_plain(kinds)) if kinds else None
+                    if rx is not None and rx.whole_but_newline("search") and "path" in (rx.kinds() or ()):
+                        return PATH_ONLY
+                    return None
+        return None
+
     def fastapi_param(self, ann, anode, dflt, typ):
         """Is this parameter of a FastAPI handler read from the request? True, False, or "converted" when the
         framework turns it into a number, a date or one of a fixed set before the handler sees it."""
@@ -20655,6 +20964,7 @@ class _Engine(object):
             org = ann if typ is not None else None
             aux = None
             taint = False
+            proved = None
             if anode is not None and anode.kind == "Name" and anode.binding is None \
                     and anode.id in t.PLAIN_ANNOTATIONS:
                 self.plain_params.add((fi.fid, i))
@@ -20673,6 +20983,8 @@ class _Engine(object):
                         typ = dep[1]
                 else:
                     taint = self.fastapi_param(ann, anode, dflt, typ)
+                    if taint is True:
+                        proved = self.query_pattern(anode, dflt)
                 if taint == "converted":
                     taint = False
                     self.convert(fi, i, ann)
@@ -20749,7 +21061,9 @@ class _Engine(object):
                 typ = ann                   # a validated model built from the request: its fields are read
                 labels[REQ] = (NAMES, (fi.line,))
             elif taint and typ is None:
-                labels[REQ] = (NAMES, (fi.line,))
+                labels[REQ] = (NAMES | proved if proved else NAMES, (fi.line,))
+                if proved:              # what the framework checked holds of the parameter, whoever calls it
+                    labels[(fi.fid, i)] = (NAMES | proved, (fi.line,))
             kind = None
             sg = fi.signed.get(i)
             if sg is not None:
@@ -20972,7 +21286,255 @@ class _Engine(object):
 
     def refine(self, t):
         """What a test proves: ([(variable, kinds safe when it holds)], [(variable, kinds safe when it does
-        not)])."""
+        not)]). Beside the proofs, for a path: the variables holding the request's text that the test asks
+        something of which the reading proves nothing about, marked on each side (see UNPROVED_T)."""
+        got = self.refine_proofs(t)
+        if t.kind in _UNPROVED_SHAPES and self.t.PATH_NORMS and "path" in self.kinds:
+            more = self.unproved_keys(t, got)
+            if more:
+                return (list(got[0]) + [(b, UNPROVED_T) for b in more],
+                        list(got[1]) + [(b, UNPROVED_F) for b in more])
+        return got
+
+    def mark_unproved(self, b, marks):
+        """The request's text under variable `b` passed a test the reading proves nothing of. Only a variable
+        nothing else may rebind between the test and the use is marked, as for a proof (see apply_refs)."""
+        if type(b) is tuple or b is None or b < 0:
+            return
+        st = self.st
+        v = st.get(b)
+        if v is None or v is UNKNOWN or not v.labels or REQ not in v.labels or v.items is not None:
+            return
+        facts = self.facts
+        sc = facts.bscope[b]
+        if facts.skind[sc] == "class" or b in facts.rebound or facts.home[sc] not in self.homes or not self.modok(b):
+            return
+        labels = mark_labels(v.labels, marks)
+        if labels is not v.labels:
+            st.d[b] = v.but(labels=labels)
+
+    def unproved_keys(self, t, got):
+        """The variables of test `t` to mark (see unproved_atom): those that hold the request's text now, and of
+        which the reading itself says nothing for this test (`got`, what refine_proofs gave: where it proves
+        something of a variable, what it proves is all there is to say)."""
+        keys = self.unproved_atom(t, 0)
+        if not keys:
+            return ()
+        out = []
+        st = self.st
+        for b in keys:
+            if b is None or b < 0 or b in out:
+                continue
+            v = st.get(b)
+            if v is None or v is UNKNOWN or not v.labels or REQ not in v.labels:
+                continue
+            if any(n == b for n, _ in got[0]) or any(n == b for n, _ in got[1]):
+                continue
+            out.append(b)
+        return out
+
+    def ukey(self, node, depth=0):
+        """The variable whose whole text `node` is: the name itself, or the name through methods that leave a
+        text the whole of itself (`name.lower()`, `name.replace("-", "")`). None for anything else: a piece of
+        the text (its extension, an item of its split) is not the text."""
+        if node.kind == "Name":
+            return node.binding
+        if node.kind == "Call" and depth < 4 and node.func.kind == "Member" and node.func.name in _UNPROVED_KEEP:
+            return self.ukey(node.func.obj, depth + 1)
+        return None
+
+    def mentions(self, node, b):
+        steps = 0
+        for n in jh_ir.walk(node):
+            steps += 1
+            if steps > 400:
+                return True
+            if n.kind == "Name" and n.binding == b:
+                return True
+        return False
+
+    def of_request(self, node):
+        """Does anything `node` is written with hold the request's own (an object of the request, a variable its
+        text is in)? What a test compares the text with is then no measure of it."""
+        steps = 0
+        for n in jh_ir.walk(node):
+            steps += 1
+            if steps > 200:
+                return True
+            if n.kind == "Name" or (n.kind == "Member" and dotted(n) is not None):
+                v = self.peek(n)
+                if v is not UNKNOWN and (self.req_root(v) or self.req_alias(v) or (v.labels and REQ in v.labels)):
+                    return True
+        return False
+
+    def unproved_atom(self, t, depth):
+        """The variables whose whole text test `t` (no `not`, `and` or `or` in it) asks something of that may keep
+        a path where it belongs, though the reading cannot tell: is the text in a collection that is not fixed
+        text, equal to a value that is not the request's, matched by a pattern the reading cannot read, made of
+        some characters (asked of the text after a `replace`, or character by character); does a function or a
+        method of other code that is handed it say yes; did a lookup by it find anything. Never what is known to
+        prove nothing: whether a file is there, how the text begins or ends, how long it is, a piece of it, a
+        comparison with fixed text (which the reading proves or refuses itself), a pattern the reading read."""
+        T = t.kind
+        if T == "Await":
+            t = t.value
+            T = t.kind
+        if T == "Compare":
+            op, left, right = t.op, t.left, t.right
+            if op == "in" or op == "notin":
+                if left.kind == "Const" or right.kind == "Const" or (right.kind == "Member"
+                                                                      and right.name == "parents"):
+                    return ()
+                b = self.ukey(left)
+                if b is None or self.mentions(right, b):
+                    return ()
+                rv = self.peek(right)
+                if rv.kind == "str" or self.of_request(right):
+                    return ()               # (a piece of a text; a collection that is the request's own)
+                return (b,)
+            if op == "==" or op == "!=":
+                lv, rv = self.peek(left), self.peek(right)
+                if left.kind == "Const" or right.kind == "Const" or lv.fixed or rv.fixed:
+                    # with fixed text or a fixed number (`-1` too): what that proves, the reading says itself;
+                    # of a lookup compared so (`table.get(key, {}).get("state") != "done"`), the lookup counts
+                    return self.unproved_lookup(right if left.kind == "Const" or lv.fixed else left, depth)
+                out = []
+                for a, o in ((left, right), (right, left)):
+                    b = self.ukey(a)
+                    if b is not None and not self.mentions(o, b) and not self.of_request(o):
+                        out.append(b)
+                return out
+            return ()
+        if T == "Name":
+            # `found = table.get(name)` ... `if found is None:`: the call's answer, tested where it is used (both
+            # names bound once: the answer is of this text)
+            b0 = t.binding
+            if depth or b0 is None or b0 < 0 or self.facts.counts[b0] != 1:
+                return ()
+            home = self.home_values().get(b0)
+            if home is not None and home.kind == "Await":
+                home = home.value
+            if home is None or home.kind != "Call":
+                return ()
+            return [b for b in self.unproved_call(home, 1, False) if b is not None and b >= 0
+                    and self.facts.counts[b] == 1]
+        if T == "Call":
+            return self.unproved_call(t, depth, False)
+        return ()
+
+    def unproved_lookup(self, node, depth):
+        """`table.get(key)`, read through what only takes a part of what it found (`.get(key, {}).get("state")`,
+        `[0]`, `.status`), and a pattern's or a function's answer kept or compared: the variables as for
+        unproved_call, of a lookup or a test alone."""
+        for _ in range(6):
+            T = node.kind
+            if T == "Member":
+                node = node.obj
+            elif T == "Index" and node.key.kind == "Const":
+                node = node.obj
+            elif T == "Await":
+                node = node.value
+            elif (T == "Call" and node.func.kind == "Member" and node.func.name in self.t.KEY_LOOKUP_METHODS
+                  and all(a.kind == "Const" or a.kind == "Dict" for a in self.pargs(node))):
+                node = node.func.obj
+            else:
+                break
+        if node.kind != "Call":
+            return ()
+        return self.unproved_call(node, depth, True)
+
+    def pattern_unread(self, recv):
+        """Is `recv`, whose `match`, `fullmatch` or `search` a test calls, a pattern the reading cannot read: not
+        one compiled from text written out that it parsed."""
+        if recv.kind == "Call" and self.pargs(recv) and self.peek(recv.func).ref in self.t.REGEX_COMPILE:
+            a = self.pargs(recv)[0]
+            p = self.fixed_str(a) if a.kind != "Spread" else None
+            return p is None or regex_read(p, self.t.REGEX_FLAVOR, 0) is None
+        return self.peek(recv).typ != "pattern"
+
+    def unproved_call(self, t, depth, lookup):
+        """The variables a call that is a test asks something of (see unproved_atom). `lookup`: of a call whose
+        result is kept or compared, where only a lookup by the text (`table.get(name)`), a pattern's answer and
+        `all()`/`any()` over its characters count; of a call that is itself the test, a function or a method of
+        other code handed the text counts too."""
+        f = t.func
+        pos = self.pargs(t)
+        if len(pos) > 6 or any(a.kind == "Spread" for a in pos):
+            return ()
+        fv = self.peek(f)
+        if isinstance(fv.obj, (Func, Class)):
+            return ()                       # a function of this file: what its own tests are says (see proved_by)
+        ref = fv.ref
+        if ref is not None:
+            if ref in self.t.REGEX_FULLMATCH or ref in self.t.REGEX_SEARCH:
+                b = self.ukey(pos[1]) if len(pos) >= 2 else None
+                if b is None:
+                    return ()
+                p = self.fixed_str(pos[0])
+                return (b,) if p is None or regex_read(p, self.t.REGEX_FLAVOR, 0) is None else ()
+            if self.t.ROLES.get(ref) in ("all", "any"):
+                comp = pos[0] if len(pos) == 1 else None
+                if comp is None or comp.kind != "Comprehension" or len(comp.clauses) != 1:
+                    return ()
+                g = comp.clauses[0]
+                b = self.ukey(g.iter)
+                if b is None or g.target.kind != "Name" or not self.mentions(comp.elt, g.target.binding):
+                    return ()
+                return (b,)
+            if (ref.split(".", 1)[0] in _PATH_STD or ref.startswith(self.t.BUILTINS + ".")
+                    or ref in self.t.SANITISERS):
+                return ()                   # (the standard library's: what the reading does not prove of it, it
+                #                             does not do)
+        if f.kind == "Member":
+            name = f.name
+            if name in _UNPROVED_NOT:
+                return ()
+            if not pos and name in _UNPROVED_STR_TESTS:
+                b = self.ukey(f.obj)
+                return (b,) if b is not None else ()
+            if name in ("fullmatch", "match", "search") and len(pos) == 1 and ref is None:
+                b = self.ukey(pos[0])
+                return (b,) if b is not None and self.pattern_unread(f.obj) else ()
+            if lookup and not (name in self.t.KEY_LOOKUP_METHODS and pos and self.ukey(pos[0]) is not None):
+                return ()
+            if self.of_request(f.obj):
+                return ()                   # (a method of the request's own object or text)
+            if lookup:
+                return (self.ukey(pos[0]),)
+        elif lookup:
+            return ()
+        out = [self.ukey(a) for a in pos]
+        out.extend(self.ukey(k.value) for k in self.kwargs(t) if k.name is not None)
+        return [b for b in out if b is not None]
+
+    def folder_unread(self, node):
+        """Is the folder a containment test compares with (node) one the reading cannot follow, and not the
+        request's own text: what a call gave that was handed nothing of the request's, what a parameter of this
+        function or of one around it holds (a folder handed to the function that makes the routes; an object the
+        framework hands the handler). The test may hold the path in it; what the folder is, the reading cannot
+        say (UNPROVED_T). Not a parameter of another function of this file, whose value reached here through
+        what it stored: a route of this file may have put the request's text there."""
+        if "path" not in self.kinds:
+            return False
+        v = self.folder_val(node)
+        if v is None:
+            v = self.peek(node)
+        if v.fixed:
+            return False
+        for s in v.labels or ():
+            c = v.labels[s][0]
+            if "path" in c or PATH_DOUBT <= c:
+                continue
+            if type(s) is not tuple or type(s[0]) is not int:
+                return False
+            f = self.fn
+            while f is not None and f.fid != s[0]:
+                f = f.parent
+            if f is None:
+                return False
+        return True
+
+    def refine_proofs(self, t):
         for _ in range(8):
             T = t.kind
             if T == "UnaryOp" and t.op == "not":
@@ -20994,6 +21556,16 @@ class _Engine(object):
                     if got is not None:
                         return got
                 if op == "in" or op == "notin":
+                    if right.kind == "Member" and right.name == "parents" and self.t.PATH_NORMS:
+                        ref = self.parents_test(left, right.obj)
+                        if ref:
+                            return (ref, ()) if op == "in" else ((), ref)
+                    rk = self.tkey(right) if left.kind == "Const" and left.value == ".." else None
+                    if rk is not None and self.peek(right).kind not in _CONTAINERS and self.t.PATH_NORMS:
+                        # `".." in name` refused: no `..` in the text (a name with no separator either: see
+                        # path_text)
+                        ref = [(rk, NODOTS)]
+                        return ((), ref) if op == "in" else (ref, ())
                     lk = self.tkey(left)
                     if lk is not None:
                         js = self.t.REGEX_FLAVOR == "js"
@@ -21033,6 +21605,11 @@ class _Engine(object):
                             return (), ()
                         if c.fixed and c.kind in ("str", "num"):
                             ref = [(lk, ALL | CHOSEN | PLAIN if c.ctx == CTX_WORD else ALL | CHOSEN)]
+                            return (ref, ()) if op == "==" else ((), ref)
+                    if self.t.PATH_NORMS:
+                        ref = (self.same_folder_test(t.left, t.right) or self.same_folder_test(t.right, t.left)
+                               or self.own_name_test(t.left, t.right) or self.own_name_test(t.right, t.left))
+                        if ref:
                             return (ref, ()) if op == "==" else ((), ref)
                     return (), ()
                 if op == "is" or op == "isnot":
@@ -21288,19 +21865,289 @@ class _Engine(object):
             return None
         return got
 
+    @staticmethod
+    def no_sep_text(args, nstar, kws):
+        """`replace(old, new)` with `new` a fixed text written out that holds no path separator."""
+        if nstar is not None or kws or len(args) != 2:
+            return False
+        new = args[1]
+        return (new.fixed and not new.labels and new.kind == "str" and isinstance(new.aux, str)
+                and "/" not in new.aux and "\\" not in new.aux)
+
+    def folder_val(self, node, depth=0):
+        """The value of a folder a test compares with, read through what only makes a path of a path (`.resolve()`,
+        `.absolute()`, `Path(x)`, `os.path.realpath(x)`, `str(x)`) down to a name, an attribute or an index of
+        one, or a join by `/` of such parts: None for anything else (a call this does not follow may hand back
+        anything, the request's text too)."""
+        T = node.kind
+        if T in ("Name", "Member", "Const"):
+            return self.peek(node)
+        if T == "Index" and dotted(node.obj) is not None and node.key.kind == "Const":
+            return self.eval(node)
+        if T == "BinOp" and node.op == "/" and depth <= 8:
+            # a folder joined with more (`ROOT / "data"`), each part one read this way: what every part holds is in
+            # the join's own value
+            if self.folder_val(node.left, depth + 1) is None or self.folder_val(node.right, depth + 1) is None:
+                return None
+            return self.eval(node)
+        if T != "Call" or depth > 8 or self.kwargs(node):
+            return None
+        f = node.func
+        cpos = self.pargs(node)
+        if f.kind == "Member" and f.name in ("resolve", "absolute") and not cpos:
+            return self.folder_val(f.obj, depth + 1)
+        ref = self.peek(f).ref
+        if len(cpos) == 1 and cpos[0].kind != "Spread" and (
+                ref in self.t.PATH_OBJECTS or ref in self.t.PATH_NORMS or ref == self.t.BUILTINS + ".str"):
+            return self.folder_val(cpos[0], depth + 1)
+        return None
+
+    def folder_unknown(self, v):
+        """A folder a containment test compares with (value `v`) that is not fixed text and holds nothing of the
+        request's for a path, nor anything a caller hands in: a config value, the environment, what a call hands
+        back (one handed the request's text that nothing is known about is doubted for a path, see unknown_call).
+        The test proves the path lies in it, and the folder is what it is: what the request put in the path is
+        sanitised, the path not known (PATH_DOUBT). Fixed text is for folder_of alone (`/`, the working folder)."""
+        if v is None or v.fixed:
+            return False
+        for s in v.labels or ():
+            c = v.labels[s][0]
+            if (s == REQ or (type(s) is tuple and not self.set_elsewhere(s))) and "path" not in c \
+                    and not PATH_DOUBT <= c:
+                return False
+        return True
+
+    def set_elsewhere(self, s):
+        """Is source `s` a parameter of a function that only code in other files sets things with: neither the
+        function read nor one around it (whose parameters a caller of this one hands in), nothing in this file
+        calls it (a call of it here may hand it the request's text, which what it stores does not record), it is
+        no handler, and it is not handed on or stored as a value (a framework may call it, with its request)? Its
+        parameter reaches here only through what it stored (`def keep_conf(c): global CONF; CONF = c`): a value set
+        elsewhere, not known."""
+        if not (type(s) is tuple and type(s[0]) is int and 0 <= s[0] < len(self.funcs)):
+            return False
+        f = self.fn
+        while f is not None:
+            if f.fid == s[0]:
+                return False
+            f = f.parent
+        fi = self.funcs[s[0]]
+        return not fi.callsites and fi.handler is None and fi.parent is None and (
+            fi.bind is None or fi.bind not in self.scan().esc_b) and not fi.lam
+
+    def folder_of(self, node, sep):
+        """Does `node` name a folder no outside party chooses: fixed text (folder_text), or a folder of the
+        program's own (home_part)? With `sep`, with a separator at its end (`BASE + os.sep`)."""
+        if self.folder_text(node, sep) is not None:
+            return True
+        if sep:
+            return (node.kind == "BinOp" and node.op == "+"
+                    and (self.peek(node.right).ref in self.t.SEP_REFS or self.fixed_str(node.right) in ("/", "\\"))
+                    and self.home_part(node.left, 0) == 2)
+        return self.home_part(node, 0) == 2
+
+    def home_part(self, node, depth):
+        """Is `node` a folder of the program's own: built only from text written here, `__file__`, and what
+        makes a path of paths (os.path's join, dirname, normpath, abspath, realpath; a pathlib class, `.parent`,
+        `.resolve()`, `.absolute()`, `.joinpath`, `/`, `+`, `str`), or a name bound once to one? 2 when it is and
+        names a folder (`__file__`, or a name in the text: `Path("/")` is every folder, no test of one), 1 when it
+        is but names none, 0 when it is not. Where the program is, or its working folder: no outside party
+        chooses either."""
+        if depth > 16:
+            return 0
+        K = node.kind
+        if K == "Const":
+            if node.type != "str" or not isinstance(node.value, str):
+                return 0
+            return 2 if node.value.strip("/\\.") else 1
+        if K == "Name":
+            b = node.binding
+            if b is None:
+                return 2 if node.id == "__file__" else 0
+            if not self.once(b):
+                return 0
+            got = self.home_values().get(b)
+            return self.home_part(got, depth + 1) if got is not None else 0
+        if K == "Member":
+            if node.name == "parent":
+                return self.home_part(node.obj, depth + 1)
+            return 1 if self.peek(node).ref in self.t.SEP_REFS else 0
+        if K == "BinOp":
+            if node.op not in ("/", "+"):
+                return 0
+            a = self.home_part(node.left, depth + 1)
+            b = self.home_part(node.right, depth + 1) if a else 0
+            return max(a, b) if b else 0       # (both sides: `BASE / name` with a name from outside is no folder of
+                                                # the program's own)
+        if K != "Call" or self.kwargs(node):
+            return 0
+        cpos = self.pargs(node)
+        if any(a.kind == "Spread" for a in cpos):
+            return 0
+        f = node.func
+        parts = list(cpos)
+        if f.kind == "Member" and f.name in ("resolve", "absolute", "joinpath"):
+            if f.name != "joinpath" and cpos:
+                return 0
+            parts.insert(0, f.obj)
+        else:
+            ref = self.peek(f).ref
+            if ref in self.t.PATH_OBJECTS:
+                if not cpos:
+                    return 1                    # (`Path()`: the working folder, named by nothing)
+            elif not ((ref in self.t.PATH_FUNCS or ref == self.t.BUILTINS + ".str") and cpos):
+                return 0
+        got = 1
+        for a in parts:
+            x = self.home_part(a, depth + 1)
+            if not x:
+                return 0
+            got = max(got, x)
+        return got
+
+    def home_values(self):
+        """Each variable assigned in one assignment statement alone -> the value it is given there (None where
+        there are more, or other bindings: a loop's, a with's)."""
+        got = self.home_defs
+        if got is None:
+            got = {}
+            other = set()
+            steps = 0
+            for n in jh_ir.walk(self.module):
+                steps += 1
+                if steps > 200000:
+                    break
+                k = n.kind
+                if k == "Assign" and len(n.targets) == 1 and n.targets[0].kind == "Name":
+                    b = n.targets[0].binding
+                    if b is not None:
+                        if b in got:
+                            other.add(b)
+                        got[b] = n.value
+            for b in other:
+                got[b] = None
+            self.work += steps
+            self.home_defs = got
+        return got
+
+    def tested_path(self, f, text):
+        """The variable a test of `f.obj` stands for: the path itself where nothing is left to take out of it
+        (normed), or the path a call resolves (`p.resolve()`; with `text`, `os.path.realpath(p)` or the like):
+        what the resolved path lies in, the path names a file in. None otherwise."""
+        return self.resolved_key(f.obj, text)
+
+    def resolved_key(self, recv, text):
+        """The variable whose resolved path `recv` is (see tested_path); with `text`, of its text too:
+        `os.path.realpath(p)`, and `str()` of a resolved path object."""
+        if self.normed(recv):
+            return self.tkey(recv)
+        if recv.kind != "Call":
+            return None
+        kws = self.kwargs(recv)
+        cpos = self.pargs(recv)
+        if kws and (text or cpos or len(kws) != 1 or kws[0].name != "strict" or recv.func.kind != "Member"
+                    or recv.func.name != "resolve"):
+            return None                 # (`p.resolve(strict=...)`: strict or not, it takes out every `..`)
+        if text:
+            if (len(cpos) == 1 and cpos[0].kind != "Spread" and self.peek(recv.func).ref in self.t.PATH_NORMS
+                    and self.tkey(cpos[0]) is not None and self.peek(cpos[0]).kind == "str"):
+                return self.tkey(cpos[0])
+            if (len(cpos) == 1 and cpos[0].kind != "Spread"
+                    and self.peek(recv.func).ref == self.t.BUILTINS + ".str"):
+                return self.resolved_key(cpos[0], False)    # (`str(p.resolve())`: the text of a resolved path)
+            return None
+        g = recv.func
+        if not cpos and g.kind == "Member" and g.name == "resolve" and self.tkey(g.obj) is not None:
+            v = self.peek(g.obj)
+            if v.typ == PATHLIB or (v.typ is None and v.kind is None and v.obj is None and v.ref is None):
+                return self.tkey(g.obj)     # (one not known to be a path object: `resolve` is pathlib's)
+        return None
+
     def in_folder_test(self, f, arg):
         """`p.startswith(BASE + os.sep)` (a folder's text with its separator at the end) of a path with no `..`
         left (see normed), and `p.is_relative_to(BASE)` (which compares whole names) of a resolved path object:
-        true, the path stays in that folder. A test without the separator lets `/srv/files-old` through for
-        `/srv/files`; one of a path whose `..` are still in it, `/srv/files/../../etc`."""
-        if not self.normed(f.obj):
+        true, the path stays in that folder (BASE: fixed text, or a folder of the program's, see folder_of). A
+        test without the separator lets `/srv/files-old` through for `/srv/files`; one of a path whose `..` are
+        still in it, `/srv/files/../../etc`. Of `p.resolve()` (`os.path.realpath(p)`), it is of `p`."""
+        text = f.name == "startswith"
+        key = self.tested_path(f, text)
+        if key is None:
             return ()
-        if f.name == "startswith":
-            if self.peek(f.obj).kind != "str" or self.folder_text(arg, True) is None:
+        if text:
+            recv = f.obj
+            if recv.kind != "Call" and self.peek(recv).kind != "str":
                 return ()
-        elif self.peek(f.obj).typ != PATHLIB or self.folder_text(arg, False) is None:
+        elif f.obj.kind != "Call" and self.peek(f.obj).typ != PATHLIB:
             return ()
-        return [(self.tkey(f.obj), PATH_ONLY)]
+        if self.folder_of(arg, text):
+            return [(key, PATH_ONLY)]
+        if text:
+            if not (arg.kind == "BinOp" and arg.op == "+" and (self.peek(arg.right).ref in self.t.SEP_REFS
+                                                             or self.fixed_str(arg.right) in ("/", "\\"))):
+                return ()
+            arg = arg.left
+        if self.folder_unknown(self.folder_val(arg)):
+            return [(key, PATH_DOUBT)]
+        return [(key, UNPROVED_T)] if self.folder_unread(arg) else ()
+
+    def folder_proof(self, key, folder):
+        """What a test that the path of `key` lies in `folder` proves: PATH_ONLY for a folder no outside party
+        chooses (folder_of), PATH_DOUBT for one this file does not fix (folder_unknown); nothing otherwise."""
+        if self.folder_of(folder, False):
+            return [(key, PATH_ONLY)]
+        if self.folder_unknown(self.folder_val(folder)):
+            return [(key, PATH_DOUBT)]
+        if self.folder_unread(folder):
+            return [(key, UNPROVED_T)]
+        return ()
+
+    def parents_test(self, folder, recv):
+        """`BASE in p.parents` of a resolved path object (`p.resolve()`, or a name bound to one): true, the path
+        lies in that folder. The parents of a path whose `..` are still in it are its text cut back, no more:
+        `/srv/files/../../etc` has `/srv/files` among them."""
+        key = self.resolved_key(recv, False)
+        if key is None or (recv.kind != "Call" and self.peek(recv).typ != PATHLIB):
+            return ()
+        return self.folder_proof(key, folder)
+
+    def same_folder_test(self, p, folder):
+        """`p == BASE`, `p.parent == BASE` and `os.path.dirname(p) == BASE` of a resolved path: the path is the
+        folder itself, or a name straight in it. A folder of fixed text is left to the comparison with text, which
+        proves more (see refine)."""
+        if folder.kind == "Const":
+            return ()
+        if p.kind == "Member" and p.name == "parent":
+            node = p.obj
+            key = self.resolved_key(node, False)
+            if key is None or (node.kind != "Call" and self.peek(node).typ != PATHLIB and not self.normed(node)):
+                return ()               # (resolved: text has no `.parent`, so the test raises before any use)
+            return self.folder_proof(key, folder)
+        node = p
+        if p.kind == "Call" and not self.kwargs(p) and self.peek(p.func).ref in self.t.DIRNAMES:
+            cpos = self.pargs(p)
+            if len(cpos) != 1 or cpos[0].kind == "Spread":
+                return ()
+            node = cpos[0]
+        key = self.resolved_key(node, False)
+        if key is None:
+            key = self.resolved_key(node, True)
+        return self.folder_proof(key, folder) if key is not None else ()
+
+    def own_name_test(self, a, b):
+        """`x == os.path.basename(x)`, `Path(x).name == x`: x is its own last name, so no separator is in it (it may
+        still be `..`: see BASENAME)."""
+        if a.kind != "Name" or a.binding is None or self.tkey(a) is None:
+            return ()
+        if b.kind == "Member" and b.name == "name":
+            b = b.obj
+            if b.kind != "Call" or self.peek(b.func).ref not in self.t.NAME_PATHS:
+                return ()
+        elif b.kind != "Call" or self.t.SANITISERS.get(self.peek(b.func).ref) != BASENAME:
+            return ()
+        cpos = self.pargs(b)
+        if len(cpos) != 1 or self.kwargs(b) or cpos[0].kind != "Name" or cpos[0].binding != a.binding:
+            return ()
+        return [(self.tkey(a), BASENAME)]
 
     def common_path_test(self, call, other):
         """`os.path.commonpath([BASE, p]) == BASE` of a path with no `..` left in it (see normed): true, the path
@@ -21311,8 +22158,24 @@ class _Engine(object):
         if len(cpos) != 1 or self.kwargs(call) or cpos[0].kind not in ("List", "Tuple"):
             return None
         elts = cpos[0].elts
+        if len(elts) != 2:
+            return None
         base = self.folder_text(other, False)
-        if base is None or len(elts) != 2:
+        if base is None:
+            # (a folder of the program's own, or one not known (folder_unknown): the same variable on both sides)
+            if other.kind != "Name" or other.binding is None:
+                return None
+            if self.home_part(other, 0) == 2:
+                proof = PATH_ONLY
+            elif self.folder_unknown(self.folder_val(other)):
+                proof = PATH_DOUBT
+            elif self.folder_unread(other):
+                proof = UNPROVED_T
+            else:
+                return None
+            for a, b in ((elts[0], elts[1]), (elts[1], elts[0])):
+                if b.kind == "Name" and b.binding == other.binding and self.normed(a):
+                    return [(self.tkey(a), proof)]
             return None
         for a, b in ((elts[0], elts[1]), (elts[1], elts[0])):
             if b.kind != "Spread" and self.fixed_str(b) == base and self.normed(a):
@@ -21388,6 +22251,8 @@ class _Engine(object):
                                 rx = regex_read(p, self.t.REGEX_FLAVOR, fl)
                                 if rx is not None and rx.whole(f.name):
                                     kinds = self.proof_of(rx.kinds())
+                                elif rx is not None and rx.whole_but_newline(f.name) and "path" in (rx.kinds() or ()):
+                                    return [(self.tkey(pos[0]), PATH_ONLY)], ()
                 else:
                     rv = self.peek(recv)
                     if rv.typ == "pattern":
@@ -21397,6 +22262,8 @@ class _Engine(object):
                             rx = rx_of(rv.org)
                             if rx is not None and rx.whole(f.name):
                                 kinds = self.proof_of(rx.kinds())
+                            elif rx is not None and rx.whole_but_newline(f.name) and "path" in (rx.kinds() or ()):
+                                return [(self.tkey(pos[0]), PATH_ONLY)], ()
                 if kinds:
                     return [(self.tkey(pos[0]), _plain(kinds))], ()
         if f.kind == "Member" and f.name == "every" and len(pos) == 1 and not kws:
@@ -21446,6 +22313,8 @@ class _Engine(object):
                         else None
                 if kinds:
                     return [(self.tkey(pos[1]), _plain(kinds))], ()
+            if rx is not None and rx.whole_but_newline(how) and "path" in (rx.kinds() or ()):
+                return [(self.tkey(pos[1]), PATH_ONLY)], ()
         elif self.t.ROLES.get(fv.ref) == "isinstance" and len(pos) == 2 and self.tkey(pos[0]) is not None:
             c = pos[1]
             types = c.elts if c.kind == "Tuple" else [c]
@@ -22041,6 +22910,11 @@ class _Engine(object):
         facts = self.facts
         for b, kinds in refs:
             choice = None
+            if kinds & _UNPROVED:
+                self.mark_unproved(b, kinds & _UNPROVED)
+                kinds = kinds - _UNPROVED
+                if not kinds - DOUBT - PLAIN:
+                    continue                # (a mark is no proof: nothing else changes for it)
             if self.choice_marks and not kinds.isdisjoint(self.choice_marks):
                 # a membership test in texts written out: the value is one of them (see fixed_set)
                 for m in kinds & self.choice_marks:
@@ -23004,11 +23878,13 @@ class _Engine(object):
             modes = self.cmd_shell.get(_k(node)) if kind == "command" else None
             shell = (True if True in modes else False if modes == {False} else None) if modes else None
             dash = verdict == "request" and kind == "command" and self.cmd_dash.get(_k(node)) == {True}
+            unproved = (verdict == "request" and kind == "path" and line in self.unproved_at
+                        and line not in self.plain_at)
             out.append(Sink(kind, line, node.col, node.end_line or line, callee,
                             verdict, self.shown(trace, line, lines), conf,
                             text[0] if text is not None else None, text[1] if text is not None else None,
                             node.end_col, text[3] if text is not None else None,
-                            text[4] if text is not None else None, why, because, shell, dash))
+                            text[4] if text is not None else None, why, because, shell, dash, unproved))
         out.sort(key=lambda s: (s.line, s.col, s.kind))
         return out
 

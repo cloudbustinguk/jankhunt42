@@ -5642,6 +5642,21 @@ class Settling(unittest.TestCase):
         # the chain's sink: not yet reached; the check: not a proof; the request in its own text: as it was
         self.assertEqual([s.verdict for s in r.sinks], ["unknown", "request", "unknown"])
 
+    def test_a_constructor_field_whose_shape_goes_round_settles(self):
+        # a generated constructor's field handed a dict, then a list holding it, then that or nothing: joins of
+        # those shapes went round, and every turn was another reading of the file, to the end of its budget
+        code = ("import os\nfrom dataclasses import dataclass\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+                "@dataclass\nclass Report:\n    changes: object\n"
+                "def scan(p):\n    return Report({'where': p, 'named': 's', 'found': []})\n"
+                "def merge(r):\n    return Report([r.changes, 1])\n"
+                "def blank(r):\n    return Report(r.changes if r else None)\n"
+                "@app.route('/x')\ndef h():\n    r = blank(merge(scan(request.args['p'])))\n"
+                "    os.system('cat ' + str(r.changes))\n")
+        r = analyse_python(code, "app.py")
+        self.assertTrue(r.analysed, r.reason)
+        self.assertLessEqual(r.passes, 6)
+        self.assertEqual([(s.kind, s.verdict) for s in r.sinks], [("command", "request")])
+
     def test_unsettled_is_a_why_word(self):
         self.assertIn("unsettled", jh_flowcore.WHY_WORDS)
 
@@ -8370,6 +8385,122 @@ PATH_TRICKS = [
     ("realpath then startswith on a copy", PATH_J + "    q = p\n    if not q.startswith(BASE + os.sep):\n        abort(400)\n    open(q)\n", "sanitised"),
 ]
 
+# A test that raises, a resolved call's path, a folder of the program's own, a temporary file's name
+PATH_K = ("from flask import request, abort\nimport os, tempfile\nfrom pathlib import Path\nfrom settings import conf, pick\n"
+          "BASE = '/srv/files'\n"
+          "HOME = Path(__file__).resolve().parent / 'static'\nHERE = os.path.dirname(os.path.abspath(__file__))\n"
+          "def h():\n    name = request.args.get('name', '')\n")
+PATH_Q = "    p = Path(BASE) / name\n"
+PATH_R = "    p = (Path(BASE) / name).resolve()\n"
+PATH_RAISES = [
+    ("relative_to, raise", PATH_Q + "    try:\n        p.resolve().relative_to(Path(BASE).resolve())\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "sanitised"),
+    ("relative_to, return", PATH_Q + "    try:\n        p.resolve().relative_to(BASE)\n    except ValueError:\n"
+     "        return None\n    p.read_text()\n", "sanitised"),
+    ("relative_to, kept", PATH_Q + "    try:\n        r = p.resolve().relative_to(BASE)\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "sanitised"),
+    ("relative_to, used in the try", PATH_Q + "    try:\n        p.resolve().relative_to(BASE)\n        p.read_text()\n"
+     "    except ValueError:\n        pass\n", "sanitised"),
+    ("relative_to, used before", PATH_Q + "    try:\n        p.read_text()\n        p.resolve().relative_to(BASE)\n"
+     "    except ValueError:\n        abort(403)\n", "request"),
+    ("relative_to, nothing done", PATH_Q + "    try:\n        p.resolve().relative_to(BASE)\n    except ValueError:\n"
+     "        pass\n    p.read_text()\n", "request"),
+    ("relative_to, only logged", PATH_Q + "    try:\n        p.resolve().relative_to(BASE)\n    except ValueError:\n"
+     "        print('outside')\n    p.read_text()\n", "request"),
+    ("relative_to unresolved", PATH_Q + "    try:\n        p.relative_to(BASE)\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "request"),
+    ("relative_to resolved variable", PATH_R + "    try:\n        p.relative_to(BASE)\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "sanitised"),
+    ("relative_to walking up", PATH_Q + "    try:\n        p.resolve().relative_to(BASE, walk_up=True)\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "request"),
+    ("relative_to every folder", PATH_Q + "    try:\n        p.resolve().relative_to('/')\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "request"),
+    ("relative_to the request", PATH_Q + "    try:\n        p.resolve().relative_to(Path(name).resolve())\n"
+     "    except ValueError:\n        abort(403)\n    p.read_text()\n", "request"),
+    ("relative_to another path", PATH_Q + "    q = Path(BASE) / 'a'\n    try:\n        q.resolve().relative_to(BASE)\n"
+     "    except ValueError:\n        abort(403)\n    p.read_text()\n", "request"),
+    ("relative_to in a loop, continue", "    for d in ('a', 'b'):\n        t = Path(BASE) / d / name\n        try:\n"
+     "            t.resolve().relative_to(BASE)\n        except ValueError:\n            continue\n"
+     "        t.read_text()\n", "sanitised"),
+    ("relative_to in a loop, break", "    for d in ('a', 'b'):\n        t = Path(BASE) / d / name\n        try:\n"
+     "            t.resolve().relative_to(BASE)\n        except ValueError:\n            break\n"
+     "    t.read_text()\n", "request"),
+    ("resolved call, is_relative_to", PATH_Q + "    if not p.resolve().is_relative_to(BASE):\n        abort(403)\n"
+     "    p.read_text()\n", "sanitised"),
+    ("resolved call, is_relative_to, no abort", PATH_Q + "    if not p.resolve().is_relative_to(BASE):\n        pass\n"
+     "    p.read_text()\n", "request"),
+    ("realpath call, startswith", "    p = os.path.join(BASE, name)\n    if not os.path.realpath(p).startswith(BASE + os.sep):\n"
+     "        abort(403)\n    open(p)\n", "sanitised"),
+    ("realpath call, startswith, no separator", "    p = os.path.join(BASE, name)\n"
+     "    if not os.path.realpath(p).startswith(BASE):\n        abort(403)\n    open(p)\n", "request"),
+    ("normpath of a relative join, startswith", "    p = os.path.join('files', name)\n"
+     "    if not os.path.normpath(p).startswith('files' + os.sep):\n        abort(403)\n    open(p)\n", "sanitised"),
+    ("program folder, is_relative_to", PATH_R + "    if not p.is_relative_to(HOME):\n        abort(403)\n    open(p)\n",
+     "sanitised"),
+    ("program folder resolved, is_relative_to", PATH_R + "    if not p.is_relative_to(HOME.resolve()):\n        abort(403)\n"
+     "    open(p)\n", "sanitised"),
+    ("program folder, startswith", PATH_J + "    if not p.startswith(HERE + os.sep):\n        abort(403)\n    open(p)\n",
+     "sanitised"),
+    ("program folder, startswith, no separator", PATH_J + "    if not p.startswith(HERE):\n        abort(403)\n    open(p)\n",
+     "request"),
+    ("program folder, relative_to", PATH_Q + "    try:\n        p.resolve().relative_to(HOME)\n    except ValueError:\n"
+     "        abort(403)\n    p.read_text()\n", "sanitised"),
+    ("program folder, commonpath", PATH_J + "    if os.path.commonpath([HERE, p]) != HERE:\n        abort(403)\n    open(p)\n",
+     "sanitised"),
+    ("program folder, commonpath of another", PATH_J + "    there = os.path.dirname(HERE)\n"
+     "    if os.path.commonpath([there, p]) != HERE:\n        abort(403)\n    open(p)\n", "request"),
+    ("working folder alone", PATH_R + "    if not p.is_relative_to(Path('.').resolve()):\n        abort(403)\n    open(p)\n",
+     "request"),
+    ("named folder under the working folder", PATH_R + "    if not p.is_relative_to(Path('data').resolve()):\n"
+     "        abort(403)\n    open(p)\n", "sanitised"),
+    # a folder not fixed here (the environment, a config value, what another module's function hands back):
+    # what the request put in the path is checked, and the folder is not known (unknown, never sanitised)
+    ("folder from the environment", PATH_R + "    if not p.is_relative_to(Path(os.environ['ROOT']).resolve()):\n"
+     "        abort(403)\n    open(p)\n", "unknown"),
+    ("folder of a config object", PATH_R + "    if not p.is_relative_to(Path(conf.root).resolve()):\n"
+     "        abort(403)\n    open(p)\n", "unknown"),
+    ("folder of a config object, relative_to", PATH_R + "    try:\n        p.relative_to(Path(conf.root).resolve())\n"
+     "    except ValueError:\n        abort(403)\n    open(p)\n", "unknown"),
+    ("folder another module hands back, relative_to", "    base = conf.base_for_tag(name)\n"
+     "    p = (base / name).resolve()\n    try:\n        p.relative_to(base.resolve())\n"
+     "    except ValueError:\n        abort(403)\n    open(p)\n", "unknown"),
+    ("folder of the request, relative_to", "    base = Path(name)\n    p = (base / 'x').resolve()\n    try:\n"
+     "        p.relative_to(base.resolve())\n    except ValueError:\n        abort(403)\n    open(p)\n", "request"),
+    ("folder a call this does not follow hands back", PATH_R + "    if not p.is_relative_to(pick(name).resolve()):\n"
+     "        abort(403)\n    open(p)\n", "request"),
+    ("config folder, startswith with a separator", "    p = os.path.realpath(os.path.join(conf.root, name))\n"
+     "    if not p.startswith(conf.root + os.sep):\n        abort(403)\n    open(p)\n", "unknown"),
+    ("config folder, startswith without one", "    p = os.path.realpath(os.path.join(conf.root, name))\n"
+     "    if not p.startswith(conf.root):\n        abort(403)\n    open(p)\n", "request"),
+    ("folder bound twice", PATH_R + "    top = Path('/srv')\n    if name:\n        top = Path(name)\n"
+     "    if not p.is_relative_to(top.resolve()):\n        abort(403)\n    open(p)\n", "request"),
+    ("temporary file's name, written to", "    t = tempfile.NamedTemporaryFile(delete=False, suffix='.txt')\n"
+     "    t.write(name.encode())\n    os.remove(t.name)\n", "unknown"),
+    ("temporary file in a with, written to", "    with tempfile.NamedTemporaryFile(suffix='.txt') as t:\n"
+     "        t.write(name.encode())\n        open(t.name)\n", "unknown"),
+    ("temporary file, suffix from the request", "    t = tempfile.NamedTemporaryFile(suffix=name)\n    os.remove(t.name)\n",
+     "request"),
+    ("temporary file, folder from the request by position",
+     "    t = tempfile.NamedTemporaryFile('w', -1, None, None, None, None, name)\n    os.remove(t.name)\n", "request"),
+    ("temporary file, arguments starred", "    a = [name]\n    t = tempfile.NamedTemporaryFile(*a)\n    os.remove(t.name)\n",
+     "request"),
+    ("temporary folder's name", "    d = tempfile.TemporaryDirectory()\n    open(os.path.join(d.name, 'a.txt'))\n", "unknown"),
+    ("temporary folder, prefix from the request", "    d = tempfile.TemporaryDirectory(prefix=name)\n"
+     "    open(os.path.join(d.name, 'a.txt'))\n", "request"),
+    ("a joined name in a temporary folder", "    d = tempfile.TemporaryDirectory()\n    open(os.path.join(d.name, name))\n",
+     "request"),
+    ("a method of an object not seen made", "    import gallerykit\n    open(gallerykit.Gallery().path_of(name))\n", "unknown"),
+    ("a table not seen made, looked up", "    import confkit\n    open(confkit.load().get(name))\n", "unknown"),
+    ("a function of a library the tables do not name", "    import trailkit\n    open(trailkit.make(BASE, name))\n",
+     "unknown"),
+    ("an object handed in", "    import gallerykit\n    def serve(store, n):\n        return open(store.path_of(n))\n"
+     "    serve(gallerykit.Gallery(), name)\n", "unknown"),
+    ("a method of the request's own value", "    open(os.path.join(BASE, request.args.frobnicate('p')))\n", "request"),
+    ("a function of the standard library the tables do not name",
+     "    import posixpath\n    open(os.path.join(BASE, posixpath.normcase(name)))\n", "request"),
+    ("a function of this file", "    def mk(n):\n        return os.path.join(BASE, n)\n    open(mk(name))\n", "request"),
+]
+
 
 def path_got(code):
     res = analyse_python(code, "app.py", kinds=jh_flow.ALL)
@@ -8389,6 +8520,426 @@ class Paths(unittest.TestCase):
         for name, body, want in PATH_TRICKS:
             with self.subTest(case=name):
                 self.assertEqual(path_got(PATH_H + body), want)
+
+    def test_checks_that_raise_and_folders_of_the_program(self):
+        for name, body, want in PATH_RAISES:
+            with self.subTest(case=name):
+                self.assertEqual(path_got(PATH_K + body), want)
+
+    def test_a_call_not_seen_is_doubted_for_a_path_only(self):
+        code = ("from flask import request\nimport os, sqlite3\nimport sqlkit, trailkit\n"
+                "def h():\n    name = request.args.get('name', '')\n"
+                "    sqlite3.connect('a').execute(sqlkit.build(name))\n    os.system(trailkit.make(name))\n"
+                "    open(trailkit.make(name))\n")
+        self.assertEqual(got(code, jh_flow.ALL), "sql:request,command:request,path:unknown")
+        self.assertEqual(got(code), "sql:request,command:request")
+
+    def test_what_a_judged_sample_of_real_code_showed(self):
+        """Shapes of checks real web code writes, each read as what it is (invented names)."""
+        flask = ("from flask import Flask, request, abort, current_app\nimport os, re, shutil, asyncio, tempfile\n"
+                 "from pathlib import Path\nfrom werkzeug.security import safe_join\nfrom store import lookup, unique\n"
+                 "app = Flask(__name__)\nBASE = '/srv/files'\nSAFE = re.compile(r'^[a-z0-9_-]+$')\n")
+        fapi = ("from fastapi import FastAPI, Query, HTTPException\nfrom typing import Annotated\nimport os\n"
+                "api = FastAPI()\nBASE = '/srv/files'\n")
+        cases = [
+            # a template global registered on the app's Jinja environment rebinds no name of the file
+            ("safe_join beside a template global", flask + "def configure(a):\n"
+             "    a.jinja_env.globals['v'] = v\ndef v(n):\n    p = safe_join(BASE, n)\n"
+             "    return open(p).read() if p else None\n@app.route('/v')\ndef h():\n    return v(request.args['n'])\n",
+             "sanitised"),
+            ("safe_join beside globals() called", flask + "def configure(a):\n    a.jinja_env.globals()['v'] = 1\n"
+             "@app.route('/v')\ndef h():\n    p = safe_join(BASE, request.args['n'])\n"
+             "    return open(p).read() if p else None\n", "request"),
+            ("safe_join beside a dunder of the globals", flask + "def configure(a):\n"
+             "    a.jinja_env.globals.__self__.x = 1\n@app.route('/v')\ndef h():\n"
+             "    p = safe_join(BASE, request.args['n'])\n    return open(p).read() if p else None\n", "request"),
+            # FastAPI refuses a value its own pattern does not match; `$` lets a final line break through, which
+            # puts nothing into a path
+            ("Query pattern of fixed words", fapi + "@api.get('/l')\n"
+             "def h(f: str = Query('a', pattern='^(app|error)$')):\n    return open(os.path.join(BASE, f + '.log'))\n",
+             "sanitised"),
+            ("Query pattern that lets dots through", fapi + "@api.get('/l')\n"
+             "def h(f: str = Query('a', pattern=r'^[\\w.-]+$')):\n    return open(os.path.join(BASE, f))\n", "request"),
+            ("Query pattern with no anchors", fapi + "@api.get('/l')\n"
+             "def h(f: str = Query('a', pattern='[a-z]+')):\n    return open(os.path.join(BASE, f))\n", "request"),
+            ("Annotated Query regex", fapi + "@api.get('/l')\n"
+             "def h(f: Annotated[str, Query(regex='^[a-z0-9]+$')]):\n    return open(os.path.join(BASE, f))\n",
+             "sanitised"),
+            ("re.match ending in $", flask + "@app.route('/m')\ndef h():\n    n = request.args['n']\n"
+             "    if not re.match(r'^[a-z]+$', n):\n        abort(400)\n    return open(os.path.join(BASE, n))\n",
+             "sanitised"),
+            ("compiled pattern's match ending in $", flask + "@app.route('/m')\ndef h():\n    n = request.args['n']\n"
+             "    if not SAFE.match(n):\n        abort(400)\n    return open(os.path.join(BASE, n))\n", "sanitised"),
+            # one of a fixed table's values, chosen by a key cut out of the request's text
+            ("table get by a key cut out of a text", flask + "@app.route('/i', methods=['POST'])\ndef h():\n"
+             "    head = request.form['d'].split(',', 1)[0]\n    kind = head.split(':')[1]\n"
+             "    if kind not in {'image/png', 'image/gif'}:\n        abort(400)\n"
+             "    ext = {'image/png': 'png', 'image/gif': 'gif'}.get(kind, 'jpg')\n"
+             "    return open(os.path.join(BASE, 'x.' + ext), 'wb')\n", "sanitised"),
+            # what follows the last dot holds no separator and is never `..`: clean for any path call
+            ("splitext's ext, a folder removed", flask + "@app.route('/x')\ndef h():\n"
+             "    shutil.rmtree(os.path.join(BASE, 'x' + os.path.splitext(request.args['n'])[1]))\n", "sanitised"),
+            ("suffix, a folder removed", flask + "@app.route('/x')\ndef h():\n"
+             "    shutil.rmtree(os.path.join(BASE, 'x' + Path(request.args['n']).suffix))\n", "sanitised"),
+            ("splitext's root", flask + "@app.route('/x')\ndef h():\n"
+             "    shutil.rmtree(os.path.join(BASE, os.path.splitext(request.args['n'])[0]))\n", "request"),
+            ("name, a folder removed", flask + "@app.route('/x')\ndef h():\n"
+             "    shutil.rmtree(os.path.join(BASE, Path(request.args['n']).name))\n", "request"),
+            # what a function run by to_thread hands back
+            ("to_thread of a function that builds the path", flask + "def w(n):\n    return os.path.join(BASE, n)\n"
+             "@app.route('/t')\nasync def h():\n    p = await asyncio.to_thread(w, request.args['n'])\n    os.unlink(p)\n",
+             "request"),
+            ("to_thread of a function another module's call names", flask + "def w(n):\n    return unique(n, BASE)\n"
+             "@app.route('/t')\nasync def h():\n    p = await asyncio.to_thread(w, request.args['n'])\n    os.unlink(p)\n",
+             "unknown"),
+            # a method of what a call nothing is known about handed back: not known either way
+            ("method of what an unknown call handed back", flask + "@app.route('/p')\ndef h():\n"
+             "    pool = lookup(Path(BASE))\n    img = pool.image(request.args['id'])\n"
+             "    shutil.copy2(img.path, '/tmp/x')\n", "unknown"),
+            ("method of the request's own text", flask + "@app.route('/p')\ndef h():\n"
+             "    n = request.args['id'].strip()\n    return open(os.path.join(BASE, n))\n", "request"),
+            # a helper that hands back an error, or None where the value passed its check
+            ("helper that hands back an error or None", flask + "def err(x):\n    if not x or not SAFE.match(x):\n"
+             "        return {'ok': False}\n    return None\n@app.route('/e')\ndef h():\n    n = request.args['n']\n"
+             "    if e := err(n):\n        return e\n    return open(os.path.join(BASE, n))\n", "sanitised"),
+            ("helper whose error may be empty", flask + "def err(x, extra):\n    if not SAFE.match(x):\n"
+             "        return {**extra}\n    return None\n@app.route('/e')\ndef h():\n    n = request.args['n']\n"
+             "    if e := err(n, {}):\n        return e\n    return open(os.path.join(BASE, n))\n", "request"),
+            ("resolve(strict=False) in a folder of the program's", flask + "@app.route('/r')\ndef h():\n"
+             "    p = (Path(BASE) / request.args['n']).resolve(strict=False)\n    try:\n"
+             "        p.relative_to(BASE)\n    except ValueError:\n        abort(403)\n    return p.read_text()\n",
+             "sanitised"),
+            # a parse that raises on text it does not take, as a check: past it the text names nothing outside
+            # its folder; where the handler goes on, nothing is proved
+            ("uuid.UUID as a check, folder of the program's", flask + "import uuid\n@app.route('/u')\ndef h():\n"
+             "    j = request.args['j']\n    try:\n        uuid.UUID(j)\n    except ValueError:\n        abort(400)\n"
+             "    os.remove(os.path.join(BASE, j + '.mp4'))\n", "sanitised"),
+            ("uuid.UUID as a check, folder of the environment", flask + "import uuid\n@app.route('/u')\ndef h():\n"
+             "    j = request.args['j']\n    uuid.UUID(j)\n    os.remove(os.path.join(os.environ['OUT'], j))\n",
+             "unknown"),
+            ("uuid.UUID whose failure is let pass", flask + "import uuid\n@app.route('/u')\ndef h():\n"
+             "    j = request.args['j']\n    try:\n        uuid.UUID(j)\n    except ValueError:\n        pass\n"
+             "    os.remove(os.path.join(BASE, j))\n", "request"),
+            ("uuid.UUID in the else of its try", flask + "import uuid\n@app.route('/u')\ndef h():\n"
+             "    j = request.args['j']\n    try:\n        uuid.UUID(j)\n    except ValueError:\n        pass\n"
+             "    else:\n        os.remove(os.path.join(BASE, j))\n", "sanitised"),
+            ("int as a check", flask + "@app.route('/u')\ndef h():\n    j = request.args['j']\n    int(j)\n"
+             "    os.remove(os.path.join(BASE, j))\n", "sanitised"),
+            ("bool is no check", flask + "@app.route('/u')\ndef h():\n    j = request.args['j']\n    bool(j)\n"
+             "    os.remove(os.path.join(BASE, j))\n", "request"),
+            # a temporary file's own extension swapped for a fixed one: not the request's, not proved either
+            ("temp name, its extension replaced", flask + "@app.route('/w', methods=['POST'])\ndef h():\n"
+             "    f = request.files['a']\n    with tempfile.NamedTemporaryFile(delete=False, "
+             "suffix=os.path.splitext(f.filename)[1]) as t:\n        p = t.name\n"
+             "    os.unlink(p.replace(os.path.splitext(p)[1], '.txt'))\n", "unknown"),
+            ("request text, a part replaced", flask + "@app.route('/w')\ndef h():\n    n = request.args['n']\n"
+             "    os.unlink(os.path.join(BASE, n.replace('x', '')))\n", "request"),
+            ("clean text, a separator put in", flask + "@app.route('/w')\ndef h():\n"
+             "    e = os.path.splitext(request.args['n'])[1]\n    os.unlink(os.path.join(BASE, ('a' + e).replace(e, '/x')))\n",
+             "request"),
+        ]
+        for name, code, want in cases:
+            with self.subTest(case=name):
+                self.assertEqual(path_got(code), want)
+
+    def test_folder_and_name_checks_a_second_sample_showed(self):
+        """More checks real web code writes that keep a path in its folder, each read as what it is, and the
+        shapes beside them that keep nothing (invented names)."""
+        fa = ("from fastapi import FastAPI, HTTPException\nfrom fastapi.responses import FileResponse\n"
+              "import os, re, shutil\nfrom pathlib import Path\nfrom settings import conf\napp = FastAPI()\n"
+              "DIST = Path('/srv/dist')\nLIVE = Path(os.environ['LIVE_DIR'])\n")
+        route = "@app.get('/a/{p:path}')\ndef h(p: str):\n"
+        cases = [
+            # the parents of a resolved path, the folder itself, a name straight in it
+            ("folder among the parents of the resolved path", route + "    t = DIST / p\n"
+             "    if p and DIST in t.resolve().parents:\n        return FileResponse(t)\n", "sanitised"),
+            ("the folder itself or below it", route + "    c = (DIST / p).resolve()\n    root = DIST.resolve()\n"
+             "    if (c == root or root in c.parents) and p:\n        return FileResponse(c)\n",
+             "sanitised"),
+            ("refused unless below a folder of the environment", route + "    root = LIVE.resolve()\n"
+             "    c = (LIVE / p).resolve()\n    if root not in c.parents and c != root:\n"
+             "        raise HTTPException(404)\n    return FileResponse(c)\n", "unknown"),
+            ("straight in a folder of the configuration", route + "    root = conf.front.resolve()\n"
+             "    c = (root / p.lstrip('/')).resolve()\n    if p and c.parent == root:\n"
+             "        return FileResponse(c)\n", "unknown"),
+            ("the folder of a real path", route + "    c = os.path.realpath(os.path.join('/srv/dist', p))\n"
+             "    if os.path.dirname(c) != conf.store:\n        raise HTTPException(404)\n    return open(c)\n",
+             "unknown"),
+            ("the text of the resolved path, with a separator", route + "    c = (DIST / p).resolve()\n"
+             "    if str(c).startswith(str(DIST.resolve()) + os.sep):\n        return FileResponse(c)\n",
+             "sanitised"),
+            ("parents of a path whose dots are still in it", route + "    t = DIST / p\n"
+             "    if DIST in t.parents:\n        return FileResponse(t)\n", "request"),
+            ("a path compared with itself", route + "    c = (DIST / p).resolve()\n"
+             "    if c.parent == c.parent:\n        return FileResponse(c)\n", "request"),
+            ("a folder the request names", route + "    c = (DIST / p).resolve()\n"
+             "    if Path(p).resolve() in c.parents:\n        return FileResponse(c)\n", "request"),
+            ("the text without a separator", route + "    c = (DIST / p).resolve()\n"
+             "    if str(c).startswith(str(DIST.resolve())):\n        return FileResponse(c)\n", "request"),
+            ("a folder joined with the request's name", route + "    c = os.path.realpath(os.path.join('/srv', p))\n"
+             "    if c.startswith(os.path.join('/srv', p) + os.sep):\n        return open(c)\n", "request"),
+            # a name that is its own last name: no separator, but it may be `..`
+            ("its own last name, one file sent", route + "    if p == os.path.basename(p):\n"
+             "        return FileResponse(os.path.join('/srv/dist', p))\n", "sanitised"),
+            ("its own last name and no dots", route + "    if Path(p).name != p or '..' in p:\n"
+             "        raise HTTPException(404)\n    shutil.rmtree(DIST / p)\n", "sanitised"),
+            ("own last name and no dots, folder of the configuration", route + "    if Path(p).name != p or '..' in p:\n"
+             "        raise HTTPException(404)\n    return FileResponse(conf.store / p)\n", "unknown"),
+            ("its own last name, a folder removed", route + "    if p == os.path.basename(p):\n"
+             "        shutil.rmtree(DIST / p)\n", "request"),
+            ("no dots alone", route + "    if '..' in p:\n        raise HTTPException(404)\n"
+             "    return FileResponse(DIST / p)\n", "request"),
+            ("either check alone", route + "    if Path(p).name == p or '..' not in p:\n"
+             "        return FileResponse(DIST / p)\n", "request"),
+            ("a piece of a last name", route + "    n = os.path.basename(p)\n"
+             "    return open(os.path.join('/srv/dist', n[1:]))\n", "sanitised"),
+            ("a last name, its characters made separators", route + "    n = os.path.basename(p).replace('_', '/')\n"
+             "    return open(os.path.join('/srv/dist', n))\n", "request"),
+            # full-match patterns: a dot in a name that is never `.` or `..` is nothing to a path (here the
+            # pattern's dot leaves the other kinds almost proved, and so the path too)
+            ("hex and a picture's name", "@app.get('/j/{a}/{n}')\ndef h(a: str, n: str):\n"
+             "    if not re.fullmatch(r'[0-9a-f]{16}', a) or not re.fullmatch(r'p\\d{1,4}\\.(png|jpg)', n):\n"
+             "        raise HTTPException(404)\n    return FileResponse(DIST / a / n)\n", "unknown"),
+            ("a pattern that may be dots alone", "@app.get('/j/{n}')\ndef h(n: str):\n"
+             "    if not re.fullmatch(r'[a-z.]+', n):\n        raise HTTPException(404)\n"
+             "    return FileResponse(DIST / n)\n", "request"),
+        ]
+        for name, code, want in cases:
+            with self.subTest(case=name):
+                self.assertEqual(path_got(fa + code), want)
+
+    def test_what_a_third_sample_showed(self):
+        """An upload's extension, a value handed back by an object of another file, and a folder of another file,
+        each read as what it is, and the shapes beside them that keep nothing (invented names)."""
+        fa = ("import asyncio, os, tempfile\nfrom pathlib import Path\nfrom uuid import uuid4\n"
+              "from fastapi import FastAPI, HTTPException, UploadFile\nfrom fastapi.responses import FileResponse\n"
+              "from .vault import Shelf, mint_root\nfrom .settings import HOME\napp = FastAPI()\n"
+              "DIST = Path('/srv/dist')\nKINDS = {'.pdf': ('pdf', b'%PDF'), '.png': ('png', b'x')}\n"
+              "shelf = Shelf()\n")
+        up = "@app.post('/u')\nasync def h(f: UploadFile):\n"
+        cases = [
+            # an extension holds no separator and no `..`, whatever its case
+            ("an extension in lower case", up + "    e = Path(f.filename).suffix.lower()\n"
+             "    os.makedirs(DIST / ('d' + e))\n", "sanitised"),
+            ("the extension splitext gives, in upper case", up + "    e = os.path.splitext(f.filename)[1].upper()\n"
+             "    os.makedirs(os.path.join(DIST, 'd' + e))\n", "sanitised"),
+            ("an extension with a separator put in", up + "    e = Path(f.filename).suffix\n"
+             "    os.makedirs(DIST / e.replace('p', '/'))\n", "request"),
+            ("an extension with dots put in, for a folder", up + "    e = Path(f.filename).suffix\n"
+             "    os.makedirs(DIST / e.replace('p', '..'))\n", "request"),
+            ("a base name with a separator put in", up + "    n = os.path.basename(f.filename)\n"
+             "    os.remove(DIST / n.replace('a', '/'))\n", "request"),
+            ("the extension beside the whole name", up + "    e = Path(f.filename).suffix.lower()\n"
+             "    os.makedirs(DIST / (f.filename + e))\n", "request"),
+            # what an object of another file hands back, joined with a name the code chose
+            ("a folder handed back, a kind chosen from a table", up + "    n = Path(f.filename).name\n"
+             "    e = Path(n).suffix.lower()\n    if e not in KINDS:\n        raise HTTPException(415)\n"
+             "    kind, magic = KINDS[e]\n    box = shelf.new(n, kind)\n    open(box.dir / f'in.{kind}', 'wb')\n",
+             "unknown"),
+            ("a folder handed back, the request's name put in it", up + "    box = shelf.new(f.filename)\n"
+             "    open(box.dir / f.filename, 'wb')\n", "request"),
+            ("an id handed back, an extension", up + "    who = mint_root(f.filename)\n"
+             "    e = Path(f.filename).suffix.lower()\n    (DIST / f'u_{who.id}{e}').write_bytes(b'')\n", "unknown"),
+            ("an id handed back, a name alone, for a folder", up + "    who = mint_root(f.filename)\n"
+             "    os.makedirs(DIST / f'u_{who.id}' / Path(f.filename).name)\n", "request"),
+            ("the folder of an id handed back and an extension", up + "    who = mint_root(f.filename)\n"
+             "    p = os.path.join('up', f'{who.id}_{uuid4().hex}' + os.path.splitext(f.filename)[1])\n"
+             "    os.makedirs(os.path.dirname(p))\n", "unknown"),
+            ("what a function run on a thread hands back", "@app.get('/m')\nasync def h(job: str, src: str):\n"
+             "    hit = await asyncio.to_thread(shelf.cached, job, src)\n    return FileResponse(hit[0])\n",
+             "unknown"),
+            ("what a thread hands back, the request's text put in", "@app.get('/m')\nasync def h(src: str):\n"
+             "    hit = await asyncio.to_thread(shelf.cached, src)\n    return FileResponse(hit[0] + src)\n",
+             "request"),
+            # a folder of another file, joined with more
+            ("straight in a folder of another file", "@app.get('/r/{n}')\ndef h(n: str):\n"
+             "    p = (HOME / 'data' / n).resolve()\n    if p.parent != (HOME / 'data').resolve():\n"
+             "        raise HTTPException(404)\n    return FileResponse(p)\n", "unknown"),
+            ("straight in a folder the request names", "@app.get('/r/{n}/{d}')\ndef h(n: str, d: str):\n"
+             "    p = (HOME / d / n).resolve()\n    if p.parent != (HOME / d).resolve():\n"
+             "        raise HTTPException(404)\n    return FileResponse(p)\n", "request"),
+            ("straight in a folder a call hands back", "@app.get('/r/{n}')\ndef h(n: str):\n"
+             "    p = (DIST / n).resolve()\n    if p.parent != (mint_root() / 'data').resolve():\n"
+             "        raise HTTPException(404)\n    return FileResponse(p)\n", "request"),
+        ]
+        for name, code, want in cases:
+            with self.subTest(case=name):
+                self.assertEqual(path_got(fa + code), want)
+
+    def test_what_a_fifth_sample_showed(self):
+        """The part of a name before its extension where the file imports ctypes, and a containment test against
+        a folder only code in other files sets, beside the shapes that keep nothing (invented names)."""
+        fl = ("import os\nfrom flask import Flask, request, send_file\nfrom werkzeug.utils import secure_filename\n"
+              "app = Flask(__name__)\nSHELF = '/srv/shelf'\n\ndef native():\n    import ctypes\n"
+              "    return ctypes.sizeof(ctypes.c_int)\n\n")
+        fa = ("from pathlib import Path\nfrom fastapi import FastAPI, HTTPException\n"
+              "from fastapi.responses import FileResponse\napp = FastAPI()\n_conf = None\n\n"
+              "def keep_conf(c):\n    global _conf\n    _conf = c\n\n")
+        held = ("    root = Path(_conf.store).resolve()\n    target = (root / rel).resolve()\n    try:\n"
+                "        target.relative_to(root)\n    except ValueError:\n        raise HTTPException(403)\n"
+                "    return FileResponse(target)\n")
+        route = "@app.get('/a/{rel:path}')\ndef a(rel: str):\n"
+        cases = [
+            # the part before the extension of a name with no separator has none: the reflection ctypes allows
+            # makes nothing fixed text (so not the folder either: not known), and takes no proof away
+            ("the root of a base name", fl, "@app.route('/a')\ndef a():\n"
+             "    stem = os.path.splitext(os.path.basename(request.args.get('tune', '')))[0]\n"
+             "    return send_file(os.path.join(SHELF, stem + '.pdf'))\n", "unknown"),
+            ("the root and extension of a secure name", fl, "@app.route('/c', methods=['POST'])\ndef c():\n"
+             "    stem, ext = os.path.splitext(secure_filename(request.files['f'].filename))\n"
+             "    os.remove(os.path.join(SHELF, f'{stem}_1{ext}'))\n", "unknown"),
+            ("the root of a raw name", fl, "@app.route('/d')\ndef d():\n"
+             "    stem = os.path.splitext(request.args.get('tune', ''))[0]\n"
+             "    return send_file(os.path.join(SHELF, stem + '.pdf'))\n", "request"),
+            # a folder only code in other files sets: the test holds, the folder is not known
+            ("in a folder only another file sets", fa, route + held, "unknown"),
+            ("in a folder a route of this file sets", fa, "@app.post('/conf')\ndef conf(where: str):\n"
+             "    keep_conf(where)\n\n" + route + held, "request"),
+            ("in a folder whose setter is a route", fa, "app.add_api_route('/w', keep_conf, methods=['POST'])\n\n"
+             + route + held, "request"),
+            ("in a folder the caller of an inner function hands in", fa, "def make(folder):\n    def inner(rel):\n"
+             + "".join("    " + l + "\n" for l in held.replace("_conf.store", "folder").splitlines())
+             + "    return inner\n\n@app.get('/c/{rel:path}')\ndef c(rel: str, base: str):\n"
+             "    return make(base)(rel)\n", "request"),
+            ("in a folder a helper is handed", fa, "def inside(store, rel):\n"
+             + held.replace("_conf.store", "store").replace("    return FileResponse(target)\n",
+                                                             "    return target\n")
+             + "\n@app.get('/b/{rel:path}')\ndef b(rel: str, base: str):\n"
+             "    return FileResponse(inside(base, rel))\n", "request"),
+        ]
+        for name, head, code, want in cases:
+            with self.subTest(case=name):
+                self.assertEqual(path_got(head + code), want)
+
+    def test_a_test_the_reading_proves_nothing_of(self):
+        """The request's text reaches a path call past a test the reading cannot prove: still "request", and the
+        sink says the text was tested (`unproved`). Past a test known to prove nothing, past none, or where one
+        way to the call passes none, it does not (invented names)."""
+        head = ("import os, re\nfrom pathlib import Path\nfrom flask import Flask, request, abort, send_file\n"
+                "from .rules import label_fits, LABEL_RX, LETTERS\nfrom . import shelf\n"
+                "app = Flask(__name__)\nDEN = '/srv/den'\nCRATES = shelf.crates()\nKNOWN = shelf.labels()\n\n"
+                "@app.route('/a')\ndef a():\n    label = request.args['label']\n")
+        send = "    return send_file(os.path.join(DEN, label))\n"
+        stop = "        abort(404)\n"
+        cases = [
+            ("no test", send, "request"),
+            # tests the reading cannot prove, with the other side stopped
+            ("in a collection filled elsewhere", "    if label not in KNOWN:\n" + stop + send, "request+"),
+            ("another file's function says yes", "    if not label_fits(label):\n" + stop + send, "request+"),
+            ("another file's pattern matches", "    if not LABEL_RX.match(label):\n" + stop + send, "request+"),
+            ("a pattern not written out", "    if not re.fullmatch(shelf.RULE, label):\n" + stop + send,
+             "request+"),
+            ("letters once dashes are out", "    if not label.replace('-', '').replace('_', '').isalnum():\n"
+             + stop + send, "request+"),
+            ("each character in a collection", "    if not all(ch in LETTERS for ch in label):\n" + stop + send,
+             "request+"),
+            ("a lookup found it", "    if CRATES.get(label, {}).get('state') != 'packed':\n" + stop + send,
+             "request+"),
+            ("a lookup's answer kept, then tested", "    crate = CRATES.get(label)\n    if crate is None:\n"
+             + stop + send, "request+"),
+            ("an answer kept, then tested", "    row = shelf.find(label)\n    if row is None:\n" + stop + send,
+             "request+"),
+            ("equal to a value not the request's", "    if label != shelf.current():\n" + stop + send, "request+"),
+            ("tested where the call is", "    if label in KNOWN and label_fits(label):\n    " + send + "    abort(404)\n",
+             "request+"),
+            ("either of two tests", "    if label in KNOWN or label_fits(label):\n    " + send + "    abort(404)\n",
+             "request+"),
+            # tests known to prove nothing of a path
+            ("the file is there", "    if not os.path.isfile(os.path.join(DEN, label)):\n" + stop + send,
+             "request,request"),         # (the probe is a path call too)
+            ("another file's exists", "    if not shelf.exists(label):\n" + stop + send, "request"),
+            ("how it ends", "    if not label.endswith('.txt'):\n" + stop + send, "request"),
+            ("how it begins", "    if not label.startswith('crate-'):\n" + stop + send, "request"),
+            ("how long it is", "    if len(label) > 40:\n" + stop + send, "request"),
+            ("a separator refused", "    if '/' in label:\n" + stop + send, "request"),
+            ("a pattern read that lets dots in", "    if not re.fullmatch(r'[a-z./]+', label):\n" + stop + send,
+             "request"),
+            ("a pattern of a piece", "    if not re.match(r'[a-z]+', label):\n" + stop + send, "request"),
+            ("not one fixed text", "    if label == 'index':\n" + stop + send, "request"),
+            ("equal to another input", "    if label != request.args['again']:\n" + stop + send, "request"),
+            ("its extension in a collection", "    if os.path.splitext(label)[1] not in KNOWN:\n" + stop + send,
+             "request"),
+            # the test does not stand between the request and the call
+            ("both sides go on", "    if label in KNOWN:\n        shelf.note(label)\n" + send, "request"),
+            ("another input joined after", "    if label not in KNOWN:\n" + stop
+             + "    return send_file(os.path.join(DEN, label, request.args['part']))\n", "request"),
+            ("the path built before the test",
+             "    full = os.path.join(DEN, label)\n    if label not in KNOWN:\n" + stop
+             + "    return send_file(full)\n", "request"),
+            # what the reading proves, it still proves
+            ("letters and digits", "    if not label.isalnum():\n" + stop + send, "sanitised"),
+            ("a base name after the test", "    if label not in KNOWN:\n" + stop
+             + "    return send_file(os.path.join(DEN, os.path.basename(label)))\n", "sanitised"),
+        ]
+        for name, body, want in cases:
+            with self.subTest(case=name):
+                res = analyse_python(head + body, "app/a.py", kinds=jh_flow.ALL)
+                self.assertTrue(res.analysed, res.reason)
+                got = ",".join(x.verdict + ("+" if x.unproved else "") for x in res.sinks if x.kind == "path")
+                self.assertEqual(got, want)
+                self.assertEqual([x.as_dict().get("unproved", False) for x in res.sinks if x.kind == "path"],
+                                 [w.endswith("+") for w in want.split(",")])
+
+    def test_a_folder_the_reading_cannot_follow(self):
+        """A containment test against a folder handed to the function that makes the routes: the test may hold,
+        the folder is not known to the reading (`unproved`). Against a folder that is the request's own text, or
+        one a route of this file sets, it is no test at all."""
+        head = ("from pathlib import Path\nfrom flask import Flask, request, abort, send_file\n"
+                "app = Flask(__name__)\n_den = None\n\n")
+        held = ("        full = (Path(DEN) / label).resolve()\n"
+                "        if not full.is_relative_to(Path(DEN).resolve()):\n            abort(403)\n"
+                "        return send_file(full)\n")
+        cases = [
+            ("handed to the maker of the routes", "def routes(den):\n    @app.route('/a')\n    def a():\n"
+             "        label = request.args['label']\n" + held.replace("DEN", "den") + "    return a\n", "request+"),
+            ("the request's own", "def routes():\n    @app.route('/a')\n    def a():\n"
+             "        label = request.args['label']\n        den = request.args['den']\n"
+             + held.replace("DEN", "den") + "    return a\n", "request"),
+            ("set by a route of this file", "def keep(den):\n    global _den\n    _den = den\n\n"
+             "@app.route('/k')\ndef k():\n    keep(request.args['den'])\n    return ''\n\n"
+             "def routes():\n    @app.route('/a')\n    def a():\n        label = request.args['label']\n"
+             + held.replace("DEN", "_den") + "    return a\n", "request"),
+            ("without the resolve", "def routes(den):\n    @app.route('/a')\n    def a():\n"
+             "        label = request.args['label']\n        full = Path(den) / label\n"
+             "        if not str(full).startswith(str(den)):\n            abort(403)\n"
+             "        return send_file(full)\n    return a\n", "request"),
+        ]
+        for name, body, want in cases:
+            with self.subTest(case=name):
+                res = analyse_python(head + body, "app/a.py", kinds=jh_flow.ALL)
+                self.assertTrue(res.analysed, res.reason)
+                got = ",".join(x.verdict + ("+" if x.unproved else "") for x in res.sinks if x.kind == "path")
+                self.assertEqual(got, want)
+
+    def test_a_pattern_on_a_parameter_by_its_annotation(self):
+        """pydantic's `StringConstraints(pattern=)` and `Field(pattern=)` in a FastAPI parameter's annotation: the
+        framework refuses text the pattern does not match whole (the folder here is not fixed: unknown)."""
+        head = ("from pathlib import Path\nfrom typing import Annotated\nfrom fastapi import FastAPI\n"
+                "from fastapi.responses import FileResponse\nfrom pydantic import StringConstraints, Field\n"
+                "from .conf import conf\napp = FastAPI()\n\n@app.get('/a/{label}')\n")
+        tail = "    return FileResponse(Path(conf().den) / label)\n"
+        for name, ann, want in (
+                ("anchored at both ends", r"StringConstraints(pattern=r'^[0-9a-f]{64}\.jpg$')", "unknown"),
+                ("a field's pattern", r"Field(pattern=r'^[a-z0-9]+$')", "unknown"),
+                ("not anchored", r"StringConstraints(pattern=r'[0-9a-f]{64}\.jpg')", "request"),
+                ("separators let in", r"StringConstraints(pattern=r'^[\w./]+$')", "request"),
+                ("no pattern", "StringConstraints(min_length=3)", "request")):
+            with self.subTest(case=name):
+                self.assertEqual(path_got(head + "def a(label: Annotated[str, %s]):\n" % ann + tail), want)
+
+    def test_a_pattern_of_one_name_never_all_dots(self):
+        for p, want in ((r"p\d{1,4}\.(png|jpg)", True), (r"p[a-z.]*", True), (r"(a|\.)b", True),
+                        (r"[a-z]{3}", True), (r"[a-z.]+", False), (r"\.\.", False), (r"[a-z]*\.?", False),
+                        (r"x?\.", False), (r"(a|\.)+", False), (r"[a-z/]+\.png", False), (r"[\w.]+", False)):
+            with self.subTest(pattern=p):
+                rx = jh_flowcore.regex_read(p, "py", 0)
+                self.assertEqual("path" in ((rx.kinds() or ()) if rx is not None else ()), want)
+
+    def test_a_pattern_ending_in_dollar_proves_a_path_alone(self):
+        code = ("from fastapi import FastAPI, Query\nimport os\napi = FastAPI()\n@api.get('/l')\n"
+                "def h(f: str = Query('a', pattern='^[a-z]+$')):\n    os.system('ls ' + f)\n"
+                "    return open(os.path.join('/srv', f))\n")
+        self.assertEqual(got(code, jh_flow.ALL), "command:request,path:sanitised")
 
     def test_a_path_sink_only_where_asked_for(self):
         code = PATH_HEAD + "    return open(os.path.join(BASE, name)).read()\n"
@@ -8415,9 +8966,10 @@ class Paths(unittest.TestCase):
         self.assertIn("path", k(r"[0-9]+"))
         self.assertIn("path", k(r"[A-Za-z0-9_-]+"))         # a dash anywhere is nothing to a path ...
         self.assertIn("?", k(r"[A-Za-z0-9_-]+"))            # ... but the proof it shares with sql is doubtful
-        for p in (r"[A-Za-z0-9_.]+", r"[\w.]+", r"[a-z/]+", r"[0-9.]+", r"[a-z]+\.[a-z]+"):
+        for p in (r"[A-Za-z0-9_.]+", r"[\w.]+", r"[a-z/]+", r"[0-9.]+", r"[a-z.]+\.[a-z.]+"):
             with self.subTest(p=p):
                 self.assertNotIn("path", k(p) or frozenset())
+        self.assertIn("path", k(r"[a-z]+\.[a-z]+"))         # a dot in a name never `.` or `..` is nothing to it
         self.assertIn("path", k(r"[0-9,]+"))                # a comma is nothing to a path
 
     def test_a_normalised_path_stays_so_only_unchanged(self):
