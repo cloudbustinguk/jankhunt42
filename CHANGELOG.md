@@ -78,6 +78,18 @@ semantic versioning.
   constant again before the command runs. Text of unknown origin already ended those proofs; text the request
   writes did not, wherever in the file it ran (the same function, another handler, a helper). The finding is now
   listed as it is without the reading. No release has this fault: no release takes a finding off on such a proof.
+- Value flow: a function that the reading first met in code no path reaches, such as a call after a `return`, was
+  read as never reached for its other callers too. When that function was a route handler that runs text from the
+  request, the text ended no proof, and a command or SQL finding in the same file could still be left off the list
+  as fixed text although a request can change what it runs. Such a function is now read as any other, in Python,
+  JavaScript and C#. No release has this fault.
+- Value flow: in a loop over a few constants written out (`for name in ("a", "b"):` in Python, `foreach` over such an
+  array or list in C#), only the last round decided what was said of a call. A command given the request's text in the
+  first round and fixed text in the last was called fixed text, and in Python its finding could be left off the list.
+  Every round counts now, and the worst of them stands; what a generator yields in such a loop is kept the same way.
+  No release has this fault.
+- Value flow: an empty word in an argument list handed to a shell (`["sh", ""]`) no longer stops the reading of the
+  whole file with an internal error, in Python and JavaScript. Its findings were reported as the patterns made them.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
   temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
   A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run
@@ -136,6 +148,10 @@ semantic versioning.
 
 ### Measured
 
+- The value-flow reading of Python is held against random programs on every change. Python runs each program and
+  what arrived at its calls is compared with what the scan said of them. The last three value-flow faults under
+  Fixed were found this way. What the programs hold, and what they do not, is in
+  [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
   code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
   on fresh real web code and held back: more than one in ten of its findings was judged wrong each time (on the

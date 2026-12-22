@@ -1,0 +1,36 @@
+name: flow-programs
+
+# Holds the value-flow reading, and what the scan does with it, against random Python programs: Python runs each one,
+# with stand-ins for the request, the shell and the database, and what arrived at its calls is compared with what the
+# scanner said of them (tests/flow_programs.py). The unit tests run a fixed set of these programs; this job runs many
+# more, other ones for each commit. The seed is taken from the commit's name, so a second run of a commit repeats the
+# same programs. The job fails when a run contradicts a claim, and names the program that shows it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  flow-programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.14"
+      - name: 40,000 programs
+        shell: bash
+        run: |
+          rc=0
+          python tests/flow_programs.py --programs 40000 --more 10 --jobs "$(nproc)" --commit "$GITHUB_SHA" > programs.txt || rc=$?
+          { echo "## Random programs against the value-flow reading"; echo '```'; cat programs.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
