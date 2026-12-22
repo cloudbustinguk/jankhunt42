@@ -72,6 +72,13 @@ semantic versioning.
   the request put in is kept. One such file in a corpus sample took 12 seconds; it now settles in three
   readings. Where the budget ran out first, verdicts were left unknown: a request that reaches a command or SQL
   text through such a field is now found.
+- The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
+  temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
+  A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run
+  with warnings as errors (`PYTHONWARNINGS=error`, common in CI) the same file counted as unparseable and was
+  read by a cruder fallback, which reported a `return` inside a function defined in a `finally` block and rated
+  the cleanup `minor` instead of `info`. Both now read the file as every other check does. A Python file that
+  starts with a byte-order mark is read from its tree too, which removes the same wrong `JH208`.
 - JH104 reads a Python f-string to its own closing quote, not to one escaped with a backslash:
   `f'SELECT ... WHERE name = \'{name}\''` puts a value inside quoted SQL text, as `f"... '{name}'"` does, and is
   reported as that one is. The escaped quote used to be taken for the end of the string, and only a value read
