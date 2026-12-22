@@ -8,6 +8,13 @@ semantic versioning.
 
 ### Added
 
+- `review --judge` (opt-in): four model-judged signals beside the findings: jank (judged), risk, intent drift
+  (against the commit messages or `--intent`) and human review required. Each change is sent in three separate
+  requests and a level is shown only when all three agree; every line the model quotes is checked against the
+  change. Only the files the review read are sent, and a file that looks like it carries a secret is held back
+  and listed. The signals are never part of the gate. They need the `anthropic` package and its credentials;
+  everything else still needs the standard library alone. Options and what is sent: `references/judge.md`.
+
 - JH164: a cookie sent without the Secure flag (CWE-614, minor, mapped to CD-SEC-05). A Python `set_cookie` or
   `set_signed_cookie` call given the constant `secure=False`, and a framework's Secure setting for a cookie
   (`SESSION_`, `CSRF_`, `REMEMBER_` or `LANGUAGE_COOKIE_SECURE`) given the constant `False`, as an assignment, a

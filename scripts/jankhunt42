@@ -1476,6 +1476,20 @@ def build_parser() -> argparse.ArgumentParser:
     # evidence-gated receipt pipeline (jh_review.py) that these do not
     # yet reach. Accepting the flags without wiring them would silently
     # do nothing, which is worse than not offering them.
+    judged = sp.add_argument_group("model-judged signals (opt-in; sends the change to a model; references/judge.md)")
+    judged.add_argument("--judge", action="store_true",
+                        help="ask a model for jank (judged), risk, intent drift and human review required; needs the "
+                             "anthropic package and its credentials; never part of the gate")
+    judged.add_argument("--judge-model", metavar="MODEL", default=None,
+                        help="model id (default: claude-opus-5-5)")
+    judged.add_argument("--judge-effort", choices=("low", "medium", "high", "xhigh", "max"), default=None,
+                        help="how hard the model works on each run (default: high)")
+    judged.add_argument("--judge-runs", type=_positive_int, default=None, metavar="N",
+                        help="runs per signal; a level is shown only when all agree (default: 3)")
+    judged.add_argument("--judge-max-chars", type=_positive_int, default=None, metavar="N",
+                        help="a larger change is not judged (default: 600000 characters)")
+    judged.add_argument("--intent", metavar="TEXT", help="what the change is meant to do (default: its commit messages)")
+    judged.add_argument("--intent-file", metavar="FILE", help="read the stated intent from FILE (a pull request's text)")
     gates.add_argument("--baseline", metavar="PATH", help="prior scan/review JSON for new-vs-persisting deltas")
     gates.add_argument("--save-baseline", metavar="PATH", help="write the current review as the next baseline")
     gates.add_argument("--fail-on", choices=SEVERITIES,
