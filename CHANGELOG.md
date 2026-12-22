@@ -62,6 +62,11 @@ semantic versioning.
 
 ### Fixed
 
+- `scan`, `review` and `rules`: `--rule` with an id no rule has, and `--category` with a name no rule has, are
+  refused (exit 2, `--rule: no such rule: ...`, `--category: no such category: ...`). Before, the run listed
+  nothing and exited 0, which reads as a clean result for rules that never ran; `--category Security` did the same
+  for want of a lower-case letter. Both are now read in any case and from a comma-separated list, as
+  `--ignore-rule` reads ids, and a rule or category a ruleset adds can be named with that ruleset.
 - Python value flow: a file where a generated constructor's field (a dataclass, say) was handed values whose
   shapes went round no longer reads again and again to the end of its budget; past three changes only what
   the request put in is kept. One such file in a corpus sample took 12 seconds; it now settles in three

@@ -191,6 +191,33 @@ def ignored_rules(args: argparse.Namespace) -> Set[str]:
     return set(getattr(args, "ignore_rule_ids", None) or ())
 
 
+def filter_problem(args: argparse.Namespace) -> Optional[str]:
+    """--rule and --category keep only what they name. A name nothing has would list nothing and look like a clean
+    run, so it is refused; names are read as --ignore-rule reads ids (any case, comma-separated). The error, or
+    None."""
+    given = getattr(args, "rule", None)
+    if given:
+        # an imported id (tool/ruleId) is kept as written and known only once the import is read
+        ids = {r.strip() if "/" in r else r.strip().upper() for v in given for r in v.split(",") if r.strip()}
+        if not ids:
+            return "--rule: expected a rule id such as JH104"
+        unknown = sorted(i for i in ids - {r.id for r in RULES} if "/" not in i)
+        if unknown:
+            return "--rule: no such rule: %s" % ", ".join(unknown)
+        args.rule = sorted(ids)
+    given = getattr(args, "category", None)
+    if given:
+        names = {c.strip().lower() for v in given for c in v.split(",") if c.strip()}
+        known = {r.category for r in RULES} | {jh_import.CATEGORY}
+        if not names:
+            return "--category: expected a category such as security"
+        if names - known:
+            return "--category: no such category: %s (there are: %s)" % (", ".join(sorted(names - known)),
+                                                                        ", ".join(sorted(known)))
+        args.category = sorted(names)
+    return None
+
+
 def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     """Load --ruleset files into this run's engine and settle what is ignored or re-rated. Two answers: one for
     the main scan, and one for the citizen governance scans, which take only the operator's own say (--ignore-rule
@@ -203,7 +230,7 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     if getattr(args, "ignore_ci", False):
         flags |= ci_rule_ids()
     if not paths and not flags:
-        return None
+        return filter_problem(args)
     given = getattr(args, "paths", None) or [getattr(args, "path", None) or "."]
     root = os.path.abspath(given[0] if os.path.isdir(given[0]) else os.path.dirname(os.path.abspath(given[0])))
     try:
@@ -215,6 +242,9 @@ def prepare_rules(args: argparse.Namespace) -> Optional[str]:
     unknown = sorted(f for f in flags - {r.id for r in RULES} if "/" not in f)    # imported ids are known later
     if unknown:
         return "--ignore-rule: no such rule: %s" % ", ".join(unknown)
+    problem = filter_problem(args)                    # after the rulesets: what one of them adds can be named
+    if problem:
+        return problem
     args.rulesets = [rs.summary() for rs in rulesets]
     args.ignore_rule_ids = flags.union(*(rs.ignore for rs in rulesets))
     # which switch set each rule aside, so the report can say so rather than list names alone
@@ -1316,8 +1346,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--quiet", action="store_true")
         sp.add_argument("--no-progress", action="store_true")
         sp.add_argument("--min-severity", choices=SEVERITIES, default="minor")
-        sp.add_argument("--category", action="append", help="filter category (repeatable)")
-        sp.add_argument("--rule", action="append", help="filter rule id (repeatable)")
+        sp.add_argument("--category", action="append", metavar="NAME",
+                        help="report only this category (repeatable, or comma-separated); a name no rule has is refused")
+        sp.add_argument("--rule", action="append", metavar="JHxxx",
+                        help="report only this rule (repeatable, or comma-separated); an id no rule has is refused")
         sp.add_argument("--ignore-rule", action="append", metavar="JHxxx", type=_rule_list,
                         help="set a rule aside for this run (repeatable, or comma-separated): its findings are not "
                              "reported, scored or gated on, and the report lists it as ignored")
@@ -1408,8 +1440,10 @@ def build_parser() -> argparse.ArgumentParser:
     out.add_argument("--no-progress", action="store_true")
     out.add_argument("--max-findings", type=int, default=300, help="display cap (JSON/SARIF keep all)")
     filters.add_argument("--min-severity", choices=SEVERITIES, default="minor")
-    filters.add_argument("--category", action="append", help="filter category (repeatable)")
-    filters.add_argument("--rule", action="append", help="filter rule id (repeatable)")
+    filters.add_argument("--category", action="append", metavar="NAME",
+                        help="report only this category (repeatable, or comma-separated); a name no rule has is refused")
+    filters.add_argument("--rule", action="append", metavar="JHxxx",
+                        help="report only this rule (repeatable, or comma-separated); an id no rule has is refused")
     filters.add_argument("--ignore-rule", action="append", metavar="JHxxx", type=_rule_list,
                          help="set a rule aside (repeatable, or comma-separated): not reported or gated on")
     filters.add_argument("--no-inline-ignore", action="store_true",
