@@ -340,6 +340,45 @@ class MembersOfAnEnum(unittest.TestCase):
                 self.assertEqual(self.verdict("    os.system(%s)\n" % text), "fixed")
 
 
+NOTES = """import dataclasses
+import os
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@dataclasses.dataclass
+class Note(object):
+    a: str = 'x'
+    b: str = 'ls'
+    c: str = os.environ['X']
+
+
+def put(note, text):
+    note.b = text
+
+
+@app.route('/run')
+def run():
+    note = Note(%s)
+%s    os.system(str(note))
+    return 'ok'
+"""
+
+
+class TextOfADataClass(unittest.TestCase):
+    """An object of a data class reads as all its fields: its defaults, and what is stored later. It was judged by what
+    it was made from alone, so that a command was called checked though it held the request's text."""
+
+    def test_what_is_stored_later_counts(self):
+        for made in ("str(len(request.args.get('a', '')))", "', '.join('x' for _ in request.args.get('a', ''))"):
+            for stored in ("", "    note.b = request.args.get('b', '')\n", "    other = note\n    other.b = input()\n",
+                           "    put(note, request.args.get('b', ''))\n"):
+                with self.subTest(made=made, stored=stored):
+                    result = jh_flow.analyse_python(NOTES % (made, stored), "app.py")
+                    self.assertTrue(result.analysed, result.reason)
+                    self.assertIn(result.sinks[-1].verdict, ("unknown", "request"))
+
+
 class TheScan(unittest.TestCase):
     """What the faults did to a scan: a command a request can change was said to hold fixed text, and left out where
     --set-aside-fixed-text is given."""

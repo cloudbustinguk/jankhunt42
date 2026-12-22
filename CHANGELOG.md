@@ -93,6 +93,9 @@ semantic versioning.
   is not equal to its text, and a command which that code changes could be said to hold fixed text although a
   request reaches it. So could text that an enum's own `__str__` makes. How a member reads is now not known, and a
   constant of a class whose base comes from another file no longer decides a branch. No release has this fault.
+- Python value flow: the text of a data class's object was judged by what the object was made from alone. Made from a
+  number and given the request's text in another field later, or with a default from the environment, it was called
+  checked. No finding was marked or left out on that. No release has this fault.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
   temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
   A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run
@@ -154,7 +157,7 @@ semantic versioning.
 ### Measured
 
 - The value-flow reading of Python is held against random programs on every change. Python runs each program and
-  what arrived at its calls is compared with what the scan said of them. The last four value-flow faults under
+  what arrived at its calls is compared with what the scan said of them. The last five value-flow faults under
   Fixed were found this way. What the programs hold, and what they do not, is in
   [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the

@@ -142,7 +142,7 @@ BROKEN = {
         (lambda: mock.patch.object(jh_flowwire, "_mark", rated_lower), programs.LISTED, 1),
     "what is set aside is not counted":
         (lambda: mock.patch.object(jh_rules._FindingAcceptor, "_held", held_silently), programs.SET_ASIDE, 2),
-    "a function is not known above its definition": (lambda: engine(known_callee=known_below), programs.ORDER, 15),
+    "in another order too, a text nobody knows is fixed": (lambda: said_instead("unknown", "fixed"), programs.ORDER, 1),
     "a file refused for its work is called fixed":
         (lambda: mock.patch.object(jh_flowcore, "analyse", refused_is_fixed), programs.WORK, 1),
     "without a table of sources, a text nobody knows is fixed":
@@ -159,12 +159,26 @@ class Programs(unittest.TestCase):
                             ("findings said to hold fixed text", 0.1), ("other orders read", 0.4)):
             self.assertGreaterEqual(tally.counts[what], least * COUNT, what)
         self.assertEqual(tally.counts["programs"], COUNT)
+        self.assertEqual(tally.counts[programs.OTHER_PROOFS], 0)
 
     def test_a_program_says_the_same_every_time(self):
         for seed in (1, 2, 3):
             a, b = programs.Program(seed), programs.Program(seed)
             self.assertEqual((a.text, a.calls), (b.text, b.calls))
             self.assertEqual(vars(programs.Runs(a)), vars(programs.Runs(b)))
+
+
+class Orders(unittest.TestCase):
+    def test_an_engine_that_knows_less_above_a_definition_shows(self):
+        # no claim: a proof that is lost is no fault of the ones that stand. But a set that never showed one would hide it
+        tally = programs.Tally()
+        with engine(known_callee=known_below), tempfile.TemporaryDirectory(prefix="jh-programs-") as folder:
+            for seed in range(1, 3001):
+                programs.check(seed, tally, folder)
+                if tally.counts[programs.OTHER_PROOFS]:
+                    break
+        self.assertGreater(tally.counts[programs.OTHER_PROOFS], 0)
+        self.assertNotIn(programs.ORDER, tally.wrong)
 
 
 class BrokenEngines(unittest.TestCase):

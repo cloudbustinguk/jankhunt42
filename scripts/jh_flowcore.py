@@ -20686,9 +20686,9 @@ class _Engine(object):
         handed over for it, by position in the order declared or by name; a starred argument, or one after it,
         may fill any field it reaches, and a ** mapping any field not filled otherwise, each with the default
         beside it; a field nothing may fill holds its default. Noted for the class too (ctor_note), for an object
-        of it read where this one is not known apart."""
+        of it read where this one is not known apart. (The object as a whole is not pure, whatever it was handed:
+        put into a text it reads as all its fields, and those hold defaults and what is stored later too.)"""
         labels = self.union(args, kws, extra)
-        pure = self.allpure(args, kws, extra)
         if spec == "any":
             if args or kws or extra is not None:
                 v = None
@@ -20697,7 +20697,7 @@ class _Engine(object):
                 if nstar is not None:
                     v = join(v, Val(labels=labels, pure=False))
                 self.ctor_note(cls, "*", v)
-            return Val(typ=cls, labels=labels, pure=pure)
+            return Val(typ=cls, labels=labels, pure=False)
         pos = [n for n, how in spec if how == "pos"]
         given = {}
         maybe = {}
@@ -20737,7 +20737,7 @@ class _Engine(object):
                 fv = dv if dv is not None else UNKNOWN
             self.ctor_note(cls, n, fv)
             items.append(fv)
-        return Val(typ=cls, labels=labels, pure=pure, items=tuple(items),
+        return Val(typ=cls, labels=labels, pure=False, items=tuple(items),
                    aux=("fields",) + tuple(n for n, _h in spec))
 
     def static_ref(self, text):

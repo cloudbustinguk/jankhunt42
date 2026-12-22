@@ -1037,9 +1037,10 @@ REACHED = "a call a run makes is not said to be one no path reaches, unless code
 MARKED = "no finding is said to hold fixed text on a line where a call of its kind is given something from outside"
 LISTED = "the scan lists the findings it lists without the reading, all of them and no other, and rates none differently"
 SET_ASIDE = "--set-aside-fixed-text leaves out the findings said to hold fixed text, no other, and counts them"
-ORDER = "the order of a program's definitions changes no proof"
+ORDER = "with a program's definitions in another order its calls are read too, and no proof is wrong"
 WORK = "a reading given less work is refused or proves no more, and one that did not finish proves nothing"
 SOURCES = "with no table of request sources no proof is wrong"
+OTHER_PROOFS = "other orders that prove more or less"
 MORE = (MARKED, LISTED, SET_ASIDE, ORDER, WORK, SOURCES)                     # those that take longer to hold
 CLAIMS = (READ, FIXED, CHECKED, REACHED) + MORE
 RULES = {"code": "JH102", "command": "JH103", "sql": "JH104"}
@@ -1124,7 +1125,7 @@ def check(seed, tally, folder, more=True):
             tally.hold(REACHED, verdict[0] != "unreached" or number not in runs.made or runs.changed, seed, at)
     if more:
         check_scan(program, runs, tally, folder)
-        check_orders(program, said, tally)
+        check_orders(program, runs, said, tally)
         check_work(program, result, said, tally)
         check_sources(program, runs, tally)
 
@@ -1147,7 +1148,7 @@ def check_scan(program, runs, tally, folder):
                (fewer.set_aside.get("flow_fixed") or {}), seed, "%d said to, %d gone" % (len(marked), len(gone)))
 
 
-def check_orders(program, said, tally):
+def check_orders(program, runs, said, tally):
     if program.star:                                        # (what is above such an import and what is below matters)
         return
     r, tops = random.Random(program.seed), range(len(program.tops))
@@ -1157,7 +1158,10 @@ def check_orders(program, said, tally):
         text, calls = program.render(order)
         now = jh_flow.analyse_python(text, "app.py")
         tally.counts["other orders read"] += 1
-        tally.hold(ORDER, now.analysed and proved(verdicts(now, calls)) == proved(said), program.seed)
+        mine = proved(verdicts(now, calls))
+        tally.hold(ORDER, now.analysed and not mine & runs.outside, program.seed)
+        # (what is proved may differ, rarely: the reading keeps what it did not know yet when it first met something)
+        tally.counts[OTHER_PROOFS] += mine != proved(said)
 
 
 def check_work(program, result, said, tally):
