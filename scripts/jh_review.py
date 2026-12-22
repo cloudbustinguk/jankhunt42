@@ -46,6 +46,7 @@ from jh_rules import RULES, ScanOptions, ScanResult, rule_by_id, scan_sources
 import jh_score
 import jh_import
 import jh_coverage
+import jh_judge
 
 _REVIEW_RECEIPT_VERSION = "1.0"
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -1086,6 +1087,36 @@ def _risk_rank(f: Finding) -> Tuple[int, str, int, str]:
     return (SEV_RANK.get(f.severity, 99), f.path, f.line, f.rule)
 
 
+INTENT_MAX_CHARS = 20_000
+INTENT_MAX_COMMITS = 50
+
+
+def stated_intent(root: str, scope: DiffScope, args: Any) -> Tuple[str, str]:
+    """What the change's author says it does, and where that came from: --intent or --intent-file when given;
+    otherwise the messages of the commits the review reads (base and pr modes: the commits on the head that the
+    base does not have, up to 50; commit mode: that commit); nothing for working-tree and staged reviews."""
+    given = getattr(args, "intent", None)
+    if getattr(args, "intent_file", None):
+        try:
+            with open(args.intent_file, encoding="utf-8", errors="replace") as fh:
+                given = fh.read(INTENT_MAX_CHARS + 1)
+        except OSError as exc:
+            raise ReviewError("--intent-file: %s" % exc)
+    if given is not None:
+        return given[:INTENT_MAX_CHARS], "--intent-file" if getattr(args, "intent_file", None) else "--intent"
+    if scope.mode == "commit" and scope.commit:
+        span = ["-1", scope.commit]
+    elif scope.mode in ("base", "pr") and scope.base and scope.head:
+        span = ["--max-count=%d" % INTENT_MAX_COMMITS, "%s..%s" % (scope.base, scope.head)]
+    else:
+        return "", ""
+    proc = _run_git(root, ["log", "--no-color", "--format=%B%x00"] + span)
+    if proc.returncode != 0:
+        return "", ""
+    messages = [m.strip() for m in proc.stdout.split("\x00") if m.strip()]
+    return "\n\n---\n\n".join(messages)[:INTENT_MAX_CHARS], ("commit messages (%d)" % len(messages)) if messages else ""
+
+
 def run_review(args: Any) -> Dict[str, Any]:
     t0 = time.time()
     start = (getattr(args, "paths", ()) or ["."])[0] or "."
@@ -1334,6 +1365,26 @@ def run_review(args: Any) -> Dict[str, Any]:
         data["imports"] = review["imports"] = [i.summary() for i in args.imports]
     if coverage is not None:                     # added lines the coverage reports list as executable, and run
         data["coverage"] = review["coverage"] = coverage
+    if getattr(args, "judge", False):            # opt-in: a model's reading of the change, beside the checks
+        intent, source = stated_intent(root, diff_scope, args)
+        read = {name for s in sources for name in (s.rel, getattr(s, "fs_rel", "") or s.rel)}
+        # a deleted file has no source to read, but its removal is part of the change: sent on the terms a read
+        # file is (a selected path, not --exclude'd, not generated or vendored)
+        read |= {rel for rel, df in diff_scope.files.items() if df.status == "deleted"
+                 and _path_selected(rel, getattr(args, "paths", ()) or (), root)
+                 and not _excluded(rel, getattr(args, "exclude", ()) or ())
+                 and not GENERATED_RE.search(rel)
+                 and not tree_skip_reason(rel, lambda p: _in_reviewed_tree(root, diff_scope, p))}
+        untracked = [(getattr(s, "fs_rel", "") or s.rel, s.text) for s in sources
+                     if (diff_scope.files.get(s.rel) or DiffFile(path="")).status == "untracked"]
+        text, held = jh_judge.prepare(diff_scope.text, sorted(read), untracked,
+                                      max_piece=int(getattr(args, "max_file_bytes", 1_500_000)))
+        data["judge"] = review["judge"] = jh_judge.judge(
+            text, intent, source, held=held,
+            model=getattr(args, "judge_model", None) or jh_judge.DEFAULT_MODEL,
+            effort=getattr(args, "judge_effort", None) or jh_judge.DEFAULT_EFFORT,
+            runs=getattr(args, "judge_runs", None) or jh_judge.DEFAULT_RUNS,
+            max_chars=getattr(args, "judge_max_chars", None) or jh_judge.DEFAULT_MAX_CHARS)
     return data
 
 
@@ -1425,6 +1476,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
         out += ["", "### Imported from other tools", ""] + ["- %s" % t.replace("`", "'") for t in imported_from] + \
             ["", "_Imported findings are not part of the new-code Jank Score._"]
     out += _coverage_markdown(review.get("coverage"))
+    out += _judge_markdown(review.get("judge"))
     out.append("")
     out.append("| Metric | Value |")
     out.append("|---|---|")
@@ -1524,6 +1576,15 @@ def _coverage_markdown(coverage: Optional[Dict[str, Any]]) -> List[str]:
     return out
 
 
+def _judge_markdown(section: Optional[Dict[str, Any]]) -> List[str]:
+    if not section:
+        return []
+    out = ["", "### Model-judged signals (not in the Jank Score, not a gate)", ""]
+    for text in jh_judge.lines_out(section, md=True):        # model and repository text, escaped for Markdown
+        out.append(("  - " + text.strip()) if text.startswith("  ") else ("- " + text))
+    return out
+
+
 def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int = 10) -> str:
     """A bounded overview of a review for an AI agent's conversation."""
     import jh_render
@@ -1553,6 +1614,9 @@ def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int =
     if review.get("coverage"):
         lines.append("coverage of added lines (not in the Jank Score):")
         lines.extend("  " + jh_render._short(t, 300) for t in jh_coverage.lines(review["coverage"])[:20])
+    if review.get("judge"):
+        lines.append("model-judged signals (not in the Jank Score, not a gate):")
+        lines.extend("  " + jh_render._short(t.strip(), 300) for t in jh_judge.lines_out(review["judge"])[:30])
     lines.append("full review: %s" % (jh_render._tail(out_path, 120) + " (JSON; read only the parts you need)" if out_path
                                       else "rerun with --out FILE, then read only the parts you need"))
     return "\n".join(lines)
@@ -1595,6 +1659,11 @@ def brief(review: Dict[str, Any]) -> str:
         out.extend("- %s" % t for t in jh_coverage.lines(review["coverage"]))
         out.extend("- %s: %d of %d executable added lines ran; not run: %s" % (p, c, e, u)
                    for p, a, e, c, s, u in jh_coverage.file_rows(review["coverage"]) if u)
+        out.append("")
+    if review.get("judge") and not review["judge"].get("not_run"):
+        # a model's reading, kept apart from the deterministic leads: the reviewer weighs it, never repeats it
+        out.extend(["## Model-judged signals (a model's reading of the change; not evidence)", ""])
+        out.extend("- %s" % t.strip() for t in jh_judge.lines_out(review["judge"], md=True))
         out.append("")
     out.extend(["## Deterministic leads", ""])
     if review.get("findings"):
@@ -1786,6 +1855,8 @@ def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
         runs += jh_import.sarif_runs(as_findings, imports, levels)
     if rv.get("coverage"):
         run.setdefault("properties", {})["coverage"] = rv["coverage"]
+    if rv.get("judge"):                          # a model's reading: a run property, never a result or an alert
+        run.setdefault("properties", {})["judge"] = rv["judge"]
     return json.dumps({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
