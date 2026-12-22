@@ -673,7 +673,7 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         # other tools' findings, classed against the diff and the baseline like the shipped ones
         imported=jh_import.findings(args.imports, root or ".", sources, int(getattr(args, "max_file_bytes", 1500000)))
         if getattr(args, "imports", None) else None,
-        include_fixed_text=bool(getattr(args, "include_fixed_text", False)),
+        set_aside_fixed_text=bool(getattr(args, "set_aside_fixed_text", False)),
     )
     import jh_checks
     if scope is not None:
@@ -927,7 +927,7 @@ def make_receipt(f: Finding, scope_status: str, scan_id: str, policy: str = "",
     flow = f.extra.get("flow") if isinstance(f.extra, dict) else None
     if isinstance(flow, dict) and flow.get("verdict"):
         # what the reading found of the text (see jh_flowwire): request input, with the lines from where it is read
-        # to the call, or text proven fixed (listed only by --include-fixed-text)
+        # to the call, or text proven fixed
         receipt["flow"] = {k: flow[k] for k in ("verdict", "trace") if k in flow}
     hidden = f.extra.get("ignore_comment") if isinstance(f.extra, dict) else None
     if isinstance(hidden, dict):                 # listed only because --no-inline-ignore: the comment's line, as scan says

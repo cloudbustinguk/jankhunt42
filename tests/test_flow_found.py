@@ -225,7 +225,8 @@ class AnEmptyWord(unittest.TestCase):
 
 
 class TheScan(unittest.TestCase):
-    """What the faults did to a scan: a command a request can change was left off the list as fixed text."""
+    """What the faults did to a scan: a command a request can change was said to hold fixed text, and left out where
+    --set-aside-fixed-text is given."""
     FILES = {
         "first_met_after_a_return.py": PY % "    return 'ok'\n    other()\n",
         "first_met_after_a_raise.py": PY % "    raise ValueError('x')\n    other()\n",
@@ -238,7 +239,8 @@ class TheScan(unittest.TestCase):
                 # (built from a name, so that the patterns report it)
                 with open(os.path.join(root, name), "w", encoding="utf-8") as fh:
                     fh.write(text.replace("os.system(K0)", "os.system(K0 + ' -l')"))
-            r = run_cli("scan", root, "--json", "--min-severity", "info", "--no-progress", "--no-config", "--rule", "JH103")
+            r = run_cli("scan", root, "--json", "--min-severity", "info", "--no-progress", "--no-config", "--rule", "JH103",
+                        "--set-aside-fixed-text")
             self.assertEqual(r.returncode, 0, r.stderr)
             report = json.loads(r.stdout)
         listed = set((f["path"], f["line"]) for f in report["findings"])

@@ -104,10 +104,10 @@ def held_silently(self, why, *a, _shipped=jh_rules._FindingAcceptor._held):
         _shipped(self, why, *a)
 
 
-def rated_lower(finding, _shipped=jh_rules._flow_fixed):
-    if (finding.extra or {}).get("flow", {}).get("verdict") == "request":
+def rated_lower(finding, flow, said="", _shipped=jh_flowwire._mark):
+    _shipped(finding, flow, said)
+    if flow["verdict"] == "request":
         finding.severity = "info"
-    return _shipped(finding)
 
 
 # What is broken -> (how, a claim the programs must then contradict, the seed of the first program that does). Each
@@ -127,11 +127,11 @@ BROKEN = {
     "a call is lost": (lambda: engine(results=one_call_less), programs.READ, 1),
     "the scan takes any verdict but one for a proof":
         (lambda: mock.patch.dict(jh_flowwire.PROOF_VERDICTS, python=("fixed", "unknown", "sanitised", "bound")),
-         programs.ASIDE, 6),
+         programs.MARKED, 6),
     "a finding with a path from the request is rated lower":
-        (lambda: mock.patch.object(jh_rules, "_flow_fixed", rated_lower), programs.ONLY_LESS, 6),
+        (lambda: mock.patch.object(jh_flowwire, "_mark", rated_lower), programs.LISTED, 6),
     "what is set aside is not counted":
-        (lambda: mock.patch.object(jh_rules._FindingAcceptor, "_held", held_silently), programs.COUNTED, 1),
+        (lambda: mock.patch.object(jh_rules._FindingAcceptor, "_held", held_silently), programs.SET_ASIDE, 1),
     "a function is not known above its definition": (lambda: engine(known_callee=known_below), programs.ORDER, 139),
     "a file refused for its work is called fixed":
         (lambda: mock.patch.object(jh_flowcore, "analyse", refused_is_fixed), programs.WORK, 1),
@@ -146,7 +146,7 @@ class Programs(unittest.TestCase):
         self.assertEqual(tally.wrong, {})
         # and the set is not empty of what the claims are about
         for what, least in (("calls called fixed", 0.5), ("calls given something from outside", 0.4),
-                            ("findings set aside", 0.1), ("other orders read", 0.4)):
+                            ("findings said to hold fixed text", 0.1), ("other orders read", 0.4)):
             self.assertGreaterEqual(tally.counts[what], least * COUNT, what)
         self.assertEqual(tally.counts["programs"], COUNT)
 
