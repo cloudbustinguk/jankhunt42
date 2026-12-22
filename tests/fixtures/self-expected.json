@@ -23,8 +23,10 @@
     {"source": "CI workflow benchmark.yml", "kind": "authenticates-as", "capability": "unknown", "target": "GITHUB_TOKEN (benchmark.yml)",
      "why": "every workflow run receives a token"},
     {"source": "GITHUB_TOKEN (benchmark.yml)", "kind": "reads", "capability": "read", "target": "GitHub repository (this repo)",
-     "why": "permissions: contents: read"}
+     "why": "permissions: contents: read"},
+    {"source": "jankhunt42", "kind": "calls", "capability": "unknown", "target": "anthropic api.anthropic.com",
+     "why": "review --judge (opt-in) sends the change under review to a language model through the anthropic package"}
   ],
   "must_not_contain": ["database", "storage", "queue"],
-  "notes": "jankhunt42 has no database, storage, or queue dependencies; any such node in a self-map is a false positive. Since 4.6.0 it makes no network calls outside `sandbox --fetch`, whose origins come from the operator at run time, so no static edge is expected for it."
+  "notes": "jankhunt42 has no database, storage, or queue dependencies; any such node in a self-map is a false positive. Three commands reach a network, each only when asked: `sandbox --fetch` and `app`, whose origins and host come from the operator at run time, so no static edge is expected for them; and `review --judge`, which calls a model API through the `anthropic` package, the one static edge to an outside service."
 }

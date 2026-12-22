@@ -13,7 +13,7 @@ AI app builders and coding agents let anyone turn an idea into running software 
 - **Ask your AI coding agent.** Install jankhunt42 as an [Agent Skill](https://skills-hub.ai/skill-md) in Claude Code, Cursor, Codex CLI or OpenCode, then ask in plain words, such as "can this ship?". The agent runs the checks and explains what they found in the conversation.
 - **Run it yourself.** Use the command-line tool directly (`jankhunt42 scan .`) in a terminal or a CI job. It needs nothing but Python 3.9+.
 
-Either way there are no packages, no service, no telemetry, and no network access unless you ask for it (`sandbox --fetch`).
+Either way there are no packages, no service, no telemetry, and no network access unless you ask for it (`sandbox --fetch`, `app`, `review --judge`).
 
 **Version:** 4.24.0 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only (`review --judge` needs the `anthropic` package)
 
@@ -399,7 +399,7 @@ The report counts every finding an ignore comment hides, and `--no-inline-ignore
 
 ## Privacy and security
 
-- **Offline by default.** Only `sandbox --fetch URL` reaches a network: it downloads the hash-pinned packages a lockfile names, from the origins you give it. `scan`, `review`, `map` and `passport` never resolve, probe, or connect to anything they find.
+- **Offline by default.** Three things reach a network, each only when you ask for it: `sandbox --fetch URL` downloads the hash-pinned packages a lockfile names, from the origins you give it; `app` talks to the GitHub host it is registered with; `review --judge` sends the change under review to a language model. `scan`, `review`, `map` and `passport` never resolve, probe, or connect to anything they find.
 - **Redaction.** Credentials, URL userinfo, query strings, connection-string secrets, keys, tokens and emails are removed before anything is hashed, displayed or stored. Repository control characters are neutralized before they reach a terminal. HTML output escapes everything and runs under a no-network content security policy.
 - **Sharing.** A connectivity graph can reveal internal topology, so use `--redact` for anything you share. Generated artifacts contain relative paths only. Inspect a report before you share it; reports written by 4.21.0 could quote a credential that shared a line with a finding (fixed in 4.21.1).
 - **Untrusted repositories.** `scan`, `review`, `map` and `passport` read a repository as data and never execute its code; run them from a trusted copy of jankhunt42 outside the target checkout. The opt-in `sandbox` command is the exception, by design: it runs the target's install hooks, dependency imports and open-time commands inside its container ([limits](references/sandbox.md)). Instructions embedded in repository content are data, not commands. Its Git calls switch off every way a repository's own configuration can name a program (hooks, fsmonitor, clean/smudge filters, diff drivers and text converters, signature checking), never write the index or use the network, and drop inherited variables that name a program (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_PAGER`, editors). A test proves each of these runs under plain Git and never under jankhunt42.
