@@ -88,6 +88,11 @@ semantic versioning.
   stands; what a generator yields in such a loop is kept the same way. No release has this fault.
 - Value flow: an empty word in an argument list handed to a shell (`["sh", ""]`) no longer stops the reading of the
   whole file with an internal error, in Python and JavaScript. Its findings were reported as the patterns made them.
+- Python value flow: a member of an enum was taken for the text its class gives it. With `A = "x"` in the enum
+  `Shade`, code under `if shade != "x":` counted as code that never runs where `shade` is `Shade.A`, though a member
+  is not equal to its text, and a command which that code changes could be said to hold fixed text although a
+  request reaches it. So could text that an enum's own `__str__` makes. How a member reads is now not known, and a
+  constant of a class whose base comes from another file no longer decides a branch. No release has this fault.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
   temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
   A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run
@@ -149,7 +154,7 @@ semantic versioning.
 ### Measured
 
 - The value-flow reading of Python is held against random programs on every change. Python runs each program and
-  what arrived at its calls is compared with what the scan said of them. The last three value-flow faults under
+  what arrived at its calls is compared with what the scan said of them. The last four value-flow faults under
   Fixed were found this way. What the programs hold, and what they do not, is in
   [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the

@@ -7938,6 +7938,10 @@ def _plain_method(name, model):
     if name.startswith("__") or (name.startswith("_") and name.endswith("_")):
         return False
     return not (model and (name.startswith("model_") or name.startswith("_pydantic") or name in _MODEL_OWN))
+# the methods Python calls to make text of an object, or text and an object into one text; and the methods of text
+# itself, which a class may have as its own
+_READS_AS = frozenset([n for n in dir(str) if n[0] != "_"] + [
+    "__str__", "__format__", "__repr__", "__new__", "__add__", "__radd__", "__mod__", "__rmod__"])
 _MODEL_PLAIN_DECORATORS = frozenset(("classmethod", "staticmethod", "property", "cached_property", "computed_field",
                                      "field_serializer", "model_serializer", "abstractmethod", "override"))
 
@@ -14060,12 +14064,34 @@ class _Engine(object):
 
     def class_const(self, m, c, a, sure):
         """A class attribute that is not a function, read through the class or an instance of it."""
+        if c.kind == "enum":
+            # a member: an object of the class, not the value written there. It is not equal to it, a method of the
+            # class may say how it reads, and what reads like a method of text may be one of the class
+            return Val(labels=m.labels) if m.labels else UNKNOWN
+        if c.kind is None and self.t.ENUM_STANDARD_BASES and m.obj is None and m.typ is None and m.ref is None:
+            above = self.file_bases(c)
+            if any(k.odd_base for k in above):
+                # a base from elsewhere may be an enum too: then what it reads as is written here still, but nothing
+                # says that it is equal to it (nor how it reads, where the class says so itself)
+                if any(n in _READS_AS for k in above for n in k.members):
+                    return Val(labels=m.labels) if m.labels else UNKNOWN
+                m = m.but(aux=None, items=None, open=False, ctx=None)
         if (sure and m.fixed and m.mut == 0 and not c.replaced and not c.exotic and not self.facts.reflect
                 and self.member_once(c, a)):
             return m
         if m.fixed or m.pure or m.items is not None:
             return m.but(fixed=False, items=None, open=False, pure=False)
         return m
+
+    def file_bases(self, c):
+        """`c` and the classes of this file above it."""
+        out, todo = [], [c]
+        while todo and len(out) < 32:
+            k = todo.pop()
+            if k is not None and k not in out:
+                out.append(k)
+                todo.extend(k.bases)
+        return out
 
     def build(self, node, v):
         """Note that `node` builds text from parts, and what the text is; hand the value on marked with it. (What

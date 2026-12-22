@@ -47,7 +47,7 @@ python3 tests/flow_programs.py --show 1234      # that program, what is said of 
 
 A fault found this way gets a case written by hand as well (`tests/test_flow_found.py`), because the programs change when the generator does. To hold the reading to something it learns, add it to `SHAPES`, `READS`, `STORES` or a `do_` method: Python supplies the answer.
 
-Runs that contradict nothing are not a proof. The programs are single Python files that hold what those tables hold: no other framework, no second file, no class hierarchy beyond one step, no shell text that reads variables, no SQL builder, no JavaScript or C#. A change to a part of the engine that they do not reach needs tests of its own.
+Runs that contradict nothing are not a proof. The programs are single Python files that hold what those tables hold: no other framework, no second file, no escaping or checking of what the request sends, no shell text that reads the environment, no SQL builder, no JavaScript or C#. A change to a part of the engine that they do not reach needs tests of its own.
 
 ## Architecture
 

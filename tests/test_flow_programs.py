@@ -85,6 +85,15 @@ def last_round_counts(shipped, self, node, *a):
         del self.pend[key]
 
 
+def member_is_its_text(shipped, self, m, c, *a):
+    # until the same day: a member of an enum was taken for the text its class binds
+    known, c.kind, c.odd_base = (c.kind, c.odd_base), None, False
+    try:
+        return shipped(self, m, c, *a)
+    finally:
+        c.kind, c.odd_base = known
+
+
 def one_call_less(shipped, self, lines):
     return shipped(self, lines)[:-1]
 
@@ -113,26 +122,27 @@ def rated_lower(finding, flow, said="", _shipped=jh_flowwire._mark):
 # What is broken -> (how, a claim the programs must then contradict, the seed of the first program that does). Each
 # claim has one that breaks it. Where the programs or the engine have changed, a later program will do: the search goes on.
 BROKEN = {
-    "a text nobody knows is called fixed": (lambda: said_instead("unknown", "fixed"), programs.FIXED, 1),
+    "a text nobody knows is called fixed": (lambda: said_instead("unknown", "fixed"), programs.FIXED, 3),
     "where two ways meet, one is forgotten":
-        (lambda: mock.patch.object(jh_flowcore, "join", lambda a, b: b if a is None else a), programs.FIXED, 166),
+        (lambda: mock.patch.object(jh_flowcore, "join", lambda a, b: b if a is None else a), programs.FIXED, 89),
     "a method that stores stands in the table of those that only read":
         (lambda: tables(READONLY_METHODS=jh_flow.READONLY_METHODS | {"append", "insert", "extend", "update", "put"}),
-         programs.FIXED, 617),
-    "code the request writes ends no proof": (lambda: engine(results=code_ends_nothing), programs.FIXED, 51),
+         programs.FIXED, 1032),
+    "code the request writes ends no proof": (lambda: engine(results=code_ends_nothing), programs.FIXED, 1263),
     "a function first met in code no path reaches is read as that code is":
-        (lambda: engine(analyse=met_there, run_graph=read_there), programs.REACHED, 39),
+        (lambda: engine(analyse=met_there, run_graph=read_there), programs.REACHED, 11),
     "the last round of a loop decides": (lambda: engine(record=last_round_counts), programs.FIXED, 54),
+    "a member of an enum is the text written there": (lambda: engine(class_const=member_is_its_text), programs.FIXED, 393),
     "what the request reaches is called bound": (lambda: said_instead("request", "bound"), programs.CHECKED, 1),
     "a call is lost": (lambda: engine(results=one_call_less), programs.READ, 1),
     "the scan takes any verdict but one for a proof":
         (lambda: mock.patch.dict(jh_flowwire.PROOF_VERDICTS, python=("fixed", "unknown", "sanitised", "bound")),
-         programs.MARKED, 6),
+         programs.MARKED, 3),
     "a finding with a path from the request is rated lower":
-        (lambda: mock.patch.object(jh_flowwire, "_mark", rated_lower), programs.LISTED, 6),
+        (lambda: mock.patch.object(jh_flowwire, "_mark", rated_lower), programs.LISTED, 1),
     "what is set aside is not counted":
-        (lambda: mock.patch.object(jh_rules._FindingAcceptor, "_held", held_silently), programs.SET_ASIDE, 1),
-    "a function is not known above its definition": (lambda: engine(known_callee=known_below), programs.ORDER, 139),
+        (lambda: mock.patch.object(jh_rules._FindingAcceptor, "_held", held_silently), programs.SET_ASIDE, 2),
+    "a function is not known above its definition": (lambda: engine(known_callee=known_below), programs.ORDER, 15),
     "a file refused for its work is called fixed":
         (lambda: mock.patch.object(jh_flowcore, "analyse", refused_is_fixed), programs.WORK, 1),
     "without a table of sources, a text nobody knows is fixed":

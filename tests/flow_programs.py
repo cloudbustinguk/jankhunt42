@@ -21,11 +21,22 @@ tests/test_flow_programs.py runs a fixed set with the unit tests, and shows that
 Standard library only. Nothing a program builds reaches a shell, a database or a file."""
 import builtins
 import collections
+import copy
+import dataclasses
+import enum
+import functools
+import io
+import itertools
+import json
+import operator
+import pathlib
 import random
 import re
+import string
 import sys
 import tempfile
 import types
+import urllib.parse
 import warnings
 from pathlib import Path
 
@@ -41,13 +52,24 @@ import jh_rules
 WORDS = ("alpha", "beta", "gamma", "echo", "list", "name", "item", "show", "from", "where", "t1", "x", "-l", "--all",
          "/tmp/a", "a b", "one two")
 KEYS = ("a", "b", "c")
-INPUTS = ("request.args.get(%r, '')", "request.args.get(%r, '')", "request.form.get(%r, '')", "request.args[%r]",
-          "request.values.get(%r, '')")
-OTHER_INPUTS = ("mylib.load()", "os.environ.get('JH_A', '')", "os.environ['JH_A']", "os.getenv('JH_A', '')")
+INPUTS = ("request.args.get(%r, '')", "request.args.get(%r, '')", "request.args.get(%r, '')", "request.form.get(%r, '')",
+          "request.args[%r]", "request.values.get(%r, '')", "request.headers.get(%r, '')", "request.cookies.get(%r, '')",
+          "request.get_json()[%r]", "request.json.get(%r, '')", "' '.join(request.args.getlist(%r))",
+          "request.args.to_dict()[%r]")
+OTHER_INPUTS = ("mylib.load()", "os.environ.get('JH_A', '')", "os.environ['JH_A']", "os.getenv('JH_A', '')", "mylib.K0",
+                "requests.get('http://a.example/').text")
+# The request, or a part of it, under a name of the program's own, and how that is read.
+REQUEST_AS = {"request": ("%s.args.get(%r, '')", "%s.form[%r]", "%s.values.get(%r, '')"),
+              "request.args": ("%s.get(%r, '')", "%s[%r]", "%s.to_dict()[%r]"), "request.form": ("%s.get(%r, '')", "%s[%r]"),
+              "request.get_json()": ("%s.get(%r, '')", "%s[%r]"), "dict(request.args)": ("%s.get(%r, 'x')",)}
 CALLS = {"command": ("os.system(%s)", "os.popen(%s)", "subprocess.run(%s, shell=True)", "subprocess.call(%s, shell=True)",
                      "subprocess.Popen(%s, shell=True)", "subprocess.check_output(%s, shell=True)",
-                     "subprocess.run(['sh', '-c', %s])", "subprocess.call([%s, '-l'])"),
-         "code": ("eval(%s)", "exec(%s)"),
+                     "subprocess.run(['sh', '-c', %s])", "subprocess.call([%s, '-l'])", "subprocess.run(['ls', %s])",
+                     "subprocess.run(['sh', '-c', 'echo \"$1\"', 'sh', %s])", "subprocess.run(['sh', *['-c', %s]])",
+                     "subprocess.run(['bash', '-c', 'eval \"$1\"', 'x', %s])", "subprocess.call(('sh', '-c') + (%s,))",
+                     "subprocess.run(args=%s, shell=True)", "os.execlp('sh', 'sh', '-c', %s)",
+                     "os.execvp('sh', ['sh', '-c', %s])", "os.execlp('ls', 'ls', '-l', %s)"),
+         "code": ("eval(%s)", "eval(%s)", "exec(%s)", "exec(%s)", "exec(compile(%s, 'page', 'exec'))"),
          "sql": ("cur.execute(%s)", "db.execute(%s)", "cur.execute(%s, (request.args.get('a', ''),))")}
 SQL = (("SELECT * FROM t WHERE a = '", "'"), ("SELECT a FROM t ORDER BY ", " LIMIT 5"), ("DELETE FROM t WHERE id = ", ""),
        ("INSERT INTO t VALUES ('", "')"), ("UPDATE t SET a = '", "' WHERE b = 1"))
@@ -78,9 +100,53 @@ SHAPES = (
     "''.join(c for c in $e)", "next(x for x in [$e, $w] if x)", "' '.join(sorted([$e, $w]))", "max($e, $w)",
     "next(iter([$e]))", "''.join(map(str, [$e, $w]))", "''.join({$w: $e}.values())", "' '.join({$e: 1})",
     "mylib.pack($e)", "keep($e)", "again($e)", "''.join(parts($e))", "next(parts($e))", "Item($e).t", "Item($w, $e).both",
-    "Item(q=$e, p=$w).u")
+    "Item(q=$e, p=$w).u", "Item.make($e).t", "Item.plain($e)", "Deep($e).t", "Deep($e).get()", "Deep($w).get()", "Odd().t",
+    "Odd().u", "Odd.u", "Even().u",
+    "Odd().get()", "Even().get()", "Even().t", "str(Rich($e))", "Rich($w, $e)('x')", "' '.join(Rich($w, $e))", "Rich($e)['t']",
+    "first($e, $w)", "first($w, $e)", "first(k=$e)", "first(*[$e, $w])", "first(**{'k': $e})", "named(p=$e)",
+    "named(p=$w, q=$e)", "twice(lambda q: q + $w, $e)", "twice(lambda q: q + $e, $w)", "mylib.apply(lambda q: q + $w, $e)",
+    "mylib.apply(lambda q: $w, $e)", "Row($e, $w).a", "Row($w, $e).a", "Row($w, $e)[1]", "Row($e, $w)._replace(b=$w).a",
+    "Row(*[$w, $e]).b", "' '.join(Row($e, $w))", "Note($e).a", "Note(b=$e).a", "Note(b=$e).b", "Note(a=$w).b",
+    "dataclasses.replace(Note($e), b=$w).a", "dataclasses.replace(Note($w), b=$e).b", "dataclasses.asdict(Note($e))['a']",
+    "Shade($e).value", "Shade[$e].value", "Shade.A.value", "(Shade.B.value + $e)", "str(Shade.A)",
+    "types.SimpleNamespace(t=$e).t", "types.SimpleNamespace(t=$w, u=$e).t", "functools.partial(first, $e)($w)",
+    "functools.partial(first, $w)($e)", "functools.partial(first, k=$e)()", "functools.reduce(lambda a, b: a + b, [$e, $w])",
+    "functools.reduce(lambda a, b: a + b, [$w, $w], $e)", "functools.reduce(lambda a, b: b, [$e, $w])",
+    "str(pathlib.PurePosixPath('/tmp') / $e)", "str(pathlib.PurePosixPath($e) / $w)", "pathlib.PurePosixPath($e).name",
+    "json.loads(json.dumps([$e]))[0]", "json.dumps($e, ensure_ascii=False)", "json.loads(json.dumps({'k': $e}))['k']",
+    "re.sub('[a-z]', 'x', $e)", "re.sub('[a-z]', $e, $w)", "re.split(' ', $e)[0]", "re.match('(.*)', $e).group(1)",
+    "re.findall('.+', $e)[0]", "io.StringIO($e).read()", "io.StringIO($e).getvalue()", "''.join(itertools.chain([$e], [$w]))",
+    "''.join(itertools.chain.from_iterable([[$w], [$e]]))", "''.join(itertools.repeat($e, 2))",
+    "collections.OrderedDict(k=$e)['k']", "collections.OrderedDict([('k', $w), ('l', $e)])['k']",
+    "collections.deque([$w, $e]).pop()", "collections.ChainMap({'k': $w}, {'k': $e})['k']",
+    "collections.ChainMap({}, {'k': $e})['k']", "copy.copy([$e])[0]", "copy.deepcopy({'k': [$e]})['k'][0]",
+    "operator.itemgetter('k')({'k': $e, 'l': $w})", "operator.add($w, $e)", "urllib.parse.unquote($e)", "string.capwords($e)",
+    "$e.format_map({'k': $e})", "$e.translate({97: $e})", "$e.splitlines()[0]", "$e.rsplit(' ', 1)[0]", "$e.casefold()",
+    "$e.zfill(9)", "'%s %%s' % $e % $e", "'{:>{w}}'.format($e, w=9)", "'%(k)s' % dict(k=$e)", "[$e for _ in (1, 2)][0]",
+    "{k: v for k, v in [('k', $e)]}['k']", "bytes($e, 'utf-8').decode('utf-8')",
+    "''.join(x for x in ($e, $w) if x in ('x', 'ls'))", "({'x': $w}.get($e) or $w)", "(lambda a, *, b=$w: a + b)($e)",
+    "(lambda *a, **k: k.get('b', $w))($e)", "' '.join(str(x) for x in ($e, 1, None))", "str(len($e))",
+    "' '.join(($w,) * 2 + ($e,))", "list(filter(None, [$e, $w]))[0]", "min([$e, $w], key=len)", "''.join(reversed($e))",
+    "[*map(str.upper, [$e])][0]", "Box.t", "Box.u", "Item.w", "Deep.w", "Open.w", "Note.a", "Item($e).show()", "Deep($e).show()",
+    "Open($w).show()", "Deep($e).up()", "Odd().up()", "Shade.B.name", "', '.join(['x'] * len($e))", "', '.join('x' for _ in $e)",
+    "first(**{'k': $e}, **{'l': $w})", "first(**{'l': $e}, **{'k': $w})", "str()", "''.join(list())", "tuple([$e, $w])[0]",
+    "tuple(x for x in ($w, $e))[1]", "re.sub('[^a-z ]', '', $e)", "re.sub('[^a-z]+', 'x', $e)", "[$w, *[$e]][1]",
+    "' '.join(a + b for a, b in zip([$e], [$w]))", "' '.join(a for i, a in enumerate([$w, $e]) if i)",
+    "[a for a in enumerate([$e])][0][1]", "sum([[$w], [$e]], [])[0]", "dict(zip(('k', 'l'), ($e, $w)))['l']",
+    "{**dict(k=$e), 'k': $w}['k']", "{'k': $w, **dict(k=$e)}['k']", "($e, $w).__getitem__(1)", "max([$w, $w], key=lambda q: $e)",
+    "' '.join([$w] + ([$e] if $c else []))", "(None or $e)", "($e if $e is not None else $w)")
+# The modules of the standard library a program imports when it uses them. They are real, and none reaches a file here.
+LIBRARIES = dict((m.__name__, m) for m in (collections, copy, dataclasses, enum, functools, io, itertools, json, operator,
+                                           pathlib, re, string, types))
 CONDITIONS = ("$s", "$s", "$s", "not $s", "$s and $s", "$s or $s", "$v", "$v == $w", "$v != 'x'", "$v in ('x', 'list')",
-              "$v not in ('x', 'list')", "$v not in ('x', 'list') and $s", "$v in ('x', 'list') or $s", "$w in $v")
+              "$v not in ('x', 'list')", "$v not in ('x', 'list') and $s", "$v in ('x', 'list') or $s", "$w in $v",
+              "$v in {'x': 1, 'list': 2}", "not $v", "len($v) > 3", "$v.startswith('x')", "isinstance($v, str)", "$v == $v")
+# What a program may compare with a word of its own, where all of it is written in the program (see do_decide).
+WRITTEN = ("Shade.A", "Shade.B", "str(Shade.A)", "'%s' % Shade.A", "Shade('x')", "Shade['A']", "Shade.A.value",
+           "Shade.A.name", "Shade.B.value", "Ours.A", "Ours.B", "str(Ours.A)", "Below.A", "str(Below.A)", "Box.t",
+           "Item.w", "Deep.w", "Box().show()", "Deep('x').w", "Note.a", "Note().b", "Note('ls').a", "Row('x', 'ls').a",
+           "len('x')", "K0", "G", "['x', 'ls']", "('x', 'ls')[1]", "'x' * 2", "None", "'x' == 'x'")
+COMPARED = ("== %s", "!= %s", "!= %s", "in (%s, 'list')", "not in (%s, 'list')", "not in [%s]", "< %s", "is None", "is not None")
 READS = {
     "text": ("%s",),
     "list": ("' '.join(%s)", "' '.join(%s)", "%s[0]", "%s[-1]", "''.join(%s[:1])", "''.join(x for x in %s)", "%s.pop()",
@@ -89,30 +155,66 @@ READS = {
              "''.join(k + v for k, v in %s.items())", "'{0[k1]}'.format(%s)", "{**%s, 'k3': 'x'}['k2']",
              "'{k1}'.format(**%s)", "'%%(k2)s' %% %s"),
     "object": ("%s.t", "%s.t", "%s.u", "%s.both", "%s.get()", "getattr(%s, 't')", "vars(%s).get('t', 'x')",
-               "'{0.t}'.format(%s)"),
+               "'{0.t}'.format(%s)", "%s.__dict__.get('t', 'x')", "type(%s).t", "%s.__class__.u",
+               "operator.attrgetter('t')(%s)"),
+    "rich": ("%s.t", "str(%s)", "'%%s' %% %s", "'{}'.format(%s)", "%s('x')", "' '.join(%s)", "%s['t']", "%s.both"),
+    "note": ("%s.a", "%s.a", "%s.b", "getattr(%s, 'a')", "str(%s)", "dataclasses.astuple(%s)[0]"),
+    "buffer": ("%s.getvalue()", "%s.getvalue()", "%s.read()"),
+    "page": ("getattr(%s, 'k', 'x')", "getattr(%s, 'k', 'x')", "%s.get('k', 'x')", "%s.k"),
     "nest": ("' '.join(%s['k'])", "%s['k'][0]", "''.join(x for v in %s.values() for x in v)"),
     "maker": ("%s()",)}
 STORES = {
     "list": ("%s.append(%s)", "%s.append(%s)", "%s.extend([%s])", "%s.insert(0, %s)", "%s[:] = [%s]", "%s[0] = %s",
-             "%s[0] += %s", "fill(%s, %s)", "[%s.append(z) for z in (%s, 'x')]"),
+             "%s[0] += %s", "fill(%s, %s)", "[%s.append(z) for z in (%s, 'x')]", "%s += [%s]", "%s += [%s]",
+             "%s = [%s]", "%s.__iadd__([%s])", "%s[len('x'):] = [%s]"),
     "dict": ("%s['k1'] = %s", "%s['k2'] = %s", "%s.update(k1=%s)", "%s.update({'k2': %s})", "%s.update([('k2', %s)])",
-             "%s.setdefault('k3', %s)", "%s['k1'] += %s", "fillk(%s, %s)"),
-    "object": ("%s.t = %s", "%s.t = %s", "%s.u = %s", "%s.t += %s", "%s.put(%s)", "%s.seen.append(%s)"),
-    "nest": ("%s['k'].append(%s)", "%s['k'][0] = %s", "%s['k'] = [%s]", "%s['k'] += [%s]")}
-STEMS = {"list": "xs", "dict": "d", "object": "o", "nest": "n"}
+             "%s.setdefault('k3', %s)", "%s['k1'] += %s", "fillk(%s, %s)", "putk(%s, 'k2', %s)", "%s |= {'k1': %s}",
+             "%s = {'k1': 'x', 'k2': %s}",
+             "%s.__setitem__('k1', %s)", "%s['k%%d' %% 1] = %s"),
+    "object": ("%s.t = %s", "%s.t = %s", "%s.u = %s", "%s.t += %s", "%s.put(%s)", "%s.seen.append(%s)", "%s.both = %s",
+               "%s.__dict__['t'] = %s", "%s.__dict__.update(t=%s)", "%s.seen += [%s]", "object.__setattr__(%s, 't', %s)"),
+    "rich": ("%s.t = %s", "%s.u = %s", "%s.put(%s)", "%s.both = %s"),
+    "nest": ("%s['k'].append(%s)", "%s['k'][0] = %s", "%s['k'] = [%s]", "%s['k'] += [%s]", "%s.setdefault('k', []).append(%s)"),
+    "note": ("%s.a = %s", "%s.b = %s", "%s.a += %s"),
+    "buffer": ("%s.write(%s)", "%s.write(%s)", "%s.writelines([%s])"),
+    "page": ("%s.k = %s", "%s.k = %s", "setattr(%s, 'k', %s)")}
+STEMS = {"list": "xs", "dict": "d", "object": "o", "rich": "o", "nest": "n", "note": "note", "buffer": "buf"}
 # Definitions a program has when it uses one of their names.
 DEFINITIONS = {
     "Box Item STORE": (
-        "class Box(object):", "    t = 'x'", "    u = 'x'", "    seen = []", "", "    def put(self, p):", "        self.t = p",
-        "", "    def get(self):", "        return self.t", "", "    @property", "    def both(self):",
-        "        return self.t + self.u", "", "", "class Item(Box):", "    def __init__(self, p, q='x'):",
+        "class Box(object):", "    t = 'x'", "    u = 'x'", "    w = 'x'", "    seen = []", "", "    def put(self, p):",
+        "        self.t = p", "", "    def show(self):", "        return self.w",
+        "", "    def get(self):", "        return self.t", "", "    @classmethod", "    def make(cls, p):",
+        "        return cls(p)", "", "    @staticmethod", "    def plain(p):", "        return p", "",
+        "    @property", "    def both(self):",
+        "        return self.t + self.u", "", "    @both.setter", "    def both(self, p):", "        self.t = p", "", "",
+        "class Item(Box):", "    def __init__(self, p, q='x'):",
         "        self.t = p", "        self.u = q", "", "", "STORE = Item('start')"),
+    "Deep": ("class Deep(Item):", "    w = 'ls'", "", "    def __init__(self, p):", "        super().__init__(p, q='x')", "",
+             "    def put(self, p):", "        super().put(p + 'x')", "", "    def get(self):",
+             "        return super().get() + 'x'", "", "    def up(self):", "        return super().w"),
+    "Open": ("class Open(Item):", "    w = os.getenv('JH_A', '')"),
+    "Odd": ("class Odd(mylib.Base, Box):", "    u = 'ls'", "",    # the library's comes first, then this program's
+            "    def up(self):", "        return super().get()"),
+    "Even": ("class Even(Box, mylib.Base):", "    u = 'ls'"),
+    "Rich": ("class Rich(Item):", "    def __str__(self):", "        return self.t", "", "    def __call__(self, q):",
+             "        return q + self.u", "", "    def __iter__(self):", "        yield self.t", "        yield self.u", "",
+             "    def __getitem__(self, key):", "        return getattr(self, key)"),
+    "Row": ("Row = collections.namedtuple('Row', 'a b')",),
+    "Note": ("@dataclasses.dataclass", "class Note(object):", "    a: str = 'x'", "    b: str = 'ls'"),
+    "Shade": ("class Shade(enum.Enum):", "    A = 'x'", "    B = 'ls'"),
+    "Ours": ("class Ours(mylib.Words):", "    A = 'x'", "    B = 'ls'"),                 # (an enum of the library's)
+    "Below": ("class Above(mylib.Words):", "    pass", "", "", "class Below(Above):", "    A = 'x'"),
+    "first": ("def first(*given, **more):", "    return given[0] if given else more['k']"),
+    "named": ("def named(**given):", "    return given['p']"),
+    "twice": ("def twice(f, p):", "    return f(f(p))"),
     "Held": ("class Held(object):", "    def __init__(self, p):", "        self.p = p", "",
              "    def __enter__(self):", "        return self.p", "", "    def __exit__(self, *given):", "        return True"),
     "MEMO": ("MEMO = {'k1': 'x', 'k2': 'ls'}",),
     "again": ("def again(p, n=2):", "    return p if n < 1 else again(p + 'x', n - 1)"),
     "fill": ("def fill(box, p):", "    box.append(p)"),
     "fillk": ("def fillk(box, p):", "    box['k1'] = p"),
+    "putk": ("def putk(box, key, p):", "    box[key] = p"),
     "keep": ("def keep(p, kept=[]):", "    kept.append(p)", "    return ' '.join(kept)"),
     "parts": ("def parts(p):", "    yield p", "    yield 'x'"),
     "setg": ("def setg(p):", "    global G", "    G = p")}
@@ -121,13 +223,15 @@ WHERE = dict((name, names) for names in DEFINITIONS for name in names.split())
 THEMES = {
     "all": ("call",) * 8 + ("text",) * 6 + ("two", "again", "again", "pair", "swap", "chain", "star", "walrus", "branch",
            "branch", "loop", "loop", "attempt", "context", "make", "make", "make", "grow", "grow", "grow", "alias",
-           "inner", "setter", "share", "share", "leave", "leave", "run", "rebind", "visit", "rounds"),
+           "inner", "setter", "share", "share", "leave", "leave", "run", "rebind", "visit", "rounds", "perhaps", "turns",
+           "short", "decide", "decide", "decide"),
     "names": ("text", "text", "again", "again", "again", "swap", "pair", "chain", "walrus", "branch", "branch", "loop",
-              "loop", "rounds", "attempt", "context", "setter", "inner", "leave", "call", "two"),
+              "loop", "rounds", "attempt", "context", "setter", "inner", "leave", "call", "two", "turns", "short", "decide",
+              "decide", "decide"),
     "containers": ("make", "make", "make", "grow", "grow", "grow", "grow", "alias", "alias", "star", "inner", "branch",
-                   "loop", "call"),
+                   "loop", "call", "perhaps", "perhaps", "decide"),
     "shared": ("share", "share", "share", "share", "grow", "grow", "alias", "visit", "leave", "text", "branch", "call",
-               "run", "rebind")}
+               "run", "rebind", "decide")}
 
 # Characters no program writes, one for each place something comes from. Each input is such a character called as a
 # function: a text that is seen wherever it arrives, and that takes the program over where it is run as code.
@@ -138,7 +242,8 @@ OUTSIDE = frozenset("甲乙丙丁己戊")
 
 class Scope(object):
     """The names a place in the program can use, by what they hold: a text, a list of texts, a dict of texts, an object
-    whose `t` and `u` are texts, a dict of a list, or a function that gives a text."""
+    whose `t` and `u` are texts (`rich`: one with methods Python calls by itself), a data class, a dict of a list, a text
+    buffer, what the request's functions share (`page`: flask.g), or a function that gives a text."""
 
     def __init__(self, of=None):
         self.of = dict((k, list(of.of[k]) if of else []) for k in READS)
@@ -156,6 +261,7 @@ class Program(object):
         self.seed = seed
         r = self.r = random.Random(seed)
         self.names = self.numbers = 0                       # names and calls given out
+        self.callees = {}                                   # the function each numbered call calls
         self.lines, self.indent, self.loops = [], 0, 0
         self.theme = THEMES[r.choice(("all", "names", "containers", "shared"))]
         self.outside = r.choice((0.02, 0.05, 0.1, 0.3))     # how often a text is one from outside
@@ -174,6 +280,11 @@ class Program(object):
                 ["try:", "    K1 = %s" % r.choice(OTHER_INPUTS + (self.word(),) * 3), "except Exception:", "    K1 = 'ls'"]))
             module.add("text", "K1")
         self.tops += [constants, ["G = 'start'"], ["LOG = [%s]" % self.word()]]
+        self.star = r.random() < 0.05                       # a library may bind the constants above it again
+        if self.star:
+            self.tops.insert(r.randint(0, len(self.tops)), ["from mylib import *"])
+        if r.random() < 0.15:
+            module.add("page", "g")
         if self.shared:
             for kind, name in (("text", "G"), ("list", "LOG"), ("dict", "MEMO"), ("object", "STORE")):
                 module.add(kind, name)
@@ -195,7 +306,9 @@ class Program(object):
         self.pages = [name for name in self.handlers if r.random() < 0.1]       # those given a part of the address
         for name in self.handlers:
             page = "page" if name in self.pages else ""
-            self.lines = ["@app.route('/%s%s')" % (name, "/<page>" if page else ""), "def %s(%s):" % (name, page)]
+            called = r.random() < 0.08                      # (named to the application by a call below it)
+            self.lines = ["@app.route('/%s%s')" % (name, "/<page>" if page else "")] if not called else []
+            self.lines.append("def %s(%s):" % (name, page))
             self.indent, scope = 1, Scope(module)
             self.own_globals = self.rebinds and r.random() < 0.5
             if page:
@@ -213,6 +326,8 @@ class Program(object):
                 self.block(r.randint(1, 2), scope, 1)
                 if self.other:
                     self.put("other()")
+            if called:
+                self.lines += ["", "", "app.add_url_rule('/%s%s', %r, %s)" % (name, "/<page>" if page else "", name, name)]
             self.top(*self.lines)
         self.text, self.calls = self.render()
 
@@ -224,7 +339,7 @@ class Program(object):
         for name, names in WHERE.items():
             if names not in self.defined and re.search(r"\b%s\b" % name, text):
                 self.defined.add(names)
-                self.tops.append(list(DEFINITIONS[names]))
+                self.top(*DEFINITIONS[names])
         self.tops.append(list(lines))
 
     def put(self, line):
@@ -274,7 +389,8 @@ class Program(object):
         r = self.r
         if r.random() < self.outside:
             return self.source()
-        kind = r.choice(("text", "text", "text", "list", "dict", "object", "nest", "maker", "word"))
+        kind = r.choice(("text", "text", "text", "text", "list", "dict", "object", "nest", "maker", "word", "rich", "note",
+                         "buffer", "page"))
         if scope.of.get(kind):
             return r.choice(READS[kind]) % r.choice(scope.of[kind][-3:])        # (the newest names, mostly)
         return self.word()
@@ -374,14 +490,18 @@ class Program(object):
 
     def do_star(self, scope, nest):
         a, b = self.new("v"), self.new("xs")
-        self.put("%s, *%s = %s, %s, %s" % (a, b, self.expr(1, scope), self.expr(1, scope), self.word()))
+        ways = ("%s, *%s = %s, %s, %s", "[%s, *%s] = [%s, %s, %s]", "%s, (*%s,) = %s, (%s, %s)", "%s, *%s = [*(%s, %s), %s]")
+        self.put(self.r.choice(ways) % (a, b, self.expr(1, scope), self.expr(1, scope), self.word()))
         scope.add("text", a)
         scope.add("list", b)
 
     def do_walrus(self, scope, nest):
-        name = self.new("v")
-        self.put("if (%s := %s):" % (name, self.expr(1, scope)))
-        scope.add("text", name)
+        kinds = [k for k in STEMS if scope.of[k]]
+        kind = self.r.choice(kinds) if kinds and self.r.random() < 0.3 else self.r.choice(("text", "text", "list"))
+        name = self.new(STEMS.get(kind, "v"))
+        self.put("if (%s := %s):" % (name, self.r.choice(scope.of[kind]) if scope.of[kind] and self.r.random() < 0.7 else {
+            "text": "%s", "list": "['x', %s]"}.get(kind, "%s") % self.expr(1, scope)))      # (or a second name for a thing)
+        scope.add(kind, name)
         self.arm(1, scope, 2)
 
     def do_branch(self, scope, nest):
@@ -399,6 +519,9 @@ class Program(object):
                     ("%s" % a, "(%s, %s)" % (self.word(), self.word())),
                     ("%s, %s" % (a, b), "[(%s, %s), (%s, %s)]" % (self.word(), self.expr(1, scope), self.expr(1, scope),
                                                                   self.word()))]
+            ways += [("%s, %s" % (a, b), "zip([%s, %s], (%s, %s))" % (self.word(), self.expr(1, scope), self.expr(1, scope),
+                                                                    self.word())),
+                     ("%s" % a, "[p[1] for p in enumerate([%s, %s])]" % (self.word(), self.expr(1, scope)))]
             ways += [("%s" % a, "list(%s)" % name) for name in scope.of["list"][-2:]]
             ways += [("%s, %s" % (a, b), "list(%s.items())" % name) for name in scope.of["dict"][-1:]]
             names, over = r.choice(ways)
@@ -417,6 +540,9 @@ class Program(object):
             self.put("        %s" % r.choice(("break", "continue")))
             self.arm(1, inside, nest)
         self.loops -= 1
+        if r.random() < 0.15:
+            self.put("else:")
+            self.arm(1, scope, nest)
 
     def do_rounds(self, scope, nest):
         """A loop whose call is given now one text and now another."""
@@ -431,6 +557,23 @@ class Program(object):
         for step in r.sample(steps, len(steps)):
             self.put("    " + step)
         scope.of["text"] += [a, b]
+
+    def do_decide(self, scope, nest):
+        """A branch that depends on nothing but what is written in the program. The reading may work out which way it
+        goes, and leaves out what it finds never runs: a text from outside that is put in place there must not be missed."""
+        r, held, text = self.r, self.new("c"), self.new("v")
+        outside, self.outside = self.outside, 0
+        what = r.choice(WRITTEN) if r.random() < 0.6 else self.expr(2, Scope())
+        self.outside = outside
+        self.put("%s = %s" % (held, what))
+        self.put("%s = %s" % (text, self.word()))
+        self.put("if %s %s:" % (held, r.choice(COMPARED).replace("%s", r.choice(("'x'", "'x'", "'ls'", self.word())))))
+        self.put("    " + r.choice(("%s = %s" % (text, self.source()), "%s += %s" % (text, self.source()), "return 'no'")))
+        if r.random() < 0.4:
+            self.put("else:")
+            self.put("    %s = %s" % (text, self.stored(scope)))
+        self.put(self.numbered(r.choice(CALLS[r.choice(self.kinds)]) % text))
+        scope.add("text", text)
 
     def do_attempt(self, scope, nest):
         r = self.r
@@ -456,7 +599,7 @@ class Program(object):
 
     def do_make(self, scope, nest):
         r = self.r
-        kind = r.choice(("list", "list", "dict", "object", "object", "nest"))
+        kind = r.choice(("list", "list", "list", "dict", "dict", "object", "object", "object", "nest", "note", "buffer", "rich"))
         name = self.new(STEMS[kind])
         if kind == "list":
             what = r.choice(("[%s, %s]" % (self.expr(1, scope), self.word()), "[%s]" % self.expr(1, scope), "[]",
@@ -464,19 +607,34 @@ class Program(object):
         elif kind == "dict":
             what = "{'k1': %s, 'k2': %s}" % (self.word(), self.expr(1, scope))
         elif kind == "object":
-            what = r.choice(("Box()", "Item(%s)" % self.expr(1, scope), "Item(%s, q=%s)" % (self.word(), self.expr(1, scope))))
+            what = r.choice(("Box()", "Item(%s)" % self.expr(1, scope), "Item(%s, q=%s)" % (self.word(), self.expr(1, scope)),
+                             "Item(%s)" % self.word(), "Item.make(%s)" % self.expr(1, scope), "Deep(%s)" % self.expr(1, scope),
+                             "Odd()", "Even()", "copy.copy(Item(%s))" % self.expr(1, scope)))
             scope.add("list", "%s.seen" % name)             # (a list all such objects share)
+        elif kind == "rich":
+            what = r.choice(("Rich(%s)" % self.expr(1, scope), "Rich(%s, %s)" % (self.word(), self.expr(1, scope))))
+        elif kind == "note":
+            what = r.choice(("Note()", "Note(%s)" % self.expr(1, scope), "Note(b=%s)" % self.expr(1, scope)))
+        elif kind == "buffer":
+            what = r.choice(("io.StringIO()", "io.StringIO(%s)" % self.expr(1, scope)))
         else:
             what = "{'k': %s}" % (r.choice(scope.of["list"]) if scope.of["list"] and r.random() < 0.6 else
                                   "[%s]" % self.expr(1, scope))
-        self.put("%s = %s" % (name, what))
+        if r.random() < 0.15:                               # one thing under two names from the start
+            other = self.new(STEMS[kind])
+            self.put("%s = %s = %s" % (other, name, what))
+            scope.add(kind, other)
+        else:
+            self.put("%s = %s" % (name, what))
         scope.add(kind, name)
 
     def do_grow(self, scope, nest):
         kinds = [k for k in STORES if scope.of[k]]
         if kinds:
             kind = self.r.choice(kinds)
-            self.put(self.r.choice(STORES[kind]) % (self.r.choice(scope.of[kind][-3:]), self.stored(scope)))
+            name = self.r.choice(scope.of[kind][-3:])
+            ways = [w for w in STORES[kind] if name not in ("LOG", "MEMO") or not w.startswith(("%s =", "%s +=", "%s |="))]
+            self.put(self.r.choice(ways) % (name, self.stored(scope)))      # (no name of the module is bound this way)
         else:
             self.do_make(scope, nest)
 
@@ -484,9 +642,53 @@ class Program(object):
         kinds = [k for k in STEMS if scope.of[k]]
         if kinds:
             kind = self.r.choice(kinds)
-            name = self.new(STEMS[kind])
-            self.put("%s = %s" % (name, self.r.choice(scope.of[kind][-3:])))
+            name, what = self.new(STEMS[kind]), self.r.choice(scope.of[kind][-3:])
+            if self.r.random() < 0.3:                       # one of two things
+                what = "%s if %s else %s" % (what, self.condition(scope), self.r.choice(scope.of[kind][-3:]))
+            self.put("%s = %s" % (name, what))
             scope.add(kind, name)
+
+    def do_perhaps(self, scope, nest):
+        """A name that holds nothing until something is put there."""
+        kind = self.r.choice(("text", "list", "dict", "object", "note"))
+        name = self.new(STEMS.get(kind, "v"))
+        self.put("%s = None" % name)
+        self.put("if %s:" % self.condition(scope))
+        self.put("    %s = %s" % (name, {
+            "text": "%s", "list": "[%s]", "dict": "{'k1': 'x', 'k2': %s}", "object": "Item(%s)", "note": "Note(%s)"}[kind] %
+            self.stored(scope)))
+        if self.r.random() < 0.5:
+            self.put("if %s is None:" % name)
+            self.put("    " + self.r.choice(("return 'no'", "%s = %s" % (name, {
+                "text": "'x'", "list": "['x']", "dict": "{'k1': 'x', 'k2': 'ls'}", "object": "Box()", "note": "Note()"}[kind]))))
+        scope.add(kind, name)
+
+    def do_turns(self, scope, nest):
+        """Texts that move from name to name, one step each time round."""
+        r, names = self.r, [self.new("v") for _ in range(self.r.randint(3, 5))]
+        for name in names:
+            self.put("%s = %s" % (name, self.word()))
+        count = self.new("i")
+        if r.random() < 0.5:
+            self.put("for %s in range(%d):" % (count, len(names)))
+        else:                                               # (every loop ends: `while` counts)
+            self.put("%s = 0" % count)
+            self.put("while %s < %d:" % (count, len(names)))
+            self.put("    %s += 1" % count)
+        self.put("    %s = %s" % (", ".join(names), ", ".join(names[1:] + [r.choice((self.stored(scope), names[0]))])))
+        if r.random() < 0.5:
+            self.put("    " + self.numbered(r.choice(CALLS["command"]) % r.choice(names)))
+        self.put("    if %s:" % self.condition(scope))
+        self.put("        break")
+        scope.of["text"] += names
+
+    def do_short(self, scope, nest):
+        """A short name for the request, or for a part of it, and a text read through it."""
+        what = self.r.choice(sorted(REQUEST_AS))
+        name, text = self.new("q"), self.new("v")
+        self.put("%s = %s" % (name, what))
+        self.put("%s = %s" % (text, self.r.choice(REQUEST_AS[what]) % (name, self.r.choice(KEYS))))
+        scope.add("text", text)
 
     def do_inner(self, scope, nest):
         name, how = self.new("f"), self.r.random()
@@ -516,7 +718,7 @@ class Program(object):
 
     def do_leave(self, scope, nest):
         self.put("if %s:" % self.condition(scope))
-        self.put("    return 'no'")
+        self.put("    " + self.r.choice(("return 'no'", "return 'no'", "return 'no'", "abort(400)", "raise ValueError('x')")))
 
     def do_run(self, scope, nest):
         if self.runner:
@@ -539,8 +741,11 @@ class Program(object):
     def render(self, order=None, to_run=False):
         """The text and its calls, with the top-level definitions in `order`, a permutation of them. The text to run is
         the same but for one thing: each reported call is a call of its own number, `_call3(...)`."""
-        lines = ["import os", "import sqlite3", "import subprocess", "", "import mylib", "from flask import Flask, request",
-                 "", "app = Flask(__name__)", "db = sqlite3.connect(':memory:')", "cur = db.cursor()"]
+        used = [m for m in LIBRARIES if any(re.search(r"(?<![\w.])%s\." % m, line) for top in self.tops for line in top)]
+        used += ["urllib.parse"] if any("urllib.parse." in line for top in self.tops for line in top) else []
+        lines = ["import %s" % m for m in sorted(used + ["os", "sqlite3", "subprocess"])]
+        lines += ["", "import mylib", "import requests", "from flask import Flask, abort, g, request",
+                  "", "app = Flask(__name__)", "db = sqlite3.connect(':memory:')", "cur = db.cursor()"]
         calls, long = [], False
         for i in (range(len(self.tops)) if order is None else order):
             top = self.tops[i]
@@ -552,6 +757,7 @@ class Program(object):
                     kind = "code" if after.startswith(("eval(", "exec(")) else \
                         "sql" if after.startswith(("cur.", "db.")) else "command"
                     calls.append((len(lines) + 1, len(before), kind, int(number)))
+                    self.callees[int(number)] = after[:after.index("(")]
                     line = before + ("_call%s%s" % (number, after[after.index("("):]) if to_run else after)
                 lines.append(line)
         return "\n".join(lines) + "\n", calls
@@ -565,14 +771,75 @@ class TooLong(Exception):
     """A text grew past the room a run is given."""
 
 
+class Stopped(Exception):
+    """What flask.abort raises: the program's own `except Exception` catches it, as it does there."""
+
+
+def stop(code):
+    raise Stopped(code)
+
+
 class Given(dict):
     def __missing__(self, key):
         return ""
 
+    def getlist(self, key):
+        return [self[key]] if key in self else []
+
+    def to_dict(self):
+        return self
+
+
+class Page(types.SimpleNamespace):
+    """flask.g: one for each request."""
+
+    def get(self, name, default=None):
+        return getattr(self, name, default)
+
+
+class Base(object):
+    """A class of the library. What it does when an object is made, and in its methods, the program does not know."""
+
+    def __init__(self, *given, **named):
+        self.t = self.u = LIBRARY
+
+    def get(self):
+        return LIBRARY
+
+
+# Two makers of classes that take long, for programs that run in some hundred processes each. No program changes the
+# class, whose text is always the same, so that every process can be handed the one made first.
+DATA_CLASSES = {}
+
+
+def data_class(cls):
+    if cls.__name__ not in DATA_CLASSES:
+        DATA_CLASSES[cls.__name__] = dataclasses.dataclass(cls)
+    return DATA_CLASSES[cls.__name__]
+
+
+named_tuple = functools.lru_cache(maxsize=None)(collections.namedtuple)
+MAKERS = {"dataclasses": dict(vars(dataclasses), dataclass=data_class),
+          "collections": dict(vars(collections), namedtuple=named_tuple)}
+
+
+class Words(enum.Enum):
+    """An enum of the library, which the program makes its own of."""
+
+
+def run_as_code(words):
+    """Of an argument list, the part that names a program or is run by a shell. The rest is data to what runs."""
+    if words[0] not in ("sh", "bash") or len(words) < 2:
+        return words[0]
+    if words[1] != "-c":
+        return "%s %s" % (words[0], words[1])               # (the file the shell reads)
+    return " ".join(words if "eval" in words[2:3] or "eval " in words[2] else words[:3])
+
 
 ROOM = 100_000
-SAFE = ("Exception", "ValueError", "__build_class__", "dict", "getattr", "globals", "iter", "len", "list", "map", "max",
-        "next", "object", "property", "repr", "reversed", "setattr", "sorted", "str", "vars", "zip")
+SAFE = ("Exception", "ValueError", "__build_class__", "bytes", "classmethod", "dict", "filter", "getattr", "globals",
+        "isinstance", "iter", "len", "list", "map", "max", "min", "next", "object", "property", "repr", "reversed", "setattr",
+        "sorted", "staticmethod", "str", "sum", "super", "tuple", "type", "vars", "zip", "enumerate", "range")
 COMPILED = {}
 
 
@@ -600,16 +867,23 @@ class Process(object):
 
     def __init__(self, program, code, runs):
         self.program, self.runs, self.inputs = program, runs, Given()
-        request = types.SimpleNamespace(args=self.inputs, form=self.inputs, values=self.inputs)
-        modules = {
+        request = types.SimpleNamespace(args=self.inputs, form=self.inputs, values=self.inputs, headers=self.inputs,
+                                        cookies=self.inputs, json=self.inputs, get_json=lambda: self.inputs)
+        self.page = Page()
+        modules = dict(LIBRARIES, **dict((name, types.SimpleNamespace(**given)) for name, given in MAKERS.items()))
+        modules.update({
+            "urllib.parse": urllib,
             "os": types.SimpleNamespace(environ=Given(JH_A=ENVIRON), getenv=lambda name, default=None: ENVIRON),
             "subprocess": None, "sqlite3": types.SimpleNamespace(connect=lambda path: types.SimpleNamespace(
                 cursor=lambda: None)),
-            "flask": types.SimpleNamespace(request=request, Flask=lambda name: types.SimpleNamespace(
-                route=lambda path: lambda f: f)),
-            "mylib": types.SimpleNamespace(pack=lambda text: text, load=lambda: LIBRARY)}
+            "flask": types.SimpleNamespace(request=request, g=self.page, abort=stop, Flask=lambda name: types.SimpleNamespace(
+                route=lambda path: lambda f: f, add_url_rule=lambda path, name, f: None)),
+            "requests": types.SimpleNamespace(get=lambda url: types.SimpleNamespace(text=LIBRARY)),
+            "mylib": types.SimpleNamespace(pack=lambda text: text, load=lambda: LIBRARY, apply=lambda f, p: f(p) + LIBRARY,
+                                           Base=Base, Words=Words, K0=LIBRARY, K1=LIBRARY, G=LIBRARY)})
         names = dict((n, getattr(builtins, n)) for n in SAFE)
         names["__import__"] = lambda name, *rest: modules[name]
+        names["compile"] = lambda text, *rest: text         # (what runs it compiles it)
         for mark in OUTSIDE:
             names[mark] = self.take_over
         for _line, _column, kind, number in program.calls:
@@ -618,13 +892,22 @@ class Process(object):
         builtins.exec(code, self.names)
 
     def stand_in(self, kind, number):
-        def call(text, *values, **options):
-            text = " ".join(text) if type(text) is list else text       # (an argument list; an SQL call's values are none)
+        callee = self.program.callees[number]
+
+        def call(*given, **options):
+            text = given[0] if given else options["args"]               # (an SQL call's values are not its text)
+            if callee.startswith("os.exec"):                            # the program, then its arguments, its name first
+                text = [text] + list(given[2:] if callee == "os.execlp" else given[1][1:])
+            part = text
+            if type(text) is not str:
+                part, text = run_as_code(text), " ".join(text)
             if len(text) > ROOM:
                 raise TooLong()
             self.runs.made.add(number)
             if not OUTSIDE.isdisjoint(text):
                 self.runs.outside.add(number)
+            if not OUTSIDE.isdisjoint(part):
+                self.runs.as_code.add(number)
             if kind == "code":
                 # what eval and exec do, in the names of the place that calls them. A text that is no code, or that
                 # fails, changes nothing here: the server answers that request with an error and goes on
@@ -649,8 +932,30 @@ class Process(object):
             for name, value in names.items():
                 if type(value) in (str, list, dict) and not name.startswith("__"):
                     out.append((name, repr(value)))
-                elif getattr(value, "seen", None) is not None:      # Box, or an object of it or of Item
+                elif getattr(value, "seen", None) is not None:      # Box, or an object of it or of a class made of it
                     out.append((name, value.t, value.u, repr(value.seen)))
+                elif type(value) is Page or type(value).__name__ == "Note":
+                    out.append((name, repr(vars(value))))
+                elif type(value) is io.StringIO:
+                    out.append((name, value.getvalue()))
+        return out
+
+    def state(self):
+        """All that a request can leave behind for the next one: what each name of the module is bound to, and what is
+        in it (of a class what it holds, of a function its defaults). The request, flask.g and the modules are not in it."""
+        out = []
+        for name, value in self.names.items():
+            if type(value) is type:
+                own = [(k, repr(v)) for k, v in vars(value).items() if k[:2] != "__" and type(v) in (str, list, dict)]
+            elif type(value) is types.FunctionType:
+                own = repr(value.__defaults__)
+            elif type(value) in (str, list, dict) and name != "__builtins__":
+                own = repr(value)
+            elif type(value).__module__ == "generated":
+                own = repr(vars(value))
+            else:
+                own = None
+            out.append((name, id(value), own))
         return out
 
     def take_over(self):
@@ -661,7 +966,7 @@ class Process(object):
         for name, value in mine:
             if isinstance(value, str):
                 names[name] = TAKEN
-            elif name in self.program.helpers or name in ("keep", "again"):
+            elif name in self.program.helpers or name in ("keep", "again", "first", "named", "twice"):
                 names[name] = lambda *given, **named: TAKEN
         for value in [v for _k, v in mine] + list(frame.f_locals.values()):
             if type(value) is list:
@@ -671,11 +976,18 @@ class Process(object):
                     value[key] = [TAKEN] if type(value[key]) is list else TAKEN
             elif value is names.get("Box"):
                 value.t, value.u, value.seen[:] = TAKEN, TAKEN, [TAKEN]
-            elif type(value).__name__ in ("Box", "Item"):
+            elif type(value).__name__ in ("Box", "Item", "Deep", "Odd", "Even", "Open", "Rich"):
                 value.t = value.u = TAKEN
+            elif type(value).__name__ == "Note":
+                value.a = value.b = TAKEN
+            elif type(value) is Page:
+                value.k = TAKEN
+            elif type(value) is io.StringIO:
+                value.write(TAKEN)
         return TAKEN
 
     def answer(self, handler, on):
+        self.page.__dict__.clear()
         self.inputs.clear()
         self.inputs.update((k, REQUEST[k]) for k in on)
         try:
@@ -688,11 +1000,12 @@ class Process(object):
 
 class Runs(object):
     """What the runs of a program showed, by the numbers of its calls: those `made` in some run, those given something
-    from `outside` in some run, and whether text run as code ever `changed` what the program held. The runs: every
-    pair of requests, each with every choice of the inputs it sends, to a process of their own."""
+    from `outside` in some run, those given it in the part that is run (`as_code`: an argument of `ls` is not), and
+    whether text run as code ever `changed` what the program held. The runs: every pair of requests, each with every
+    choice of the inputs it sends, to a process of their own."""
 
     def __init__(self, program):
-        self.made, self.outside, self.changed = set(), set(), False
+        self.made, self.outside, self.as_code, self.changed = set(), set(), set(), False
         text, _calls = program.render(to_run=True)
         lines = program.text.split("\n")
         program.evals = frozenset(number for line, column, _kind, number in program.calls
@@ -701,9 +1014,15 @@ class Runs(object):
         ways = [tuple(k for i, k in enumerate(KEYS) if mask >> i & 1) for mask in range(1 << len(KEYS))]
         requests = [(handler, on) for handler in program.handlers for on in ways]
         for first in requests:
-            for second in requests:
-                process = Process(program, code, self)
-                process.answer(*first)
+            process = Process(program, code, self)
+            before = process.state()
+            process.answer(*first)
+            if process.state() == before:                   # (the next request finds what this one found)
+                continue
+            for i, second in enumerate(requests):
+                if i:
+                    process = Process(program, code, self)
+                    process.answer(*first)
                 process.answer(*second)
 
 
@@ -713,7 +1032,7 @@ class Runs(object):
 
 READ = "the reading reads every program, and sees every call a run makes"
 FIXED = "a call the reading calls fixed is given nothing from outside, in any run"
-CHECKED = "a call given a text from outside as it came is not called sanitised or bound"
+CHECKED = "a call that runs a text from outside as it came is not called sanitised or bound"
 REACHED = "a call a run makes is not said to be one no path reaches, unless code run from text changed what is held"
 MARKED = "no finding is said to hold fixed text on a line where a call of its kind is given something from outside"
 LISTED = "the scan lists the findings it lists without the reading, all of them and no other, and rates none differently"
@@ -801,7 +1120,7 @@ def check(seed, tally, folder, more=True):
         if verdict is not None:
             at = "%s: called %s" % (at, verdict[0])
             tally.hold(FIXED, verdict[0] != "fixed" or number not in runs.outside, seed, at)
-            tally.hold(CHECKED, verdict[0] not in ("sanitised", "bound") or number not in runs.outside, seed, at)
+            tally.hold(CHECKED, verdict[0] not in ("sanitised", "bound") or number not in runs.as_code, seed, at)
             tally.hold(REACHED, verdict[0] != "unreached" or number not in runs.made or runs.changed, seed, at)
     if more:
         check_scan(program, runs, tally, folder)
@@ -829,9 +1148,13 @@ def check_scan(program, runs, tally, folder):
 
 
 def check_orders(program, said, tally):
+    if program.star:                                        # (what is above such an import and what is below matters)
+        return
     r, tops = random.Random(program.seed), range(len(program.tops))
     for _ in range(2):
-        text, calls = program.render(r.sample(tops, len(tops)))
+        order = r.sample(tops, len(tops))
+        order.sort(key=lambda i: program.tops[i][0] != "class Box(object):")        # (a class comes after its bases)
+        text, calls = program.render(order)
         now = jh_flow.analyse_python(text, "app.py")
         tally.counts["other orders read"] += 1
         tally.hold(ORDER, now.analysed and proved(verdicts(now, calls)) == proved(said), program.seed)
