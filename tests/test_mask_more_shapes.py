@@ -96,9 +96,9 @@ class OneLinePrivateKey(unittest.TestCase):
     def test_a_line_of_headers_is_read_in_linear_time(self):
         for line in ("-----BEGIN PRIVATE KEY-----" * 16000 + "\\n" + "A" * 64,
                      "-----BEGIN PRIVATE KEY-----" + "a-" * 200000):
-            started = time.time()
+            started = time.process_time()
             jh_core.redact_secrets(line)
-            self.assertLess(time.time() - started, 5.0)
+            self.assertLess(time.process_time() - started, 5.0)
 
 
 class EscapedSlashUrl(unittest.TestCase):
@@ -235,9 +235,9 @@ class CommandPasswordFlags(unittest.TestCase):
     def test_a_long_line_of_command_words_is_read_in_linear_time(self):
         for piece in (" a.zip -u", " a.zip a.zip a.zip a.zip -u", ' curl "a;b" -u x:y', " .zip -u"):
             line = "curl" + piece * (400000 // len(piece))
-            started = time.time()
+            started = time.process_time()
             jh_core.redact_secrets(line, True)
-            self.assertLess(time.time() - started, 10.0)
+            self.assertLess(time.process_time() - started, 10.0)
 
 
 class CommandTablesAsDocumented(unittest.TestCase):
@@ -368,9 +368,9 @@ class GoDsnWithASpace(unittest.TestCase):
     def test_a_long_line_is_read_in_linear_time(self):
         for piece in ("a b@tcp(", "dsn: a b@tcp(", "\na b@tcp(", "x: y z@tcp(", "a=b c@tcp("):
             line = piece * (320000 // len(piece))
-            started = time.time()
+            started = time.process_time()
             jh_core.redact_secrets(line, True)
-            self.assertLess(time.time() - started, 10.0)
+            self.assertLess(time.process_time() - started, 10.0)
 
 
 class ShellDefaultWithoutColon(unittest.TestCase):

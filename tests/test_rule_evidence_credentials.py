@@ -200,21 +200,21 @@ class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
     def test_a_long_line_of_urls_is_read_in_time(self):
         for piece in ("redis://:abcdef@", "redis://a:abcdef@", "redis://:"):
             line = 'x = "' + piece * 20000 + '"\n'
-            start = time.monotonic()
+            start = time.process_time()
             scan({"app.py": line}, {"JH101"})
-            took = time.monotonic() - start
+            took = time.process_time() - start
             self.assertLess(took, 5.0, "%r took %.1fs" % (piece, took))
-        start = time.monotonic()
+        start = time.process_time()
         jh_agent.url_password("postgres://a:" * 100000, anchored=False)
-        self.assertLess(time.monotonic() - start, 5.0)
+        self.assertLess(time.process_time() - start, 5.0)
 
     def test_a_long_line_of_urls_with_an_empty_user_that_ends_in_a_placeholder_word_is_read_in_time(self):
         """Each password holds a digit, and the line ends in a placeholder word: the word was looked for from every
         scheme:// to the end of the line."""
         line = 'x = "' + "redis://:abc1ef@" * 20000 + 'test"\n'
-        start = time.monotonic()
+        start = time.process_time()
         scan({"app.py": line}, {"JH101"})
-        took = time.monotonic() - start
+        took = time.process_time() - start
         self.assertLess(took, 5.0, "took %.1fs" % took)
 
     def test_a_placeholder_word_near_an_empty_user_password_still_counts(self):

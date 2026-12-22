@@ -422,9 +422,9 @@ class ComposeImages(unittest.TestCase):
     def test_a_long_line_is_read_in_bounded_time(self):
         import time
         for value in (" " * 200000 + "x", "a" * 200000, "${" * 50000, "$" * 200000 + ":latest"):
-            start = time.monotonic()
+            start = time.process_time()
             compose("services:\n  s:\n    image: %s\n" % value)
-            self.assertLess(time.monotonic() - start, 2.0)
+            self.assertLess(time.process_time() - start, 2.0)
 
 
 if __name__ == "__main__":

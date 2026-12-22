@@ -47,9 +47,9 @@ class VsCodeTerminal(unittest.TestCase):
             self.assertEqual(found(VS, terminal(entries), "JH703"), [], entries)
 
     def test_a_pathological_pattern_is_quick(self):
-        began = time.monotonic()
+        began = time.process_time()
         self.assertEqual(found(VS, terminal('"/((a+)+)+$/": true,\n    "/(.*)*(.*)*x/": true'), "JH703"), [])
-        self.assertLess(time.monotonic() - began, 5)
+        self.assertLess(time.process_time() - began, 5)
 
 
 GEMINI = ".gemini/settings.json"
