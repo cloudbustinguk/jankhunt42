@@ -23799,9 +23799,10 @@ class _Engine(object):
         if not self.rdyn:
             for key in self.sinks:
                 node, kind, callee, conf, j, bound = self.sinks[key]
-                if kind != "code" or j[0] == "unreached" or j[0] == "request":
-                    continue                    # (code no path runs changes nothing; code the request writes is
-                    #                             that sink's own verdict)
+                if kind != "code" or j[0] == "unreached":
+                    continue                    # (code no path runs changes nothing. Code the request writes is
+                    #                             that sink's own verdict, and it may say `global` or import this
+                    #                             module: it is the least inert text there is)
                 got = self.code_seen.get(_k(node))
                 if got is None or got[1] or not all(self.text_inert(x, got[2]) for x in sorted(got[0])):
                     # code run here that is not proved inert: it may change anything the other sinks' proofs

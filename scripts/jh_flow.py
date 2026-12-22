@@ -40,7 +40,9 @@ delattr, __dict__, __builtins__, builtins, a frame, a star import, or assigns an
 object; a function's locals only when the file reaches for a frame. eval and exec are sinks: called at module
 or class level on text that is not fixed, or on fixed text that binds or deletes a name, or named anywhere
 without being called, they end the proofs for the module's names. An eval or exec inside a function is taken
-not to rebind the module's names (EVAL_IN_FUNCTION_REBINDS).
+not to rebind the module's names while the reading runs (EVAL_IN_FUNCTION_REBINDS); when the readings have
+settled, a file in which such a call runs text that is not known, or text the request writes, keeps no proof
+that rests on a name, a function or an object (it may say `global`): only request input stays proved.
 What a call hands back is fixed only for a plain function called by the one name its `def` gave it, or for a
 method called on an object whose class is known, with every base in this file, the name bound once in the class
 body and found as that same method by every class under it; a bound method kept in a name proves nothing.
@@ -635,8 +637,9 @@ TEXT_PLAIN_DUNDERS = frozenset(("__name__", "__qualname__", "__doc__", "__module
 TEXT_REFLECT_ATTRS = frozenset(("f_locals", "f_globals", "f_back", "f_builtins", "gi_frame", "cr_frame",
                                 "ag_frame", "tb_frame", "tb_next", "func_globals"))
 # Is the text an eval or exec inside a function runs (text that is not a literal) taken to be able to rebind
-# this module's names? It would have to say `global` or reach for globals() itself. The call is reported as a
-# sink either way. False: it is assumed not to, and said so in the module text.
+# this module's names while the file is read? It would have to say `global` or reach for globals() itself. The
+# call is reported as a sink either way. False: it is assumed not to, and said so in the module text. The proofs
+# of a file where such text is not known, or is the request's, are taken back at the end (_Engine.results).
 EVAL_IN_FUNCTION_REBINDS = False
 BUILTIN_NAMES = frozenset((
     "int", "float", "bool", "str", "repr", "format", "bytes", "list", "tuple", "set", "frozenset", "sorted",

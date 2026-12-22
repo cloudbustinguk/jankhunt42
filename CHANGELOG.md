@@ -72,6 +72,12 @@ semantic versioning.
   the request put in is kept. One such file in a corpus sample took 12 seconds; it now settles in three
   readings. Where the budget ran out first, verdicts were left unknown: a request that reaches a command or SQL
   text through such a field is now found.
+- Python value flow: text from an HTTP request that `eval` or `exec` runs ends the file's proofs of fixed text.
+  A command or SQL text built from a module constant counted as fixed, and its finding was counted in
+  `set_aside.flow_fixed` and not listed, although the text the request sends can say `global` and bind that
+  constant again before the command runs. Text of unknown origin already ended those proofs; text the request
+  writes did not, wherever in the file it ran (the same function, another handler, a helper). The finding is now
+  listed as it is without the reading. No release has this fault: no release takes a finding off on such a proof.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
   temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
   A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run

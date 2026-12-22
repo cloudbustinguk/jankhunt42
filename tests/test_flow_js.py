@@ -5645,13 +5645,13 @@ _KTJ_CASES = (
     ('a_field_from_a_list_in_a_template', _ktj(("const FIELDS = ['score', 'time'];",), *_KTJ_FIELD + (_KTJ_SORT,) + _KTJ_MORE),
      ('code:sanitised,sql:bound',)),
     ('a_field_not_checked', _ktj(("const FIELDS = ['score', 'time'];",), "const field = req.query.field;", _KTJ_SORT,
-                                 *_KTJ_MORE), ('code:request,sql:bound',)),
+                                 *_KTJ_MORE), ('code:request,sql:unknown',)),
     ('a_field_checked_without_leaving',
      _ktj(("const FIELDS = ['score', 'time'];",), "const field = req.query.field;",
-          "if (!FIELDS.includes(field)) console.log('odd');", _KTJ_SORT, *_KTJ_MORE), ('code:request,sql:bound',)),
+          "if (!FIELDS.includes(field)) console.log('odd');", _KTJ_SORT, *_KTJ_MORE), ('code:request,sql:unknown',)),
     ('a_list_with_a_field_reading_the_request',
      _ktj(("const FIELDS = ['score', 'x || req.query.y'];",), *_KTJ_FIELD + (_KTJ_SORT,) + _KTJ_MORE),
-     ('code:request,sql:bound',)),
+     ('code:request,sql:unknown',)),
     ('a_field_from_the_list_changed_before_it_runs',
      _ktj(("const FIELDS = ['SCORE'];",), *_KTJ_FIELD + (
          "const rows = eval(`getTop(5).sort((a, b) => b.${field.toLowerCase()} - a.${field.toLowerCase()})`);",)
