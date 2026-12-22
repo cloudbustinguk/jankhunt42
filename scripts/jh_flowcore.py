@@ -1768,7 +1768,7 @@ def _sh_shell(name, args, lits, stdin, pos, depth, out, vars_):
             out.append(("unknown", "an option of a shell not known: " + t))
             i += 1
             continue
-        if t[0] in "-+" and len(t) > 1:
+        if len(t) > 1 and t[0] in "-+":         # (an empty word is no option: it names a script)
             if "c" in t[1:] and t[0] == "-":
                 code = True
             i += 1
@@ -9540,7 +9540,7 @@ class _Engine(object):
         self.cargs = {}
         self.queue = None
         self.why = ()                   # while code no path reaches is read: the line that sees to that
-        self.pend = None                # sinks met in the body being read: (place, block) -> record
+        self.pend = None                # sinks met in the body being read: (place, block, statement) -> record
         self.tempb = [b.kind == "temp" for b in module.bindings]
         self.sbind = {}                 # (scope, name) -> variable
         self.scope_bindings = {}        # scope -> its variables
@@ -13166,7 +13166,7 @@ class _Engine(object):
         if node.value is not None:
             v = self.eval(node.value)
             if self.rets is not None and v.labels and not self.ghost:
-                self.rets[_k(node)] = Val(labels=v.labels)
+                self.rets[self.at + (_k(node),)] = Val(labels=v.labels)     # (each round of a loop its own: see record)
         if self.elem_refs and not self.ghost:
             self.elem_kill()                # it waits for whoever runs it next: see ev_Await
         return UNKNOWN
@@ -20331,8 +20331,12 @@ class _Engine(object):
             return
         if self.ghost:
             j = ["unreached", tuple(self.why or ()), None, False, None, False]    # no path reaches the call
-        # one record for each place and block: the last reading of a block is the one that counts
-        self.pend[(_k(node), self.blk.id)] = [node, kind, callee, conf, j, bound]
+        # one record for each place, block and statement of the block: the last reading of a block is the one that
+        # counts. (A loop over a few constants is written out round by round, all of it in one block where nothing in
+        # it branches: each round is a statement of its own, and the worst of them stands. See s_For, run_graph)
+        at = self.at
+        here = at[1] if at is not None and at[0] == self.blk.id else None       # (None: the test a block ends with)
+        self.pend[(_k(node), self.blk.id, here)] = [node, kind, callee, conf, j, bound]
 
     # -- functions of this file -------------------------------------------------------------------------------
 
@@ -23272,7 +23276,11 @@ class _Engine(object):
         return False
 
     def analyse(self, fi):
-        saved = (self.st, self.fn, self.home, self.homes, self.rets, self.cls, self.checks)
+        saved = (self.st, self.fn, self.home, self.homes, self.rets, self.cls, self.checks, self.ghost, self.why)
+        # (a function is read once, for every call of it and for what calls it from outside the file: where it is
+        # first met says nothing of what reaches it. Met in code no path reaches, it is read as any other: read as
+        # that code is, the calls in it, code the request writes among them, would pass for ones nothing makes)
+        self.ghost, self.why = False, ()
         self.fn = fi
         self.home = fi.scope
         self.homes = (fi.scope,)
@@ -23296,7 +23304,7 @@ class _Engine(object):
             fi.ens, fi.rtrue, fi.rfalse = self.checks
         fi.state = 2
         self.summ -= 1
-        self.st, self.fn, self.home, self.homes, self.rets, self.cls, self.checks = saved
+        (self.st, self.fn, self.home, self.homes, self.rets, self.cls, self.checks, self.ghost, self.why) = saved
 
     def run_module(self):
         self.fn = None

@@ -254,7 +254,7 @@ d026_ssh_remote_command.cs.txt	10	command	bound	high
 d026_ssh_remote_command.cs.txt	11	command	request	high	
 d026_ssh_remote_command.cs.txt	12	command	request	high	
 d027_docker_exec_sh.cs.txt	9	command	fixed	high	
-d027_docker_exec_sh.cs.txt	10	command	fixed	high	
+d027_docker_exec_sh.cs.txt	10	command	bound	high	
 d027_docker_exec_sh.cs.txt	11	command	request	high	
 d027_docker_exec_sh.cs.txt	12	command	request	high	
 d028_timeout_bash.cs.txt	9	command	fixed	high	
