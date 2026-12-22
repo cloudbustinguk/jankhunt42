@@ -8,6 +8,13 @@ semantic versioning.
 
 ### Added
 
+- `review --judge` (opt-in): four model-judged signals beside the findings: jank (judged), risk, intent drift
+  (against the commit messages or `--intent`) and human review required. Each change is sent in three separate
+  requests and a level is shown only when all three agree; every line the model quotes is checked against the
+  change. Only the files the review read are sent, and a file that looks like it carries a secret is held back
+  and listed. The signals are never part of the gate. They need the `anthropic` package and its credentials;
+  everything else still needs the standard library alone. Options and what is sent: `references/judge.md`.
+
 - JH164: a cookie sent without the Secure flag (CWE-614, minor, mapped to CD-SEC-05). A Python `set_cookie` or
   `set_signed_cookie` call given the constant `secure=False`, and a framework's Secure setting for a cookie
   (`SESSION_`, `CSRF_`, `REMEMBER_` or `LANGUAGE_COOKIE_SECURE`) given the constant `False`, as an assignment, a
@@ -55,6 +62,11 @@ semantic versioning.
 
 ### Fixed
 
+- `scan`, `review` and `rules`: `--rule` with an id no rule has, and `--category` with a name no rule has, are
+  refused (exit 2, `--rule: no such rule: ...`, `--category: no such category: ...`). Before, the run listed
+  nothing and exited 0, which reads as a clean result for rules that never ran; `--category Security` did the same
+  for want of a lower-case letter. Both are now read in any case and from a comma-separated list, as
+  `--ignore-rule` reads ids, and a rule or category a ruleset adds can be named with that ruleset.
 - Python value flow: a file where a generated constructor's field (a dataclass, say) was handed values whose
   shapes went round no longer reads again and again to the end of its budget; past three changes only what
   the request put in is kept. One such file in a corpus sample took 12 seconds; it now settles in three
