@@ -148,6 +148,10 @@ semantic versioning.
 
 ### Measured
 
+- The value-flow reading of Python is held against random programs on every change. Python runs each program and
+  what arrived at its calls is compared with what the scan said of them. The last three value-flow faults under
+  Fixed were found this way. What the programs hold, and what they do not, is in
+  [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
   code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
   on fresh real web code and held back: more than one in ten of its findings was judged wrong each time (on the

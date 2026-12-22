@@ -8,6 +8,7 @@ python3 -m unittest discover -s tests         # fast suite
 bash scripts/selftest.sh                       # end-to-end regression
 python3 scripts/jankhunt42 selftest --full     # everything, with a gate
 JH_UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_terminal.py   # accept an intended view change
+python3 tests/flow_programs.py --programs 20000 --jobs 4                          # random programs (below)
 ```
 
 To add a rule, add it to `RULES` in `jh_rules.py` (or a `check=` in `jh_checks.py`), add a fixture case to `selftest.sh`, and run the self-scan. To add a map adapter, add it to `jh_map.py` with positive *and* negative fixtures in `tests/test_map.py`. Keep every claim's `verification` honest, and update `tests/fixtures/self-expected.json` by hand if this repository's own connectivity changes. Fixtures must be synthetic.
@@ -21,7 +22,7 @@ jankhunt42 selftest --full    # everything below, with a pass/fail/insufficient-
 
 `selftest --full` runs:
 
-- the unittest suite: an independent reference oracle for reachability, metamorphic and monotonicity properties, adapter fixtures, policy precedence, `--base` isolation, seeded fuzzing, golden terminal snapshots, schema checks, and cross-version compatibility against the previous local release tag;
+- the unittest suite: an independent reference oracle for reachability, metamorphic and monotonicity properties, adapter fixtures, policy precedence, `--base` isolation, seeded fuzzing, random programs against the value-flow reading (below), golden terminal snapshots, schema checks, and cross-version compatibility against the previous local release tag;
 - the end-to-end shell regression suite;
 - a self-map compared with a hand-maintained ground truth;
 - a self-scan and self-passport, reported but never self-approving;
@@ -33,6 +34,20 @@ jankhunt42 selftest --full    # everything below, with a pass/fail/insufficient-
 Python 3.9 is past its upstream end of life. It stays the minimum only because some systems still ship it as their `python3` (for example macOS Command Line Tools and RHEL 9); use a current Python where you can. TOML config needs 3.11+; JSON config works everywhere.
 
 Missing optional tools are reported as `skip`, never as a pass. A perfect self-score is not evidence of correctness; the independent checks are.
+
+### Random programs against the value-flow reading
+
+`tests/flow_programs.py` makes small Flask applications from a seed and lets Python run them, with stand-ins for the request, the environment, the shell and the database. Everything that comes from outside a program holds a character the program never writes, so what arrives at each call is seen and not worked out. The claims of the reading and of the scan are then held against the runs: a call said to hold fixed text is never given anything from outside, no finding is set aside on a line where such a call is, every finding is listed or counted, and so on. The list is `CLAIMS` in that file.
+
+The unit tests run a fixed set, and show that engines broken on purpose are caught, at least one for each claim (`tests/test_flow_programs.py`). The `flow-programs` workflow runs 40,000 on every change, different ones for each commit. When a run contradicts a claim, the output names the seed of the program that shows it:
+
+```sh
+python3 tests/flow_programs.py --show 1234      # that program, what is said of each call and what the runs gave it
+```
+
+A fault found this way gets a case written by hand as well (`tests/test_flow_found.py`), because the programs change when the generator does. To hold the reading to something it learns, add it to `SHAPES`, `READS`, `STORES` or a `do_` method: Python supplies the answer.
+
+Runs that contradict nothing are not a proof. The programs are single Python files that hold what those tables hold: no other framework, no second file, no class hierarchy beyond one step, no shell text that reads variables, no SQL builder, no JavaScript or C#. A change to a part of the engine that they do not reach needs tests of its own.
 
 ## Architecture
 
