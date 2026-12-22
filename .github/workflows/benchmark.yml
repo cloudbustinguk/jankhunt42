@@ -1,10 +1,12 @@
 name: benchmark
 
 # Scores the scanner on the OWASP Benchmark for Python on every run, in a container: for each kind of weakness, the
-# share of real cases it finds minus the share of safe look-alikes it flags (OWASP's own measure). The benchmark is
-# GPL-3.0, so it is checked out at a pinned commit, never copied here. The job fails when any kind finds fewer real
-# cases or flags more safe ones than tests/benchmark/owasp-python-baseline.json records; raise the baseline in the
-# change that earns it (`python tests/benchmark/owasp_python.py BENCH --write-baseline ...`).
+# share of real cases it finds minus the share of safe look-alikes it flags (OWASP's own measure). It is scored as a
+# scan lists its findings, and once more with --set-aside-fixed-text, which holds the value-flow reading to the safe
+# cases it tells apart. The benchmark is GPL-3.0, so it is checked out at a pinned commit, never copied here. The job
+# fails when, either way, any kind finds fewer real cases or flags more safe ones than
+# tests/benchmark/owasp-python-baseline.json records; raise the baseline in the change that earns it
+# (`python tests/benchmark/owasp_python.py BENCH --write-baseline ...`).
 
 on:
   push:

@@ -37,7 +37,7 @@ Missing optional tools are reported as `skip`, never as a pass. A perfect self-s
 
 ### Random programs against the value-flow reading
 
-`tests/flow_programs.py` makes small Flask applications from a seed and lets Python run them, with stand-ins for the request, the environment, the shell and the database. Everything that comes from outside a program holds a character the program never writes, so what arrives at each call is seen and not worked out. The claims of the reading and of the scan are then held against the runs: a call said to hold fixed text is never given anything from outside, no finding is set aside on a line where such a call is, every finding is listed or counted, and so on. The list is `CLAIMS` in that file.
+`tests/flow_programs.py` makes small Flask applications from a seed and lets Python run them, with stand-ins for the request, the environment, the shell and the database. Everything that comes from outside a program holds a character the program never writes, so what arrives at each call is seen and not worked out. The claims of the reading and of the scan are then held against the runs: a call said to hold fixed text is never given anything from outside, no finding is said to hold fixed text on a line where such a call is, the scan lists every finding it lists without the reading, and so on. The list is `CLAIMS` in that file.
 
 The unit tests run a fixed set, and show that engines broken on purpose are caught, at least one for each claim (`tests/test_flow_programs.py`). The `flow-programs` workflow runs 40,000 on every change, different ones for each commit. When a run contradicts a claim, the output names the seed of the program that shows it:
 

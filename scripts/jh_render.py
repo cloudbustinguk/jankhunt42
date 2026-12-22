@@ -412,8 +412,8 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
                     "author's word; `--no-inline-ignore` shows them" % (aside["inline_ignore"], named)))
     fixed = aside.get("flow_fixed") or {}
     if fixed:
-        out.append(("NOT LISTED", "%d finding(s) not listed because the text was proven fixed: %s; "
-                    "`--include-fixed-text` lists them"
+        out.append(("NOT LISTED", "%d finding(s) left out by `--set-aside-fixed-text`, their text read as fixed: %s; "
+                    "drop the switch to list them"
                     % (sum(fixed.values()), ", ".join("%s ×%d" % (safe_text(r), n) for r, n in sorted(fixed.items())))))
     ignored = aside.get("ignored_rules") or {}
     if ignored:

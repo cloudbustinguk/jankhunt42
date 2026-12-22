@@ -73,21 +73,19 @@ semantic versioning.
   readings. Where the budget ran out first, verdicts were left unknown: a request that reaches a command or SQL
   text through such a field is now found.
 - Python value flow: text from an HTTP request that `eval` or `exec` runs ends the file's proofs of fixed text.
-  A command or SQL text built from a module constant counted as fixed, and its finding was counted in
-  `set_aside.flow_fixed` and not listed, although the text the request sends can say `global` and bind that
-  constant again before the command runs. Text of unknown origin already ended those proofs; text the request
-  writes did not, wherever in the file it ran (the same function, another handler, a helper). The finding is now
-  listed as it is without the reading. No release has this fault: no release takes a finding off on such a proof.
+  A command or SQL text built from a module constant was said to be fixed, although the text the request sends can
+  say `global` and bind that constant again before the command runs. Text of unknown origin already ended those
+  proofs; text the request writes did not, wherever in the file it ran (the same function, another handler, a
+  helper). No release has this fault.
 - Value flow: a function that the reading first met in code no path reaches, such as a call after a `return`, was
   read as never reached for its other callers too. When that function was a route handler that runs text from the
-  request, the text ended no proof, and a command or SQL finding in the same file could still be left off the list
-  as fixed text although a request can change what it runs. Such a function is now read as any other, in Python,
-  JavaScript and C#. No release has this fault.
+  request, the text ended no proof, and a command or SQL text in the same file could still be said to be fixed
+  although a request can change it. Such a function is now read as any other, in Python, JavaScript and C#. No
+  release has this fault.
 - Value flow: in a loop over a few constants written out (`for name in ("a", "b"):` in Python, `foreach` over such an
   array or list in C#), only the last round decided what was said of a call. A command given the request's text in the
-  first round and fixed text in the last was called fixed text, and in Python its finding could be left off the list.
-  Every round counts now, and the worst of them stands; what a generator yields in such a loop is kept the same way.
-  No release has this fault.
+  first round and fixed text in the last was said to hold fixed text. Every round counts now, and the worst of them
+  stands; what a generator yields in such a loop is kept the same way. No release has this fault.
 - Value flow: an empty word in an argument list handed to a shell (`["sh", ""]`) no longer stops the reading of the
   whole file with an internal error, in Python and JavaScript. Its findings were reported as the patterns made them.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
@@ -123,10 +121,12 @@ semantic versioning.
   - A finding where a value from an HTTP request reaches the call's text names the lines it travels through
     (`extra.flow` in JSON). In SARIF from `scan` and `review` those lines are the alert's code flow, which code
     scanning shows as its path; `review`'s JSON record carries the same as `flow`.
-  - A finding whose text is proven fixed is counted in **Set aside in this run** (`set_aside.flow_fixed`) instead of
-    listed, and `--include-fixed-text` on `scan` and `review` lists it.
+  - A finding where the reading saw nothing but text written in the program itself stays listed at its rating. Its
+    message says so, and that the reading can miss a way in (`extra.flow.verdict: "fixed"`). A gate counts it like
+    any other. `--set-aside-fixed-text` on `scan` and `review` leaves such findings out and counts them in **Set
+    aside in this run** (`set_aside.flow_fixed`).
   - For `JH102` and `JH103`, which name a call, the call's own text decides: what the call returns, joined to other
-    text around it (`out += eval(src)`), does not keep a call whose text is proven fixed listed; a `JH103` finding on
+    text around it (`out += eval(src)`), is not the text it runs; a `JH103` finding on
     the `shell=True` line of a call written over several lines is that call's, where the keyword is the call's own.
   - A path joined from fixed text (`os.path.join`, `normpath`, `dirname`) is fixed text, but not one from `abspath` or
     `realpath`, which read the working folder or follow links; a dict made empty and given values under constant keys

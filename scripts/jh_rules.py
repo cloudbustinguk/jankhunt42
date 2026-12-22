@@ -1247,9 +1247,9 @@ class ScanOptions:
     # findings read from other tools' SARIF (jh_import): accepted after the shipped rules, through the same selection,
     # rating, floor, names set aside and caps
     imported: Optional[Sequence[Finding]] = None
-    # --include-fixed-text: list the JH102, JH103 and JH104 findings whose text the value-flow reading proved fixed
-    # (jh_flowwire); without it they are counted (set_aside["flow_fixed"]) and not listed
-    include_fixed_text: bool = False
+    # --set-aside-fixed-text: leave out the JH102, JH103 and JH104 findings whose text the value-flow reading proved
+    # fixed (jh_flowwire), and count them (set_aside["flow_fixed"]); without it they are listed, and say so
+    set_aside_fixed_text: bool = False
 
 
 SITE_BUDGET = 10.0        # seconds one site rule may spend in a run; a rule that runs over is switched off
@@ -1798,8 +1798,8 @@ class _FindingAcceptor:
         if opts.ignore_rule_ids and finding.rule in opts.ignore_rule_ids:
             self._held("ignored_rules", finding)
             return False
-        if not opts.include_fixed_text and _flow_fixed(finding):
-            # last, so it counts only findings the run would otherwise list: --include-fixed-text lists every one
+        if opts.set_aside_fixed_text and _flow_fixed(finding):
+            # last, so it counts only findings the run would otherwise list: without the switch it lists every one
             self._held("flow_fixed", finding, finding.rule)
             return False
         key = _identity(finding)
@@ -1822,7 +1822,7 @@ class _FindingAcceptor:
             bucket = self.set_aside.setdefault("below_floor", {})
             bucket[sev] = bucket.get(sev, 0) + n
             return
-        if not self.opts.include_fixed_text and _flow_fixed(finding):
+        if self.opts.set_aside_fixed_text and _flow_fixed(finding):
             bucket = self.set_aside.setdefault("flow_fixed", {})
             bucket[finding.rule] = bucket.get(finding.rule, 0) + n
             return

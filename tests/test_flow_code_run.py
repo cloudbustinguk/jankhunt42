@@ -1,6 +1,7 @@
 """Code the request writes ends the proofs of the file it runs in.
 
-The scan takes a JH103 finding off only when the reading proves the command's text fixed. A command built from a
+The scan says of a JH103 finding that its text is fixed, and with --set-aside-fixed-text leaves it out, only when the
+reading proves it. The tests scan with the switch, so that a proof is seen by what is gone. A command built from a
 module constant is fixed only while nothing can bind that name again, and text run by eval or exec can: it may say
 `global K0`, or import the module and store into it. Text the reading does not know already ended such proofs; text
 that comes from the request must as well, wherever in the file it runs. Fixed text that binds nothing, and text
@@ -53,7 +54,7 @@ class CodeTheRequestWrites(unittest.TestCase):
 
     def scan(self, name, *more):
         r = run_cli("scan", os.path.join(self.root, name), "--json", "--min-severity", "info", "--no-progress",
-                    "--no-config", *more)
+                    "--no-config", *(more or ("--set-aside-fixed-text",)))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -74,7 +75,7 @@ class CodeTheRequestWrites(unittest.TestCase):
                 with_reading = [(f["rule"], f["line"], f["severity"]) for f in self.scan(name)["findings"]
                                 if f["rule"] == "JH103"]
                 listed = [(f["rule"], f["line"], f["severity"])
-                          for f in self.scan(name, "--include-fixed-text")["findings"] if f["rule"] == "JH103"]
+                          for f in self.scan(name, "--no-progress")["findings"] if f["rule"] == "JH103"]
                 self.assertEqual(with_reading, listed)
                 self.assertEqual(len(with_reading), 1)
 

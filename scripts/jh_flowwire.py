@@ -7,15 +7,15 @@ hands them back, each one as it was unless the reading proves something about it
               extra["flow"] holds the verdict and the trace. A sink proven this way that no finding of the rule
               stands for becomes a finding of the rule, on the sink's line, only while NEW_FINDINGS is on.
     fixed     the text is provably constant (a verdict PROOF_VERDICTS lists for the file's language, confidence
-              "high"): the finding is marked extra["flow"] = {"verdict": "fixed"} and nothing else about it
-              changes. The scan then leaves it out of the list and counts it (set_aside["flow_fixed"]), or lists
-              it with --include-fixed-text.
+              "high"): the finding keeps its rating and its place on the list, its message gains the sentence
+              FIXED_NOTE, and extra["flow"] is {"verdict": "fixed"}. With --set-aside-fixed-text the scan leaves
+              it out of the list and counts it (set_aside["flow_fixed"]).
 
 Every other verdict, any "medium" confidence, and any doubt about which call a finding stands for leave the
 finding exactly as the patterns made it. A file the reading does not analyse (a limit, a syntax error, an
 internal error) is left alone whole.
 
-When a finding is taken off the list (proved_fixed). The patterns know a line; the reading knows calls and the
+When a finding is said to hold fixed text (proved_fixed). The patterns know a line; the reading knows calls and the
 expressions that build text. A line is tied to a call only where nothing else can be meant:
   - every sink of the rule's kind and every build whose lines hold the finding's line is "fixed" at "high": one
     "unknown", "request", "sanitised", "bound" or "medium" among them keeps the finding. JH102 and JH103 name a
@@ -79,7 +79,7 @@ READING_RULES = frozenset(("JH113",))
 KINDS = frozenset(RULE_KIND.values())
 LANGS = ("python", "js", "ts")
 MAX_BYTES = 1_000_000           # a larger file is not read, and neither is a minified one
-# The verdicts that take a finding off the list, by the file's language. A verdict joins a language's tuple only
+# The verdicts that prove the text of a finding fixed, by the file's language. A verdict joins a language's tuple only
 # after a review of the reading and the regression battery show no finding wrongly removed by it there.
 #   "bound" (values handed over as parameters) is in none: the reading gives it to a tagged template whose value
 #   is raw SQL made by another call, and to a method that was replaced.
@@ -95,6 +95,10 @@ PROOF_CONFIDENCE = "high"
 TRACE_STEPS = 12
 TRACE_TEXT = 120
 SENTENCE = "Input from the request reaches this text: %s."
+# What a finding says whose text is proven fixed. It stays listed and rated as it was: the proof is the reading's, of
+# one file, and a fault in the reading must not hide a finding nobody then looks at.
+FIXED_NOTE = ("Following the values in this file, jankhunt42 saw nothing here but text written in the program itself. "
+              "It can miss a way in, so the finding stays listed: check where each part comes from.")
 # What a pattern rule says of a finding in test code, said of a finding made here too (jh_rules and
 # jh_checks.dynamic_exec): JH102 and JH104 are minor there at low confidence, and JH104 says why.
 TEST_NOTE = {"JH102": "", "JH104": " It is in test code, where it is usually test data."}
@@ -684,7 +688,7 @@ def apply(sf: SourceFile, rule: Rule, findings: Sequence[Finding]) -> List[Findi
     for i, (flow, said) in marks:
         _mark(findings[i], flow, said)
     for i in sorted(fixed - set(carried)):
-        _mark(findings[i], {"verdict": "fixed"})
+        _mark(findings[i], {"verdict": "fixed"}, FIXED_NOTE)
     if added:
         findings = sorted(findings + added, key=lambda f: f.line)
     return findings

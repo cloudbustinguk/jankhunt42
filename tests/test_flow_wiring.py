@@ -3,8 +3,9 @@ JavaScript and TypeScript:
 
   - request input provably reaches the text: the finding keeps its rating and gains one sentence and a trace;
   - a call the reading proves request input reaches, which no pattern finding stands for, becomes a finding;
-  - the text is provably fixed: in the languages PROOF_VERDICTS lists it for, the finding is counted and not
-    listed, and --include-fixed-text lists it again;
+  - the text is provably fixed: in the languages PROOF_VERDICTS lists it for, the finding stays listed at its rating
+    and says so (jh_flowwire.FIXED_NOTE); --set-aside-fixed-text leaves it out and counts it. Most tests here scan with
+    the switch, so that a proof is seen by what is gone;
   - anything else (bound, sanitised, unknown, medium confidence, a file not read or not analysed) is reported
     exactly as it is without the reading.
 
@@ -334,6 +335,7 @@ class Folder(unittest.TestCase):
     def scan(self, **options):
         options.setdefault("min_severity", "info")
         options.setdefault("rule_ids", set(RULES))
+        options.setdefault("set_aside_fixed_text", True)
         return jh_rules.scan_sources(self.sources(), jh_rules.ScanOptions(**options))
 
     def today(self, **options):
@@ -437,24 +439,25 @@ class EachCase(Folder):
             new_lines = {(f.rule, f.line) for f in now.findings} - {(f.rule, f.line) for f in today.findings}
             self.assertEqual(new_lines, {(rule, line_of(text, lines[(rule, "new")])) for rule in RULES})
 
-    def test_fixed_text_is_counted_and_not_listed_where_the_table_says_so(self):
+    def test_fixed_text_says_so_and_the_switch_leaves_it_out_where_the_table_says_so(self):
         self.assertEqual(jh_flowwire.PROOF_VERDICTS, {"python": ("fixed",), "js": (), "ts": ()})
         for lang, text, lines, today, now in self.cases():
             with self.subTest(lang=lang):
                 fixed = {rule: line_of(text, lines[(rule, "fixed")]) for rule in RULES}
                 for rule in RULES:
                     self.assertEqual(len(at(today, rule, fixed[rule])), 1, rule)
-                listed = self.scan(include_fixed_text=True)
+                listed = self.scan(set_aside_fixed_text=False)
                 if lang == "python":
                     for rule in RULES:
                         self.assertEqual(at(now, rule, fixed[rule]), [], rule)
                     self.assertEqual(now.set_aside.get("flow_fixed"), {"JH102": 1, "JH103": 1, "JH104": 1})
-                    # the switch lists them again: as today, and marked
+                    # without the switch they are listed: as today, and saying what the reading saw
                     self.assertNotIn("flow_fixed", listed.set_aside)
                     for rule in RULES:
                         (before,), (after,) = at(today, rule, fixed[rule]), at(listed, rule, fixed[rule])
                         self.assertEqual(dataclasses.asdict(after),
                                          dict(dataclasses.asdict(before),
+                                              message=before.message + " " + jh_flowwire.FIXED_NOTE,
                                               extra=dict(before.extra or {}, flow={"verdict": "fixed"})))
                     self.assertEqual(len(listed.findings), len(now.findings) + 3)
                 else:
@@ -473,7 +476,7 @@ class EachCase(Folder):
                     line = line_of(text, piece)
                     self.assertEqual(len(at(today, rule, line)), 1)
                     self.assertEqual(as_dicts(at(now, rule, line)), as_dicts(at(today, rule, line)))
-                    self.assertEqual(as_dicts(at(self.scan(include_fixed_text=True), rule, line)),
+                    self.assertEqual(as_dicts(at(self.scan(set_aside_fixed_text=False), rule, line)),
                                      as_dicts(at(today, rule, line)))
 
     def test_bound_is_no_proof_in_any_language(self):
@@ -585,7 +588,7 @@ class Medium(Folder):
                 self.assertTrue(today.findings)
                 self.assertEqual(as_dicts(now.findings), as_dicts(today.findings))
                 self.assertEqual(now.set_aside, today.set_aside)
-                self.assertEqual(as_dicts(self.scan(include_fixed_text=True).findings), as_dicts(today.findings))
+                self.assertEqual(as_dicts(self.scan(set_aside_fixed_text=False).findings), as_dicts(today.findings))
 
     def test_a_method_known_by_name_alone_is_never_high(self):
         # the tables left out of the word check (jh_flowwire.sink_requirements) give "medium" and no more
@@ -1343,7 +1346,7 @@ class ThroughTheScan(Folder):
         self.assertEqual(self.today().set_aside.get("capped"), 3)
         held = self.scan()
         self.assertEqual((held.findings, held.set_aside), ([], {"flow_fixed": {"JH102": 5}}))
-        listed = self.scan(include_fixed_text=True)
+        listed = self.scan(set_aside_fixed_text=False)
         self.assertEqual(([f.line for f in listed.findings], listed.set_aside), ([1, 2], {"capped": 3}))
 
     def test_a_mark_someone_else_wrote_is_not_a_proof(self):
@@ -1474,8 +1477,8 @@ class PathTraversal(Folder):
 
 
 class Ledger(unittest.TestCase):
-    LINE = ("3 finding(s) not listed because the text was proven fixed: JH103 ×2, JH104 ×1; "
-            "`--include-fixed-text` lists them")
+    LINE = ("3 finding(s) left out by `--set-aside-fixed-text`, their text read as fixed: JH103 ×2, JH104 ×1; "
+            "drop the switch to list them")
 
     def test_the_line(self):
         lines = jh_render.set_aside_lines({"set_aside": {"flow_fixed": {"JH104": 1, "JH103": 2}}})
@@ -1490,6 +1493,10 @@ class Ledger(unittest.TestCase):
             self.assertNotIn(word, strings.lower())
             self.assertNotIn(word, self.LINE.lower())
             self.assertNotIn(word, jh_flowwire.SENTENCE.lower())
+            self.assertNotIn(word, jh_flowwire.FIXED_NOTE.lower())
+        # it says what the reading can miss, and what is left to do
+        self.assertIn("can miss a way in", jh_flowwire.FIXED_NOTE)
+        self.assertIn("stays listed: check", jh_flowwire.FIXED_NOTE)
 
 
 @unittest.skipUnless(shutil.which("git"), "git unavailable")
@@ -1503,7 +1510,8 @@ class CommandLine(unittest.TestCase):
         cls.root.mkdir()
         (cls.root / "app.py").write_text(PY, encoding="utf-8")
         subprocess.run(["git", "-C", str(cls.root), "init", "-q"], check=True, capture_output=True)
-        cls.fixed = "3 finding(s) not listed because the text was proven fixed: JH102 ×1, JH103 ×1, JH104 ×1"
+        cls.fixed = ("3 finding(s) left out by `--set-aside-fixed-text`, their text read as fixed: JH102 ×1, JH103 ×1, "
+                     "JH104 ×1")
 
     @classmethod
     def tearDownClass(cls):
@@ -1515,7 +1523,7 @@ class CommandLine(unittest.TestCase):
 
     def test_json(self):
         doc = json.loads(self.scan("--json").stdout)
-        self.assertEqual(doc["set_aside"].get("flow_fixed"), {"JH102": 1, "JH103": 1, "JH104": 1})
+        self.assertNotIn("flow_fixed", doc["set_aside"])
         source = line_of(PY, SOURCE_LINE["python"])
         by_line = {(f["rule"], f["line"]): f for f in doc["findings"]}
         for rule in RULES:
@@ -1527,37 +1535,48 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(f["severity"], "major")
             # a call the patterns miss is not reported from the reading alone (jh_flowwire.NEW_FINDINGS)
             self.assertNotIn((rule, line_of(PY, PY_LINES[(rule, "new")])), by_line)
-            self.assertNotIn((rule, line_of(PY, PY_LINES[(rule, "fixed")])), by_line)
+            # text proven fixed: listed as the patterns rate it, saying what the reading saw
+            f = by_line[(rule, line_of(PY, PY_LINES[(rule, "fixed")]))]
+            self.assertEqual((f["extra"]["flow"], f["severity"]), ({"verdict": "fixed"}, "major"))
+            self.assertTrue(f["message"].endswith(" " + jh_flowwire.FIXED_NOTE))
             for what in ("sanitised", "unknown"):
                 self.assertNotIn("flow", by_line[(rule, line_of(PY, PY_LINES[(rule, what)]))].get("extra") or {})
-        # with the switch they are listed and marked, with no other text; and nothing is counted as not listed
-        listed = json.loads(self.scan("--json", "--include-fixed-text").stdout)
-        self.assertNotIn("flow_fixed", listed["set_aside"])
-        self.assertEqual(len(listed["findings"]), len(doc["findings"]) + 3)
-        for rule in RULES:
-            (f,) = [f for f in listed["findings"] if (f["rule"], f["line"]) == (rule, line_of(PY, PY_LINES[(rule, "fixed")]))]
-            self.assertEqual(f["extra"]["flow"], {"verdict": "fixed"})
-            self.assertNotIn("request", f["message"])
-            self.assertNotIn("fixed", f["message"].replace("fixed literal", ""))
+        # with the switch they are left out and counted, and nothing else is
+        held = json.loads(self.scan("--json", "--set-aside-fixed-text").stdout)
+        self.assertEqual(held["set_aside"].get("flow_fixed"), {"JH102": 1, "JH103": 1, "JH104": 1})
+        self.assertEqual({(f["rule"], f["line"]) for f in doc["findings"]} - {(f["rule"], f["line"]) for f in held["findings"]},
+                         {(rule, line_of(PY, PY_LINES[(rule, "fixed")])) for rule in RULES})
+        self.assertEqual(len(held["findings"]), len(doc["findings"]) - 3)
 
     def test_the_ledger_line_in_each_report(self):
         for form in ((), ("--md",), ("--html",)):
-            out = self.scan("--no-color", *form).stdout
-            self.assertIn(self.fixed.replace("×", "×"), out.replace("&#215;", "×").replace("&times;", "×"), form)
-            self.assertIn("--include-fixed-text", out, form)
-        sarif = json.loads(self.scan("--sarif").stdout)
-        self.assertIn(self.fixed, json.dumps(sarif, ensure_ascii=False))
-        self.assertNotIn(self.fixed.split(":")[0], self.scan("--no-color", "--include-fixed-text").stdout)
+            out = self.scan("--no-color", "--set-aside-fixed-text", *form).stdout
+            # (the HTML page shows the switch's name without the backquotes)
+            self.assertIn(self.fixed.replace("`", ""), out.replace("`", "").replace("&#215;", "×").replace("&times;", "×"), form)
+            self.assertIn("drop the switch to list them", out, form)
+        sarif = json.loads(self.scan("--sarif", "--set-aside-fixed-text").stdout)
+        self.assertIn(self.fixed.replace("`", ""), json.dumps(sarif, ensure_ascii=False).replace("`", ""))
+        self.assertNotIn("--set-aside-fixed-text", self.scan("--no-color").stdout)
 
-    def test_the_gate_does_not_fail_on_what_is_not_listed(self):
+    def test_each_report_says_what_the_reading_saw(self):
+        for form in ((), ("--md",), ("--html",), ("--sarif",), ("--prompt",)):
+            with self.subTest(form=form):
+                out = " ".join(self.scan("--no-color", *form).stdout.split())
+                said = out.count("saw nothing here but text written in the program itself. It can miss a way in, so the "
+                                 "finding stays listed")
+                # each of the three, once or more: a report that ends with a prompt to paste says it there too
+                self.assertGreaterEqual(said, 3)
+                self.assertEqual(said % 3, 0)
+
+    def test_the_gate_counts_what_is_listed(self):
         only = Path(self.temp.name) / "only"
         only.mkdir(exist_ok=True)
         (only / "app.py").write_text("eval('1 + %s' % '2')\n", encoding="utf-8")
         args = ("scan", str(only), "--no-config", "--min-severity", "info", "--fail-on", "minor", "--json")
-        held = run_cli(*args)
+        held = run_cli(*args, "--set-aside-fixed-text")
         self.assertEqual((held.returncode, json.loads(held.stdout)["findings"]), (0, []))
         self.assertEqual(json.loads(held.stdout)["set_aside"]["flow_fixed"], {"JH102": 1})
-        listed = run_cli(*args, "--include-fixed-text")
+        listed = run_cli(*args)
         self.assertEqual(listed.returncode, 1)
         self.assertEqual([f["rule"] for f in json.loads(listed.stdout)["findings"]], ["JH102"])
 
@@ -1569,9 +1588,9 @@ class CommandLine(unittest.TestCase):
         new = line_of(PY, PY_LINES[("JH104", "request")])
         mine = [f for f in doc["findings"] if (f["rule"], f["line"]) == ("JH104", new)]
         self.assertEqual([f["scope"] for f in mine], ["new"])
-        self.assertEqual(doc["review"]["set_aside"].get("flow_fixed"), {"JH102": 1, "JH103": 1, "JH104": 1})
+        self.assertNotIn("flow_fixed", doc["review"]["set_aside"])
         fixed = {(rule, line_of(PY, PY_LINES[(rule, "fixed")])) for rule in RULES}
-        self.assertEqual(fixed & {(f["rule"], f["line"]) for f in doc["findings"]}, set())
+        self.assertEqual(fixed - {(f["rule"], f["line"]) for f in doc["findings"]}, set())
         # a baseline that holds the new finding: it is no longer new
         again = json.loads(run_cli("review", ".", "--min-severity", "info", "--baseline", str(first), "--json",
                                    cwd=str(self.root)).stdout)
@@ -1579,12 +1598,13 @@ class CommandLine(unittest.TestCase):
         self.assertEqual([f["scope"] for f in again["findings"] if (f["rule"], f["line"]) == ("JH104", new)],
                          ["persisting"])
         # the switch, and the line in the review's own report
-        listed = json.loads(run_cli("review", ".", "--min-severity", "info", "--include-fixed-text", "--json",
-                                    cwd=str(self.root)).stdout)
-        self.assertEqual(fixed - {(f["rule"], f["line"]) for f in listed["findings"]}, set())
-        self.assertNotIn("flow_fixed", listed["review"]["set_aside"])
-        text = run_cli("review", ".", "--min-severity", "info", "--md", "--no-color", cwd=str(self.root)).stdout
-        self.assertIn(self.fixed + "; `--include-fixed-text` lists them", text)
+        held = json.loads(run_cli("review", ".", "--min-severity", "info", "--set-aside-fixed-text", "--json",
+                                  cwd=str(self.root)).stdout)
+        self.assertEqual(fixed & {(f["rule"], f["line"]) for f in held["findings"]}, set())
+        self.assertEqual(held["review"]["set_aside"].get("flow_fixed"), {"JH102": 1, "JH103": 1, "JH104": 1})
+        text = run_cli("review", ".", "--min-severity", "info", "--set-aside-fixed-text", "--md", "--no-color",
+                       cwd=str(self.root)).stdout
+        self.assertIn(self.fixed + "; drop the switch to list them", text)
 
     def code_flows(self, sarif):
         """(rule, line) -> the lines of each result's one code flow, or None where it has none."""
@@ -1610,7 +1630,7 @@ class CommandLine(unittest.TestCase):
         scan = self.code_flows(json.loads(self.scan("--sarif").stdout))
         review = self.code_flows(json.loads(run_cli("review", ".", "--min-severity", "info", "--sarif",
                                                     cwd=str(self.root)).stdout))
-        listed = self.code_flows(json.loads(self.scan("--sarif", "--include-fixed-text").stdout))
+        listed = self.code_flows(json.loads(self.scan("--sarif").stdout))
         for rule in RULES:
             line = line_of(PY, PY_LINES[(rule, "request")])
             self.assertEqual(scan[(rule, line)], [source, line])
@@ -1620,7 +1640,7 @@ class CommandLine(unittest.TestCase):
                 line = line_of(PY, PY_LINES[(rule, what)])
                 self.assertIsNone(scan[(rule, line)])
                 self.assertIsNone(review[(rule, line)])
-            # text proven fixed, listed by the switch: marked, with no path
+            # text proven fixed: no path
             self.assertIsNone(listed[(rule, line_of(PY, PY_LINES[(rule, "fixed")]))])
 
     def test_a_code_flow_only_for_a_path_of_request_input(self):
@@ -1645,16 +1665,14 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(by_line[(rule, line)]["flow"], {"verdict": "request", "trace": [
                 [source, PY.split("\n")[source - 1].strip()], [line, PY.split("\n")[line - 1].strip()]]})
             self.assertNotIn("flow", by_line[(rule, line_of(PY, PY_LINES[(rule, "unknown")]))])
-        listed = json.loads(run_cli("review", ".", "--min-severity", "info", "--include-fixed-text", "--json",
-                                    cwd=str(self.root)).stdout)
-        for rule in RULES:
-            (f,) = [f for f in listed["findings"] if (f["rule"], f["line"]) == (rule, line_of(PY, PY_LINES[(rule, "fixed")]))]
-            self.assertEqual(f["flow"], {"verdict": "fixed"})
+            self.assertEqual(by_line[(rule, line_of(PY, PY_LINES[(rule, "fixed")]))]["flow"], {"verdict": "fixed"})
 
-    def test_passport_prints_the_line(self):
-        out = run_cli("passport", str(self.root)).stdout
-        self.assertIn("not listed because the text was proven fixed", out)
-        self.assertIn("`--include-fixed-text` lists them", out)
+    def test_passport_counts_them(self):
+        # a passport has no such switch: it counts what a scan lists, the findings of fixed text among them
+        listed = json.loads(run_cli("scan", str(self.root), "--json").stdout)["findings"]
+        passport = json.loads(run_cli("passport", str(self.root), "--json").stdout)
+        self.assertEqual(passport["assessment"]["findings"]["major"], sum(f["severity"] == "major" for f in listed))
+        self.assertNotIn("--set-aside-fixed-text", run_cli("passport", str(self.root)).stdout)
 
 
 if __name__ == "__main__":

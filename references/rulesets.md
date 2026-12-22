@@ -61,17 +61,19 @@ same facts in `set_aside`:
 | findings over a per-file or per-rule limit you set (there is none by default) | drop `--max-per-file-rule`, `--max-per-rule` |
 | folders not read: dependencies, build output, caches | scan the folder by its path |
 | files over the size limit, or past the file limit | `--max-file-bytes`, `--max-files` |
-| Python SQL, command and code-execution findings whose text is proven fixed (`set_aside.flow_fixed`, per rule) | `--include-fixed-text` |
+| Python SQL, command and code-execution findings whose text is read as fixed (`set_aside.flow_fixed`, per rule), only with `--set-aside-fixed-text` | drop `--set-aside-fixed-text` |
 
 For SQL, command and code-execution findings (`JH104`, `JH103`, `JH102`)
 in Python files, the scan also follows how values move through each file. Where a value from an HTTP request reaches
 the text of the call, the finding's message names the lines it travels
 through and the JSON finding carries `extra.flow` (`verdict: "request"`
 and the trace). A call the patterns missed is not reported from the reading alone: judged on real code, such
-findings were too often wrong. A finding whose text is proven fixed is counted under `set_aside.flow_fixed` and not listed;
-`--include-fixed-text` lists it again with `extra.flow.verdict: "fixed"`.
-A finding the pattern already rates as a fixed literal stays listed. Values
-passed separately from the text do not take a finding off the list. The
+findings were too often wrong. Where the reading saw nothing but text written in the program itself, the finding stays
+listed at its rating, its message says so and that the reading can miss a way in, and the JSON finding carries
+`extra.flow.verdict: "fixed"`; a gate counts it like any other. `--set-aside-fixed-text` leaves such findings out and
+counts them under `set_aside.flow_fixed`.
+A finding the pattern already rates as a fixed literal says no more. Values
+passed separately from the text do not make it fixed. The
 reading covers one file at a time: a value that comes from another file is
 not followed, and the finding is reported as before. JavaScript and
 TypeScript findings are reported as before.

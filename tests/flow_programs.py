@@ -34,6 +34,7 @@ import _util  # noqa: F401  (puts scripts/ on the path)
 import jh_core
 import jh_flow
 import jh_flowcore
+import jh_flowwire
 import jh_pylower
 import jh_rules
 
@@ -714,13 +715,13 @@ READ = "the reading reads every program, and sees every call a run makes"
 FIXED = "a call the reading calls fixed is given nothing from outside, in any run"
 CHECKED = "a call given a text from outside as it came is not called sanitised or bound"
 REACHED = "a call a run makes is not said to be one no path reaches, unless code run from text changed what is held"
-ASIDE = "no finding is set aside on a line where a call of its kind is given something from outside"
-ONLY_LESS = "with the reading the scan lists no finding it does not list without, and rates none differently"
-COUNTED = "each finding of the patterns is listed or counted as set aside, and --include-fixed-text lists them all"
+MARKED = "no finding is said to hold fixed text on a line where a call of its kind is given something from outside"
+LISTED = "the scan lists the findings it lists without the reading, all of them and no other, and rates none differently"
+SET_ASIDE = "--set-aside-fixed-text leaves out the findings said to hold fixed text, no other, and counts them"
 ORDER = "the order of a program's definitions changes no proof"
 WORK = "a reading given less work is refused or proves no more, and one that did not finish proves nothing"
 SOURCES = "with no table of request sources no proof is wrong"
-MORE = (ASIDE, ONLY_LESS, COUNTED, ORDER, WORK, SOURCES)                     # those that take longer to hold
+MORE = (MARKED, LISTED, SET_ASIDE, ORDER, WORK, SOURCES)                     # those that take longer to hold
 CLAIMS = (READ, FIXED, CHECKED, REACHED) + MORE
 RULES = {"code": "JH102", "command": "JH103", "sql": "JH104"}
 PROOF = ("fixed", "high")
@@ -814,21 +815,17 @@ def check_scan(program, runs, tally, folder):
     outside = set((RULES[kind], line) for line, _column, kind, number in program.calls if number in runs.outside)
     without = scan(program.text, folder, reading=False)
     listed = scan(program.text, folder)
-    whole = scan(program.text, folder, include_fixed_text=True)
-    rated = dict((place(f), (f.severity, f.confidence, f.title)) for f in without.findings)
-    left = set(place(f) for f in listed.findings)
-    gone = [at for at in rated if at not in left]
-    tally.counts["findings of the patterns"] += len(rated)
-    tally.counts["findings set aside"] += len(gone)
-    for rule, line, column in gone:
-        tally.hold(ASIDE, (rule, line) not in outside, seed, "%s at line %d, column %d" % (rule, line, column))
-    tally.hold(ONLY_LESS, all(rated.get(place(f)) == (f.severity, f.confidence, f.title) for f in listed.findings), seed)
-    aside = listed.set_aside.get("flow_fixed") or {}
-    for rule in RULES.values():
-        tally.hold(COUNTED, sum(at[0] == rule for at in gone) == aside.get(rule, 0), seed,
-                   "%s: %d gone, %d counted" % (rule, sum(at[0] == rule for at in gone), aside.get(rule, 0)))
-    tally.hold(COUNTED, set(place(f) for f in whole.findings) == set(rated) and "flow_fixed" not in whole.set_aside, seed,
-               "with --include-fixed-text")
+    fewer = scan(program.text, folder, set_aside_fixed_text=True)
+    rated = [dict((place(f), (f.severity, f.confidence, f.title)) for f in got.findings) for got in (without, listed)]
+    tally.hold(LISTED, rated[0] == rated[1] and "flow_fixed" not in listed.set_aside, seed)
+    marked = set(place(f) for f in listed.findings if jh_flowwire.FIXED_NOTE in f.message)
+    tally.counts["findings of the patterns"] += len(rated[0])
+    tally.counts["findings said to hold fixed text"] += len(marked)
+    for rule, line, column in marked:
+        tally.hold(MARKED, (rule, line) not in outside, seed, "%s at line %d, column %d" % (rule, line, column))
+    gone = set(rated[1]) - set(place(f) for f in fewer.findings)
+    tally.hold(SET_ASIDE, gone == marked and dict(collections.Counter(at[0] for at in gone)) ==
+               (fewer.set_aside.get("flow_fixed") or {}), seed, "%d said to, %d gone" % (len(marked), len(gone)))
 
 
 def check_orders(program, said, tally):
