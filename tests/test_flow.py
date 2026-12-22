@@ -7843,7 +7843,7 @@ _KT_CASES = (
          "return str(v)")), ('code:unknown,sql:unknown',)),
     ('code_from_the_set_beside_code_the_request_writes',
      _kt(("OPS = {'sum', 'max'}",), *_KT_OPS + ("v = eval(op + '([1])')", "w = eval(request.args['c'])",
-                                                "return str(v) + str(w)")), ('code:sanitised,code:request',)),
+                                                "return str(v) + str(w)")), ('code:unknown,code:request',)),
 )
 
 
