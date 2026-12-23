@@ -1242,9 +1242,9 @@ class Bounds(unittest.TestCase):
             src = head + opener * n + "1" + closer * n + ";"
             if opener.startswith("else"):
                 src = "if (a) {} " + opener * n + "{ 1; }"
-            t0 = time.time()
+            t0 = time.process_time()
             r = analyse_js(src, "x.jsx")
-            self.assertLess(time.time() - t0, 20.0, opener)
+            self.assertLess(time.process_time() - t0, 20.0, opener)
             self.assertFalse(r.analysed, opener)
             self.assertTrue(r.reason.startswith("over a limit"), (opener, r.reason))
             self.assertNotIn("recursion", r.reason, opener)
@@ -1272,9 +1272,9 @@ class Bounds(unittest.TestCase):
                     + " }\n pool.query('SELECT ' + v%d);\n});\n" % (n - 1))
         times = {}
         for n in (400, 3200):
-            t0 = time.time()
+            t0 = time.process_time()
             r = analyse_js(make(n), "x.js")
-            times[n] = time.time() - t0
+            times[n] = time.process_time() - t0
             self.assertTrue(r.analysed, (n, r.reason))
             self.assertEqual([s.verdict for s in r.sinks if s.kind == "sql"], ["unknown"], n)
         self.assertLess(times[3200], 16 * max(times[400], 0.05), times)
@@ -1309,9 +1309,9 @@ class Bounds(unittest.TestCase):
         }
         for name, body in sorted(shapes.items()):
             code = EXPRESS + body
-            t0 = time.time()
+            t0 = time.process_time()
             r = analyse_js(code, name + ".js")
-            dt = time.time() - t0
+            dt = time.process_time() - t0
             self.assertLess(dt, 30.0, name)
             self.assertTrue(r.analysed or r.reason.startswith("over a limit"), (name, r.reason))
 
@@ -1742,9 +1742,9 @@ class FieldsOfObjects(unittest.TestCase):
         funcs = "".join("function r%d(o) { cp.execFileSync(o.k%d, []); }\n" % (i, i) for i in range(50))
         calls = " ".join("r%d(c);" % i for i in range(50))
         code = FIELDS_HEAD + funcs + posting("const c = {%s, t: req.body.t}; %s" % (fields, calls))
-        start = time.perf_counter()
+        start = time.process_time()
         r = analyse_js(code, "x.ts")
-        self.assertLess(time.perf_counter() - start, 20)
+        self.assertLess(time.process_time() - start, 20)
         self.assertTrue(r.analysed, r.reason)
         self.assertEqual({s.verdict for s in r.sinks}, {"fixed"})
 
@@ -1901,9 +1901,9 @@ class Sweep(unittest.TestCase):
                     data = fh.read(jh_flow.MAX_BYTES + 1)
             except OSError:
                 continue
-            t0 = time.time()
+            t0 = time.process_time()
             r = analyse_js(data, p)
-            dt = time.time() - t0
+            dt = time.process_time() - t0
             total += dt
             slowest = max(slowest, (dt, p))
             self.assertFalse(r.reason.startswith("internal"), (p, r.reason))

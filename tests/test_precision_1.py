@@ -378,9 +378,9 @@ class DynamicSql(unittest.TestCase):
         for line in ('    cur.execute("SELECT * FROM " + ' + " + ".join(["a"] * 4000) + ")\n",
                      '    cur.execute(f"SELECT * FROM {' + "x" * 50000 + '}")\n',
                      '    t = "' + "'" * 30000 + '"\n    cur.execute("SELECT * FROM " + t)\n'):
-            start = time.monotonic()
+            start = time.process_time()
             self.lines("def f(cur):\n" + line)
-            self.assertLess(time.monotonic() - start, 2.0)
+            self.assertLess(time.process_time() - start, 2.0)
 
 
 class AssertingHelpers(unittest.TestCase):

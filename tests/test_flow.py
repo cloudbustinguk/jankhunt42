@@ -3652,9 +3652,9 @@ class Bounds(unittest.TestCase):
                    + "    a7.append(request.args['q'])\n    conn.execute('select ' + a0[0])\n")
         for name, text in (("closures", closures), ("quoted", quoted), ("literals", literals), ("chain", chain),
                            ("fan", fan), ("methods", methods), ("aliases", aliases)):
-            start = time.perf_counter()
+            start = time.process_time()
             res = analyse_python(text)
-            self.assertLess(time.perf_counter() - start, 30, name)
+            self.assertLess(time.process_time() - start, 30, name)
             self.assertFalse(res.reason.startswith("internal:"), name + ": " + res.reason)
             if not res.analysed:
                 self.assertTrue(res.reason.startswith("over a limit:"), name + ": " + res.reason)
@@ -3666,9 +3666,9 @@ class Bounds(unittest.TestCase):
         code = "def f(xs):\n    a = b = c = d = e = ''\n" + "".join(
             "%sfor x%d in xs:\n" % ("    " * (i + 1), i) for i in range(depth)) + "    " * (depth + 1) + (
             "a, b, c, d, e = b + x0, c + a, d + b, e + c, a + d\n")
-        start = time.perf_counter()
+        start = time.process_time()
         res = analyse_python(code)
-        self.assertLess(time.perf_counter() - start, 30)
+        self.assertLess(time.process_time() - start, 30)
         if not res.analysed:
             self.assertTrue(res.reason.startswith("over a limit:"), res.reason)
 
@@ -3792,9 +3792,9 @@ class Time(unittest.TestCase):
             took = {}
             for kb in (10, 100):
                 text = generated(shape, kb)
-                start = time.perf_counter()
+                start = time.process_time()
                 res = analyse_python(text)
-                took[kb] = time.perf_counter() - start
+                took[kb] = time.process_time() - start
                 self.assertFalse(res.reason.startswith("internal:"), res.reason)
                 if not res.analysed:
                     self.assertTrue(res.reason.startswith(("over a limit:", "syntax error")), res.reason)

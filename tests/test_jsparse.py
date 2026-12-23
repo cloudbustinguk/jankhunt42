@@ -229,10 +229,10 @@ class Corpus(unittest.TestCase):
                 if stream:
                     tok = rng.choice(stream)
                     s = s[:tok.start] + tok.text * rng.choice((0, 2)) + s[tok.end:]
-                start = time.perf_counter()
+                start = time.process_time()
                 self.assertEqual("".join(x.text for x in js.tokens(s)), s)
                 tree = js.parse(s)
-                elapsed = time.perf_counter() - start
+                elapsed = time.process_time() - start
                 self.assertLess(elapsed, 1.0)
                 worst = max(worst, elapsed)
                 validate(self, tree, s)

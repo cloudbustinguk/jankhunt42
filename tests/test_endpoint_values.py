@@ -306,9 +306,9 @@ class SanitizerShapes(unittest.TestCase):
                      "password=" + ";a=" * 54000, 'user="' + '\\"' * 80000,
                      'password=a;x"' * 12000, '"x" password=a;b ' * 10000, "Server=db;password=a;" * 8000,
                      "postgres://" * 15000, "a://b:c" * 23000, '"' * 80000 + "password=a", "'a:b@" * 32000 + "tcp("):
-            t0 = time.perf_counter()
+            t0 = time.process_time()
             G.sanitize_text(line)
-            took = time.perf_counter() - t0
+            took = time.process_time() - t0
             self.assertLess(took, 5.0, "%r... took %.1fs" % (line[:12], took))
 
 
@@ -349,9 +349,9 @@ class EnvironmentNamesInEvidence(unittest.TestCase):
 
     def test_long_names_and_lines_cost_linear_time(self):
         for line in ("A_SECRET" * 20000, "A_SECRET=" * 18000, "X_TOKEN=abcd " * 12000, "A" * 160000 + "_TOKEN=abcd"):
-            t0 = time.perf_counter()
+            t0 = time.process_time()
             jh_core.redact_secrets(line)
-            took = time.perf_counter() - t0
+            took = time.process_time() - t0
             self.assertLess(took, 5.0, "%r... took %.1fs" % (line[:12], took))
 
 
