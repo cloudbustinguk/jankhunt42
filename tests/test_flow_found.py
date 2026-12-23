@@ -224,6 +224,161 @@ class AnEmptyWord(unittest.TestCase):
                 self.assertEqual(len(result.sinks), 1)
 
 
+ENUMS = """import enum
+import os
+import mylib
+from flask import Flask, request
+app = Flask(__name__)
+
+
+class Shade(enum.Enum):
+    A = 'x'
+
+
+class Text(str, enum.Enum):
+    A = 'x'
+
+
+class Says(enum.Enum):
+    A = 'x'
+
+    def __str__(self):
+        return request.args.get('a', '')
+
+    def title(self):
+        return request.args.get('a', '')
+
+
+class Base(object):
+    def __format__(self, spec):
+        return request.args.get('a', '')
+
+
+class Mixed(Base, enum.Enum):
+    A = 'x'
+
+
+class Ours(mylib.TextEnum):
+    A = 'x'
+
+
+class OursSays(mylib.TextEnum):
+    A = 'x'
+
+    def __str__(self):
+        return request.args.get('a', '')
+
+    def title(self):
+        return request.args.get('a', '')
+
+
+class Above(mylib.TextEnum):
+    pass
+
+
+class Below(Above):
+    A = 'x'
+
+
+class SaysAbove(Above):
+    def __format__(self, spec):
+        return request.args.get('a', '')
+
+
+class BelowSays(SaysAbove):
+    A = 'x'
+
+
+class Repo(mylib.Repo):
+    TABLE = 'orders'
+
+    def __init__(self, db):
+        self.db = db
+
+
+class Plain(object):
+    A = 'x'
+
+    def __str__(self):
+        return request.args.get('a', '')
+
+
+@app.route('/run')
+def run():
+"""
+
+
+class MembersOfAnEnum(unittest.TestCase):
+    """A member of an enum is an object of its class, not the text written there. It was taken for that text: a branch
+    that always runs counted as one that never does, and a command it makes counted as fixed text."""
+
+    def verdict(self, body):
+        result = jh_flow.analyse_python(ENUMS + body + "    return 'ok'\n", "app.py")
+        self.assertTrue(result.analysed, result.reason)
+        return result.sinks[-1].verdict
+
+    def test_a_member_is_not_equal_to_its_text(self):
+        for value in ("Shade.A", "str(Shade.A)", "f'{Shade.A}'", "' '.join([str(Shade.A)])", "Shade.A or 'x'", "str(Text.A)",
+                      "Mixed.A", "Ours.A", "str(Ours.A)", "f'{Ours.A}'", "Below.A", "str(Below.A)"):
+            for test in ("!= 'x'", "not in ('x', 'y')"):
+                with self.subTest(value=value, test=test):
+                    self.assertEqual(self.verdict(
+                        "    cmd = 'ls'\n    shade = %s\n    if shade %s:\n        cmd = request.args.get('b', '')\n"
+                        "    os.system(cmd + ' -l')\n" % (value, test)), "request")
+        self.assertNotEqual(self.verdict("    shade = Shade.A\n    os.system({'x': 'ls'}.get(shade, request.args.get('b', '')))\n"),
+                            "fixed")
+
+    def test_a_class_may_say_how_its_members_read(self):
+        for text in ("f'{Says.A}'", "str(Says.A)", "'%s' % Says.A", "'{}'.format(Says.A)", "Says.A.title()", "f'{Mixed.A}'",
+                     "f'{OursSays.A}'", "'ls %s' % OursSays.A", "OursSays.A.title()", "f'{BelowSays.A}'"):
+            with self.subTest(text=text):
+                self.assertNotEqual(self.verdict("    os.system(%s)\n" % text), "fixed")
+
+    def test_the_constants_of_other_classes_are_still_fixed(self):
+        for text in ("'ls ' + Repo.TABLE", "'ls ' + Repo(1).TABLE", "Repo.TABLE.upper()", "'ls ' + Plain.A", "f'ls {Plain.A}'"):
+            with self.subTest(text=text):
+                self.assertEqual(self.verdict("    os.system(%s)\n" % text), "fixed")
+
+
+NOTES = """import dataclasses
+import os
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@dataclasses.dataclass
+class Note(object):
+    a: str = 'x'
+    b: str = 'ls'
+    c: str = os.environ['X']
+
+
+def put(note, text):
+    note.b = text
+
+
+@app.route('/run')
+def run():
+    note = Note(%s)
+%s    os.system(str(note))
+    return 'ok'
+"""
+
+
+class TextOfADataClass(unittest.TestCase):
+    """An object of a data class reads as all its fields: its defaults, and what is stored later. It was judged by what
+    it was made from alone, so that a command was called checked though it held the request's text."""
+
+    def test_what_is_stored_later_counts(self):
+        for made in ("str(len(request.args.get('a', '')))", "', '.join('x' for _ in request.args.get('a', ''))"):
+            for stored in ("", "    note.b = request.args.get('b', '')\n", "    other = note\n    other.b = input()\n",
+                           "    put(note, request.args.get('b', ''))\n"):
+                with self.subTest(made=made, stored=stored):
+                    result = jh_flow.analyse_python(NOTES % (made, stored), "app.py")
+                    self.assertTrue(result.analysed, result.reason)
+                    self.assertIn(result.sinks[-1].verdict, ("unknown", "request"))
+
+
 class TheScan(unittest.TestCase):
     """What the faults did to a scan: a command a request can change was said to hold fixed text, and left out where
     --set-aside-fixed-text is given."""
