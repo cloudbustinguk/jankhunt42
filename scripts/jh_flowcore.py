@@ -110,6 +110,7 @@ TABLE_DEFAULTS = {
     "URL_PARAM_HANDLERS": frozenset(), "CLASS_ENTRY": {}, "ARG_DECORATORS": frozenset(), "FIELD_TYPES": {},
     "REQUEST_READERS": frozenset(), "PROPERTY_DECORATORS": frozenset(), "SHARED_OBJECTS": frozenset(),
     "BUFFERS": frozenset(), "TEXT_CLAUSE_METHODS": frozenset(), "PARTIALS": frozenset(), "CALLBACK_FUNCS": {},
+    "CALLS_BACK": frozenset(), "HANDS_BACK": {}, "LIVE_VIEWS": frozenset(), "SCOPE_DICTS": frozenset(),
     "CALLBACK_RESULTS": frozenset(),
     "CALLBACK_METHODS": {},
     "LETTER_KINDS": frozenset(("sql", "command")),
@@ -2980,10 +2981,29 @@ def _sym_texts(parts, js, parse):
     return tuple(sorted(set(texts)))
 
 
+def _keeps_test(aux):
+    """Is `aux` what a name keeps of a test (`ok = cmd in ALLOWED`; see _Engine.guarded)?"""
+    return type(aux) is tuple and len(aux) == 4 and aux[0] == "guard"
+
+
+def _same_aux(x, y):
+    """Do two values' `aux` say the same: a dict's keys, what a partial call was given, the parts of a text?"""
+    if x is y:
+        return True
+    if type(x) is not type(y):
+        return False
+    if type(x) is Val:
+        return same(x, y)
+    if isinstance(x, tuple):
+        return len(x) == len(y) and all(_same_aux(p, q) for p, q in zip(x, y))
+    return x == y
+
+
 def same(a, b, text=True):
     """Do two readings of one place say the same? (The lines of a trace, and what only a report shows, do not
     count: a loop is settled when nothing a verdict rests on changes.) `text` False: the fixed texts known of
-    them are not compared (the caller looks at them itself)."""
+    them are not compared (the caller looks at them itself). What a list or a dict holds is compared as deep as it
+    goes: a pair in a list, the class an element is, the keys of a dict."""
     if a is b:
         return True
     if (a.fixed != b.fixed or a.pure != b.pure or a.kind != b.kind or a.mut != b.mut or a.open != b.open
@@ -2994,24 +3014,20 @@ def same(a, b, text=True):
     if ta is not tb and not (isinstance(ta, str) and ta == tb):
         return False
     xa, xb = a.aux, b.aux
-    if text and xa is not xb and (type(xa) in _TEXTY or type(xb) in _TEXTY or type(xa) is _Sym
-                                  or type(xb) is _Sym) and xa != xb:
-        return False                # the very text is known on one path and not on the other (see decide)
+    if xa is not xb:
+        if type(xa) in _TEXTY or type(xb) in _TEXTY or type(xa) is _Sym or type(xb) is _Sym:
+            if text and xa != xb:
+                return False        # the very text is known on one path and not on the other (see decide)
+        elif not _same_aux(xa, xb):
+            return False
     if a.labels is not b.labels and not _same_labels(a.labels, b.labels):
         return False
     ia, ib = a.items, b.items
     if ia is not ib:
         if ia is None or ib is None or len(ia) != len(ib):
             return False
-        for i in range(len(ia)):
-            x, y = ia[i], ib[i]
-            if x is y:
-                continue
-            if x.fixed != y.fixed or x.pure != y.pure or x.kind != y.kind:
-                return False
-            if (x.aux if isinstance(x.aux, str) else None) != (y.aux if isinstance(y.aux, str) else None):
-                return False
-            if x.labels is not y.labels and not _same_labels(x.labels, y.labels):
+        for x, y in zip(ia, ib):
+            if x is not y and not same(x, y):
                 return False
     return True
 
@@ -6030,7 +6046,7 @@ class Facts(object):
     """Per variable (lists indexed by binding): how often and how it is bound and read. Per file: what could
     rebind a name or alter an object under the reader."""
     __slots__ = ("module", "counts", "nbind", "simple", "soft_binds", "imports", "last", "tl", "tr", "to",
-                 "blessed", "captured", "rebound", "every", "returns", "retnames", "madeby", "inloop", "lazy",
+                 "blessed", "captured", "at_once", "rebound", "every", "returns", "retnames", "madeby", "inloop", "lazy",
                  "home", "skind", "parent", "stars", "star_lines", "mod_imports", "dynamic", "reflect", "frames",
                  "evals", "attr_stores", "attr_count", "attr_dels", "attrs_seen", "attr_bases", "classified",
                  "strange", "attr_loads", "by_name", "names", "bscope", "priv", "tag_values", "consts", "funcs",
@@ -6055,6 +6071,7 @@ class Facts(object):
         self.to = [0] * n           # the changes through the name made in its own flow, and its return
         self.blessed = [0] * n      # reads the engine found to be harmless (an argument of a sink)
         self.captured = set()       # variables a function, class body or stored generator inside reads or binds
+        self.at_once = set()        # ids of the views (`d.values()`) that are gone through where they stand
         self.rebound = set()        # variables bound from a scope inside (global, nonlocal)
         self.every = {}             # for those: every value bound to it, joined
         self.returns = {}           # function scope -> dotted text of the calls it returns
@@ -6142,6 +6159,7 @@ def first_pass(module, t, max_work):
     simple_ids = set()
     aug_ids = set()
     eager = set()
+    at_once = facts.at_once
     kinds = [b.kind for b in module.bindings]
     stack = []
     push = stack.append
@@ -6162,14 +6180,33 @@ def first_pass(module, t, max_work):
             facts.rebound.add(b)
             facts.captured.add(b)
 
-    def read(node):
+    module_names = {}                   # name -> the module's variables so called
+    for b, name in enumerate(facts.names):
+        if bscope[b] == 0:
+            module_names.setdefault(name, []).append(b)
+    by_builtin = set()                  # names a built-in only reads, so long as it is the built-in
+    built_reads = []                    # the variables so read, once for each read
+
+    def read(node, builtin=False):
         if node.kind == "Name" and id(node) not in classified:
             classified.add(id(node))
+            if builtin:
+                by_builtin.add(id(node))
 
     def own(node):
         if node.kind == "Name" and id(node) not in classified:
             classified.add(id(node))
             owns.add(id(node))
+
+    def used_up(it):
+        """`it` is gone through where it stands: a view of a dict there shows what the dict holds now."""
+        if it.kind == "Call":
+            f = it.func
+            if f.kind == "Member" and f.name in t.LIVE_VIEWS:
+                at_once.add(id(it))
+            elif f.kind == "Name" and f.binding is None and (f.id in t.LAZY_BUILTINS or f.id in t.MAPPING_BUILTINS):
+                for a in it.args:
+                    used_up(a.value)
 
     def lazy_read(it, consumer_ok=True):
         # `for x in enumerate(xs)`: the loop consumes it where it stands, so xs is only read; and so does
@@ -6188,7 +6225,7 @@ def first_pass(module, t, max_work):
                     return
             for a in args:
                 if not a.spread:
-                    read(a.value)
+                    read(a.value, True)
 
     def block(stmts, sid, loop):
         # the single assignments of an unpacked target follow the assignment of their temporary
@@ -6276,18 +6313,31 @@ def first_pass(module, t, max_work):
                             cut = True
                         s = parent[s]
                     tl[b] += 1
+                    if skind[top] == "class" and name in module_names:
+                        # a class body binds the name too, but perhaps not yet here: then this is the module's
+                        for m in module_names[name]:
+                            tl[m] += 1
+                        facts.rebound.add(b)
+                        facts.captured.add(b)
                     if id(node) in classified:
                         if id(node) in owns:
                             if not cut:
                                 to[b] += 1
                         else:
                             tr[b] += 1
+                            if id(node) in by_builtin:
+                                built_reads.append(b)
                     if cut:
                         facts.captured.add(b)
             elif b is not None:
                 stored.add(id(node))
                 if id(node) in aug_ids:
                     bind(b, sid, True, True, node.line)
+                    if skind[bscope[b]] == "class":
+                        # `NAMES += more` in a class body, where the class has no such name yet: Python takes the
+                        # module's list, adds to it as it stands, and calls it the class's too
+                        for m in module_names.get(facts.names[b], ()):
+                            tl[m] += 1
                 else:
                     bind(b, sid, loop, id(node) in simple_ids, node.line)
             else:
@@ -6376,16 +6426,19 @@ def first_pass(module, t, max_work):
                     elif f.id == "getattr":
                         facts.by_name = True
                 if f.id in t.READONLY_BUILTINS:
+                    back = t.HANDS_BACK.get(f.id, _BIG) if len(pos) > 1 or any(star) else _BIG
                     for i, a in enumerate(pos):
-                        if star[i]:
-                            continue
+                        used_up(a)
+                        if star[i] or i >= back:
+                            continue            # (`max(xs, ys)` hands one of them back: another name for it)
                         if a.kind == "Name":
                             if f.binding is None:
-                                read(a)
+                                read(a, True)
                         elif a.kind == "Call":
                             lazy_read(a, f.binding is None)
             elif f.kind == "Member" and f.name == "join" and f.obj.kind == "Const":
                 for i, a in enumerate(pos):
+                    used_up(a)
                     if not star[i]:
                         lazy_read(a)
             elif f.kind == "Member":
@@ -6396,6 +6449,9 @@ def first_pass(module, t, max_work):
                         read(v)
                     elif f.name in t.OWN_MUTATORS:
                         own(v)
+                if f.name in t.OWN_MUTATORS or f.name == "join":
+                    for a in pos:
+                        used_up(a)
                 if t.MERGE_FUNCS and plain:
                     text = dotted(f)
                     root = f
@@ -6408,12 +6464,14 @@ def first_pass(module, t, max_work):
                     read(args[0].value)
             for a in args:
                 if a.spread:
+                    used_up(a.value)
                     read(a.value)               # *name, **name: its items are copied out
                 push((a.value, sid, loop, 0))
             push((f, sid, loop, 0))
             continue
         if K == "Compare":
             if node.op == "in" or node.op == "notin":
+                used_up(node.right)
                 read(node.right)
             if node.right.kind == "Const":
                 read(node.left)
@@ -6438,6 +6496,7 @@ def first_pass(module, t, max_work):
                 push((c, sid, loop, 0))
             continue
         elif K == "Spread" or K == "FormatValue":
+            used_up(node.value)
             read(node.value)
         elif K == "Entry":
             if node.spread:
@@ -6496,6 +6555,8 @@ def first_pass(module, t, max_work):
                 lazy.add(cs)
             first = True
             for g in node.clauses:
+                if cs not in lazy:
+                    used_up(g.iter)
                 read(g.iter)
                 lazy_read(g.iter)
                 push((g.iter, sid if first else cs, True, 0))
@@ -6508,6 +6569,7 @@ def first_pass(module, t, max_work):
             push((node.elt, cs, True, 0))
             continue
         elif K == "For":
+            used_up(node.iter)
             read(node.iter)
             lazy_read(node.iter)
             if node.target is not None:
@@ -6659,6 +6721,9 @@ def first_pass(module, t, max_work):
                 facts.strange = True
         for c in jh_ir.children(node):
             push((c, sid, loop, 0))
+    if any(wide >= STAR_BUILTINS for _line, _base, wide in facts.star_lines):
+        for b in built_reads:           # (`from lib import *` may have brought a `list` that changes what it is given)
+            tr[b] -= 1
     return facts
 
 
@@ -6926,7 +6991,8 @@ _NO_CTOR_BASES = frozenset(("builtins.object", "typing.Generic", "typing_extensi
 
 class Class(object):
     __slots__ = ("name", "node", "scope", "kind", "bases", "subs", "members", "fields", "exotic", "replaced",
-                 "escaped", "paths", "raw_init", "objbases", "odd_base")
+                 "escaped", "listed", "paths", "raw_init", "objbases", "odd_base", "quiet_bases",
+                 "deco_refs", "base_refs")
 
     def __init__(self, name, node):
         self.name = name
@@ -6940,10 +7006,14 @@ class Class(object):
         self.exotic = False         # a metaclass or another class keyword: attribute lookup is not modelled
         self.replaced = False       # under a decorator that may hand back something else
         self.escaped = False        # it, or an instance of it, was handed to a call that is not read
+        self.listed = False         # it was in something that was (a table of routes, say): see _Engine.hold
         self.paths = ()             # the routes it was registered under: a path, or ("re", pattern)
         self.raw_init = False       # a class keyword says its constructor checks nothing (RAW_INIT_KEYWORDS)
         self.objbases = 0           # of the bases from elsewhere, those that are the language's own `object`
         self.odd_base = False       # a base from elsewhere that is not one of ENUM_STANDARD_BASES
+        self.quiet_bases = 0        # of the bases from elsewhere, those that store nothing they are not handed
+        self.deco_refs = ()         # what each decorator is, as a canonical dotted name (None: not known)
+        self.base_refs = ()         # ... and each base from elsewhere
 
     def member(self, name):
         """(value, class it was found in) for a class attribute, as Python's own lookup finds it; None when
@@ -8233,7 +8303,8 @@ def _written(st, stop):
 # temporaries here, so the evaluation of an instruction never branches.
 #
 #   ("expr", e)                       evaluate
-#   ("set", temp, e, how)             temp = e; how "or": one of several a name may hold (see ev of and/or)
+#   ("set", temp, e, how)             temp = e; how "or": one of several a name may hold (see ev of and/or); how "kept":
+#                                     as it is now, whatever comes after (see ORDER)
 #   ("walrus", node, e)               an assignment expression's binding
 #   ("assign", node, value, targets)  an Assign with its parts flattened
 #   ("ret", node, e) ("raise", node, e, cause) ("del", node, targets)
@@ -8260,6 +8331,11 @@ _KEEPS_WHOLE = frozenset(("Const", "Name", "This", "Super", "Member", "Index", "
                           "AssignExpr", "Sequence", "List", "Tuple", "Set", "Dict", "Comprehension", "Await",
                           "Function", "Class", "Compare", "Require", "Unknown", "Inner"))
 _OPAQUE = frozenset(("Function", "Class"))
+# What may change something else while it is worked out; and what makes a new list or dict that nothing else holds
+_STIRS = frozenset(("Call", "AssignExpr", "Await", "Yield", "TaggedTemplate", "Element", "Unknown"))
+_WRITTEN_OUT = frozenset(("List", "Tuple", "Set", "Dict"))
+_NO_NAMES = frozenset()
+_WEIGHT_NONE = (0, False, _NO_NAMES)
 
 
 class Block(object):
@@ -8393,14 +8469,20 @@ class _Builder(object):
 
     def needs(self, e):
         """Does `e` hold control flow of its own? 0 no, 1 yes, 2 yes and it binds a name."""
+        return self.weigh(e)[0]
+
+    def weigh(self, e):
+        """(what needs() says of `e`, whether working it out may change something else, the variables it binds)"""
         k = e.kind
         if k == "Name" or k == "Const":
-            return 0
+            return _WEIGHT_NONE
         memo = self.flow
         got = memo.get(id(e))
         if got is not None and got[0] is e:
             return got[1]
         out = 0
+        stirs = False
+        binds = _NO_NAMES
         todo = [e]
         push = todo.append
         steps = 0
@@ -8409,11 +8491,14 @@ class _Builder(object):
             n = todo.pop()
             steps += 1
             k = n.kind
+            if k in _STIRS or k == "UnaryOp" and n.op == "delete":
+                stirs = True
             if k in _FLOW_KINDS:
-                out = 1
+                out = out or 1
                 if k == "AssignExpr":
                     out = 2
-                    break
+                    if n.target.kind == "Name":
+                        binds = binds | {n.target.binding}
             elif k in _OPAQUE:
                 for d in n.decorators:
                     push(d)
@@ -8434,8 +8519,44 @@ class _Builder(object):
                         if isinstance(item, node):
                             push(item)
         self.eng.work += steps
-        memo[id(e)] = (e, out)          # (with the node: an identity is only its own while it lives)
+        got = (out, stirs, binds)
+        memo[id(e)] = (e, got)          # (with the node: an identity is only its own while it lives)
+        return got
+
+    # ORDER. What holds control flow is taken out of an expression, into blocks that run before what is left of it. So
+    # what stands to the left of it (`xs[0]` in `xs[0] + (xs.pop(0) or "")`) is worked out first and kept in a temporary:
+    # when the part taken out may change what it is worth, or when it may itself change what that part reads.
+
+    def to_keep(self, kids):
+        """For each of `kids`, which are worked out in this order: None, or the variables bound by what is taken out after
+        it, when it has to be kept."""
+        out = [None] * len(kids)
+        taken = stirs = False
+        names = _NO_NAMES
+        for i in range(len(kids) - 1, -1, -1):
+            flow, stir, binds = self.weigh(kids[i])
+            if taken and (stirs or stir):
+                out[i] = names
+            if flow:
+                taken = True
+                stirs = stirs or stir
+                names = names | binds
         return out
+
+    def steady(self, c, names, chain):
+        """Does `c`, a name or (`chain`) a member reached from one, stand for the same thing after `names` are bound?"""
+        while chain and c.kind == "Member":
+            c = c.obj
+        return c.kind in ("This", "Super") or c.kind == "Name" and c.binding not in names
+
+    def kept_now(self, c, names, chain):
+        """`c` as it is now, whatever happens after."""
+        if c.kind in ("Const", "Function", "Unknown") or self.steady(c, names, chain):
+            return c                    # (a name goes on standing for the same list, and what that holds is read later)
+        t = self.temp(c)
+        self.eng.stands[t] = c
+        self.emit(("set", t, c, "kept"))
+        return self.tname(t, c)
 
     def flat(self, e):
         """`e` with its inner control flow moved into blocks before it; what is left evaluates in one go."""
@@ -8472,11 +8593,19 @@ class _Builder(object):
         if K in _OPAQUE:
             return e                    # its decorators and defaults are flattened where it is defined
         # any other node: the same node over flattened children, in the order they are evaluated
+        kids = []
+        for value in e.f.values():
+            for item in value if isinstance(value, list) else (value,):
+                if isinstance(item, jh_ir.Node):
+                    if item.kind in jh_ir.PART:
+                        kids.extend(x for x in item.f.values() if isinstance(x, jh_ir.Node))
+                    else:
+                        kids.append(item)
+        keep = iter(self.to_keep(kids))
         fields = {}
-        binds_later = self.needs(e) == 2
         for name, value in e.f.items():
             if isinstance(value, jh_ir.Node):
-                fields[name] = self.flat_child(value, binds_later and name != "func")
+                fields[name] = self.flat_child(value, next(keep), "callee" if name == "func" else None)
             elif isinstance(value, list):
                 out = []
                 for item in value:
@@ -8484,26 +8613,33 @@ class _Builder(object):
                         out.append(item)
                     elif item.kind in jh_ir.PART:
                         sub = {}
+                        spread = "spread" if item.f.get("spread") else None
                         for pn, pv in item.f.items():
-                            sub[pn] = self.flat_child(pv, binds_later) if isinstance(pv, jh_ir.Node) else pv
+                            sub[pn] = self.flat_child(pv, next(keep), spread) if isinstance(pv, jh_ir.Node) else pv
                         out.append(jh_ir.Node(item.kind, item.line, item.col, item.end_line, item.end_col, **sub))
                     else:
-                        out.append(self.flat_child(item, binds_later))
+                        out.append(self.flat_child(item, next(keep)))
                 fields[name] = out
             else:
                 fields[name] = value
         return jh_ir.Node(K, e.line, e.col, e.end_line, e.end_col, **fields)
 
-    def flat_child(self, c, hold):
-        """A child of a node being flattened. `hold`: something after it binds a name, so what it is worth
-        now is kept in a temporary."""
-        if self.needs(c):
-            return self.flat(c)
-        if hold and c.kind not in ("Const", "Function", "Unknown"):
-            t = self.temp(c)
-            self.emit(("set", t, c, None))
-            return self.tname(t, c)
-        return c
+    def flat_child(self, c, names, how=None):
+        """A child of a node being flattened. `names`: see to_keep. `how`: "callee", what a call calls (of a method, the
+        object is what is worked out here); "spread", a list whose elements are read here."""
+        if how == "callee" and c.kind == "Member" or c.kind == "Spread":
+            part, how = ("value", "spread") if c.kind == "Spread" else ("obj", how)
+            inner = c.f[part]
+            got = self.flat_child(inner, names, how)
+            return c if got is inner else jh_ir.Node(c.kind, c.line, c.col, c.end_line, c.end_col, **dict(c.f, **{part: got}))
+        got = self.flat(c)
+        if names is None:
+            return got
+        if how == "spread" and got.kind == "Name":
+            t = self.temp(got)
+            self.emit(("set", t, got, "kept"))
+            return self.tname(t, got)
+        return self.kept_now(got, names, how == "callee" or not self.eng.t.MEMBER_IS_ITEM)
 
     def flat_bool(self, e):
         t = self.temp(e)
@@ -8563,8 +8699,9 @@ class _Builder(object):
         if i + 1 < len(e.clauses):
             self.clause(e, i + 1, acc)
         else:
-            key = self.flat(e.key) if e.key is not None else None
-            self.emit(("add", e, acc, self.flat(e.elt), key))
+            pair = [x for x in (e.key, e.elt) if x is not None]
+            pair = [self.flat_child(x, names) for x, names in zip(pair, self.to_keep(pair))]
+            self.emit(("add", e, acc, pair[-1], pair[0] if e.key is not None else None))
         self.cur.succ.append(head)
         self.cur = done
 
@@ -8632,15 +8769,36 @@ class _Builder(object):
             return                      # a constant standing alone (a docstring) does nothing
         self.emit(("expr", self.flat(node.value)))
 
-    def flat_target(self, t):
-        if t.kind == "Name" or not self.needs(t):
+    def flat_target(self, t, names=None):
+        """The place a store goes to. `names`: see to_keep. What is stored in stays the name it is (`xs[(n := 0)] = v`): a
+        store to a temporary would not be seen in it."""
+        if t.kind == "Name" or names is None and not self.needs(t):
             return t
-        return self.flat(t)
+        if t.kind != "Index":
+            return self.flat(t)
+        own = self.to_keep([t.obj, t.key])[0]
+        before = names if own is None else own if names is None else names | own
+        obj = self.flat_child(t.obj, before)
+        return jh_ir.Node("Index", t.line, t.col, t.end_line, t.end_col, **dict(t.f, obj=obj, key=self.flat_child(t.key, names)))
 
     def s_Assign(self, node):
-        value = self.flat(node.value)
-        targets = [self.flat_target(t) for t in node.targets]
-        self.emit(("assign", node, value, targets))
+        if node.aug is None:            # the value, then where each target is
+            keep = self.to_keep([node.value] + node.targets)
+            value = self.flat_child(node.value, keep[0])
+            self.emit(("assign", node, value, [self.flat_target(t, names) for t, names in zip(node.targets, keep[1:])]))
+            return
+        # `x op= v`: where `x` is, what it holds, then `v`
+        t = node.targets[0]
+        names = self.to_keep([t, node.value])[0]
+        target = self.flat_target(t, names)
+        if names is None or self.steady(t, names, True):
+            self.emit(("assign", node, self.flat(node.value), [target]))
+            return
+        old = self.temp(t)
+        self.emit(("set", old, target, "kept"))
+        at = (node.line, node.col, node.end_line, node.end_col)
+        made = jh_ir.Node("Derived", *at, sources=[self.tname(old, t), self.flat(node.value)], why="changed on the way")
+        self.emit(("assign", jh_ir.Node("Assign", *at, targets=node.targets, value=made, aug=None, decl=None), made, [target]))
 
     def s_Delete(self, node):
         self.emit(("del", node, [self.flat_target(t) for t in node.targets]))
@@ -9505,6 +9663,14 @@ class _Engine(object):
         self.field_ids = {}             # attribute name -> place of each store of it that was read
         self.typed_ids = {}             # ... of those, the stores made on an instance of a class of this file
         self.shifted = {}               # id of a `fn.call(...)` node -> the call of `fn` it stands for
+        self.held = {}                  # (id of a class, is it the class itself?) -> the class: it, or an object of it,
+                                        # was put into a list, a dict, a field (see hold)
+        self.carried = False            # something that may hold objects went where the reading does not follow
+        self.given_out = set()          # ids of the functions that did (whoever calls one has what it hands back)
+        self.reads_own = False          # a class of the file has a `__getattribute__` (see says_itself)
+        self.unseen_reads = set()       # variables read where the facts did not count it (see read_unseen)
+        self.keeps_memo = {}            # text run as code -> the names it reads as they are (see text_keeps)
+        self.stored_unseen = {}         # id of a class -> (what this rests on, the answers): see filled_in
         self.wild = None                # every value stored under an attribute name worked out at run time
         self.fields_open = False        # an attribute of an object no class is known for was stored under a
                                         # name worked out at run time: no attribute is proved what it holds
@@ -9534,12 +9700,15 @@ class _Engine(object):
         self.fpass_to = {}              # such a parameter -> [(id of the name node, its variable)]
         self.graphs = {}
         self.flowmemo = {}
+        self.stands = {}                # a temporary that keeps what a part of an expression was worth -> that part
         self.folding = t.FOLDING        # how a test of fixed values is worked out (see decide), or None
         self.cmemo = {}                 # variable -> the value that assignment gives it, or _NOC
         self.awaited_node = None        # the call an `await` is right around, while it is read (see proves_now)
         self.into_name = None           # the value an assignment to one variable is reading (see call)
         self.ntemp = 0
         self.loop_before = {}
+        self.kept_tests = {}            # variable -> the names that keep an answer to a test of it (see forget_tests)
+        self.loop_held = {}             # a loop -> what it goes through, and what that held when it began (see i_next)
         self.loop_cnt = {}              # place of a loop -> what it iterates (see counted_in)
         self.cargs = {}
         self.queue = None
@@ -9584,6 +9753,18 @@ class _Engine(object):
     def new_temp(self, at, scope):
         self.ntemp -= 1
         return self.ntemp
+
+    def meant(self, node):
+        """`node`, or the part of the program a temporary was made for (see ORDER)."""
+        while node.kind == "Name" and node.binding in self.stands:
+            node = self.stands[node.binding]
+        return node
+
+    def as_written(self, f):
+        """`f`, what a call calls, with the object of a method as the program writes it."""
+        if f.kind == "Member" and self.meant(f.obj) is not f.obj:
+            return jh_ir.Node("Member", f.line, f.col, f.end_line, f.end_col, **dict(f.f, obj=self.meant(f.obj)))
+        return f
 
     def ref_val(self, name, star=False):
         key = (name, star)
@@ -9686,9 +9867,12 @@ class _Engine(object):
         if v.fixed or v.pure or v.items is not None or v.ectx is not None:
             v = v.but(fixed=False, items=None, open=False, pure=False)
         if b is not None and b in self.facts.rebound:
-            e = self.facts.every.get(b)         # a scope inside binds it too: what it was ever given
-            if e is not None and e.labels:
-                v = v.but(labels=merge_labels(v.labels, e.labels))
+            # a scope inside binds it too: it holds one of all it was ever given, of whatever class or kind (what
+            # is not known yet is told once that scope is read)
+            e = self.facts.every.get(b)
+            v = join(v, e) if e is not None else Val(labels=v.labels)
+            if v.fixed or v.pure or v.items is not None or v.ectx is not None:
+                v = v.but(fixed=False, items=None, open=False, pure=False)
         return self.unbox(v) if v.box is not None else v
 
     def unwritten(self, v, depth):
@@ -9958,12 +10142,22 @@ class _Engine(object):
             got = self.cargs[id(node)]
         return got[2]
 
-    def bless(self, node):
+    def read_unseen(self, b):
+        """Variable `b` is read where the facts did not count it (`locals()['x']`): a container it holds may have
+        another name from here on."""
+        if b not in self.unseen_reads:
+            self.unseen_reads.add(b)
+            self.facts.tl[b] += 1
+            self.heap.gen += 1
+
+    def bless(self, node, named=True):
         """The arguments of a call that only reads them (a sink, a logger): a container named there stays its
-        name's own."""
+        name's own. (`named`: those handed over by name too; `dict(a=xs)` keeps the very list.)"""
         classified = self.facts.classified
         blessed = self.facts.blessed
         for arg in node.args:
+            if arg.name is not None and not named:
+                continue
             a = arg.value
             if a.kind == "Name" and a.binding is not None and a.binding >= 0 and id(a) not in classified \
                     and not arg.spread:
@@ -10030,10 +10224,14 @@ class _Engine(object):
         if b < 0:
             return v if v is not None else UNKNOWN
         if v is not None:
-            if v.fixed or v.pure or v.items is not None or v.box is not None:
+            if v.fixed or v.pure or v.items is not None or v.box is not None or b in self.facts.rebound:
+                if b in self.facts.rebound and self.facts.skind[self.facts.bscope[b]] == "class":
+                    self.hold(self.module_name_of(node))        # (or, bound on some paths only, the module's: see below)
                 return self.settle(b, v, True)
             return v
         facts = self.facts
+        if facts.skind[facts.bscope[b]] == "class":
+            return self.module_name_of(node)    # not bound yet in the class body: the module's, or the built-in
         h = facts.home[facts.bscope[b]]
         if h in self.homes:
             return UNKNOWN                      # a variable of this flow that is not bound on this path
@@ -10061,6 +10259,13 @@ class _Engine(object):
             return self.ref_val(imp) if imp is not None else UNKNOWN
         return UNKNOWN
 
+    def module_name_of(self, node):
+        """What the module's variable of the name `node` holds, or the built-in of that name."""
+        m = self.modnames.get(node.id)
+        if m is None:
+            return self.unbound(node.id, node.line)
+        return self.lookup(jh_ir.Node("Name", node.line, node.col, node.end_line, node.end_col, id=node.id, binding=m))
+
     def star_after(self, since, line, other, need):
         """Whether a Python star import that may bind as much as `need` (STAR_BUILTINS, STAR_ANY), after line
         `since` (and not of module `other`), has run by the time `line` reads a name (from inside a function: at
@@ -10086,6 +10291,12 @@ class _Engine(object):
         self.setk(b, v)
         if b < 0:
             return
+        if b in self.kept_tests:
+            self.forget_tests(b)
+        aux = v.aux
+        if _keeps_test(aux):
+            for n, _k, _was in aux[1] + aux[2]:
+                self.kept_tests.setdefault(n, set()).add(b)
         if self.has_paths:
             keys = self.paths.get(b)
             if keys:
@@ -10105,6 +10316,14 @@ class _Engine(object):
                 self.mod_final[b] = v
         elif b in facts.captured:
             self.every(b, v)
+
+    def forget_tests(self, b):
+        """Variable `b` is bound anew: what was tested before and kept in a name (`ok = cmd in ALLOWED`) says nothing of
+        what it holds now, whatever that looks like."""
+        for flag in self.kept_tests[b]:
+            v = self.st.get(flag)
+            if v is not None and _keeps_test(v.aux):
+                self.setk(flag, v.but(aux=v.aux[3]))
 
     def every(self, b, v):
         every = self.facts.every
@@ -10600,7 +10819,8 @@ class _Engine(object):
     def i_set(self, ins):
         v = self.eval(ins[2])
         if ins[3] is not None and v.mut and (v.fixed or v.items is not None) and \
-                not (ins[2].kind == "Dict" and _keyed(v)) and not self.made_here(ins[2], v):
+                not (ins[2].kind == "Dict" and _keyed(v)) and not self.made_here(ins[2], v) and \
+                not (ins[3] == "kept" and ins[2].kind in _WRITTEN_OUT):
             # one of several things the name may hold (a dict written out here is made here, and nothing else
             # holds it: kept key by key, for what the paths meet in, q02)
             v = v.but(fixed=False, items=None, open=False)
@@ -11139,6 +11359,7 @@ class _Engine(object):
         v = self.eval(ins[3])
         self.setk(ins[2], v)
         self.loop_cnt[_k(node)] = v         # see counted_in
+        self.loop_held[_k(node)] = tuple((x, self.peek(x)) for x in self.gone_through(node.iter))       # see i_next
         if node.kind == "For":
             it = node.iter
             if it.kind == "Name" and it.binding is not None:
@@ -11149,8 +11370,30 @@ class _Engine(object):
         it = self.st.get(ins[2])
         if it is None:
             it = UNKNOWN
+        elif it is not UNKNOWN:
+            # what the body puts into the very list is met in a later round (`for x in queue: queue.extend(...)`)
+            was = self.loop_held.get(_k(node), ())
+            now = [self.peek(x) for x, _v in was]
+            if not all(same(v, w) for v, (_x, w) in zip(now, was)):
+                labels = it.labels
+                for v in now:
+                    labels = merge_labels(labels, v.labels)
+                it = Val(it.fixed and all(v.fixed and v.mut < 2 for v in now), labels, pure=it.pure and all(v.pure for v in now))
         if node.target is not None:
             self.bind_iter(node.target, it, node.line if node.kind == "For" else node.iter.line)
+
+    def gone_through(self, it, depth=0):
+        """What a loop over `it` goes through itself, not a copy of what it held when the loop began: the names and
+        attributes that hold it."""
+        if it.kind != "Call":
+            return [it] if it.kind == "Member" or it.kind == "Name" and it.binding is not None else []
+        f = it.func
+        if f.kind == "Member":
+            return self.gone_through(f.obj, depth) if f.name in self.t.LIVE_VIEWS and not it.args else []
+        if f.kind == "Name" and f.binding is None and depth < 4 and (
+                f.id in self.t.LAZY_BUILTINS or f.id in self.t.MAPPING_BUILTINS):
+            return [x for a in it.args for x in self.gone_through(a.value, depth + 1)]
+        return []
 
     def bind_iter(self, target, it, line):
         aux = it.aux
@@ -11249,8 +11492,10 @@ class _Engine(object):
                 mode = "suppress"
             elif isinstance(fv.obj, Func):
                 mode = self.gen_manager(fv.obj)
-        if mode is None and isinstance(v.typ, Class) and v.aux != "maybe":
-            mode = self.class_manager(v.typ, node.is_async, v.aux is _SUB)
+        if mode is None and isinstance(v.typ, Class):
+            got = self.class_manager(v.typ, node.is_async, v.aux is _SUB)
+            if v.aux != "maybe" or got == "suppress":
+                mode = got                  # (an object that may be of a class that swallows may swallow)
         if ins[5] or wr.mode == "keep":
             new = mode
         elif mode == "keep":
@@ -11287,8 +11532,7 @@ class _Engine(object):
         out), else "suppress" (it may be caught there and not raised again); None for any other function."""
         dec = False
         for d in fi.node.decorators:
-            text = dotted(d.func if d.kind == "Call" else d)
-            ref = self.static_ref(text) if text is not None else None
+            ref = self.written_ref(d.func if d.kind == "Call" else d)
             if isinstance(ref, str) and ref in self.t.MANAGER_DECORATORS:
                 dec = True
             elif ref not in self.t.TRANSPARENT_DECORATORS:
@@ -11728,6 +11972,7 @@ class _Engine(object):
     def i_add(self, ins):
         node = ins[1]
         e = self.eval(ins[3])
+        self.hold(e)
         if ins[4] is not None:
             k = self.eval(ins[4])
             e = Val(k.fixed and e.fixed, merge_labels(k.labels, e.labels), mut=max(k.mut, e.mut),
@@ -11814,9 +12059,7 @@ class _Engine(object):
         if base.aux != "maybe":
             c = base.typ if isinstance(base.typ, Class) else (base.obj if isinstance(base.obj, Class) else None)
         if c is not None:
-            if not c.escaped:
-                c.escaped = True
-                self.heap.gen += 1
+            self.let_go(c)
         elif not self.fields_open:
             self.fields_open = True
             self.heap.gen += 1
@@ -11944,6 +12187,50 @@ class _Engine(object):
             return
         self.expose(v)
         self.written_unseen(v)
+
+    def hold(self, v):
+        """`v` is put into a list, a dict, a field, or handed back by a function that is itself handed on: whoever
+        has that has the object too."""
+        c = v.typ if isinstance(v.typ, Class) else v.obj
+        if isinstance(c, Class) and (id(c), c is v.obj) not in self.held:
+            self.held[(id(c), c is v.obj)] = c
+            if self.carried:
+                self.let_go(c, c is v.obj)
+
+    def put_away(self, into, v):
+        """`v` is stored in `into`: where that is not something this file made, or is an object a library has or whose
+        class has a base from elsewhere, `v` is where the reading does not follow (`lib.jobs[name] = job`)."""
+        if isinstance(into.typ, Class):
+            if self.filled_in(into.typ, True):
+                self.carry((v,))
+        elif into.box is None and into.items is None and into.obj is None and into.kind not in _CONTAINERS:
+            self.carry((v,))
+
+    def let_go(self, c, table=False):
+        """An object of `c`, or the class, is where the reading does not follow: whoever has it may call its methods
+        with anything, and store to its fields. (A class in a list or a dict, `table`, is most often one a framework's
+        table names: it calls the methods with what the table says. The fields are open all the same.)"""
+        if table:
+            if not c.listed:
+                c.listed = True
+                self.heap.gen += 1
+        elif not c.escaped:
+            c.escaped = True
+            self.heap.gen += 1
+
+    def carry(self, values):
+        """`values` went where the reading does not follow: with any that may hold objects, all of those that were ever
+        put into something may have gone (which is in which is not kept)."""
+        for v in values:
+            if isinstance(v.obj, Func):
+                self.given_out.add(id(v.obj))
+                self.hold(v.obj.ret)
+        if not self.carried and any(
+                v is UNKNOWN or v.box is not None or v.items is not None or v.obj is not None or v.typ is not None
+                or v.kind in _CONTAINERS or (v.kind is None and not v.fixed) for v in values):
+            self.carried = True
+            for (_c, table), c in list(self.held.items()):
+                self.let_go(c, table)
 
     def escape(self, v, depth=0):
         """`v` was handed to code that may store anything into it: its container is read as a whole."""
@@ -12472,6 +12759,7 @@ class _Engine(object):
                     self.escaped(None, v)       # a variable whose value escapes
                 self.set_name(target.binding, v, line)
             return
+        self.hold(v)
         if self.elem_refs and not self.ghost:
             self.elem_store(target)
         if self.has_guards:
@@ -12504,6 +12792,7 @@ class _Engine(object):
                         self.setk(k, UNKNOWN)
         if T == "Member":
             base = self.eval(target.obj)
+            self.put_away(base, v)
             a = target.name
             if base.ref is not None and base.ref in self.t.ENV_OBJECTS:
                 self.env_store(target, base, v)
@@ -12560,6 +12849,7 @@ class _Engine(object):
         elif T == "Index":
             sl = target.key
             cut = sl.kind == "Derived"          # a slice, or a key the front end could not put otherwise
+            self.put_away(self.peek(target.obj), v)
             if self.t.ENV_OBJECTS:
                 ev = self.peek(target.obj)
                 if ev.ref is not None and ev.ref in self.t.ENV_OBJECTS:
@@ -13169,6 +13459,7 @@ class _Engine(object):
     def ev_Yield(self, node):
         if node.value is not None:
             v = self.eval(node.value)
+            self.hold(v)
             if self.rets is not None and v.labels and not self.ghost:
                 self.rets[self.at + (_k(node),)] = Val(labels=v.labels)     # (each round of a loop its own: see record)
         if self.elem_refs and not self.ghost:
@@ -13350,28 +13641,14 @@ class _Engine(object):
                 return got
             return "any"
         deco = None
-        for d in cn.decorators:
-            text = dotted(d.func if d.kind == "Call" else d)
-            ref = self.static_ref(text) if text is not None else None
-            if isinstance(ref, str) and ref in t.RECORD_DECORATORS:
+        for d, ref in zip(cn.decorators, c.deco_refs):
+            if ref is not None and ref in t.RECORD_DECORATORS:
                 deco = d
-        rec_base = False
-        for a in cn.bases:
-            if a.name is not None or a.spread:
-                return "any"
-            text = dotted(a.value)
-            ref = self.static_ref(text) if text is not None else None
-            if isinstance(ref, str) and ref in t.RECORD_BASES:
-                rec_base = True
-        bases = []
-        for a, b in zip(cn.bases, c.bases):
-            if b is None:
-                x = a.value.obj if a.value.kind == "Index" else a.value
-                text = dotted(x)
-                ref = self.static_ref(text) if text is not None else None
-                if isinstance(ref, str) and ref in _NO_CTOR_BASES:
-                    continue                # (`object`, `Generic[T]`, `ABC`: no constructor that takes anything)
-            bases.append(b)
+        if any(a.name is not None or a.spread for a in cn.bases):
+            return "any"
+        rec_base = any(ref is not None and ref in t.RECORD_BASES for ref in c.base_refs)
+        # (`object`, `Generic[T]`, `ABC`: no constructor that takes anything)
+        bases = [b for b, ref in zip(c.bases, c.base_refs) if b is not None or ref is None or ref not in _NO_CTOR_BASES]
         if deco is None and not rec_base:
             if any(b is None for b in bases):
                 return "any"                # a base from elsewhere: its constructor is not seen
@@ -13515,8 +13792,7 @@ class _Engine(object):
             if vn is None:
                 return False            # (given its value somewhere this reading does not take apart)
             if vn.kind == "Call":
-                text = dotted(vn.func)
-                ref = self.static_ref(text) if text is not None else None
+                ref = self.written_ref(vn.func)
                 if not (isinstance(ref, str) and ref in t.FIELD_CALLS):
                     return False        # (a call that may hand back a field object with any options)
                 for a in vn.args:
@@ -13572,11 +13848,10 @@ class _Engine(object):
                     if not o.args:
                         target = cls
                     elif ps and len(ps) == len(o.args):
-                        text = dotted(ps[0].value)
-                        ref = self.static_ref(text) if text is not None else None
+                        ref = self.written_ref(ps[0].value)
                         target = ref.node if isinstance(ref, Class) else None
                 elif o.kind == "Name":
-                    ref = self.static_ref(o.id) if o.binding is not None else None
+                    ref = self.written_ref(o) if o.binding is not None else None
                     if isinstance(ref, Class):
                         target = ref.node
                     elif cls is not None and o.binding is not None and mod.bindings[o.binding].kind == "param":
@@ -13638,10 +13913,7 @@ class _Engine(object):
             ref = self.facts.imports.get(f.binding)
             return ref is not None and ref in _BY_ATTR_REFS
         if f.kind == "Member" and f.name in _BY_ATTR:
-            text = dotted(f)
-            if text is None:
-                return True
-            ref = self.static_ref(text)
+            ref = self.written_ref(f)
             return ref is None or (isinstance(ref, str) and ref in _BY_ATTR_REFS)
         return False
 
@@ -13686,7 +13958,7 @@ class _Engine(object):
     def own_fields(self, c):
         """The names the body of class `c` declares with an annotation, in the order written: (name, "field" or
         "kwmark", options of a FIELD_CALLS default as {option: literal}, None, or "any" when one is not a
-        literal). ClassVar is no field. None when an annotation written as text may say ClassVar or KW_ONLY."""
+        literal). ClassVar is no field. None when an annotation may say ClassVar or KW_ONLY under another name."""
         t = self.t
         cn = c.node
         mod = self.module
@@ -13704,8 +13976,7 @@ class _Engine(object):
                 continue
             if x.kind == "Assign" and x.aug is None and len(x.targets) == 1 and x.targets[0].kind == "Name" \
                     and x.targets[0].binding is not None and x.value is not None and x.value.kind == "Call":
-                text = dotted(x.value.func)
-                ref = self.static_ref(text) if text is not None else None
+                ref = self.written_ref(x.value.func)
                 if isinstance(ref, str) and ref in t.FIELD_CALLS:
                     o = {}
                     for a in x.value.args:
@@ -13718,21 +13989,67 @@ class _Engine(object):
             todo.extend(jh_ir.children(x))
         out = []
         for _l, _c, b, an in anns:
-            head = an.obj if an.kind == "Index" else an
-            if head.kind == "Const":
-                if head.type == "str" and ("ClassVar" in head.value or "KW_ONLY" in head.value):
-                    return None
-                out.append((mod.bindings[b].name, "field", opts.get(b)))
-                continue
-            text = dotted(head)
-            ref = self.static_ref(text) if text is not None else None
-            if isinstance(ref, str) and ref in t.NOT_FIELDS:
-                continue
-            if isinstance(ref, str) and ref in t.KW_ONLY_MARKS:
-                out.append((mod.bindings[b].name, "kwmark", None))
-                continue
-            out.append((mod.bindings[b].name, "field", opts.get(b)))
+            says = self.declares(an, cn, 0)
+            if says is None or says != "field" and t.RECORD_BASES.intersection(c.base_refs):
+                return None                 # (a named tuple takes a ClassVar it is told by a text for a field)
+            if says != "no field":
+                out.append((mod.bindings[b].name, says, opts.get(b) if says == "field" else None))
         return out
+
+    def declares(self, an, cn, depth):
+        """What the annotation `an` in the body of class `cn` makes of the name it stands beside: "field", "no field"
+        (ClassVar), "kwmark" (KW_ONLY: what follows is taken by name), or None when that is not known: the name may stand
+        for one of these, or may not be bound yet when the class is made (then it is a field like any other). What a
+        library gives is taken for a type, unless it goes by one of these names there."""
+        t = self.t
+        head = an
+        while head.kind in ("BinOp", "Index"):
+            head = head.left if head.kind == "BinOp" else head.obj      # (`str | None`)
+        if head.kind == "Const":
+            if head.type != "str":
+                return "field"
+            sub = t.PARSE_EXPR(head.value) if t.PARSE_EXPR is not None and len(head.value) <= 200 and depth < 4 else None
+            if sub is None or "ClassVar" in head.value or "KW_ONLY" in head.value:
+                return None
+            for n in jh_ir.walk(sub):
+                if n.kind == "Name":        # (its names are looked up by the text: in the module, as a data class does)
+                    n.binding = self.visible(n.id, cn.scope)
+            return "field" if self.declares(sub, cn, depth + 1) == "field" else None
+        root = head
+        while root.kind == "Member":
+            root = root.obj
+        if root.kind != "Name":
+            return None
+        ref = self.written_ref(head)
+        if isinstance(ref, Class):
+            return "field"
+        if isinstance(ref, str):
+            says = "no field" if ref in t.NOT_FIELDS else "kwmark" if ref in t.KW_ONLY_MARKS else None
+            if says is None:
+                return None if ref.rpartition(".")[2] in ("ClassVar", "KW_ONLY") else "field"
+            return says if self.bound_before(root.binding, cn) is not None else None
+        if root.binding is None:
+            return "field" if not self.facts.star_lines else None
+        if head is not root or root.binding != self.modnames.get(root.id) or self.facts.counts[root.binding] != 1 or depth >= 4:
+            return None
+        made = self.bound_before(root.binding, cn)
+        if made is None or made.kind != "Assign" or made.aug is not None or len(made.targets) != 1 or made.value is None:
+            return None
+        if made.value.kind == "Call":       # (`T = TypeVar("T")`, `Name = NewType("Name", str)`)
+            ref = self.written_ref(made.value.func)
+            return "field" if isinstance(ref, str) and ref in ("typing.TypeVar", "typing.NewType") else None
+        return self.declares(made.value, cn, depth + 1)
+
+    def bound_before(self, b, cn):
+        """The statement of the module's own body (not one under an `if` or a `try`) that binds variable `b` above the
+        class `cn`, or None."""
+        for st in self.module.body:
+            if st.line >= cn.line:
+                break
+            if st.kind == "Import" and any(x.binding == b for x in st.names) or st.kind == "Assign" and any(
+                    x.kind == "Name" and x.binding == b for x in st.targets):
+                return st
+        return None
 
     def ctor_note(self, c, key, v):
         """What a generated constructor of `c` was handed for field `key` ("*": for any), joined in. Past
@@ -13898,11 +14215,14 @@ class _Engine(object):
             c = None
             if isinstance(t, Class):
                 c = t
+                if self.reads_own and self.says_itself(c):
+                    return Val(labels=soil(base.labels)) if base.labels else UNKNOWN
                 own = self.own_field(base, c, a, line)
+                if own is None:
+                    own = self.ctor_member(base, c, a, line)
                 if own is not None:
-                    return own
-                own = self.ctor_member(base, c, a, line)
-                if own is not None:
+                    if own.fixed and self.filled_in(c, True):
+                        own = own.but(fixed=False, items=None, open=False, pure=False)
                     return own
                 ft = self.t.FIELD_TYPES.get(c.kind)
                 if ft is not None:
@@ -13919,7 +14239,7 @@ class _Engine(object):
                             return Val(obj=m.obj, aux=base)
                         # the object may be of a class of this file that derives from this one and has its own
                         m = self.with_subs(c, a, m)
-                        return self.class_const(m, got[1], a, base.aux != "maybe")
+                        return self.class_const(m, got[1], a, base.aux != "maybe" and not self.filled_in(c, True))
                 t = self.t.SELF_TAGS.get(c.kind if c.kind is not None else self.kind_of(c))
             if t is not None:
                 if t in self.t.URL_TYPES:
@@ -13966,7 +14286,7 @@ class _Engine(object):
                     m = got[0]
                     if isinstance(m.obj, Func):
                         return Val(obj=m.obj)
-                    return self.class_const(m, got[1], a, True)
+                    return self.class_const(m, got[1], a, not self.filled_in(c, False))
                 return UNKNOWN
             f = self.field_of(c, a)             # assigned on the class or on an instance somewhere
             if got is not None:
@@ -14061,6 +14381,26 @@ class _Engine(object):
                 m = join(m, x)
             todo.extend(k.subs)
         return m
+
+    def says_itself(self, c):
+        """May an object of `c`, or of a class of this file under it, say itself what any attribute of it reads as
+        (Python runs `__getattribute__` before it looks anywhere)?"""
+        family = c.family()
+        return family is None or any("__getattribute__" in k.members for k in family)
+
+    def filled_in(self, c, of_object):
+        """May code the reading does not follow have stored to a name the body of `c` binds? A library that was handed
+        the class, or an object of it (a web form stores what the request sent into the object it is given); and for
+        a field of an object (`of_object`), a base from elsewhere: the constructor of one for settings reads each
+        from the environment, and what the class body says is what it holds when nothing is set there."""
+        kept = self.stored_unseen.get(id(c))
+        stamp = (self.heap.gen, self.class_links)
+        if kept is None or kept[0] != stamp:
+            family = c.family()
+            handed = family is None or any(k.escaped or k.listed for k in family)
+            kept = self.stored_unseen[id(c)] = (stamp, handed, handed or any(
+                k.bases.count(None) > k.quiet_bases for k in family))
+        return kept[2 if of_object else 1]
 
     def class_const(self, m, c, a, sure):
         """A class attribute that is not a function, read through the class or an instance of it."""
@@ -15027,6 +15367,7 @@ class _Engine(object):
             b = self.visible(name, self.fn.scope if self.fn is not None else 0)
         if b is None:
             return None
+        self.read_unseen(b)
         return self.lookup(jh_ir.Node("Name", line, 0, line, 0, id=name, binding=b))
 
     def ev_Index(self, node):
@@ -15167,6 +15508,7 @@ class _Engine(object):
                 v = Val(v.fixed and flat, vl, pure=v.pure and flat, mut=0 if flat else 1)
             else:
                 v = self.eval(e)
+                self.hold(v)
                 if items is not None and not opn:
                     items.append(v)
                 if first:
@@ -15206,6 +15548,7 @@ class _Engine(object):
                 fixed = fixed and kv.fixed
                 pure = pure and kv.pure
             v = self.eval(e.value)
+            self.hold(v)
             labels = merge_labels(labels, v.labels)
             fixed = fixed and v.fixed
             pure = pure and v.pure
@@ -15688,8 +16031,10 @@ class _Engine(object):
         return self.dispatch(sub, sub.func, inner, None, None, rest, nst, {}, None, depth + 1)
 
     def callback(self, node, fn, args, kws, sure=False):
-        """`fn`, a function of this file, will be called with these arguments by what it was handed to."""
+        """`fn` will be called with these arguments by what it was handed to: a function of this file is read with
+        them, and one from elsewhere has them (see called_back)."""
         self.work += 1
+        self.called_back((fn,), args)
         if isinstance(fn.obj, Func) and self.phase != 1:
             saved = self.sure_call
             self.sure_call = fn.obj if sure else None
@@ -15697,6 +16042,19 @@ class _Engine(object):
             self.sure_call = saved
             return r
         return UNKNOWN
+
+    def called_back(self, functions, given):
+        """What `given` holds is handed to `functions`, by a function that calls them (`sorted(jobs, key=lib.look)`):
+        with one from elsewhere among them it goes where the reading does not follow."""
+        for v in given:
+            self.hold(v)
+        for fn in functions:
+            while fn.typ == "partial":
+                fn = fn.aux[0]
+            if fn.obj is None and (fn.ref.split(".", 1)[0] not in _PY_STD if fn.ref is not None else
+                                   fn.typ is None and fn.kind is None and not fn.fixed):
+                self.carry(given)
+                return
 
     def callback_call(self, node, how, args, nstar, kws):
         """A call from the tables that takes a function and what to call it with (see CALLBACK_FUNCS)."""
@@ -15951,9 +16309,8 @@ class _Engine(object):
             # what another service sends back: neither what was sent to it nor fixed
             for v in args:
                 c = v.typ if isinstance(v.typ, Class) else v.obj
-                if isinstance(c, Class) and not c.escaped:
-                    c.escaped = True
-                    self.heap.gen += 1
+                if isinstance(c, Class):
+                    self.let_go(c)
             return UNKNOWN
         if (f is not None and f.kind == "Member" and f.name in self.t.VALUE_KEYWORD_METHODS
                 and fval.typ is None and fval.ref is None and fval.obj is None):
@@ -15976,16 +16333,12 @@ class _Engine(object):
                                      and f.name not in self.t.PURE_STR_METHODS
                                      and f.name not in _READING_METHODS):
                 self.handed_away(recv)
-        for v in args:
+        given = args + list(kws.values()) + ([extra] if extra is not None else [])
+        for v in given:
             c = v.typ if isinstance(v.typ, Class) else v.obj
-            if isinstance(c, Class) and not c.escaped:
-                c.escaped = True                # whoever got it may call its methods with anything
-                self.heap.gen += 1
-        for k in kws:
-            c = kws[k].typ if isinstance(kws[k].typ, Class) else kws[k].obj
-            if isinstance(c, Class) and not c.escaped:
-                c.escaped = True
-                self.heap.gen += 1
+            if isinstance(c, Class):
+                self.let_go(c)
+        self.carry(given)
         if self.has_paths:
             for a in self.pargs(node):
                 if a.kind == "Name" and a.binding is not None:
@@ -16478,6 +16831,16 @@ class _Engine(object):
             # text gathered piece by piece: a list of the pieces, as far as this reading goes
             return Val(labels=self.union(args, kws, extra), kind="list", mut=1,
                        pure=self.allpure(args, kws, extra), box=self.box_at(node), items=(), open=True)
+        if ref in self.t.PARTIALS or ref in self.t.PASSTHROUGH:
+            for v in args + list(kws.values()):
+                self.hold(v)
+        if ref in self.t.SCOPE_DICTS and not args:
+            # `locals()`: whoever has it has whatever the variables hold
+            for b in self.scope_bindings.get(self.fn.scope if self.fn is not None else 0, ()):
+                self.read_unseen(b)
+        if ref in self.t.CALLS_BACK:
+            given = args + list(kws.values()) + ([extra] if extra is not None else [])
+            self.called_back(given, given)
         if ref in self.t.PARTIALS and args and nstar is None and extra is None:
             return Val(typ="partial", aux=(args[0], tuple(args[1:]), tuple(sorted(kws.items(), key=_first))),
                        labels=self.union(args[1:], kws, extra))
@@ -16491,8 +16854,8 @@ class _Engine(object):
         a0 = args[0] if args and nstar != 0 else None
         if ref in self.t.PASSTHROUGH:
             kind = self.t.PASSTHROUGH[ref]
-            if kind is not None:
-                self.bless(node)                # read here and now; iter() and its kin read later
+            if kind is not None and trusted:
+                self.bless(node, kind != "dict")        # read here and now; iter() and its kin read later
             cont = kind in ("list", "set", "dict")
             if role == "sorted" and kws:
                 kws = {k: kws[k] for k in kws if k != "key" and k != "reverse"}
@@ -16531,7 +16894,8 @@ class _Engine(object):
                        mut=(0 if kind == "tuple" or kind == "frozenset" else 1) if flat else 2,
                        pure=a0.pure and flat, box=self.box_at(node) if cont else None)
         if ref in self.t.PICK_FUNCS and args and plain:
-            self.bless(node)
+            if len(args) == 1:
+                self.bless(node, False)         # (of several, or of one and `default=`, one is handed back itself)
             rest = {k: kws[k] for k in kws if k != "key"}
             if len(args) == 1:
                 e = self.elem(args[0])
@@ -17175,14 +17539,17 @@ class _Engine(object):
                     e = join(e, v)
                 return e
             if attr in ("items", "values", "keys") and not args and not kws:
+                if attr in self.t.LIVE_VIEWS and id(node) not in self.facts.at_once:
+                    # kept, and gone through later: it shows what the dict holds then
+                    return Val(False, recv.labels, kind="list", mut=2, box=recv.box)
                 flat = recv.mut < 2
                 return Val(recv.fixed and flat, recv.labels, pure=recv.pure and flat)
         if (attr in self.t.MEDIUM_SQL_METHODS and recv.typ is None and recv.obj is None and k is None
                 and not (recv.ref is not None and recv.ref.startswith(self.t.BUILTINS + "."))):
-            for tok in name_tokens(terminal_name(f.obj)):
+            for tok in name_tokens(terminal_name(self.meant(f.obj))):
                 if tok in self.t.DB_NAME_TOKENS:
                     self.bless(node)
-                    self.sink_call(node, self.t.MEDIUM_SQL_SPEC, expr_text(f), "medium", args, nstar, kws, extra)
+                    self.sink_call(node, self.t.MEDIUM_SQL_SPEC, expr_text(self.as_written(f)), "medium", args, nstar, kws, extra)
                     return UNKNOWN
         named = self.t.NAMED_SINK_METHODS.get(spelt) if self.t.NAMED_SINK_METHODS else None
         if named is not None and recv.typ is None and recv.obj is None and k is None and not recv.fixed and not (
@@ -17190,14 +17557,14 @@ class _Engine(object):
             # known by the method's name alone, or by it and a word of the receiver's name: never more than
             # "medium", since the receiver itself was not seen being made
             spec, tokens, makes = named
-            if tokens is None or any(tok in tokens for tok in name_tokens(terminal_name(f.obj))):
+            if tokens is None or any(tok in tokens for tok in name_tokens(terminal_name(self.meant(f.obj)))):
                 if spec is not None:
                     self.bless(node)
-                    self.sink_call(node, spec, expr_text(f), "medium", args, nstar, kws, extra)
+                    self.sink_call(node, spec, expr_text(self.as_written(f)), "medium", args, nstar, kws, extra)
                 if makes is not None:
                     if makes == "sql.raw":
                         return self.raw_piece(makes, node.line, args, nstar, kws, extra)
-                    return Val(typ=makes, org=expr_text(f) + "()", labels=self.union(args, kws, extra))
+                    return Val(typ=makes, org=expr_text(self.as_written(f)) + "()", labels=self.union(args, kws, extra))
                 return UNKNOWN
         reg = self.t.NAMED_REGISTER.get(spelt) if self.t.NAMED_REGISTER else None
         if (reg is not None and recv.typ is None and recv.obj is None and k is None and plain and len(args) >= 2
@@ -17401,7 +17768,12 @@ class _Engine(object):
             put = args if nstar is not None and nstar < 2 else args[2:]     # (start, count, what goes in...)
         elif attr == "fill":
             put = args if nstar is not None and nstar < 1 else args[:1]     # (what every place may now hold, ...)
+        elif attr == "sort":
+            self.called_back(args + list(kws.values()), [recv])
         add = step_labels(self.union(put, kws, extra), node.line) if adds else None
+        if adds:
+            for x in put + list(kws.values()):
+                self.hold(x)
         pure = self.allpure(put, kws, extra)
         if recv.labels:
             self.expose(recv)
@@ -17522,7 +17894,7 @@ class _Engine(object):
             if (root.ref is not None and root.ref.startswith("django.")) or (
                     isinstance(root.obj, Class) and self.t.KIND_ROLES.get(root.obj.kind) == "stored"):
                 conf = "high"
-        callee = expr_text(f)
+        callee = expr_text(self.as_written(f))
         if attr == "raw":
             self.sink_call(node, self.t.DBAPI_SPEC, callee, conf, args, nstar, kws, extra)
             return True
@@ -18217,6 +18589,7 @@ class _Engine(object):
                 got = frozenset()
                 mod = parse(text) if parse is not None and len(text) <= TEXT_KEEP * 8 else None
                 if mod is not None:
+                    self.keeps_memo[text] = self.text_keeps(mod)
                     hidden = self.text_reads(mod)   # what it reads through locals(), getattr, an object ...
                     # (a container stored into by a key, or filled, is not read for what it holds: what goes
                     # into it is read where it is written)
@@ -18253,6 +18626,8 @@ class _Engine(object):
         for name in sorted(names) if not own else ():
             b = self.visible(name, scope)
             if b is not None:
+                if any(name in self.keeps_memo.get(text, ()) for text in texts):
+                    self.read_unseen(b)
                 seen.append(self.lookup(jh_ir.Node("Name", line, 0, line, 0, id=name, binding=b)))
         if extra_reads and not own:
             for x in sorted(extra_reads, key=repr):
@@ -18445,6 +18820,34 @@ class _Engine(object):
         if ran_dirty and j[0] is not None:
             return [None, (), None, False, None, False]
         return j
+
+    def text_keeps(self, mod):
+        """The names code run from text (`mod`) reads otherwise than to look at what they hold, or to change it in
+        place: `eval('xs')` hands the very list back, `eval('sorted(xs)')` does not."""
+        t = self.t
+        looked = set()
+        for n in jh_ir.walk(mod):
+            k = n.kind
+            if k == "Call":
+                f = n.func
+                if f.kind == "Name" and f.binding is None and f.id in t.READONLY_BUILTINS:
+                    pos = [a for a in n.args if a.name is None and a.spread != "**"]
+                    back = t.HANDS_BACK.get(f.id, len(pos)) if len(pos) > 1 else 1
+                    looked.update(id(a.value) for a in pos[:back])
+                elif f.kind == "Member" and (f.name in t.READONLY_METHODS or f.name in t.OWN_MUTATORS):
+                    looked.add(id(f.obj))
+                looked.update(id(a.value) for a in n.args if a.spread)
+            elif k in ("Index", "Slice"):
+                looked.add(id(n.obj))
+            elif k == "For":
+                looked.add(id(n.iter))
+            elif k == "Comprehension":
+                looked.update(id(g.iter) for g in n.clauses)
+            elif k == "Compare":
+                looked.update((id(n.left), id(n.right)))
+            elif k in ("Spread", "FormatValue"):
+                looked.add(id(n.value))
+        return frozenset(n.id for n in jh_ir.walk(mod) if n.kind == "Name" and n.binding is None and id(n) not in looked)
 
     def text_run(self, text, line):
         """Fixed code text run as it stands (no function made): read on its own as code of the file, each name
@@ -20181,10 +20584,38 @@ class _Engine(object):
             return Val(False, env.labels, pure=False)
         return None
 
+    def program_of(self, args, nstar, kws, extra, third):
+        """What may name the program that runs, in place of the text's own first word: `executable=`, Popen's third argument
+        (`third`), or what is spread from elsewhere into either. None when nothing may."""
+        exe = kws.get("executable")
+        more = []
+        if third and nstar is None:
+            more = args[2:3]
+        elif third:
+            more = args[nstar:nstar + 1] if nstar < 3 else args[2:3]
+        if extra is not None:
+            sp = self.spread
+            if sp is not None and _keyed(sp) and sp.mut < 2 and not sp.open:
+                got = self.dict_item(sp, ("str", "executable"))
+                if got is not None:
+                    more.append(got)
+            else:
+                more.append(extra)
+        for x in more:
+            exe = x if exe is None else join(exe, x)
+        return exe
+
+    def read_by(self, exe, j, line):
+        """`j`, the judgement of a text that a shell reads, or one that `exe` names: no cleaner than what names it."""
+        if j[0] == "request" or exe is None or exe.fixed and exe.mut < 2:
+            return j
+        k = self.judge("command", exe, line, True)
+        return k if k[0] == "request" else [None, (), None, False, None, False]
+
     def judge_command1(self, spec, node, v, args, nstar, kws, extra, line):
         mode = spec["mode"]
         if mode == "shell":
-            return self.judge("command", v, line)
+            return self.read_by(self.program_of(args, nstar, kws, extra, False), self.judge("command", v, line), line)
         if mode == "argv":                                  # program, *arguments
             n = len(args) if nstar is None else nstar
             fixed = pure = True
@@ -20315,14 +20746,22 @@ class _Engine(object):
             for k in self.kwargs(node):
                 if k.name == "shell" and k.value.kind == "Const":
                     shell = bool(k.value.value)         # a constant written there: its own truth
+        exe = self.program_of(args, nstar, kws, extra, True)
         if shell is True:
-            return self.judge("command", v, line)
+            return self.read_by(exe, self.judge("command", v, line), line)
         if shell is None:
             j = self.judge("command", v, line)
-            return j if j[0] == "fixed" else unknown
-        exe = kws.get("executable")
-        if len(self.pargs(node)) > 2:
-            exe = join(exe, args[2]) if exe is not None else args[2]    # Popen(args, bufsize, executable)
+            j = self.read_by(exe, j if j[0] == "fixed" else unknown, line)
+            if j[0] == "request" or sv is None or not sv.fixed or sv.kind != "num" or sv.mut:
+                return j
+            # (`shell=sh`, where a loop turns `sh` on later: as bad as what it starts while it is off)
+            k = self.judge_started(v, exe, kws, line)
+            return k if k[0] == "request" else j
+        return self.judge_started(v, exe, kws, line)
+
+    def judge_started(self, v, exe, kws, line):
+        """What `subprocess` starts without a shell: `v`, a program and its arguments, or the program's name."""
+        unknown = [None, (), None, False, None, False]
         inp = kws.get("input")
         if inp is None:
             sin = kws.get("stdin")
@@ -20388,6 +20827,9 @@ class _Engine(object):
 
     def map_args(self, fi, skip, args, nstar, kws, extra):
         out = {}
+        if fi.vararg is not None or fi.kwarg is not None:
+            for v in args + list(kws.values()):
+                self.hold(v)                    # (it may be one of those in the tuple, or the dict, they make)
         pos = fi.pos[skip:]
         n = len(args) if nstar is None else nstar
         for j in range(n):
@@ -20657,6 +21099,15 @@ class _Engine(object):
         return tuple(out)
 
     def construct(self, node, f, cls, fval, args, nstar, kws, extra):
+        v = self.constructed(node, f, cls, fval, args, nstar, kws, extra)
+        if v.typ is cls and ("__new__" in self.facts.attr_stores or any(
+                "__new__" in k.members or any(a.name == "metaclass" for a in k.node.bases) for k in self.file_bases(cls))):
+            # what the call hands back is what the class's `__new__` does, or its metaclass: an object of another
+            # class, perhaps
+            return Val(typ=cls, labels=v.labels, pure=False, aux="maybe")
+        return v
+
+    def constructed(self, node, f, cls, fval, args, nstar, kws, extra):
         if cls.kind == "enum" and (args or kws):
             return UNKNOWN                  # an enum looked up by value: a member, or ValueError
         init = cls.method(self.t.INIT_METHOD)
@@ -20689,6 +21140,8 @@ class _Engine(object):
         of it read where this one is not known apart. (The object as a whole is not pure, whatever it was handed:
         put into a text it reads as all its fields, and those hold defaults and what is stored later too.)"""
         labels = self.union(args, kws, extra)
+        for v in args + list(kws.values()):
+            self.hold(v)
         if spec == "any":
             if args or kws or extra is not None:
                 v = None
@@ -20739,6 +21192,25 @@ class _Engine(object):
             items.append(fv)
         return Val(typ=cls, labels=labels, pure=False, items=tuple(items),
                    aux=("fields",) + tuple(n for n, _h in spec))
+
+    def written_ref(self, node):
+        """What the dotted name `node` refers to where it is written (see static_ref). One that a class body or a function
+        binds itself is not the module's; one the module gave the value of another (`dc = dataclass`) is that."""
+        text = dotted(node)
+        if text is None:
+            return None
+        root = node
+        while root.kind == "Member":
+            root = root.obj
+        b = root.binding
+        if b is not None and b != self.modnames.get(root.id):
+            return None
+        ref = self.static_ref(text)
+        if ref is None and b is not None and node is root and self.facts.counts[b] == 1:
+            v = self.mod_final.get(b)
+            if v is not None:
+                return v.ref
+        return ref
 
     def static_ref(self, text):
         """What a dotted name written at module level refers to: a canonical dotted name, a Class, or None."""
@@ -20797,16 +21269,14 @@ class _Engine(object):
             r = self.t.ANNOTATION_NAMES.get(text)       # the file binds no such name: the type known by it
             if r is not None:
                 return r
-        return self.static_ref(text)
+        return self.written_ref(node)
 
     def meta_safe(self, e):
         """Is `e`, metadata of an Annotated type, one that leaves the type's own parsing in place (a string, or
         one of ANNOTATED_META_SAFE: a field's constraints, where a framework reads it)?"""
         if e.kind == "Const":
             return True
-        f = e.func if e.kind == "Call" else e
-        text = dotted(f)
-        r = self.static_ref(text) if text is not None else None
+        r = self.written_ref(e.func if e.kind == "Call" else e)
         if not isinstance(r, str):
             return False
         return r in self.t.ANNOTATED_META_SAFE or any(r.startswith(p) for p in self.t.ANNOTATED_META_PREFIXES)
@@ -20830,9 +21300,8 @@ class _Engine(object):
                 return False
             for d in st.decorators:
                 f = d.func if d.kind == "Call" else d
-                text = dotted(f)
-                r = self.static_ref(text) if text is not None else None
-                name = (r if isinstance(r, str) else (text or "")).rpartition(".")[2]
+                r = self.written_ref(f)
+                name = (r if isinstance(r, str) else (dotted(f) or "")).rpartition(".")[2]
                 if name in _MODEL_PLAIN_DECORATORS:
                     continue
                 if name in ("field_validator", "validator") and d.kind == "Call":
@@ -20864,8 +21333,7 @@ class _Engine(object):
         if anode is not None and anode.kind == "Index" and anode.key.kind == "Tuple":
             calls.extend(e for e in anode.key.elts[1:] if e.kind == "Call")
         for c in calls:
-            text = dotted(c.func)
-            r = self.static_ref(text) if text is not None else None
+            r = self.written_ref(c.func)
             if not (isinstance(r, str) and r in self.t.FASTAPI_INJECTED_DEFAULTS):
                 continue
             pos = self.pargs(c)
@@ -20924,8 +21392,7 @@ class _Engine(object):
         if anode is not None and anode.kind == "Index" and anode.key.kind == "Tuple":
             calls.extend(e for e in anode.key.elts[1:] if e.kind == "Call")
         for c in calls:
-            text = dotted(c.func)
-            r = self.static_ref(text) if text is not None else None
+            r = self.written_ref(c.func)
             if not (isinstance(r, str) and r in self.t.FASTAPI_PATTERN_PARAMS):
                 continue
             for k in self.kwargs(c):
@@ -20949,8 +21416,7 @@ class _Engine(object):
         if anode is not None and anode.kind == "Index" and anode.key.kind == "Tuple":
             calls.extend(e for e in anode.key.elts[1:] if e.kind == "Call")
         for c in calls:
-            text = dotted(c.func)
-            r = self.static_ref(text) if text is not None else None
+            r = self.written_ref(c.func)
             if isinstance(r, str) and r in self.t.FASTAPI_INJECTED_DEFAULTS:
                 return False
         if typ is not None:
@@ -23158,8 +23624,7 @@ class _Engine(object):
                 elif ref is not None and ref.startswith(t.DJANGO_VIEW_DECORATORS):
                     django = True
                     fi.transparent = False
-                elif ref not in t.TRANSPARENT_DECORATORS and ref not in t.PROPERTY_DECORATORS and not (
-                        ref is not None and ref.startswith(t.TRANSPARENT_PREFIXES) and t.TRANSPARENT_PREFIXES):
+                elif not self.leaves_whole(dv, ref):
                     fi.transparent = False
             if name in facts.attr_bases:
                 fi.transparent = False          # `name.attribute = ...` somewhere: it may not be what `def` made
@@ -23183,7 +23648,17 @@ class _Engine(object):
                         fi.handler = t.VIEW_KINDS[1]
                 elif django:
                     fi.handler = t.VIEW_KINDS[0]
+        elif fi.transparent and not all(self.leaves_whole(dv, ref) for dv, ref in decs):
+            fi.transparent = False              # (the decorator's name is bound anew before this `def`: see make_class)
+            self.heap.gen += 1
         self.set_name(node.binding, Val(obj=fi), node.line)
+
+    def leaves_whole(self, dv, ref):
+        """Does the decorator of the value `dv`, the function `ref` of a library, leave what it is put on as it is?"""
+        t = self.t
+        return (dv.typ == "deco.route" or t.ROLES.get(ref) in ("static", "classmethod") or ref in t.TRANSPARENT_DECORATORS
+                or ref in t.PROPERTY_DECORATORS or bool(ref is not None and t.TRANSPARENT_PREFIXES
+                                                        and ref.startswith(t.TRANSPARENT_PREFIXES)))
 
     def i_class(self, ins):
         node = ins[1]
@@ -23197,10 +23672,20 @@ class _Engine(object):
         return self.make_class(node, [self.eval(a.value) for a in node.bases],
                                [(d, self.eval(d)) for d in node.decorators])
 
+    def refs_of_bases(self, cn, bases):
+        """What each base of a class is, as a canonical dotted name; None for one of this file, or one not known."""
+        return tuple(self.peek(a.value.obj).ref if a.value.kind == "Index" else bv.ref      # (`Generic[T]`)
+                     for a, bv in zip(cn.bases, bases) if a.name is None and a.spread != "**")
+
+    def stores_nothing(self, a, bv):
+        """Is the base written as `a`, of the value `bv`, one from elsewhere that stores nothing it is not handed?"""
+        of = self.peek(a.value.obj).ref if a.value.kind == "Index" else bv.ref      # (`Generic[T]`)
+        return of is not None and not a.spread and (of in _NO_CTOR_BASES or of in self.t.RECORD_BASES)
+
     def make_class(self, cn, bases, decs):
         replaced = False
-        for d, dv in decs:
-            ref = self.peek(d.func).ref if d.kind == "Call" else dv.ref
+        deco_refs = tuple(self.peek(d.func).ref if d.kind == "Call" else dv.ref for d, dv in decs)
+        for (d, dv), ref in zip(decs, deco_refs):
             if ref not in self.t.CLASS_DECORATORS and not (
                     ref is not None and self.t.TRANSPARENT_PREFIXES and ref.startswith(self.t.TRANSPARENT_PREFIXES)):
                 if (d.line, d.col) > (cn.line, cn.col) and any(
@@ -23213,6 +23698,8 @@ class _Engine(object):
             c = Class(cn.name, cn)
             self.by_node[key] = c
             c.replaced = replaced
+            c.deco_refs = deco_refs
+            c.base_refs = self.refs_of_bases(cn, bases)
             for a, bv in zip(cn.bases, bases):
                 if a.name is not None or a.spread == "**":
                     c.exotic = True             # a metaclass or another class keyword
@@ -23232,6 +23719,8 @@ class _Engine(object):
                     c.bases.append(None)
                     if bv.ref is not None and bv.ref == self.t.BUILTINS + ".object" and not a.spread:
                         c.objbases += 1
+                    if self.stores_nothing(a, bv):
+                        c.quiet_bases += 1
                     if a.spread or bv.ref is None or bv.ref not in self.t.ENUM_STANDARD_BASES:
                         c.odd_base = True
                     if bv.ref is not None:
@@ -23242,6 +23731,34 @@ class _Engine(object):
                                     kind = pk
                 if c.kind is None:
                     c.kind = kind
+        else:
+            # (a later reading may know more: a function that runs before the class is made binds the base's name
+            # anew, or the decorator's)
+            if replaced and not c.replaced:
+                c.replaced = True
+                self.heap.gen += 1
+            base_refs = self.refs_of_bases(cn, bases)
+            if any(a is not None and a != b for a, b in zip(c.deco_refs + c.base_refs, deco_refs + base_refs)):
+                c.deco_refs = tuple(a if a == b else None for a, b in zip(c.deco_refs, deco_refs))
+                c.base_refs = tuple(a if a == b else None for a, b in zip(c.base_refs, base_refs))
+                self.ctor_memo = {}             # (what its constructor takes rests on them)
+                self.ctor_memo0 = {}
+                if self.ctor_plain_memo is not _ALL_PLAIN:
+                    self.ctor_plain_memo = {}
+                self.class_links += 1
+                self.heap.gen += 1
+            own = [(a, bv) for a, bv in zip(cn.bases, bases) if a.name is None and a.spread != "**"]
+            for i, (a, bv) in enumerate(own):
+                if c.bases[i] is not None and bv.obj is not c.bases[i]:
+                    c.bases[i] = None
+                    c.odd_base = True
+                    self.class_links += 1
+                    self.heap.gen += 1
+            quiet = sum(self.stores_nothing(a, bv) for a, bv in own)
+            if quiet < c.quiet_bases:
+                c.quiet_bases = quiet
+                self.class_links += 1
+                self.heap.gen += 1
         # The body runs here and now, in the flow it stands in. What it leaves under its own names are the
         # class's members; what it gave any other variable goes on from here.
         before = self.st
@@ -23272,6 +23789,9 @@ class _Engine(object):
                     self.setk(k, wrote[k])
         c.members = members
         self.members_gen += 1
+        if "__getattribute__" in members and not self.reads_own:
+            self.reads_own = True
+            self.heap.gen += 1
         # under a decorator this reader does not know, the name may hold anything
         return UNKNOWN if c.replaced else Val(obj=c)
 
@@ -23325,6 +23845,8 @@ class _Engine(object):
         for key in sorted(rets):
             ret = join(ret, rets[key])
         fi.ret = ret if ret is not None else UNKNOWN
+        if id(fi) in self.given_out:
+            self.hold(fi.ret)
         fi.noreturn = end is None and not fi.gen and not fi.is_async and not self.placeholder(fi)
         if self.checks is not None:
             fi.ens, fi.rtrue, fi.rfalse = self.checks
@@ -23949,9 +24471,8 @@ class _Engine(object):
                 scan = True
             else:
                 add(h[0], h[1])
-        if scan or not out:
-            self.origins(node, add)
-        if not out and call is not None and call is not node and call.kind == "Call":
+        chosen = self.origins(node, add) if scan or not out else False
+        if not out and not chosen and call is not None and call is not node and call.kind == "Call":
             for a in call.args:
                 if not (a.value.kind == "Function"):
                     self.origins(a.value, add)
@@ -24025,7 +24546,9 @@ class _Engine(object):
 
     def origins(self, node, add):
         """Walk `node`, through the variables it reads to what they were given, for parts whose origin is
-        not followed: another module, a parameter, an object not seen being made, an unmodelled form."""
+        not followed: another module, a parameter, an object not seen being made, an unmodelled form. True when it met
+        a value chosen on the way, of which it can say nothing."""
+        chosen = False
         imports, defs = self.maps()
         bindings = self.module.bindings
         facts = self.facts
@@ -24037,6 +24560,7 @@ class _Engine(object):
             steps += 1
             if n is None or depth > 8:
                 continue
+            n = self.meant(n)
             K = n.kind
             if K == "Name":
                 b = n.binding
@@ -24046,6 +24570,7 @@ class _Engine(object):
                         add("import", {"module": self.t.BUILTINS, "name": n.id})
                     continue
                 if not n.id:
+                    chosen = True
                     continue
                 if b in seen:
                     continue
@@ -24081,7 +24606,7 @@ class _Engine(object):
                     chain.append(x.name if x.kind == "Member" else None)
                     if x.kind == "Index":
                         todo.append((x.key, depth + 1))
-                    x = x.obj
+                    x = self.meant(x.obj)
                 if x.kind == "Name" and x.binding is None and x.id:
                     rest = ".".join(c for c in reversed(chain) if c is not None)
                     add("import", {"module": self.t.BUILTINS, "name": x.id + ("." + rest if rest else "")})
@@ -24127,9 +24652,9 @@ class _Engine(object):
                     if root.kind == "Name" and defs.get(root.binding):
                         todo.append((root, depth + 1))
                     else:
-                        add("receiver", {"callee": expr_text(f), "line": n.line})
+                        add("receiver", {"callee": expr_text(self.as_written(f)), "line": n.line})
                 else:
-                    add("unmodelled", {"line": n.line, "what": "what " + expr_text(f) + " hands back"})
+                    add("unmodelled", {"line": n.line, "what": "what " + expr_text(self.as_written(f)) + " hands back"})
             elif K in ("Unknown", "Derived", "Element", "Comprehension", "Class", "Yield", "Super"):
                 if K == "Derived" and n.sources:
                     for x in n.sources:
@@ -24147,6 +24672,7 @@ class _Engine(object):
                     else:
                         todo.append((x, depth + 1))
         self.work += steps
+        return chosen
 
     def build_results(self, lines):
         """One entry for each expression that builds text: the outermost of its statement, and any inside it

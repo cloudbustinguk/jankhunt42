@@ -316,7 +316,7 @@ e004_spanformattable_tryformat.cs.txt	31	sql	request	high
 e005_sb_append_provider_interp.cs.txt	24	sql	unknown	high	import
 e006_default_handler_provider.cs.txt	27	sql	unknown	high	mixed
 e007_compositeformat_provider.cs.txt	25	sql	unknown	high	mixed
-e008_formattablestring_tostring_provider.cs.txt	22	sql	unknown	high	receiver
+e008_formattablestring_tostring_provider.cs.txt	22	sql	unknown	high	mixed
 e009_nfi_negativesign_request.cs.txt	14	sql	request	high	
 e010_numberstyles_any_trailing.cs.txt	14	sql	request	high	
 e011_decimal_parse_guard.cs.txt	13	sql	request	high	
@@ -355,15 +355,15 @@ f021_struct_ref_param.cs.txt	21	sql	request	high
 f022_goto_case.cs.txt	20	sql	unknown	high	unmodelled
 f023_goto_label_back.cs.txt	15	sql	unknown	high	unmodelled
 f024_public_static_list_allow.cs.txt	19	sql	request	high	
-f025_public_static_field.cs.txt	14	sql	unknown	high	import
+f025_public_static_field.cs.txt	14	sql	unknown	high	unmodelled
 f026_public_static_array_allow.cs.txt	19	sql	request	high	
-f027_public_static_property.cs.txt	14	sql	unknown	high	import
+f027_public_static_property.cs.txt	14	sql	unknown	high	unmodelled
 f028_public_instance_field_method.cs.txt	10	sql	unknown	high	parameter
 f029_public_static_contains_hashset_frozen.cs.txt	19	sql	request	high	
 f030_explicit_iface_impl.cs.txt	26	sql	request	high	
 f031_generic_vs_nongeneric_overload.cs.txt	16	sql	request	high	
-f032_virtual_property_base.cs.txt	9	sql	unknown	high	parameter
-f033_abstract_property_one_impl.cs.txt	9	sql	unknown	high	parameter
+f032_virtual_property_base.cs.txt	9	sql	unknown	high	unmodelled
+f033_abstract_property_one_impl.cs.txt	9	sql	unknown	high	unmodelled
 f034_interface_property_one_impl.cs.txt	17	sql	unknown	high	parameter
 f035_virtual_method_base.cs.txt	9	sql	unknown	high	unmodelled
 f036_memorycache_getorcreate.cs.txt	28	sql	unknown	high	mixed

@@ -75,7 +75,8 @@ counts them under `set_aside.flow_fixed`.
 A finding the pattern already rates as a fixed literal says no more. Values
 passed separately from the text do not make it fixed. The
 reading covers one file at a time: a value that comes from another file is
-not followed, and the finding is reported as before. JavaScript and
+not followed, and the finding is reported as before. What another file does to
+the names of this one (`settings.TOOL = ...`) is not seen. JavaScript and
 TypeScript findings are reported as before.
 
 Path traversal is not checked. A Python rule for it built on the reading (request input that reaches the path of a

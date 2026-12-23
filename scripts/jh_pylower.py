@@ -22,12 +22,15 @@ How Python's constructs are lowered:
   a = b = v             one Assign with two targets
   x += v                Assign with `aug`
   x: T = v              Assign; the annotation goes to the variable (`Binding.annotation`), as do the annotations
-                        of parameters
+                        of parameters. One that does something when it is worked out (`x: register(NAMES)`) is also
+                        the body of a function that is handed to something unknown: it runs at once up to Python
+                        3.13, and from 3.14 on, or when it is a text, whenever something asks for it
   assert t, m           Expr(t or m): evaluated, never a branch
   a < b < c             BoolOp("and") of two Compare; a middle operand that is more than a name is kept in a
                         temporary so that it is evaluated once
   f"..{x!r:>{w}}.."     Concat of Const and FormatValue; `%` and `.format` stay BinOp and Call
-  lambda                Function with one Return
+  lambda                Function with one Return; a Sequence that works out its defaults first, when there are any
+                        but constants and names
   super()               Super
   import a.b.c          Import of module "a", name "*"; `import a.b.c as x` of module "a.b.c", name "*";
                         `from a.b import c as d` of module "a.b", name "c"; `from m import *` an Import with no
@@ -136,6 +139,7 @@ class _Lower(object):
         self.temps = 0
         self.methods = {}           # scope of a method -> (the name of its class, the name of its first parameter)
         self.class_names = {}       # scope of a class body -> the class's name
+        self.texts = {}             # an annotation written as a text that calls something -> what it says
         self.known = _KNOWN_TYPES
         self.strange = None         # a node type that is in no table (the tables are the allow-list)
         self._e = {
@@ -215,9 +219,12 @@ class _Lower(object):
                     for dec in node.decorator_list:
                         push((dec, sc, d1))
                     if node.returns is not None:
+                        self.hidden(node.returns, sc, d1, push)
                         push((node.returns, sc, d1))
                     for tp in getattr(node, "type_params", ()):
                         self.declare(fs, tp.name, "local", node.lineno)
+                        for x in _bounds(tp):
+                            push((x, sc, d1))
                 a = node.args
                 for dflt in a.defaults:
                     push((dflt, sc, d1))
@@ -228,6 +235,7 @@ class _Lower(object):
                     if arg is not None:
                         self.declare(fs, arg.arg, "param", getattr(arg, "lineno", node.lineno))
                         if arg.annotation is not None:
+                            self.hidden(arg.annotation, sc, d1, push)
                             push((arg.annotation, sc, d1))
                 if T is ast.Lambda:
                     push((node.body, fs, d1))
@@ -243,6 +251,8 @@ class _Lower(object):
                     push((sub, sc, d1))
                 for tp in getattr(node, "type_params", ()):
                     self.declare(cs, tp.name, "local", node.lineno)
+                    for x in _bounds(tp):
+                        push((x, sc, d1))
                 for s in node.body:
                     push((s, cs, d1))
                 continue
@@ -291,6 +301,8 @@ class _Lower(object):
                     self.declare(sc, node.name, "catch", node.lineno)
             elif T in (ast.Yield, ast.YieldFrom):
                 sc.gen = True
+            elif T is ast.AnnAssign:
+                self.hidden(node.annotation, sc, d1, push)
             elif T is ast.If:
                 # an `elif` chain is one level, however long
                 push((node.test, sc, d1))
@@ -324,6 +336,22 @@ class _Lower(object):
                         n += 1          # (counted before there was a common tree: the limit stays where it was)
                 else:
                     push((child, sc, d if child is spine else d1))
+
+    def hidden(self, node, sc, d, push):
+        """What the texts in an annotation say (`x: "list[register(NAMES)]"`), where that may call something."""
+        for n in ast.walk(node):
+            if type(n) is ast.Constant and type(n.value) is str and "(" in n.value and len(n.value) <= 2000:
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        said = ast.parse(n.value.strip(), mode="eval").body
+                except (SyntaxError, ValueError, RecursionError, MemoryError):
+                    continue
+                for x in ast.walk(said):
+                    if hasattr(x, "lineno"):
+                        ast.copy_location(x, n)
+                self.texts[id(n)] = said
+                push((said, sc, d))
 
     def lookup(self, sc, name):
         """The variable `name` is at a place in scope `sc`; None when the file does not bind it."""
@@ -604,8 +632,10 @@ class _Lower(object):
         value = self.expr(node.body)
         self.sc = saved
         body = [Node("Return", value.line, value.col, value.end_line, value.end_col, value=value)]
-        return Node("Function", *at, name=None, params=params, body=body, is_async=False, generator=fs.gen,
+        made = Node("Function", *at, name=None, params=params, body=body, is_async=False, generator=fs.gen,
                     arrow=False, decorators=[], scope=fs.id)
+        first = [p.default for p in params if p.default is not None and p.default.kind not in ("Const", "Name")]
+        return Node("Sequence", *at, exprs=first + [made]) if first else made
 
     def e_Comp(self, node):
         at = self.at(node)
@@ -749,6 +779,50 @@ class _Lower(object):
             out.extend(more)
         elif type(t) in (ast.Attribute, ast.Subscript):
             out.append(Node("Expr", *at, value=self.expr(t.value)))
+        self.worked_out([(node.annotation, note)], out)
+
+    def acts(self, node, given=False):
+        """May working out an annotation do more than give a type? It may call something, bind a name, or hand a variable to
+        what reads an index (`given`: the node stands in one)."""
+        plain = ("import", "class", "function")
+        while type(node) in (ast.BinOp, ast.Attribute, ast.Subscript):     # (a chain, without recursion)
+            T = type(node)
+            if T is ast.BinOp:
+                if self.acts(node.right, True):
+                    return True
+                node, given = node.left, True
+            else:
+                if T is ast.Subscript and self.acts(node.slice, True):
+                    return True
+                # (what is read of a class of the file, or of an object, may be its own to answer)
+                node, given, plain = node.value, True, ("import",)
+        T = type(node)
+        if T is ast.Constant:
+            return id(node) in self.texts
+        if T is ast.Name:
+            b = self.lookup(self.sc, _mangle(node.id, self.sc.priv)) if given else None
+            return b is not None and self.bindings[b].kind not in plain
+        if T is ast.Tuple or T is ast.List:
+            return any(self.acts(x, given) for x in node.elts)
+        if T is ast.Starred or T is ast.UnaryOp:
+            return self.acts(node.value if T is ast.Starred else node.operand, given)
+        return True
+
+    def worked_out(self, notes, out):
+        """The annotations of `notes`, each with its lowered form (or None), that do something when they are worked out."""
+        body = []
+        for node, note in notes:
+            if self.acts(node):
+                said = [self.expr(self.texts[id(n)]) for n in ast.walk(node) if id(n) in self.texts]
+                for x in [self.expr(node) if note is None else note] + said:
+                    body.append(Node("Expr", x.line, x.col, x.end_line, x.end_col, value=x))
+        if body:
+            at = (body[0].line, body[0].col, body[0].end_line, body[0].end_col)
+            asked = Node("Function", *at, name=None, params=[], body=body, is_async=False, generator=False, arrow=False,
+                         decorators=[], scope=self.scope("function", self.sc, self.sc.priv).id)
+            call = Node("Call", *at, func=Node("Unknown", *at, why="annotation"), new=False, optional=False,
+                        args=[Node("Arg", *at, value=asked, name=None, spread="")])
+            out.append(Node("Expr", *at, value=call))
 
     def s_Return(self, node, out):
         out.append(Node("Return", *self.at(node), value=self.opt(node.value)))
@@ -835,7 +909,7 @@ class _Lower(object):
         out.append(Node("Try", *at, body=body, handlers=handlers, orelse=self.block(node.orelse),
                         final=self.block(node.finalbody)))
 
-    def params(self, a, fs, at):
+    def params(self, a, fs, at, notes=None):
         out = []
 
         def one(arg, default, form):
@@ -843,6 +917,7 @@ class _Lower(object):
             b = fs.ids[_mangle(arg.arg, fs.priv)]
             if arg.annotation is not None and self.bindings[b].annotation is None:
                 self.bindings[b].annotation = self.expr(arg.annotation)
+                notes.append((arg.annotation, self.bindings[b].annotation))
             out.append(Node("Param", *pat, binding=b, default=self.opt(default), form=form))
         plain = a.posonlyargs + a.args
         pad = [None] * (len(plain) - len(a.defaults)) + list(a.defaults)
@@ -860,7 +935,12 @@ class _Lower(object):
         at = self.at(node)
         decorators = [self.expr(d) for d in node.decorator_list]
         fs = self.by_node[id(node)]
-        params = self.params(node.args, fs, at)
+        notes = [(x, None) for tp in getattr(node, "type_params", ()) for x in _bounds(tp)]
+        params = self.params(node.args, fs, at, notes)
+        if node.returns is not None:
+            notes.append((node.returns, None))
+        if notes:
+            self.worked_out(notes, out)
         saved = self.sc
         pos = list(getattr(node.args, "posonlyargs", ())) + node.args.args
         if saved.kind == "class" and saved.id in self.class_names and pos:
@@ -896,6 +976,7 @@ class _Lower(object):
                               spread="" if k.arg else "**"))
         cs = self.by_node[id(node)]
         self.class_names[cs.id] = node.name
+        self.worked_out([(x, None) for tp in getattr(node, "type_params", ()) for x in _bounds(tp)], out)
         saved = self.sc
         self.sc = cs
         body = []
@@ -961,6 +1042,7 @@ class _Lower(object):
         out.append(Node("Assign", *at, targets=[target], value=Node("Unknown", *at, why="type alias"), aug=None,
                         decl=None))
         out.extend(more)
+        self.worked_out([(node.value, None)] + [(x, None) for tp in node.type_params for x in _bounds(tp)], out)
 
     def s_Match(self, node, out):
         at = self.at(node)
@@ -1048,6 +1130,11 @@ def _nearest(node, cls):
             more.reverse()
             todo.extend(more)
     return out
+
+
+def _bounds(tp):
+    """The expressions a type parameter holds: `T: int = str`."""
+    return [x for x in (getattr(tp, "bound", None), getattr(tp, "default_value", None)) if x is not None]
 
 
 def lower_expr(text):
