@@ -14,6 +14,8 @@ import contextlib
 import functools
 import importlib
 import inspect
+import itertools
+import math
 import pathlib
 import posixpath
 import random
@@ -22,7 +24,7 @@ import types
 import warnings
 
 MARK = "甲"                                                  # a character no program writes
-NUMBER = 90210771                                           # ... and a number
+NUMBER = 902107                                             # ... and a number (a text may be repeated that often)
 STEPS = 4000                                                # a run that does more is ended
 # modules a program may have as they are: they reach nothing outside
 PLAIN = ("abc", "ast", "base64", "binascii", "bisect", "calendar", "codecs", "collections", "collections.abc", "contextlib",
@@ -37,6 +39,8 @@ for _name in PLAIN + ("urllib.parse",):
 # what the classes and functions of these modules hold, to mend them when a program stores into one
 WHOLE = dict((held, dict(vars(held))) for module in REAL.values() for held in list(vars(module).values())
              if isinstance(held, (type, types.FunctionType)) and getattr(held, "__module__", None) in REAL)
+# ... and the modules a data class looks up by their name, to read an annotation that is written as a text
+LOOKED_UP = ("dataclasses", "typing")
 # calls that leave what they are given as it was, by the last part of their name
 SINKS = frozenset("run call check_call check_output Popen system popen execute executemany executescript exec_driver_sql raw "
                   "extra getoutput getstatusoutput create_subprocess_exec create_subprocess_shell execv execl execvp execlp "
@@ -44,7 +48,7 @@ SINKS = frozenset("run call check_call check_output Popen system popen execute e
 # ... of those, the ones that run all they are given, not only what comes first
 RUN_ALL = frozenset("create_subprocess_exec execv execl execvp execlp spawnv spawnl".split())
 # keywords of a call that are no part of the text it runs
-ASIDE = frozenset(("env", "params", "parameters", "cwd", "input", "stdin"))
+ASIDE = frozenset("env params parameters cwd input stdin stdout stderr shell check timeout text encoding errors bufsize".split())
 
 
 class Ended(BaseException):
@@ -233,7 +237,7 @@ class Outside(str):
                 change(world.random.choice(world.kept), 1)
             if self.of is not None:
                 change(self.of)
-            if world.fails and not functions and world.random.random() < 0.1:
+            if not functions and world.random.random() < (0.6 if self.name == "fail" else 0.1 if world.fails else 0):
                 raise world.random.choice((ValueError, KeyError, OSError, TypeError))("the library failed")
         if self.name == "open":
             return Outside(name="open")
@@ -399,12 +403,84 @@ class _Builtins(dict):
         return Outside(name=name)
 
 
+class Thread(object):
+    """A thread that runs when it is started, and is done then."""
+
+    def __init__(self, group=None, target=None, name=None, args=(), kwargs=None, daemon=None):
+        self.name, self.daemon, self._runs = name or "Thread-1", daemon, (target, args, kwargs or {})
+
+    def run(self):
+        target, args, kwargs = self._runs
+        if target is not None:
+            target(*args, **kwargs)
+
+    def start(self):
+        with contextlib.suppress(Exception):
+            self.run()
+
+    def join(self, timeout=None):
+        return None
+
+    def is_alive(self):
+        return False
+
+    def cancel(self):
+        return None
+
+
+class Timer(Thread):
+    def __init__(self, interval, function, args=None, kwargs=None):
+        Thread.__init__(self, target=function, args=args or (), kwargs=kwargs)
+
+
+WHOLE.update((made, dict(vars(made))) for made in (Thread, Timer))
+
+
+def _ticking(things):
+    for thing in things:
+        HERE[0].tick()
+        yield thing
+
+
+def _iter(thing, *until):
+    return _ticking(iter(thing, *until)) if until else iter(thing)
+
+
+def _small(function):
+    """`function`, for numbers it is done with in no time."""
+    def small(*numbers):
+        if any(isinstance(n, int) and n > 2000 for n in numbers):
+            raise OverflowError("too large here")
+        return function(*numbers)
+    return small
+
+
+def _opened(*_given, **_named):
+    return Outside(name="open")
+
+
+# what Python's own modules have that reaches the machine, that all programs share, or that does not end
+SEALED = {
+    "io": {"open": _opened, "open_code": _opened, "FileIO": _opened},
+    "codecs": dict(((name, lambda *_given: None) for name in ("register", "unregister", "register_error")), open=_opened),
+    "itertools": {"count": lambda *a, **k: _ticking(itertools.count(*a, **k)), "cycle": lambda x: _ticking(itertools.cycle(x)),
+                  "repeat": lambda x, *times: itertools.repeat(x, *times) if times else _ticking(itertools.repeat(x))},
+    "math": dict((name, _small(getattr(math, name))) for name in ("factorial", "comb", "perm")),
+    "threading": dict(((name, lambda *_given: None) for name in ("settrace", "setprofile", "settrace_all_threads", "setprofile_all_threads")),
+                      Thread=Thread, Timer=Timer),
+    "time": {"sleep": lambda _seconds: HERE[0].tick(50), "pthread_getcpuclockid": lambda _thread: 1},
+    "uuid": {"getnode": lambda: 1, "uuid1": lambda *_given: REAL["uuid"].UUID(int=1)},
+}
+
+
 def _lent(name):
     """A module of Python's own, for this run alone: what a program stores in it goes with the run."""
     made = HERE[0].modules
     if name not in made:
         made[name] = types.ModuleType(name)
-        vars(made[name]).update(vars(REAL[name]))
+        vars(made[name]).update(vars(REAL[name]), **SEALED.get(name, {}))
+        if name in LOOKED_UP:
+            sys.modules[name] = made[name]
         for inner in REAL:
             if inner.rpartition(".")[0] == name:
                 setattr(made[name], inner.rpartition(".")[2], _lent(inner))
@@ -555,9 +631,12 @@ def run(program, world):
     HERE[0] = world
     names = _Builtins(vars(builtins))
     names.update((n, Outside(text=MARK, name=n)) for n in ("open", "input", "breakpoint", "exit", "quit", "help"))
-    names.update(__import__=_importer(), eval=_runs, exec=_runs, compile=lambda text, *_rest, **_named: text)
-    space = {"__name__": "program", "__builtins__": names}
-    with open(posixpath.devnull, "w") as nowhere, contextlib.redirect_stdout(nowhere), warnings.catch_warnings():
+    names.update(__import__=_importer(), eval=_runs, exec=_runs, compile=lambda text, *_rest, **_named: text, iter=_iter)
+    module = sys.modules["program"] = types.ModuleType("program")       # (a data class looks its module up)
+    space = vars(module)
+    space["__builtins__"] = names
+    with open(posixpath.devnull, "w") as nowhere, contextlib.redirect_stdout(nowhere), contextlib.redirect_stderr(
+            nowhere), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             builtins.exec(builtins.compile(program, "<program>", "exec"), space)
@@ -568,6 +647,9 @@ def run(program, world):
                     _call(function, space)
         except (Ended, Exception, SystemExit):
             pass
+        finally:
+            del sys.modules["program"]
+            sys.modules.update((name, REAL[name]) for name in LOOKED_UP)
     if world.stores:
         _mend()
     return world.calls

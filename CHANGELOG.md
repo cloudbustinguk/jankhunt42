@@ -96,12 +96,31 @@ semantic versioning.
 - Python value flow: the text of a data class's object was judged by what the object was made from alone. Made from a
   number and given the request's text in another field later, or with a default from the environment, it was called
   checked. No finding was marked or left out on that. No release has this fault.
-- Python value flow: fifteen more ways in which a text was said to be fixed that is not. No release has any of them.
+- Python value flow: twenty-three more ways in which a text was said to be fixed that is not. No release has any of them.
   - What a class body gives a name is what a field holds until something stores there. The constructor of a base from a
     library may (one for settings reads each field from the environment), and so may a library that was given the object
     or the class. The same goes for what such a constructor was handed.
   - A class may say itself what every attribute of its objects reads as (`__getattribute__`), and what a call of it
     hands back (`__new__`, a metaclass).
+  - What the constructor of a data class puts where hangs on the names `dataclass`, `field`, `ClassVar` and `KW_ONLY`.
+    Under another name (`dc = dataclass`), or bound anew in the class body, they were not known for what they are.
+  - `tool: ClassVar[str] = "ls"` is an ordinary field when `ClassVar` is imported for type checkers alone, or below the
+    class, and in a named tuple whose annotations are texts. It was read as a variable of the class that no argument of
+    the constructor reaches.
+  - An annotation is an expression, and may do something when it is worked out (`def run(x: register(NAMES))`). It was not
+    seen to do anything.
+  - The default of a lambda is worked out where the lambda stands, not where it is called.
+  - `run(jobs[0] + (jobs.pop(0) or ""))` reads `jobs[0]` before it takes it out. Whatever holds a branch was taken out of
+    a statement and worked out before what stands to its left, so a value could count as what a later part of the same
+    statement makes of it.
+  - A loop is settled when a round changes nothing. A list of pairs that became another (`rows = [(name, "ls")]`, then
+    `[(name, other)]`), another class or function in a list, a dict whose keys change places and a `partial` call given
+    something else counted as no change.
+  - `xs[(n := 0)] = value` stores into `xs`. The store was lost, because its index binds a name. In JavaScript that is the
+    ordinary `xs[n++] = value`: a request's text that went into a list that way went without its path.
+  - `subprocess.run("ls", shell=True, executable=name)` runs what `name` says. Only the text was judged, not what names the
+    program that reads it: `executable=`, the third argument of `Popen`, or options spread from elsewhere (`**options`). One
+    from a request is now reported with its path.
   - An object in a list, a dict or a field is handed on with it. One stored in something of a library is handed on, and
     so is one a library's function gets through `sorted`, `map` and their kin. Only an object handed on by itself
     counted.

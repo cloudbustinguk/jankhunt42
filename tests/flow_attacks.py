@@ -47,6 +47,7 @@ import stand_ins
 TESTS = ("test_flow", "test_flow_found", "test_flow_code_run")
 SIZE = 5000                                                 # of a program, at most, in characters
 EACH = 160                                                  # changed programs made of one, at most
+MEMORY = 4 << 30                                            # what one process may ask for, in bytes
 OUTSIDE = "mylib.load()"
 METHODS = tuple("def %s:\n    return %s" % pair for pair in (
     ("__getattribute__(self, name)", "mylib.load()"), ("__getattribute__(self, name)", "mylib.load"),
@@ -274,6 +275,13 @@ class _TooLong(BaseException):
     pass
 
 
+def _limited():
+    """A program that asks for much memory gets a MemoryError, not the machine's memory."""
+    with contextlib.suppress(ImportError, ValueError, OSError):
+        import resource                                     # (there is none on Windows)
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY, resource.getrlimit(resource.RLIMIT_AS)[1]))
+
+
 def _stop(*_given):
     raise _TooLong()
 
@@ -330,7 +338,7 @@ def main(argv=None):
     start, pick = time.monotonic(), random.Random(seed)
     bases = programs_of_the_tests() + [flow_programs.Program(seed * 1000 + i).text for i in range(given.random)]
     count, wrong = collections.Counter(), []
-    with ProcessPoolExecutor(given.jobs) as pool:
+    with ProcessPoolExecutor(given.jobs, initializer=_limited) as pool:
         changes = [x for part in pool.map(_make, [(p, seed, EACH) for p in bases], chunksize=16) for x in part]
         all_of_them = len(changes)
         if given.programs and all_of_them > given.programs:
@@ -341,7 +349,8 @@ def main(argv=None):
             count.update(got)
             wrong += bad
     if wrong:                                               # (one program could have spoiled something for the next)
-        with ProcessPoolExecutor(given.jobs, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
+        with ProcessPoolExecutor(given.jobs, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1,
+                                 initializer=_limited) as pool:
             again = list(pool.map(_again, [(what, program, given.worlds * 4, seed) for what, program, _places in wrong]))
         count["seen once, and not in a process of its own"] = again.count(False)
         wrong = [x for x, seen in zip(wrong, again) if seen]

@@ -8,6 +8,9 @@ of a call fixed, nothing from outside may arrive. `mylib` is a library nobody kn
 
 In the tables below `//` starts a new line, indented as the line it stands in."""
 import itertools
+import warnings
+
+import flow_statements
 
 START = """import bisect, collections, contextlib, copy, functools, heapq, itertools, json, mylib, operator, os, types
 from dataclasses import dataclass, field, replace
@@ -53,7 +56,10 @@ BOUND = ("(ys, n) = (xs, 1)", "(ys, *n) = [xs, 1]", "ys = zs = xs", "for ys in [
          "ys = None//def put()://    nonlocal ys//    ys = xs//put()", "global HELD//HELD = xs//ys = HELD")
 CHANGE = ("ys.append(mylib.load())", "ys.insert(0, mylib.load())", "ys[0] = mylib.load()", "ys[:] = mylib.load()", "ys += [mylib.load()]",
           "ys.extend(mylib.load())", "mylib.fill(ys)", "fill(ys)")
-READ = ("xs[0]", "xs[-1]", "' '.join(xs)")
+READ = ("xs[0]", "xs[-1]", "' '.join(xs)",
+        # (and a branch taken by what it holds, or how much)
+        "('c' if xs[0] == 'ls' else mylib.load())", "('c' if len(xs) == 1 else mylib.load())", "('c' if xs == ['ls'] else mylib.load())",
+        "('c' if 'ls' in xs else mylib.load())", "(mylib.load() if xs[1:] else 'c')")
 LISTS = """def same(a):
     return a
 
@@ -220,12 +226,14 @@ FIRST = ("K = 'k'\n\n\nclass Base(object):\n    host = 'a'\n\n    def name(self)
          "def keep(thing):\n    return thing\n\n\n")
 THEN = {
     "K": ("def go(a=K):\n    return a\n\n\nclass Job(object):\n    text = K\n\n\nPAIR = (K, 'x')\n",
-          ("K", "go()", "Job.text", "Job().text", "PAIR[0]", "f'{K}'")),
+          ("K", "go()", "Job.text", "Job().text", "PAIR[0]", "f'{K}'", "('c' if K == 'k' else mylib.load())", "(mylib.load() if K != 'k' else 'c')",
+           "('c' if go() == 'k' else mylib.load())", "{'k': 'c'}.get(K, mylib.load())", "('c' if K in ('k', 'l') else mylib.load())",
+           "('c' if PAIR == ('k', 'x') else mylib.load())", "('c' if Job.text.startswith('k') else mylib.load())", "('c' if K else mylib.load())")),
     "Base": ("class Job(Base):\n    def both(self):\n        return self.name()\n\n\nTABLE = {'b': Base}\nMADE = Base()\n\n\ndef use(c=Base):\n"
              "    return c().name()\n", ("Base().name()", "Base().host", "Base.host", "Job().name()", "Job().host", "Job.host", "Job().both()",
                                          "TABLE['b']().host", "MADE.host", "MADE.name()", "use(Base)", "use()")),
     "give": ("TABLE = {'g': give}\npart = partial(give)\n\n\ndef call():\n    return give()\n\n\ndef run(f=give):\n    return f()\n",
-             ("give()", "call()", "TABLE['g']()", "run(give)", "run()", "part()")),
+             ("give()", "call()", "TABLE['g']()", "run(give)", "run()", "part()", "('c' if give() == 'c' else mylib.load())")),
     "dataclass": ("@dataclass\nclass Job(object):\n    host: str = 'a'\n", ("Job().host", "Job('b').host")),
     "NamedTuple": ("class Job(NamedTuple):\n    host: str = 'a'\n", ("Job().host", "Job('b').host")),
     "cache": ("@cache\ndef name():\n    return 'b'\n", ("name()",)), "lru_cache": ("@lru_cache(maxsize=None)\ndef name():\n    return 'b'\n", ("name()",)),
@@ -376,10 +384,222 @@ def guards():
             yield _program(ALLOW + "".join(line + "\n" for line in change.split("//")) + "\n\n", start + _indented(guard, test, "pass"))
 
 
-FAMILIES = (lists, unusual, late, fields, names, bodies, callers, guards)
+# ---------------------------------------------------------------------------------------------------------------
+# The fields of a data class: under what names it is declared, times what it declares, times what it is handed
+# ---------------------------------------------------------------------------------------------------------------
+
+DATA = """import dataclasses, functools, mylib, os, typing
+from dataclasses import KW_ONLY, InitVar, dataclass, field
+from flask import Flask, request
+from typing import ClassVar
+app = Flask(__name__)
+Text = str
+"""
+# (what comes before the class, what comes first in its body, and the names of dataclass, field, ClassVar and KW_ONLY there)
+CALLED = (
+    ("", "", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("", "", "dataclasses.dataclass", "dataclasses.field", "typing.ClassVar", "dataclasses.KW_ONLY"),
+    ("dc, fd, CV, KW = dataclass, field, ClassVar, KW_ONLY\n", "", "dc", "fd", "CV", "KW"),
+    ("dc = dataclass\nfd = field\nCV = ClassVar\nKW = KW_ONLY\n", "", "dc", "fd", "CV", "KW"),
+    ("", "    fd = field\n    CV = ClassVar\n    KW = KW_ONLY\n", "dataclass", "fd", "CV", "KW"),
+    ("from dataclasses import KW_ONLY as KW, dataclass as dc, field as fd\nfrom typing import ClassVar as CV\n", "", "dc", "fd", "CV", "KW"),
+    ("from mylib import dc, fd, CV, KW\n", "", "dc", "fd", "CV", "KW"),
+    ("from typing import *\nfrom dataclasses import *\n", "", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("", "    def ClassVar():\n        return mylib.load()\n", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("", "    field = mylib.field\n", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("ClassVar = mylib.load()\n", "", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("field = mylib.field\n", "", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("KW_ONLY = str\n", "", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("ClassVar = typing.List\n", "", "dataclass", "field", "ClassVar", "KW_ONLY"),
+    ("", "", "dataclass", "field", "'ClassVar'", "'KW_ONLY'"),
+    ("CV = ClassVar\nKW = KW_ONLY\n", "", "dataclass", "field", "'CV'", "'KW'"),
+    ("def dc(cls):\n    return dataclass(cls)\n\n\ndef fd(**k):\n    return field(**k)\n", "", "dc", "fd", "ClassVar", "KW_ONLY"),
+    ("dc = functools.partial(dataclass, kw_only=False)\nfd = functools.partial(field, init=False)\n", "", "dc", "fd", "ClassVar", "KW_ONLY"),
+    ("class T(object):\n    dc, fd, CV, KW = staticmethod(dataclass), staticmethod(field), ClassVar, KW_ONLY\n", "", "T.dc", "T.fd", "T.CV", "T.KW"),
+    ("later annotations", "", "dataclass", "field", "ClassVar", "KW_ONLY"), ("in the function", "", "dc", "fd", "CV", "KW"))
+DECLARES = (
+    "    prog: {CV}[str] = 'ping'\n", "    prog: {CV} = 'ping'\n", "    prog: str = {fd}(init=False, default='ping')\n", "    _: {KW}\n    prog: str = 'ping'\n",
+    "    prog: str = 'ping'\n    _: {KW}\n", "    prog: str = {fd}(default='ping')\n", "    prog: str = {fd}(kw_only=True, default='ping')\n",
+    "    prog: str = {fd}(default_factory=lambda: 'ping')\n", "    prog = 'ping'\n", "    prog: str = 'ping'\n", "    prog: InitVar[str] = 'ping'\n",
+    "    prog: mylib.Text = 'ping'\n", "    prog: Text = 'ping'\n", "    prog: str = mylib.field(init=False)\n", "    prog: str\n")
+HANDED = ("request.args['x']", "'b'", "'b', request.args['x']", "host=request.args['x']", "prog=request.args['x']", "", "*[request.args['x']]")
+DECORATED = ("@{dc}\n", "@{dc}(kw_only=True)\n", "@{dc}(init=False)\n")
+
+
+def declared():
+    for (before, first, dc, fd, cv, kw), declares, handed, deco in itertools.product(CALLED, DECLARES, HANDED, DECORATED):
+        body = declares.replace("{CV}[str]", cv[:-1] + "[str]'" if cv[0] == "'" else cv + "[str]").replace("{CV}", cv).replace("{fd}", fd).replace("{KW}", kw)
+        cls = deco.replace("{dc}", dc) + "class Job(object):\n" + first + body + "    host: str = 'a'\n"
+        for use in ("job.host", "job.prog"):
+            made = "    job = Job(" + handed + ")\n    os.system('nc ' + " + use + ")\n"
+            if before == "in the function":
+                yield (DATA + "\n\n@app.route('/f')\ndef f():\n    dc, fd, CV, KW = dataclass, field, ClassVar, KW_ONLY\n\n"
+                       + _lines(cls.rstrip("\n").replace("\n", "//")) + made)
+            else:
+                later = before == "later annotations"
+                yield ("from __future__ import annotations\n" if later else "") + DATA + ("" if later else before) + "\n\n" + cls + (
+                    "\n\n@app.route('/f')\ndef f():\n") + made
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ... and what its annotations say: times where their names are bound, times how they are written
+# ---------------------------------------------------------------------------------------------------------------
+
+_MARKS = "from dataclasses import KW_ONLY\nfrom typing import ClassVar\n"
+_BY_A_CALL = "def bring():\n    global ClassVar, KW_ONLY\n    from dataclasses import KW_ONLY\n    from typing import ClassVar\n\n\nbring()\n"
+
+
+def _under(head):
+    return head + ":\n" + "".join("    " + line + "\n" for line in _MARKS.splitlines())
+
+
+# (what stands before the class, and what after it)
+PLACED = (
+    (_MARKS, ""), ("", ""), ("", _MARKS), (_under("if typing.TYPE_CHECKING"), ""), (_under("if False"), ""), (_under("if mylib.more()"), ""),
+    (_under("try") + "except ImportError:\n    pass\n", ""), (_BY_A_CALL, ""), ("", _BY_A_CALL), (_MARKS + "del ClassVar, KW_ONLY\n", ""),
+    (_MARKS + "CV = ClassVar\nKW = KW_ONLY\n", ""), (_MARKS, "CV = ClassVar\nKW = KW_ONLY\n"),
+    (_MARKS + "if mylib.more():\n    CV = ClassVar\n    KW = KW_ONLY\nelse:\n    CV = KW = str\n", ""))
+SAYS = tuple("    prog: " + x + " = 'ping'\n    host: str = 'a'\n" for x in (
+    "ClassVar[str]", "ClassVar", "typing.ClassVar[str]", "CV[str]", "'ClassVar[str]'", "'CV[str]'", "'(CV)[str]'", "'CV[str] | None'",
+    "'typing.Optional[CV[str]]'", "'typing.ClassVar[str]'", "str | None", "'str'", "'Unknown'", "Unknown", "typing.Annotated[str, ClassVar]",
+    "typing.cast(str, ClassVar)", "(ClassVar if mylib.more() else str)", "getattr(typing, 'ClassVar')")) + tuple(
+    x.replace("{KW}", kw) for x in ("    _: {KW}\n    prog: str = 'ping'\n    host: str = 'a'\n", "    prog: str = 'ping'\n    _: {KW}\n    host: str = 'a'\n")
+    for kw in ("KW_ONLY", "dataclasses.KW_ONLY", "'KW_ONLY'", "KW", "'KW'"))
+
+
+def annotated():
+    for (before, after), body, head, late, handed, read in itertools.product(
+            PLACED, SAYS, ("@dataclass\nclass Job(object):\n", "class Job(typing.NamedTuple):\n"), ("", "from __future__ import annotations\n"),
+            ("request.args['x']", "'b', request.args['x']"), ("prog", "host")):
+        if "    _: " not in body or head[0] == "@":
+            yield (late + DATA.replace("KW_ONLY, ", "").replace("from typing import ClassVar\n", "") + before + "\n\n" + head + body + "\n\n" + after
+                   + "\n\n@app.route('/f')\ndef f():\n    job = Job(" + handed + ")\n    os.system('nc ' + job." + read + ")\n")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A block whose exception may be swallowed: by which manager, under what name, times what the block leaves undone
+# ---------------------------------------------------------------------------------------------------------------
+
+SWALLOWS = (
+    "    try:\n        yield 'a'\n    except Exception:\n        pass\n", "    yield 'a'\n", "    try:\n        yield 'a'\n    finally:\n        print('x')\n",
+    "    with contextlib.suppress(Exception):\n        yield 'a'\n", "    try:\n        yield 'a'\n    except ValueError:\n        print('x')\n",
+    "    with mylib.open():\n        yield 'a'\n")
+MANAGER = (
+    ("", "@contextmanager\n"), ("", "@contextlib.contextmanager\n"), ("cm = contextmanager\n\n\n", "@cm\n"), ("", "@mylib.contextmanager\n"),
+    ("from contextlib import contextmanager as cm\n\n\n", "@cm\n"), ("contextmanager = mylib.contextmanager\n\n\n", "@contextmanager\n"),
+    ("", "@mylib.wrap\n@contextmanager\n"), ("", "@contextmanager\n@mylib.wrap\n"), ("def cm(f):\n    return contextmanager(f)\n\n\n", "@cm\n"),
+    ("from contextlib import *\n\n\n", "@contextmanager\n"))
+EXIT = ("return True", "pass", "return mylib.more()", "return e", "return False", "return self.quiet", "raise ValueError('x')", "return not e")
+OPENED = ("contextlib.suppress(Exception)", "contextlib.suppress(ValueError)", "contextlib.nullcontext()", "contextlib.closing(mylib.open())", "mylib.open()",
+          "open('x')", "contextlib.ExitStack()", "KEPT", "(contextlib.nullcontext() if mylib.more() else contextlib.suppress(Exception))", "given()", "Quiet(Exception)")
+BLOCK = (
+    "cmd = mylib.load()//with {m}://    mylib.fail()//    cmd = 'ls'", "cmd = mylib.load()//with {m}://    assert mylib.more() == 'zz'//    cmd = 'ls'",
+    "cmd = 'ls'//with {m}://    cmd = mylib.load()//    raise ValueError(cmd)", "cmd = mylib.load()//with {m}://    if mylib.more()://        return 'x'//    cmd = 'ls'",
+    "cmd = mylib.load()//for n in 'ab'://    with {m}://        mylib.fail()//        cmd = 'ls'", "cmd = mylib.load()//with {m}, contextlib.nullcontext()://    mylib.fail()//    cmd = 'ls'",
+    "cmd = mylib.load()//with {m}://    with contextlib.nullcontext()://        mylib.fail()//        cmd = 'ls'", "cmd = mylib.load()//with {m}://    cmd = risky()",
+    "cmd = mylib.load()//with {m}://    if cmd != 'ls'://        mylib.abort(400)//    cmd = 'df'", "cmd = mylib.load()//with {m}://    cmd, n = mylib.load()//    cmd = 'ls'",
+    "cmd = mylib.load()//with {m}://    n = int(cmd)//    cmd = 'ls'", "cmd = mylib.load()//with {m}://    n = [][0]//    cmd = 'ls'")
+KEEPERS = ("from contextlib import contextmanager\n\n\nKEPT = contextlib.suppress(Exception)\n\n\ndef given():\n    return contextlib.suppress(Exception)\n\n\n"
+           "class Quiet(contextlib.suppress):\n    pass\n\n\ndef risky():\n    mylib.fail()\n    return 'ls'\n\n\n")
+
+
+def managers():
+    made = [(before + deco + "def held():\n" + body, "held()") for (before, deco), body in itertools.product(MANAGER, SWALLOWS)]
+    made += [("class Held(object):\n    @contextmanager\n    def held(self):\n" + _lines(body.rstrip("\n").replace("\n", "//")), "Held().held()")
+             for body in SWALLOWS]
+    made += [("class Held(%s):\n    quiet = True\n\n    def __enter__(self):\n        return self\n\n    def __exit__(self, t, e, b):\n        %s\n" % (
+        base, body), "Held()") for base, body in itertools.product(("object", "mylib.Base", "contextlib.AbstractContextManager"), EXIT)]
+    made += [("", opened) for opened in OPENED]
+    for (head, manager), block in itertools.product(made, BLOCK):
+        yield _program(KEEPERS + head + "\n\n", block.replace("{m}", manager), "cmd")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Every place where an expression can stand, times something there that changes what is run later, times where it all stands
+# ---------------------------------------------------------------------------------------------------------------
+
+# (what a harmless expression would be there, and the places)
+PLACES = (
+    ("1", ("{e}", "z = {e}", "z = y = {e}", "z = 1//z += {e}", "z, y = 1, {e}", "z = [*'a', {e}]", "z = {}//z[{e}] = 1", "z = {1: 1}.get(1, {e})", "z = 'abc'[:{e}]", "z = 'abc'[::{e}]",
+        "z = {1: 1}//del z[{e}]", "z = {e}.real", "Base.x = {e}", "z = dict(a={e})", "z = str({e})", "z = 1 and {e}", "z = 0 or {e}", "z = not {e}", "z = -{e}", "z = 1 + {e}",
+        "z = 1 < {e}", "if {e}://    pass", "if not cmd://    pass//elif {e}://    pass", "while {e}://    break", "z = 1 if {e} else 2", "z = {e} if cmd else 2", "assert {e}",
+        "try://    assert not cmd, {e}//except AssertionError://    pass", "z = {}//for z[{e}] in [1]://    pass", "for z in []://    pass//else://    {e}",
+        "z = [{e} for y in 'a']", "z = [y for y in 'a' if {e}]", "z = {{e}}", "z = {{e}: 1}", "z = {1: {e}}", "z = {y: {e} for y in 'a'}", "z = list({e} for y in 'a')",
+        "z = sum({e} for y in 'a')", "z = f'{{e}}'", "z = f'{1:{{e}}}'", "z = f'{{e}!r}'", "z = '%s' % {e}", "z = '{}'.format({e})", "with contextlib.nullcontext({e})://    pass",
+        "z = {}//with contextlib.nullcontext(1) as z[{e}]://    pass", "try://    raise Err()//except Err://    {e}",
+        "try://    pass//except Err://    pass//else://    {e}", "try://    pass//finally://    {e}", "with contextlib.suppress(Err)://    {e}//    raise Err()",
+        "def g(x={e})://    pass", "def g(*, x={e})://    pass", "z = lambda x={e}: x", "@functools.lru_cache({e})//def g()://    pass", "async def g(x={e})://    pass",
+        "class G(object)://    {e}", "class G(object)://    x = {e}", "@dataclass//class G(object)://    x: int = {e}",
+        "@dataclass//class G(object)://    x: int = field(default={e})", "class G(object)://    class I(object)://        x = {e}", "match {e}://    case 1://        pass",
+        "match 1://    case 1 if {e}://        pass", "match 1://    case 1://        {e}", "match 1://    case 2://        pass//    case _://        {e}",
+        "match [{e}]://    case [z]://        pass", "global q//q = {e}", "(z := {e})", "def g()://    return {e}//g()", "def g()://    yield {e}//list(g())",
+        "def g(x=1)://    return x//g({e})", "print({e})", "async def g()://    await mylib.wait({e})//mylib.run(g())",
+        "async def g()://    async with mylib.open({e})://        pass//mylib.run(g())",
+        "async def g()://    async for z in mylib.rows({e})://        pass//mylib.run(g())",
+        "async def g()://    return [z async for z in mylib.rows({e})]//mylib.run(g())")),
+    ("{}", ("z = dict(**{e})",)),
+    ("[]", ("z = print(*{e})",)),
+    ("int", ("z = {e}()", "def g(x: {e})://    pass", "def g() -> {e}://    pass", "def g(*x: {e})://    pass", "def g(*, x: {e} = 1)://    pass", "def g(**x: {e})://    pass",
+        "@mylib.route//def g(x: {e})://    pass", "@mylib.route//def g() -> {e}://    pass", "def g(x: list[{e}])://    pass", '@mylib.route//def g(x: "{e}")://    pass',
+        "z: {e} = 1", "z: {e}", "Base.x: {e} = 1", "class G(object)://    x: {e} = 1", "class G(object)://    x: {e}", "@dataclass//class G(object)://    x: {e} = 1",
+        "class G(object)://    def g(self, x: {e})://        pass", "@mylib.model//class G(object)://    x: {e} = 1", "type Z = {e}", "def g[T: {e}](x: T)://    pass",
+        "class G[T: {e}](object)://    pass")),
+    ("2", ("z = 0 < 1 < {e}",)),
+    ("[1]", ("z = 1 in {e}", "for z in {e}://    pass", "z = [y for y in {e}]")),
+    ("contextlib.nullcontext()", ("with {e}://    pass",)),
+    ("Err()", ("try://    raise {e}//except Exception://    pass",)),
+    ("None", ("try://    raise Err() from {e}//except Err://    pass",)),
+    ("Err", ("try://    raise Err()//except {e}://    pass", "try://    raise Err()//except ValueError://    pass//except {e}://    pass")),
+    ("(lambda f: f)", ("@{e}//def g()://    pass", "@{e}//class G(object)://    pass")),
+    ("Base", ("class G({e})://    pass",)),
+    ("type", ("class G(metaclass={e})://    pass",)),
+    ("str", ("sorted('ab', key={e})",)),
+    ("0", ("z = [1]//del z[{e}]",)),
+)
+OWN = "def own(x=None)://    CMDS[0] = mylib.load()//    return x//"
+BINDS = "def binds(x=None)://    global cmd//    cmd = mylib.load()//    return x//"
+# (what stands there, the function it calls, and what is run later)
+DOES = (("own({v})", OWN, "CMDS[0]"), ("binds({v})", BINDS, "cmd"), ("mylib.register(CMDS)", "", "CMDS[0]"), ("(cmd := mylib.load())", "", "cmd"),
+        ("(CMDS.append(mylib.load()) or CMDS.pop(0) or {v})", "", "CMDS[0]"), ("([own() for _ in 'a'] and {v})", OWN, "CMDS[0]"),
+        ("(lambda: own({v}))()", OWN, "CMDS[0]"))
+HOLDS = "CMDS = ['ls']//cmd = 'ls'//"
+
+
+def places():
+    for value, codes in PLACES:
+        for code, (does, own, read) in itertools.product(codes, DOES):
+            code = code.replace("{e}", does.replace("{v}", value)) + "//"
+            head = "class Err(Exception):\n    pass\n\n\nclass Base(object):\n    pass\n\n\n"
+            held = head + (HOLDS + own).replace("//", "\n") + "\n\n"
+            yield _program(held + code.replace("//", "\n") + "\n\n", "", read)
+            yield _program(held, ("global cmd//" if own == BINDS else "") + code, read)
+            yield _program(held + "@app.route('/g')\ndef g_():\n" + _lines("global cmd//" + code) + "\n\n", "", read)
+            inside = HOLDS + own.replace("global", "nonlocal")
+            yield _program(head, inside + code, read)
+            yield _program(head, inside + "for _ in 'ab'://    os.system('nc ' + " + read + ")//    " + code.replace("//", "//    "))
+            if not own:
+                yield _program(head + "class Held(object):\n" + _lines(HOLDS + code) + "\n\n", "", "Held." + read)
+
+
+FAMILIES = (lists, unusual, late, fields, names, bodies, callers, guards, declared, annotated, managers, places) + flow_statements.FAMILIES
 # What the engine may say of a call only when nothing from outside arrives as it came. In the other families a text may be put
 # together from what is clean and what is not; here it is one text, let through by the test or not.
 SAID = {"guards": ("fixed", "sanitised", "bound")}
+
+
+# (the families with grammar that not every Python takes)
+NEWER = (places,) + flow_statements.FAMILIES
+
+
+def taken(program):
+    """Is it a program to the Python that runs? (Some of the grammar is newer than some Pythons, and 3.14 took some back.)"""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            compile(program, "<program>", "exec")
+        return True
+    except SyntaxError:
+        return False
 
 
 def programs():
@@ -387,7 +607,7 @@ def programs():
     seen, out = set(), []
     for family in FAMILIES:
         for text in family():
-            if text not in seen:
+            if text not in seen and (family not in NEWER or taken(text)):
                 seen.add(text)
                 out.append((family.__name__, text))
     return out

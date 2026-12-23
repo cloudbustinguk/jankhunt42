@@ -10,6 +10,8 @@ import _util  # noqa: F401  (finds scripts/)
 import flow_attacks
 import flow_families
 import jh_flowcore as core
+import jh_ir
+import jh_pylower
 import stand_ins
 
 START = "import mylib, os, re, subprocess\nfrom dataclasses import dataclass\nfrom flask import Flask, request\napp = Flask(__name__)\n"
@@ -116,10 +118,45 @@ BROKEN = {
 }
 
 
-# ... and these, with the family that shows it
+def bound_anywhere(_shipped, self, b, _cn):
+    # an import for type checkers alone, or one below the class, bound a name of the class's annotations
+    return next((n for n in jh_ir.walk(self.module) if n.kind == "Import" and any(x.binding == b for x in n.names)), None)
+
+
+def as_before(a, b, text=True, _shipped=core.same):
+    # what a list holds was compared one level deep: whether each thing in it is fixed, and its text
+    if _shipped(a, b, text) or a.items is None or b.items is None or len(a.items) != len(b.items):
+        return _shipped(a, b, text)
+    flat = [(x.fixed, x.pure, x.kind, x.aux if isinstance(x.aux, str) else None) for v in (a, b) for x in v.items]
+    return a.fixed == b.fixed and a.kind == b.kind and a.mut == b.mut and flat[:len(a.items)] == flat[len(a.items):]
+
+
+def by_name(_shipped, self, node):
+    return self.static_ref(core.dotted(node)) if core.dotted(node) else None
+
+
+def lambda_alone(self, node, _shipped=jh_pylower._Lower.e_Lambda):
+    made = _shipped(self, node)
+    return made.exprs[-1] if made.kind == "Sequence" else made
+
+
+# ... and these until the day after, with the family that shows it, and a text its programs have
 BROKEN_FAMILIES = {
-    "a loop goes through what the list held when it began": ("late", lambda: engine(gone_through=lambda _s, self, it, depth=0: [])),
-    "a list read by locals() or by run text keeps its one name": ("lists", lambda: engine(read_unseen=lambda _s, self, b: None)),
+    "a loop goes through what the list held when it began": ("late", "", lambda: engine(gone_through=lambda _s, self, it, depth=0: [])),
+    "a list read by locals() or by run text keeps its one name": ("lists", "", lambda: engine(read_unseen=lambda _s, self, b: None)),
+    "a name in the body of a data class is the module's": (
+        "declared", "def ClassVar", lambda: engine(written_ref=by_name, bound_before=lambda *_a: True)),
+    "a name in an annotation is bound wherever its import stands": ("annotated", "TYPE_CHECKING", lambda: engine(bound_before=bound_anywhere)),
+    "an annotation does nothing": ("places", ": mylib.register(", lambda: mock.patch.object(
+        jh_pylower._Lower, "worked_out", lambda self, notes, out: None)),
+    "a lambda's default is worked out when the lambda is called": ("places", "lambda x=", lambda: mock.patch.object(
+        jh_pylower._Lower, "e_Lambda", lambda_alone)),
+    "what is stored where an index binds a name is stored in a copy": ("stores", "[(n := 0)] =", lambda: mock.patch.object(
+        core._Builder, "steady", lambda self, c, names, chain: False)),
+    "what stands before a part that is taken out is worked out after it": ("orders", "", lambda: mock.patch.object(
+        core._Builder, "to_keep", lambda self, kids: [None] * len(kids))),
+    "a list that changed in a loop is the same list when a pair in it differs": ("carried", "[(o, 'ls')]", lambda: mock.patch.object(core, "same", as_before)),
+    "what names the shell is not looked at": ("handed", "executable=", lambda: engine(read_by=lambda _s, self, exe, j, line: j)),
 }
 
 
@@ -170,7 +207,7 @@ class Attacks(unittest.TestCase):
         self.assertGreater(len(programs), 10000)
         made = 0
         for family, program in programs[::23]:
-            compile(program, family, "exec")
+            self.assertTrue(flow_families.taken(program), program)
             _places, run, wrong = flow_attacks.arrives(program, 12, said=flow_families.SAID.get(family, ("fixed",)))
             made += bool(run)
             self.assertEqual(wrong, set(), "%s: something from outside arrives\n\n%s" % (family, program))
@@ -178,9 +215,9 @@ class Attacks(unittest.TestCase):
 
     def test_the_families_catch_what_they_were_written_for(self):
         programs = flow_families.programs()
-        for what, (family, broken) in BROKEN_FAMILIES.items():
+        for what, (family, text, broken) in BROKEN_FAMILIES.items():
             with self.subTest(broken=what), broken():
-                self.assertTrue(any(flow_attacks.arrives(p, 12)[2] for f, p in programs if f == family))
+                self.assertTrue(any(flow_attacks.arrives(p, 12)[2] for f, p in programs if f == family and text in p))
 
     def test_a_program_is_changed_the_same_way_every_time(self):
         self.assertEqual(flow_attacks.changed(BASES[0], 5, 40), flow_attacks.changed(BASES[0], 5, 40))
@@ -198,14 +235,23 @@ class StandIns(unittest.TestCase):
         self.assertEqual(seen, {(5, 4, 5, 19): False, (5, 21, 5, 47): True, (5, 39, 5, 46): False})
 
     def test_nothing_reaches_the_machine(self):
-        program = ("import os, shutil, subprocess, socket\n\n\ndef f():\n    os.system('touch %s')\n    subprocess.run(['touch', '%s'])\n"
-                   "    open('%s', 'w').write('x')\n    exec(\"import os; os.mkdir('%s')\")\n")
+        program = ("import codecs, io, os, pathlib, shutil, subprocess, socket\n\n\ndef f():\n    os.system('touch PATH')\n"
+                   "    subprocess.run(['touch', 'PATH'])\n    open('PATH', 'w').write('x')\n    exec(\"import os; os.mkdir('PATH')\")\n"
+                   "\n\ndef g():\n    io.open('PATH', 'w')\n\n\ndef h():\n    io.FileIO('PATH', 'w')\n\n\ndef i():\n    codecs.open('PATH', 'w')\n"
+                   "\n\ndef j():\n    pathlib.Path('PATH').write_text('x')\n\n\ndef k():\n    from io import open as made\n    made('PATH', 'a')\n")
         import os
         import tempfile
         with tempfile.TemporaryDirectory(prefix="jh-stand-ins-") as folder:
-            path = os.path.join(folder, "made")
-            self.assertTrue(self.calls(program % ((path,) * 4)))
+            self.assertTrue(self.calls(program.replace("PATH", os.path.join(folder, "made"))))
             self.assertEqual(os.listdir(folder), [])
+
+    def test_what_has_no_end_is_ended(self):
+        for endless in ("list(itertools.count())", "' '.join(itertools.repeat('x'))", "sum(itertools.cycle([1]))", "list(iter(lambda: 1, 2))",
+                        "time.sleep(10 ** 6)", "math.factorial(10 ** 9)"):
+            with self.subTest(endless=endless):
+                program = "import itertools, math, os, time\n\n\ndef f():\n    os.system('ls')\n    %s\n    os.system('df')\n" % endless
+                # (a run that does more than so much is ended where it stands: the second call is not reached)
+                self.assertEqual(set(place[0] for place, _outside in self.calls(program, 3)), {5, 7} if "sleep" in endless else {5})
 
     def test_a_program_that_fails_while_it_is_loaded_serves_nothing(self):
         program = "import os\n\n\ndef f():\n    os.system(input())\n\n\n1 / 0\n"

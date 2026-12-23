@@ -389,9 +389,9 @@ app = Flask(__name__)
 """
 
 
-def said_of(text):
+def said_of(text, first=""):
     """What the reading says of the last reported call of a program."""
-    result = jh_flow.analyse_python(HEAD2 + text, "app.py")
+    result = jh_flow.analyse_python(first + HEAD2 + text, "app.py")
     assert result.analysed, result.reason
     return result.sinks[-1].verdict
 
@@ -539,6 +539,187 @@ class WhatAClassIsMadeOf(unittest.TestCase):
             for use in uses[:2]:
                 with self.subTest(name=name, use=use):
                     self.assertEqual(said_of(first + made + "def f():\n    os.system('nc ' + %s)\n" % use), "fixed")
+
+
+class DataClassesUnderOtherNames(unittest.TestCase):
+    """What a data class's constructor puts where hangs on a few names: `dataclass`, `field`, `ClassVar`, `KW_ONLY`. Each may go
+    by another name (`dc = dataclass`), and a class body may bind one anew. They were looked up as written, in the module."""
+    HEAD = "from dataclasses import KW_ONLY, dataclass, field\nfrom typing import ClassVar\n"
+    USE = "\n\n@app.route('/f')\ndef f():\n    job = Job(request.args['a'])\n    os.system('nc ' + job.%s)\n"
+
+    def test_another_name(self):
+        for names, cls, read in (
+                ("dc = dataclass\n", "@dc\nclass Job(object):\n    tool: str = 'ls'\n    host: str = 'a'\n", "tool"),
+                ("dc = dataclass\n", "@dc\nclass Job(object):\n    tool: ClassVar[str] = 'ls'\n    host: str = 'a'\n", "host"),
+                ("CV = ClassVar\n", "@dataclass\nclass Job(object):\n    tool: CV[str] = 'ls'\n    host: str = 'a'\n", "host"),
+                ("CV = ClassVar\n", "@dataclass\nclass Job(object):\n    tool: 'CV[str]' = 'ls'\n    host: str = 'a'\n", "host"),
+                ("fd = field\n", "@dataclass\nclass Job(object):\n    tool: str = fd(init=False, default='ls')\n    host: str = 'a'\n", "host"),
+                ("", "@dataclass\nclass Job(object):\n    CV = ClassVar\n    tool: CV[str] = 'ls'\n    host: str = 'a'\n", "host"),
+                ("", "@dataclass\nclass Job(object):\n    def ClassVar():\n        return 1\n    tool: ClassVar[str] = 'ls'\n    host: str = 'a'\n",
+                 "tool")):
+            with self.subTest(names=names, cls=cls):
+                self.assertNotEqual(said_of(self.HEAD + names + "\n\n" + cls + self.USE % read), "fixed")
+        inside = ("@app.route('/f')\ndef f():\n    dc = dataclass\n\n    @dc\n    class Job(object):\n        tool: str = 'ls'\n"
+                  "    os.system(Job(request.args['a']).tool)\n")
+        self.assertNotEqual(said_of(self.HEAD + "\n\n" + inside), "fixed")
+
+    def test_the_usual_names(self):
+        for cls, read in (
+                ("@dataclass\nclass Job(object):\n    tool: ClassVar[str] = 'ls'\n    host: str = 'a'\n", "tool"),
+                ("@dataclass\nclass Job(object):\n    host: str\n    tool: str = 'ls'\n", "tool"),
+                ("Text = str\n\n\n@dataclass\nclass Job(object):\n    host: Text\n    tool: Text = 'ls'\n", "tool"),
+                ("@dataclass\nclass Job(object):\n    host: 'str | None'\n    tool: 'str' = 'ls'\n", "tool"),
+                ("@dataclass\nclass Job(object):\n    host: mylib.Host\n    tool: list[str] | str = 'ls'\n", "tool")):
+            with self.subTest(cls=cls):
+                self.assertEqual(said_of(self.HEAD + "\n\n" + cls + self.USE % read), "fixed")
+
+
+class AnnotationsOfADataClass(unittest.TestCase):
+    """`tool: ClassVar[str] = 'ls'` is no field of a data class, so its constructor leaves it alone. But only when `ClassVar` is
+    bound by the time the class is made: an import for type checkers, or one below the class, leaves an ordinary field."""
+    HEAD = "import typing\nfrom dataclasses import dataclass\n"
+    LATE = "from __future__ import annotations\n"
+    CLASS = "\n\n@dataclass\nclass Job(object):\n    tool: %s = 'ls'\n    host: str = 'a'\n"
+    USE = "\n\n@app.route('/f')\ndef f():\n    os.system('nc ' + Job(request.args['a']).tool)\n"
+    IMPORT = "from typing import ClassVar\n"
+
+    def said(self, program, late):
+        return said_of(program, self.LATE if late else "")
+
+    def test_a_name_that_may_not_be_bound_yet(self):
+        for before, says, after in (
+                ("if typing.TYPE_CHECKING:\n    " + self.IMPORT, "ClassVar[str]", ""), ("if False:\n    " + self.IMPORT, "ClassVar", ""),
+                ("if mylib.more():\n    " + self.IMPORT, "ClassVar[str]", ""), ("", "ClassVar[str]", "\n\n" + self.IMPORT),
+                (self.IMPORT, "CV[str]", "\n\nCV = ClassVar\n"), (self.IMPORT + "CV = ClassVar\n", "'(CV)[str]'", ""),
+                (self.IMPORT + "CV = ClassVar\n", "'CV[str] | None'", ""), ("import typing_extensions\n", "typing_extensions.ClassVar[str]", "")):
+            for late in (False, True):
+                with self.subTest(before=before, says=says, after=after, late=late):
+                    self.assertNotEqual(self.said(self.HEAD + before + self.CLASS % says + after + self.USE, late), "fixed")
+
+    def test_a_named_tuple_has_no_other_kind(self):
+        made = (self.HEAD + self.IMPORT + self.CLASS % "ClassVar[str]" + self.USE).replace("@dataclass\nclass Job(object)", "class Job(typing.NamedTuple)")
+        for late in (False, True):
+            self.assertNotEqual(self.said(made, late), "fixed")
+        self.assertEqual(self.said(made.replace("    tool: ClassVar[str] = 'ls'\n    host: str = 'a'\n", "    host: str\n    tool: str = 'ls'\n"), False), "fixed")
+
+    def test_a_name_bound_before(self):
+        for before, says in ((self.IMPORT, "ClassVar[str]"), (self.IMPORT, "ClassVar"), ("", "typing.ClassVar[str]"),
+                             (self.IMPORT + "CV = ClassVar\n", "CV[str]"), ("from typing import ClassVar as CV\n", "CV[str]")):
+            for late in (False, True):
+                with self.subTest(before=before, says=says, late=late):
+                    self.assertEqual(self.said(self.HEAD + before + self.CLASS % says + self.USE, late), "fixed")
+
+
+class WhatRunsUnseen(unittest.TestCase):
+    """An annotation is an expression: `x: register(NAMES)` calls register. Python works it out at the `def` up to 3.13, and from
+    3.14 on when something asks. A lambda's default is worked out where the lambda stands. Neither was seen to do anything."""
+
+    def test_an_annotation_does_what_it_says(self):
+        for made in ("x: mylib.register(CMDS) = 1\n", "x: mylib.register(CMDS)\n", "def g(x: mylib.register(CMDS)):\n    pass\n",
+                     "def g(*x: mylib.register(CMDS)):\n    pass\n", "def g(**x: mylib.register(CMDS)):\n    pass\n",
+                     "def g() -> mylib.register(CMDS):\n    pass\n", "class A(object):\n    x: mylib.register(CMDS) = 1\n",
+                     "def g(x: list[mylib.register(CMDS)]):\n    pass\n", "def g(x: 'list[mylib.register(CMDS)]'):\n    pass\n",
+                     "def g(x: mylib.Kind[CMDS]):\n    pass\n", "def g(x: (CMDS.append(mylib.load()) or int)):\n    pass\n"):
+            with self.subTest(made=made):
+                self.assertNotEqual(said_of("CMDS = ['ls']\n" + made + "\n\n@app.route('/f')\ndef f():\n    os.system(CMDS[0])\n"), "fixed")
+        for made in ("x: (cmd := mylib.load()) = 1\n", "def g(x: (cmd := mylib.load())):\n    pass\n", "def g() -> (cmd := mylib.load()):\n    pass\n"):
+            with self.subTest(made=made):
+                self.assertNotEqual(said_of("cmd = 'ls'\n" + made + "\n\n@app.route('/f')\ndef f():\n    os.system(cmd)\n"), "fixed")
+
+    def test_a_default_is_worked_out_where_the_lambda_stands(self):
+        for default in ("(xs.append(mylib.load()) or xs.pop(0))", "mylib.fill(xs)", "(xs := [mylib.load()])"):
+            with self.subTest(default=default):
+                self.assertNotEqual(said_of("@app.route('/f')\ndef f():\n    xs = ['ls']\n    g = lambda x=%s: x\n    os.system(xs[0])\n" % default), "fixed")
+
+    def test_harmless_ones(self):
+        for made in ("x: int = 1\n", "x: 'list[int]' = []\n", "def g(x: mylib.Kind, y: list[int] | None = None) -> dict[str, 'mylib.Kind']:\n    pass\n",
+                     "def g(x: mylib.between(1, 2)):\n    pass\n", "def g(x: 'mylib.between(1, 2)'):\n    pass\n", "g = lambda x=mylib.now(): x\n",
+                     "class A(object):\n    x: mylib.between(1, 2) = 1\n"):
+            with self.subTest(made=made):
+                self.assertEqual(said_of("CMDS = ['ls']\n" + made + "\n\n@app.route('/f')\ndef f():\n    os.system(CMDS[0])\n"), "fixed")
+
+
+class StoresWhereAnIndexBindsAName(unittest.TestCase):
+    """`xs[(n := 0)] = v` stores into `xs`. The index was worked out first, with `xs` kept aside, and the store went to what was
+    kept aside. In JavaScript this is the ordinary `xs[n++] = v`."""
+
+    def test_python(self):
+        for store, read in (("xs[(n := 0)] = %s", "xs[0]"), ("d[(n := 'a')] = %s", "d['a']"), ("xs[(n := 0)] += %s", "xs[0]"), ("q = xs[(n := 0)] = %s", "xs[0]"),
+                            ("xs[(n := 0)], q = %s, 1", "xs[0]"), ("xs[(n := 0):1] = [%s]", "' '.join(xs)"), ("for q, xs[(n := 0)] in [(1, %s)]:\n        pass", "xs[0]")):
+            with self.subTest(store=store):
+                program = "@app.route('/f')\ndef f():\n    xs = ['ls']\n    d = {'a': 'ls'}\n    " + store % "request.args['a']" + "\n    os.system('nc ' + " + read + ")\n"
+                self.assertEqual(said_of(program), "request")
+        # (the value is worked out before the index binds a name)
+        self.assertNotEqual(said_of("@app.route('/f')\ndef f():\n    cmd = mylib.load()\n    d = {}\n    d[(cmd := 'a')] = cmd\n    os.system(d['a'])\n"), "fixed")
+
+    def test_javascript(self):
+        start = "const express = require('express');\nconst { exec } = require('child_process');\nconst app = express();\napp.get('/f', (req, res) => {\n"
+        for body in ("const xs = [];\nlet n = 0;\nxs[n++] = 'ls';\nxs[n++] = req.query.a;\nexec(xs.join(' '));", "const xs = ['ls'];\nlet n = 0;\nxs[n++] += req.query.a;\nexec(xs[0]);",
+                     "const d = {a: 'ls'};\nlet n;\nd[(n = 'a')] = req.query.a;\nexec(d.a);"):
+            with self.subTest(body=body):
+                self.assertEqual([s.verdict for s in jh_flow.analyse_js(start + body + "\n});\n", "app.js").sinks], ["request"])
+
+
+class OrderInsideAStatement(unittest.TestCase):
+    """`xs[0] + (xs.pop(0) or "")` reads `xs[0]` first. What holds a branch is taken out of an expression, and used to be worked
+    out before what stands to its left."""
+    BEFORE = "@app.route('/f')\ndef f():\n    xs = [mylib.load(), 'ls']\n    cmd = mylib.load()\n    d = {'a': mylib.load()}\n"
+
+    def test_what_is_read_first_stays_as_it_was(self):
+        for text in ("xs[0] + (xs.pop(0) and '')", "xs[0] + ('' if xs.pop(0) else '')", "cat(xs[0], xs.pop(0) and '')", "f\"{xs[0]}{xs.pop(0) and ''}\"",
+                     "cmd.replace('q', (cmd := 'ls'))", "cmd + ('' if (cmd := 'ls') else '')", "d['a'] + (d.update(a='ls') or '')",
+                     "[xs[0], xs.pop(0) and ''][0]", "xs[0][len(xs.pop(0) and ''):]"):
+            with self.subTest(text=text):
+                self.assertNotEqual(said_of(self.BEFORE + "    os.system(%s)\n" % text), "fixed")
+        self.assertNotEqual(said_of(self.BEFORE + "    subprocess.run(xs[0], shell=True, cwd=xs.pop(0) and '/tmp')\n"), "fixed")
+        self.assertNotEqual(said_of(self.BEFORE + "    cmd += (cmd := 'ls')\n    os.system(cmd)\n"), "fixed")
+
+    def test_what_is_read_after_is_what_it_became(self):
+        for text in ("(cmd := 'ls') + cmd", "('' if (cmd := 'ls') else '') + cmd"):
+            with self.subTest(text=text):
+                self.assertEqual(said_of(self.BEFORE + "    os.system(%s)\n" % text), "fixed")
+
+
+class ValuesThatChangeInALoop(unittest.TestCase):
+    """A loop is settled when nothing changes from one round to the next. What a list holds was compared one level deep, and never
+    which class or function it is, nor a dict's keys: `rows = [(name, "ls")]` that became `[(name, other)]` counted as the same."""
+
+    def said(self, first, then, read):
+        return said_of("class Good(object):\n    text = 'ls'\n\n\nclass Bad(object):\n    text = mylib.load()\n\n\n@app.route('/f')\ndef f():\n    o = mylib.load()\n"
+                       "    b = mylib.load()\n    x = %s\n    for _ in 'ab':\n        os.system('nc ' + %s)\n        x = %s\n" % (first, read, then))
+
+    def test_a_change_deep_inside_is_a_change(self):
+        for first, then, read in (("[(o, 'ls')]", "[(o, b)]", "x[0][1]"), ("{'k': (o, 'ls')}", "{'k': (o, b)}", "x['k'][1]"), ("[Good]", "[Bad]", "x[0].text"),
+                                  ("[(o, Good)]", "[(o, Bad)]", "x[0][1].text"), ("{'a': 'ls', 'z': b}", "{'z': 'ls', 'a': b}", "x['a']"),
+                                  ("((o, 'ls'), o)", "((o, b), o)", "x[0][1]")):
+            with self.subTest(first=first):
+                self.assertNotEqual(self.said(first, then, read), "fixed")
+
+    def test_the_same_again_is_no_change(self):
+        for first, then, read in (("[(o, 'ls')]", "[(o, 'df')]", "x[0][1]"), ("[Good]", "[Good]", "x[0].text"), ("{'a': 'ls', 'z': b}", "{'a': 'df', 'z': o}", "x['a']")):
+            with self.subTest(first=first):
+                self.assertEqual(self.said(first, then, read), "fixed")
+
+
+class WhatNamesTheShell(unittest.TestCase):
+    """`subprocess.run('ls', shell=True, executable=name)` has `name` read the text: a fixed text says nothing of what runs."""
+    CALL = "@app.route('/f')\ndef f():\n    subprocess.run('ls', shell=True%s)\n"
+
+    def test_from_the_request(self):
+        for option in (", executable=request.args['a']", ", **request.args", ", **{'executable': request.args['a']}"):
+            with self.subTest(option=option):
+                self.assertEqual(said_of("import subprocess\n\n\n" + self.CALL % option), "request")
+        self.assertEqual(said_of("import subprocess\n\n\n@app.route('/f')\ndef f():\n    subprocess.Popen('ls', -1, request.args['a'], shell=True)\n"), "request")
+
+    def test_not_known(self):
+        for option in (", executable=mylib.load()", ", **mylib.options()", ", *mylib.rows()"):
+            with self.subTest(option=option):
+                self.assertNotEqual(said_of("import subprocess\n\n\n" + self.CALL % option), "fixed")
+
+    def test_fixed(self):
+        for option in ("", ", executable='/bin/bash'", ", executable=None", ", **{'cwd': '/tmp'}", ", cwd=mylib.load(), check=mylib.more()"):
+            with self.subTest(option=option):
+                self.assertEqual(said_of("import subprocess\n\n\n" + self.CALL % option), "fixed")
 
 
 class NamesBoundFromInside(unittest.TestCase):
