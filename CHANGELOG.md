@@ -185,8 +185,9 @@ semantic versioning.
   were found this way. The programs the tests hold are used the same way: what makes a text in them fixed is undone,
   one way after another, and Python shows whether something from outside then arrives. So are twenty thousand small
   programs that hold every way of reaching a list, a field or a name times every way of changing it there. The last
-  fifteen faults were found so. What all of them hold, and what they do not, is in
-  [references/development.md](references/development.md).
+  fifteen faults were found so. Each place where the reading refuses a text its proof is weakened in turn too, and the
+  ones whose loss no test would see are counted: most of them, so far. A change may not add one. What all this shows,
+  and what it does not, is in [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
   code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
   on fresh real web code and held back: more than one in ten of its findings was judged wrong each time (on the
