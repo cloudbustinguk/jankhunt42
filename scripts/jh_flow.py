@@ -601,6 +601,12 @@ READONLY_METHODS = frozenset(("get", "keys", "values", "items", "index", "count"
 # file never rebinds the name).
 READONLY_BUILTINS = frozenset(("len", "sorted", "tuple", "list", "set", "frozenset", "min", "max", "any", "all",
                                "repr", "str", "print", "sum"))
+# ... of those, the ones that hand back one of the things they are given, from this position on, when there are several.
+HANDS_BACK = {"min": 0, "max": 0, "sum": 1}
+# Methods of a dict that show what it holds when they are gone through, not when they are called.
+LIVE_VIEWS = frozenset(("keys", "values", "items"))
+# Built-in functions that hand back the variables of a scope, by name (called with nothing).
+SCOPE_DICTS = frozenset(("builtins.locals", "builtins.vars"))
 # Built-in functions whose result reads the collection later, when it is asked for a value: a read only where
 # a loop consumes it on the spot.
 LAZY_BUILTINS = frozenset(("enumerate", "reversed", "iter", "zip"))

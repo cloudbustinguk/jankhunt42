@@ -19,6 +19,7 @@ import posixpath
 import random
 import sys
 import types
+import warnings
 
 MARK = "甲"                                                  # a character no program writes
 NUMBER = 90210771                                           # ... and a number
@@ -30,10 +31,12 @@ PLAIN = ("abc", "ast", "base64", "binascii", "bisect", "calendar", "codecs", "co
          "posixpath", "pprint", "random", "re", "reprlib", "secrets", "shlex", "statistics", "string", "string.templatelib",
          "struct", "textwrap", "threading", "time", "types", "typing", "unicodedata", "uuid", "warnings", "weakref", "zlib")
 REAL = {}
-for _name in PLAIN:
+for _name in PLAIN + ("urllib.parse",):
     with contextlib.suppress(ImportError):                  # (one of a later Python)
         REAL[_name] = importlib.import_module(_name)
-PARSE = importlib.import_module("urllib.parse")
+# what the classes and functions of these modules hold, to mend them when a program stores into one
+WHOLE = dict((held, dict(vars(held))) for module in REAL.values() for held in list(vars(module).values())
+             if isinstance(held, (type, types.FunctionType)) and getattr(held, "__module__", None) in REAL)
 # calls that leave what they are given as it was, by the last part of their name
 SINKS = frozenset("run call check_call check_output Popen system popen execute executemany executescript exec_driver_sql raw "
                   "extra getoutput getstatusoutput create_subprocess_exec create_subprocess_shell execv execl execvp execlp "
@@ -58,6 +61,9 @@ class World(object):
         self.steps = 0
         self.decorated = []                                 # functions handed to something from outside
         self.kept = []                                      # whatever else was, where a library holds on to it
+        self.modules = {}                                   # Python's own modules, as this run has them
+        self.stores = any(isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load) for n in ast.walk(tree)) or any(
+            word in program for word in ("setattr", "vars", "__dict__", "delattr"))
         self.fails = self.random.random() < 0.5             # whether a library may fail in this run
         self.keeps = SINKS | frozenset(keeps)               # names of functions that change nothing they are given
         self.never = frozenset(never)                       # names of functions that do not return
@@ -75,7 +81,10 @@ class World(object):
     def text(self):
         """The next text from outside."""
         k = self.random.random()
-        return (MARK * 4 if k < 0.38 else MARK if k < 0.5 else "" if k < 0.56 else self.random.choice(self.texts) if k < 0.66
+        if k < 0.1:                                         # (what a test that looks at a part of it lets through)
+            word = self.random.choice(self.words)
+            return self.random.choice((word + MARK, MARK + word, word + " " + MARK, word + "\n" + MARK))
+        return (MARK * 4 if k < 0.42 else MARK if k < 0.52 else "" if k < 0.58 else self.random.choice(self.texts) if k < 0.68
                 else self.random.choice(self.words))
 
     def answer(self, given):
@@ -390,6 +399,32 @@ class _Builtins(dict):
         return Outside(name=name)
 
 
+def _lent(name):
+    """A module of Python's own, for this run alone: what a program stores in it goes with the run."""
+    made = HERE[0].modules
+    if name not in made:
+        made[name] = types.ModuleType(name)
+        vars(made[name]).update(vars(REAL[name]))
+        for inner in REAL:
+            if inner.rpartition(".")[0] == name:
+                setattr(made[name], inner.rpartition(".")[2], _lent(inner))
+    return made[name]
+
+
+def _mend():
+    """Takes back what a program stored into a class or a function of Python's own modules."""
+    for thing, whole in WHOLE.items():
+        held = vars(thing)
+        if len(held) != len(whole) or any(held.get(name) is not value for name, value in whole.items()):
+            for name in [name for name in held if name not in whole]:
+                with contextlib.suppress(AttributeError, TypeError):
+                    delattr(thing, name)
+            for name, value in whole.items():
+                if held.get(name) is not value:
+                    with contextlib.suppress(AttributeError, TypeError):
+                        setattr(thing, name, value)
+
+
 def _system():
     out = Library("os")
     out.path, out.sep, out.linesep, out.name = posixpath, "/", "\n", "posix"
@@ -401,8 +436,8 @@ def _importer():
     made = {"os": _system()}
 
     def bring(name, _globals=None, _locals=None, wanted=(), level=0):
-        if level == 0 and name in REAL:
-            return REAL[name] if wanted or "." not in name else REAL.get(name.split(".")[0], REAL[name])
+        if level == 0 and name in REAL and name != "urllib.parse":
+            return _lent(name if wanted or "." not in name or name.split(".")[0] not in REAL else name.split(".")[0])
         if name == "pathlib":
             out = Library(name)
             out.Path = out.PosixPath = Path
@@ -411,8 +446,8 @@ def _importer():
             return out
         if name.split(".")[0] == "urllib":
             out = made.setdefault("urllib", Library("urllib"))
-            out.parse = PARSE
-            return PARSE if name == "urllib.parse" and wanted else out
+            out.parse = _lent("urllib.parse")
+            return out.parse if name == "urllib.parse" and wanted else out
         top = (name if wanted else name.split(".")[0]) or "here"
         return made.setdefault(top, Library(top))
     return bring
@@ -522,7 +557,8 @@ def run(program, world):
     names.update((n, Outside(text=MARK, name=n)) for n in ("open", "input", "breakpoint", "exit", "quit", "help"))
     names.update(__import__=_importer(), eval=_runs, exec=_runs, compile=lambda text, *_rest, **_named: text)
     space = {"__name__": "program", "__builtins__": names}
-    with open(posixpath.devnull, "w") as nowhere, contextlib.redirect_stdout(nowhere):
+    with open(posixpath.devnull, "w") as nowhere, contextlib.redirect_stdout(nowhere), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
         try:
             builtins.exec(builtins.compile(program, "<program>", "exec"), space)
             entries = _entries(space, world)
@@ -532,4 +568,6 @@ def run(program, world):
                     _call(function, space)
         except (Ended, Exception, SystemExit):
             pass
+    if world.stores:
+        _mend()
     return world.calls

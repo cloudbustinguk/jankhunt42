@@ -58,7 +58,9 @@ A random program holds what its generator knows, and a clean run says nothing of
 python3 tests/flow_attacks.py --programs 20000 --jobs 4     # needs Python 3.11; prints the program when something arrives
 ```
 
-The unit tests run a fixed set of a few programs, and show that each fault found this way is caught when it is put back (`tests/test_flow_attacks.py`). The `flow-programs` workflow runs many more on every change.
+`tests/flow_families.py` goes about it the other way round. A list has one content and many names; a field has a default, and many hands that may store to it; a name may be bound again by anything that binds. The families hold every way of reaching such a thing, times every way of changing it there, times ways of reading it afterwards: some twenty thousand programs. They are quick, and find what neither random programs nor changed ones meet. When a fault is found, ask which family it belongs to and add the row that was missing.
+
+The unit tests run a fixed set of a few programs and some of each family, and show that faults found this way are caught when they are put back (`tests/test_flow_attacks.py`). The `flow-programs` workflow runs all families and many more changed programs on every change. Each run has Python's modules to itself, and what arrives has to arrive again in a process of its own before it counts.
 
 What the stand-ins cannot do is never tested. They may fail, change, keep and call what they are given, and fill in the fields of a class that has one of them as a base. When a fault turns up that no run shows, widen them first: that is how the faults in fields a library fills in were found.
 

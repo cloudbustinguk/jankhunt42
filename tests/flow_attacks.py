@@ -10,12 +10,15 @@ but each says one thing. So each is changed here, in one place at a time, in eve
   a class gets a method Python calls by itself, a base or a metaclass from elsewhere; a class or a function is wrapped;
   a field or an element is stored; text from outside is run as code.
 
+The families of tests/flow_families.py are run as they are: they say what changes and by what way.
+
 Python then runs the changed program with stand-ins (tests/stand_ins.py), in several worlds. If the engine calls the text of a
 call fixed, nothing from outside may arrive there in any of them.
 
     python3 -B tests/flow_attacks.py [--programs N] [--random N] [--worlds N] [--commit NAME | --seed N] [--jobs N]
 
-runs N changed programs, chosen by the seed, and exits with 1 and the program when something does arrive. It needs Python 3.11.
+runs the families and N changed programs, chosen by the seed, and exits with 1 and the program when something does arrive. It
+needs Python 3.11.
 What it says nothing of: kinds of code that no program of the tests holds."""
 import argparse
 import ast
@@ -23,6 +26,7 @@ import collections
 import contextlib
 import hashlib
 import io
+import multiprocessing
 import os
 import random
 import signal
@@ -35,6 +39,7 @@ from unittest import mock
 
 import _util  # noqa: F401  (finds scripts/)
 
+import flow_families
 import flow_programs
 import jh_flow
 import stand_ins
@@ -172,7 +177,9 @@ class _Change(object):
                  if not (i and isinstance(body[i - 1], (ast.Return, ast.Raise, ast.Break, ast.Continue)))]
         names = sorted(set(n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)) | set(
             n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))) | set(
-                n.arg for n in nodes if isinstance(n, ast.arg)))
+                n.arg for n in nodes if isinstance(n, ast.arg)) | set(
+                    (a.asname or a.name).split(".")[0] for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))
+                    for a in n.names) - {"mylib", "*"})
         fields = sorted(set(n.attr for n in nodes if isinstance(n, ast.Attribute) and n.attr[:2] != "__"))
 
         def some(of, n):
@@ -220,18 +227,19 @@ def changed(program, seed=0, each=EACH):
 # Holding the engine against one
 # ---------------------------------------------------------------------------------------------------------------
 
-def proved(program):
-    """{place: name} of the calls whose text the engine calls fixed; None when it does not read the program."""
+def proved(program, said=("fixed",)):
+    """{place: name} of the calls whose text the engine calls fixed (or whatever `said` holds); None when it does not read the
+    program."""
     result = jh_flow.analyse_python(program, "app.py")
     if not result.analysed:
         return None
     return dict(((s.line, s.col, s.end_line, s.end_col), s.callee) for s in result.sinks
-                if s.verdict == "fixed" and s.confidence == "high")
+                if s.verdict in said and s.confidence == "high")
 
 
-def arrives(program, worlds=16, seed=0):
+def arrives(program, worlds=16, seed=0, said=("fixed",)):
     """(the places the engine calls fixed, those of them a run made, those given something from outside in one)"""
-    places = proved(program) or {}
+    places = proved(program, said) or {}
     made, wrong = set(), set()
     for i in range(worlds if places else 0):
         world = stand_ins.World(seed * 7919 + i, program, jh_flow.LOG_METHODS | jh_flow.READONLY_METHODS,
@@ -277,6 +285,10 @@ def _make(job):
     return changed(program, seed, each) if len(program) <= SIZE and proved(program) else []
 
 
+def _said_in(what):
+    return flow_families.SAID.get(what.replace("one of the family of ", ""), ("fixed",))
+
+
 def _hold(job):
     warnings.simplefilter("ignore")
     changes, worlds, seed = job
@@ -286,7 +298,7 @@ def _hold(job):
         count["programs"] += 1
         try:
             signal.setitimer(signal.ITIMER_VIRTUAL, 10)
-            places, made, arrived = arrives(program, worlds, seed)
+            places, made, arrived = arrives(program, worlds, seed, _said_in(what))
         except _TooLong:
             count["not finished in time"] += 1
             continue
@@ -297,6 +309,12 @@ def _hold(job):
         if arrived:
             wrong.append((what, program, sorted(arrived)))
     return count, wrong
+
+
+def _again(job):
+    """Does it arrive too where no other program ran before?"""
+    what, program, worlds, seed = job
+    return bool(arrives(program, worlds, seed, _said_in(what))[2])
 
 
 def main(argv=None):
@@ -317,15 +335,21 @@ def main(argv=None):
         all_of_them = len(changes)
         if given.programs and all_of_them > given.programs:
             changes = pick.sample(changes, given.programs)
+        changes += [("one of the family of " + family, program) for family, program in flow_families.programs()]
         parts = [(changes[i::given.jobs * 16], given.worlds, seed) for i in range(given.jobs * 16)]
         for got, bad in pool.map(_hold, parts):
             count.update(got)
             wrong += bad
-    print("seed %d: %d programs, changed in %d ways that leave them Python; run: %d of these, each in %d worlds" % (
-        seed, len(bases), all_of_them, count.pop("programs", 0), given.worlds))
+    if wrong:                                               # (one program could have spoiled something for the next)
+        with ProcessPoolExecutor(given.jobs, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
+            again = list(pool.map(_again, [(what, program, given.worlds * 4, seed) for what, program, _places in wrong]))
+        count["seen once, and not in a process of its own"] = again.count(False)
+        wrong = [x for x, seen in zip(wrong, again) if seen]
+    print("seed %d: %d programs, changed in %d ways that leave them Python; run, each in %d worlds: %d of these, and of families" % (
+        seed, len(bases), all_of_them, given.worlds, count.pop("programs", 0)))
     for what, n in count.items():
-        print("  %-28s %d" % (what, n))
-    print("  %-28s %d" % ("something arrived", len(wrong)))
+        print("  %-44s %d" % (what, n))
+    print("  %-44s %d" % ("something arrived", len(wrong)))
     for what, program, places in sorted(wrong, key=lambda x: len(x[1]))[:3]:
         print("\nThe engine calls the text at %s fixed, and something from outside arrives there (%s):\n\n%s" % (
             ", ".join("line %d" % place[0] for place in places), what, program))

@@ -8,6 +8,7 @@ from unittest import mock
 import _util  # noqa: F401  (finds scripts/)
 
 import flow_attacks
+import flow_families
 import jh_flowcore as core
 import stand_ins
 
@@ -115,6 +116,13 @@ BROKEN = {
 }
 
 
+# ... and these, with the family that shows it
+BROKEN_FAMILIES = {
+    "a loop goes through what the list held when it began": ("late", lambda: engine(gone_through=lambda _s, self, it, depth=0: [])),
+    "a list read by locals() or by run text keeps its one name": ("lists", lambda: engine(read_unseen=lambda _s, self, b: None)),
+}
+
+
 @unittest.skipUnless(sys.version_info >= (3, 11), "needs Python 3.11 (where a call stands in its line)")
 class Attacks(unittest.TestCase):
     changes = None
@@ -154,6 +162,25 @@ class Attacks(unittest.TestCase):
         for what, broken in BROKEN.items():
             with self.subTest(broken=what), broken():
                 self.assertTrue(self.wrong(stop=True))
+
+    def test_no_family_has_a_wrong_one(self):
+        # (some of each: the CI job runs them all)
+        programs = flow_families.programs()
+        self.assertEqual(set(family for family, _p in programs), set(f.__name__ for f in flow_families.FAMILIES))
+        self.assertGreater(len(programs), 10000)
+        made = 0
+        for family, program in programs[::23]:
+            compile(program, family, "exec")
+            _places, run, wrong = flow_attacks.arrives(program, 12, said=flow_families.SAID.get(family, ("fixed",)))
+            made += bool(run)
+            self.assertEqual(wrong, set(), "%s: something from outside arrives\n\n%s" % (family, program))
+        self.assertGreater(made, 15)
+
+    def test_the_families_catch_what_they_were_written_for(self):
+        programs = flow_families.programs()
+        for what, (family, broken) in BROKEN_FAMILIES.items():
+            with self.subTest(broken=what), broken():
+                self.assertTrue(any(flow_attacks.arrives(p, 12)[2] for f, p in programs if f == family))
 
     def test_a_program_is_changed_the_same_way_every_time(self):
         self.assertEqual(flow_attacks.changed(BASES[0], 5, 40), flow_attacks.changed(BASES[0], 5, 40))

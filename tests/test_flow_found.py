@@ -431,6 +431,9 @@ class ObjectsThatSayWhatTheyAre(unittest.TestCase):
                 if "below" not in what:
                     with self.subTest(what=what):
                         self.assertNotEqual(said_of(text), "fixed")
+            for use in ("'ls ' + Job()", "f'ls {Job()}'", "'ls %s' % Job()", "' '.join(['ls', Job()])", "'ls {}'.format(Job())"):
+                with self.subTest(use=use):
+                    self.assertNotEqual(said_of("class Job(object):\n" + method + "\n\ndef f():\n    os.system(%s)\n" % use), "fixed")
 
     def test_other_classes_are_read_as_before(self):
         for what, text in self.programs("    def __getattr__(self, name):\n        return mylib.load()\n"):
@@ -488,6 +491,7 @@ class FieldsSomethingElseFillsIn(unittest.TestCase):
         for given in ("mylib.fill(job)", "mylib.fill(a=job)", "mylib.fill([job])", "mylib.fill(Job)", "mylib.fill([Job])", "mylib.jobs['a'] = Job",
                       "mylib.jobs['a'] = job", "mylib.job = job", "mylib.jobs = {'a': job}", "Below().job = job", "Below().jobs['a'] = job",
                       "sorted([job], key=mylib.look)", "list(map(mylib.look, [job]))", "min(job, job, key=mylib.look)", "[job].sort(key=mylib.look)",
+                      "sorted([job], key=mylib.look if mylib.more() else str)", "sorted([job], key=mylib.table['look'])",
                       "mylib.fill(object.__subclasses__())"):
             for use in ("job.host", "job.name()"):
                 with self.subTest(given=given, use=use):
@@ -510,6 +514,33 @@ class FieldsSomethingElseFillsIn(unittest.TestCase):
         self.assertEqual(said_of(self.JOB % "mylib.Settings" + "def f():\n    os.system('nc ' + Job.host)\n"), "fixed")
 
 
+class WhatAClassIsMadeOf(unittest.TestCase):
+    """The base of a class, or what decorates it or a function, may be bound anew by a function that runs before it is made.
+    It was judged at the first reading of the file, which does not know that yet, and never again."""
+    AGAIN = {"a call": "def change():\n    global %s\n    %s = mylib.load()\n\n\nchange()\n\n\n",
+             "a method": "class Change(object):\n    def go(self):\n        global %s\n        %s = mylib.load()\n\n\nChange().go()\n\n\n",
+             "a def": "def change():\n    global %s\n\n    def %s(*a):\n        return mylib.load()\n\n\nchange()\n\n\n"}
+    MADE = {"Base": ("class Base(object):\n    host = 'a'\n\n    def name(self):\n        return 'b'\n\n\n",
+                     "class Job(Base):\n    def both(self):\n        return self.name()\n\n\n", ("Job.host", "Job().host", "Job().both()")),
+            "NamedTuple": ("from typing import NamedTuple\n\n\n", "class Job(NamedTuple):\n    host: str = 'a'\n\n\n", ("Job().host", "Job('b').host")),
+            "dataclass": ("", "@dataclass\nclass Job(object):\n    host: str = 'a'\n\n\n", ("Job().host", "Job('b').host")),
+            "cache": ("from functools import cache\n\n\n", "@cache\ndef name():\n    return 'b'\n\n\n", ("name()",))}
+
+    def test_bound_anew_before(self):
+        for name, (first, made, uses) in self.MADE.items():
+            for what, again in self.AGAIN.items():
+                for use in uses:
+                    with self.subTest(name=name, what=what, use=use):
+                        text = first + again % (name, name) + made + "def f():\n    os.system('nc ' + %s)\n" % use
+                        self.assertNotEqual(said_of(text), "fixed")
+
+    def test_not_bound_anew(self):
+        for name, (first, made, uses) in self.MADE.items():
+            for use in uses[:2]:
+                with self.subTest(name=name, use=use):
+                    self.assertEqual(said_of(first + made + "def f():\n    os.system('nc ' + %s)\n" % use), "fixed")
+
+
 class NamesBoundFromInside(unittest.TestCase):
     """A name a function inside binds as well holds one of all it was ever given. An object or a match it was given first was
     read as if nothing else could be there."""
@@ -529,9 +560,28 @@ class NamesBoundFromInside(unittest.TestCase):
         self.assertEqual(said_of(text), "fixed")
 
 
-class ListsAddedToInAClassBody(unittest.TestCase):
-    """`NAMES += more` in a class body adds to the module's list as it stands: the class has no such name yet. It was read as a
-    name of the class alone."""
+class NamesAClassBodyBinds(unittest.TestCase):
+    """Until a class body binds a name, that is the module's: `NAMES += more` adds to the module's list as it stands, and
+    `Base = lib.wrap(Base)` hands the module's class on. It was read as a name of the class alone."""
+
+    def test_the_modules_class_is_handed_on(self):
+        for body in ("Base = mylib.look(Base)", "Base, other = mylib.look(Base), 1", "for Base in [Base]:\n        mylib.look(Base)",
+                     "if mylib.more():\n        Base = 1\n    mylib.look(Base)", "def Base(self, a=mylib.look(Base)):\n        return a"):
+            for use in ("Base.host", "Base().host"):
+                with self.subTest(body=body, use=use):
+                    text = "class Base(object):\n    host = 'a'\n\n\nclass Job(object):\n    " + body + "\n\n\n"
+                    self.assertNotEqual(said_of(text + "def f():\n    os.system('nc ' + %s)\n" % use), "fixed")
+
+    def test_a_name_bound_on_some_paths_only(self):
+        for some in ("if mylib.more():\n        name = 'ls'", "for name in mylib.load() and ['ls']:\n        pass"):
+            text = "name = mylib.load()\n\n\nclass Job(object):\n    " + some + "\n    text = name\n\n\ndef f():\n    os.system(Job.text)\n"
+            self.assertNotEqual(said_of(text), "fixed")
+
+    def test_what_a_class_body_makes_of_the_modules_names(self):
+        for body, use in (("text = NAME", "text"), ("NAME = NAME + 'b'", "NAME"), ("NAME = 'b'\n    text = NAME", "text"), ("a = 'x'\n    b = a", "b")):
+            with self.subTest(body=body):
+                text = "NAME = 'a'\n\n\nclass Job(object):\n    " + body + "\n\n\ndef f():\n    os.system('nc ' + Job.%s)\n" % use
+                self.assertEqual(said_of(text), "fixed")
 
     def test_the_modules_list_is_changed(self):
         for made, use, more, op in (("['ls']", "' '.join(NAMES)", "mylib.load()", "+="), ("{'a': 'ls'}", "NAMES['a']", "mylib.load()", "|="),
@@ -545,6 +595,66 @@ class ListsAddedToInAClassBody(unittest.TestCase):
         for text in ("NAMES = 'ls'\n\n\nclass Job(object):\n    NAMES += mylib.load()\n\n\ndef f():\n    os.system(NAMES)\n",
                      "NAMES = ['ls']\n\n\nclass Job(object):\n    OTHERS = []\n    OTHERS += mylib.load()\n\n\ndef f():\n    os.system(NAMES[0])\n"):
             self.assertEqual(said_of(text), "fixed")
+
+
+class OneListUnderManyNames(unittest.TestCase):
+    """tests/flow_families.py holds every way I know of reaching a list times every way of changing it. These are the ones that
+    were read wrongly: a call that hands back the very list it was given, a view of a dict gone through after the dict has
+    changed, and a list that grows while a loop goes through it."""
+    MADE = "NAMES = ['a', 'b']\nTABLE = {'a': 'ls', 'b': 'df'}\nROWS = [('a', 'ls'), ('b', 'df')]\n\n\n"
+
+    def test_the_very_list_is_handed_back(self):
+        for again in ("max(xs, [''])", "min(['zz'], xs)", "max([], default=xs)", "sum([], xs)", "dict(a=xs)['a']", "eval('xs')", "locals()['xs']",
+                      "vars()['xs']"):
+            for change in ("ys.append(mylib.load())", "ys.insert(0, mylib.load())"):
+                with self.subTest(again=again, change=change):
+                    self.assertNotEqual(said_of("def f():\n    xs = ['ls']\n    ys = %s\n    %s\n    os.system('nc ' + xs[0])\n" % (
+                        again, change)), "fixed")
+
+    def test_a_view_shows_what_the_dict_holds_then(self):
+        for view in ("d.values()", "d.items()", "d.keys()", "iter(d.values())", "map(str, d.values())"):
+            for change in ("d['b'] = mylib.load()", "d.update(b=mylib.load())", "d[mylib.load()] = 'x'"):
+                with self.subTest(view=view, change=change):
+                    self.assertNotEqual(said_of("def f():\n    d = {'a': 'ls'}\n    late = %s\n    %s\n    os.system('nc %%s' %% list(late))\n" % (
+                        view, change)), "fixed")
+
+    def test_a_list_that_grows_while_it_is_gone_through(self):
+        for over, item in (("xs", "x"), ("iter(xs)", "x"), ("enumerate(xs)", "x[1]"), ("zip(xs, xs)", "x[0]"), ("map(str, xs)", "x")):
+            for change in ("xs.append(mylib.load())", "xs.extend(mylib.load())", "xs += [mylib.load()]"):
+                with self.subTest(over=over, change=change):
+                    self.assertNotEqual(said_of("def f():\n    xs = ['ls']\n    for x in %s:\n        os.system('nc ' + %s)\n        %s\n" % (
+                        over, item, change)), "fixed")
+
+    def test_loops_that_change_nothing(self):
+        for head, use in (
+                ("x in NAMES", "x"), ("i, x in enumerate(NAMES)", "x"), ("x, y in zip(NAMES, NAMES)", "x + y"), ("x in reversed(NAMES)", "x"),
+                ("x in iter(NAMES)", "x"), ("k, v in TABLE.items()", "k + v"), ("v in TABLE.values()", "v"), ("k in TABLE.keys()", "k"),
+                ("k in TABLE", "TABLE[k]"), ("k, v in sorted(TABLE.items())", "v"), ("a, b in ROWS", "b"), ("i, (a, b) in enumerate(ROWS)", "b"),
+                ("x in NAMES[1:]", "x"), ("x in list(NAMES)", "x")):
+            loop = "    for %s:\n        os.system('nc ' + %s)\n" % (head, use)
+            with self.subTest(head=head):
+                self.assertEqual(said_of(self.MADE + "def f():\n" + loop), "fixed")
+                own = "".join("    " + line + "\n" for line in self.MADE.strip().split("\n"))
+                self.assertEqual(said_of("def f():\n" + own + loop), "fixed")
+
+
+class ATestOfANameBoundAgain(unittest.TestCase):
+    """`ok = cmd in ALLOWED` says nothing of `cmd` once that is bound again. Bound in a loop to a text that looks the same to the
+    engine, it still counted as tested: the call was said to run checked text, and the path from the request went unsaid."""
+    START = "ALLOWED = ('ls', 'df')\n\n\n@app.route('/f')\ndef f():\n    cmd = request.args['a']\n    other = request.args['b']\n    ok = cmd in ALLOWED\n"
+
+    def test_bound_again(self):
+        for way in ("for cmd in [other]:\n        pass", "[cmd := x for x in [other]]", "for n in 'ab':\n        cmd = other",
+                    "for n, cmd in [(1, other)]:\n        pass", "[n for n in 'a' if (cmd := other)]", "cmd = other"):
+            with self.subTest(way=way):
+                self.assertEqual(said_of(self.START + "    %s\n    if ok:\n        os.system(cmd)\n" % way), "request")
+
+    def test_not_bound_again(self):
+        for way in ("pass", "for n in 'ab':\n        print(n)", "other = 'x'"):
+            with self.subTest(way=way):
+                self.assertEqual(said_of(self.START + "    %s\n    if ok:\n        os.system(cmd)\n" % way), "sanitised")
+        self.assertEqual(said_of("ALLOWED = ('ls', 'df')\n\n\n@app.route('/f')\ndef f():\n    for cmd in request.args.getlist('a'):\n"
+                                 "        ok = cmd in ALLOWED\n        if ok:\n            os.system(cmd)\n"), "sanitised")
 
 
 class NamesInTheEngine(unittest.TestCase):
