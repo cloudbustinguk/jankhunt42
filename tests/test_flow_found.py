@@ -1,5 +1,6 @@
 """Faults of the value-flow reading that random programs found (tests/flow_programs.py), each as small programs written by
 hand. The random programs change when their generator does; these stay."""
+import ast
 import json
 import os
 import tempfile
@@ -335,7 +336,7 @@ class MembersOfAnEnum(unittest.TestCase):
                 self.assertNotEqual(self.verdict("    os.system(%s)\n" % text), "fixed")
 
     def test_the_constants_of_other_classes_are_still_fixed(self):
-        for text in ("'ls ' + Repo.TABLE", "'ls ' + Repo(1).TABLE", "Repo.TABLE.upper()", "'ls ' + Plain.A", "f'ls {Plain.A}'"):
+        for text in ("'ls ' + Repo.TABLE", "Repo.TABLE.upper()", "'ls ' + Plain.A", "f'ls {Plain.A}'", "'ls ' + Plain().A"):
             with self.subTest(text=text):
                 self.assertEqual(self.verdict("    os.system(%s)\n" % text), "fixed")
 
@@ -377,6 +378,199 @@ class TextOfADataClass(unittest.TestCase):
                     result = jh_flow.analyse_python(NOTES % (made, stored), "app.py")
                     self.assertTrue(result.analysed, result.reason)
                     self.assertIn(result.sinks[-1].verdict, ("unknown", "request"))
+
+
+HEAD2 = """import mylib, os, re, subprocess
+from dataclasses import dataclass
+from flask import Flask, request
+app = Flask(__name__)
+
+
+"""
+
+
+def said_of(text):
+    """What the reading says of the last reported call of a program."""
+    result = jh_flow.analyse_python(HEAD2 + text, "app.py")
+    assert result.analysed, result.reason
+    return result.sinks[-1].verdict
+
+
+class ObjectsThatSayWhatTheyAre(unittest.TestCase):
+    """A class may say itself what every attribute of its objects reads as (`__getattribute__`), and what a call of it hands
+    back (`__new__`). What its body gives a name was taken for what an object reads as."""
+    BODIES = {"a constant": "    text = 'ls'\n", "one of a pair": "    text = ('ls', 'df')\n",
+              "a field of a data class": "    text: str = 'ls'\n"}
+
+    def programs(self, method):
+        for what, body in self.BODIES.items():
+            read = "Job().text[0]" if what == "one of a pair" else "Job().text"
+            mark = "@dataclass\n" if "data" in what else ""
+            use = "\n\ndef f():\n    os.system(%s)\n" % read
+            yield what, mark + "class Job(object):\n" + body + "\n" + method + use
+            yield what + ", the method above", "class Above(object):\n" + method + "\n\n" + mark + "class Job(Above):\n" + body + use
+            yield what + ", the method below", mark + "class Above(object):\n" + body + "\n\nclass Job(Above):\n" + method + use
+
+    def test_a_class_with_getattribute(self):
+        for method in ("    def __getattribute__(self, name):\n        return mylib.load()\n",
+                       "    def read(self, name):\n        return mylib.load()\n\n    __getattribute__ = read\n"):
+            for what, text in self.programs(method):
+                with self.subTest(what=what):
+                    self.assertNotEqual(said_of(text), "fixed")
+
+    def test_a_method_reads_through_it_too(self):
+        text = ("class Job(object):\n    text = 'ls'\n\n    def go(self):\n        os.system(self.text)\n\n\n"
+                "class Other(Job):\n    def __getattribute__(self, name):\n        return mylib.load()\n\n\n"
+                "def f():\n    Other().go()\n")
+        self.assertNotEqual(said_of(text), "fixed")
+
+    def test_a_class_with_new(self):
+        for method in ("    def __new__(cls, *a):\n        return mylib.load()\n",
+                       "    def __new__(cls, *a):\n        return object.__new__(mylib.Other)\n"):
+            for what, text in self.programs(method):
+                if "below" not in what:
+                    with self.subTest(what=what):
+                        self.assertNotEqual(said_of(text), "fixed")
+
+    def test_other_classes_are_read_as_before(self):
+        for what, text in self.programs("    def __getattr__(self, name):\n        return mylib.load()\n"):
+            if "data" not in what:
+                with self.subTest(what=what):
+                    self.assertEqual(said_of(text), "fixed")
+        self.assertEqual(said_of("class Hook(object):\n    def __getattribute__(self, name):\n        return mylib.load()\n\n\n"
+                                 "class Job(object):\n    text = 'ls'\n\n\ndef f():\n    os.system(Job().text)\n"), "fixed")
+
+
+class ObjectsHandedOnInsideSomething(unittest.TestCase):
+    """An object in a list, a dict or a field is handed on with it: whoever has the list may store to the object. Only one
+    handed on by itself counted."""
+    JOB = "@dataclass\nclass Job(object):\n    host: str = 'a'\n\n\ndef f():\n    job = Job('b')\n"
+    USE = "    os.system('nc ' + job.host)\n"
+
+    def test_whatever_holds_it(self):
+        for given in ("[job]", "(job,)", "{'a': job}", "[[job]]", "[job for _ in 'ab']", "dict(a=job)", "list((job,))",
+                      "lambda: job", "*[job]", "**{'a': job}", "set([job])", "zip([job], 'a')"):
+            with self.subTest(given=given):
+                self.assertNotEqual(said_of(self.JOB + "    mylib.keep(%s)\n" % given + self.USE), "fixed")
+        for lines in ("    jobs = []\n    jobs.append(job)\n    mylib.keep(jobs)\n", "    jobs = {}\n    jobs['a'] = job\n    mylib.keep(jobs)\n",
+                      "    other = Job('c')\n    other.host = job\n    mylib.keep(other)\n", "    mylib.shelf.job = job\n    mylib.go(1, [])\n",
+                      "    mylib.keep([job].copy())\n", "    def jobs():\n        yield job\n    mylib.keep(jobs())\n"):
+            with self.subTest(lines=lines):
+                self.assertNotEqual(said_of(self.JOB + lines + self.USE), "fixed")
+
+    def test_one_that_stays_here_is_read_as_before(self):
+        for lines in ("", "    jobs = [job]\n    print(len(jobs))\n", "    mylib.keep('x', 5)\n    jobs = [job]\n"):
+            with self.subTest(lines=lines):
+                self.assertEqual(said_of(self.JOB + lines + self.USE), "fixed")
+
+
+class FieldsSomethingElseFillsIn(unittest.TestCase):
+    """What a class body gives a name is what a field holds until something stores there: the constructor of a base from a
+    library (one for settings reads each field from the environment), or a library that was given the object or the class. It
+    was read as if nothing could."""
+    JOB = "class Job(%s):\n    host = 'a'\n\n    def name(self):\n        return self.host\n\n\n"
+
+    def test_a_base_from_a_library(self):
+        for base in ("mylib.Settings", "mylib.Base, dict", "Below"):
+            for made in ("KEEP = Job()\n\n\ndef f():\n    os.system('nc ' + KEEP.host)\n", "def f():\n    os.system('nc ' + Job().name())\n",
+                         "def f():\n    job = Job()\n    job.load()\n    os.system('nc ' + job.host)\n"):
+                with self.subTest(base=base, made=made):
+                    self.assertNotEqual(said_of("class Below(mylib.Settings):\n    pass\n\n\n" + self.JOB % base + made), "fixed")
+
+    def test_what_such_a_constructor_was_handed(self):
+        for made in ("Job('b')", "Job(host='b')", "Job(port='b')", "Job(**{'host': 'b'})"):
+            for use in ("job.host", "getattr(job, 'host')", "('c' if job.host in ('a', 'b') else mylib.load())"):
+                with self.subTest(made=made, use=use):
+                    text = self.JOB % "mylib.Base" + "def f():\n    job = %s\n    os.system('nc ' + %s)\n" % (made, use)
+                    self.assertNotEqual(said_of(text), "fixed")
+
+    def test_a_library_that_was_given_it(self):
+        for given in ("mylib.fill(job)", "mylib.fill(a=job)", "mylib.fill([job])", "mylib.fill(Job)", "mylib.fill([Job])", "mylib.jobs['a'] = Job",
+                      "mylib.jobs['a'] = job", "mylib.job = job", "mylib.jobs = {'a': job}", "Below().job = job", "Below().jobs['a'] = job",
+                      "sorted([job], key=mylib.look)", "list(map(mylib.look, [job]))", "min(job, job, key=mylib.look)", "[job].sort(key=mylib.look)",
+                      "mylib.fill(object.__subclasses__())"):
+            for use in ("job.host", "job.name()"):
+                with self.subTest(given=given, use=use):
+                    text = "class Below(mylib.Settings):\n    jobs = {}\n\n\n" + self.JOB % "object" + (
+                        "def f():\n    job = Job()\n    %s\n    os.system('nc ' + %s)\n" % (given, use))
+                    self.assertNotEqual(said_of(text), "fixed")
+
+    def test_a_metaclass_says_what_a_call_hands_back(self):
+        for base in ("NamedTuple, metaclass=mylib.Meta", "metaclass=mylib.Meta"):
+            text = "from typing import NamedTuple\n\n\nclass Job(%s):\n    host: str = 'a'\n\n\ndef f():\n    os.system('nc ' + Job('b').host)\n"
+            self.assertNotEqual(said_of(text % base), "fixed")
+
+    def test_what_nothing_else_reaches_is_fixed(self):
+        for given in ("pass", "print(job.host)", "sorted(['b', 'a'], key=mylib.look)", "sorted([job], key=str)", "sorted([job], key=lambda j: j.host)",
+                      "mylib.fill('x', 5)"):
+            for use in ("job.host", "Job.host"):
+                with self.subTest(given=given, use=use):
+                    text = self.JOB % "object" + "def f():\n    job = Job()\n    %s\n    os.system('nc ' + %s)\n" % (given, use)
+                    self.assertEqual(said_of(text), "fixed")
+        self.assertEqual(said_of(self.JOB % "mylib.Settings" + "def f():\n    os.system('nc ' + Job.host)\n"), "fixed")
+
+
+class NamesBoundFromInside(unittest.TestCase):
+    """A name a function inside binds as well holds one of all it was ever given. An object or a match it was given first was
+    read as if nothing else could be there."""
+    INNER = "\n    def change():\n        nonlocal %s\n        %s = %s\n    change()\n"
+
+    def test_an_object_or_a_match(self):
+        for first, name, use in (("Job()", "job", "job.text"), ("Job()", "job", "job.name()"), ("re.fullmatch('(a|b)', request.path)", "m", "m[1]"),
+                                 ("re.fullmatch('(a|b)', request.path)", "m", "m.group(1)")):
+            for given in ("mylib.load()", "request.args"):
+                with self.subTest(first=first, use=use, given=given):
+                    text = ("class Job(object):\n    text = 'ls'\n\n    def name(self):\n        return 'ls'\n\n\n@app.route('/f')\ndef f():\n"
+                            "    %s = %s\n" % (name, first) + self.INNER % (name, name, given) + "    if %s:\n        os.system('ls ' + %s)\n" % (name, use))
+                    self.assertNotEqual(said_of(text), "fixed")
+
+    def test_another_object_of_the_class(self):
+        text = "class Job(object):\n    text = 'ls'\n\n\ndef f():\n    job = Job()\n" + self.INNER % ("job", "job", "Job()") + "    os.system(job.text)\n"
+        self.assertEqual(said_of(text), "fixed")
+
+
+class ListsAddedToInAClassBody(unittest.TestCase):
+    """`NAMES += more` in a class body adds to the module's list as it stands: the class has no such name yet. It was read as a
+    name of the class alone."""
+
+    def test_the_modules_list_is_changed(self):
+        for made, use, more, op in (("['ls']", "' '.join(NAMES)", "mylib.load()", "+="), ("{'a': 'ls'}", "NAMES['a']", "mylib.load()", "|="),
+                                    ("{'ls'}", "' '.join(NAMES)", "mylib.load()", "|=")):
+            for body in ("    NAMES %s %s\n", "    if mylib.more():\n        NAMES %s %s\n"):
+                with self.subTest(made=made, body=body):
+                    text = "NAMES = " + made + "\n\n\nclass Job(object):\n" + body % (op, more) + "\n\ndef f():\n    os.system(%s)\n" % use
+                    self.assertNotEqual(said_of(text), "fixed")
+
+    def test_a_text_and_a_name_of_the_class_are_their_own(self):
+        for text in ("NAMES = 'ls'\n\n\nclass Job(object):\n    NAMES += mylib.load()\n\n\ndef f():\n    os.system(NAMES)\n",
+                     "NAMES = ['ls']\n\n\nclass Job(object):\n    OTHERS = []\n    OTHERS += mylib.load()\n\n\ndef f():\n    os.system(NAMES[0])\n"):
+            self.assertEqual(said_of(text), "fixed")
+
+
+class NamesInTheEngine(unittest.TestCase):
+    def test_no_attribute_hides_a_method(self):
+        """`self.x = ...` in the engine, where it has a method `x` too, breaks what calls that in silence."""
+        path = os.path.join(os.path.dirname(jh_flow.__file__), "jh_flowcore.py")
+        with open(path, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
+        for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+            methods = set(n.name for n in cls.body if isinstance(n, ast.FunctionDef))
+            stored = set(n.attr for n in ast.walk(cls) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
+                         and isinstance(n.value, ast.Name) and n.value.id == "self")
+            # (`lookup` is one of two on purpose: which it is depends on the file's star imports)
+            self.assertEqual(sorted(methods & stored - {"lookup"}), [], cls.name)
+
+
+class BuiltinsAfterAStarImport(unittest.TestCase):
+    """`from mylib import *` may bring a `list` that changes what it is given: such a read is no longer harmless."""
+
+    def test_a_list_read_by_one(self):
+        names = ", ".join("'c%d'" % i for i in range(70))
+        text = "\n\ndef f():\n    names = [%s]\n    print(%s(names))\n    os.system(' '.join(names))\n"
+        for reader in ("list", "len", "sorted"):
+            with self.subTest(reader=reader):
+                self.assertNotEqual(said_of("from mylib import *" + text % (names, reader)), "fixed")
+                self.assertEqual(said_of("import mylib" + text % (names, reader)), "fixed")
 
 
 class TheScan(unittest.TestCase):

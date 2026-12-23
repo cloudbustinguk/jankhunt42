@@ -488,6 +488,8 @@ CALLBACK_FUNCS = {
     "threading.Timer": ("pos", 1), "asyncio.to_thread": ("pos", 0), "_thread.start_new_thread": ("pos", 0),
     "atexit.register": ("pos", 0),
 }
+# Built-in functions that call one of the functions they are handed with what the others hold.
+CALLS_BACK = frozenset(("builtins.map", "builtins.filter", "builtins.sorted", "builtins.min", "builtins.max"))
 # ... of those, the ones that hand back what the function returns (awaited, for to_thread)
 CALLBACK_RESULTS = frozenset(("asyncio.to_thread",))
 # The same by the method's name, on whatever object: the position of the function, its arguments after it. (A
@@ -614,7 +616,7 @@ DYNAMIC_ATTRS = frozenset(("__dict__", "__globals__", "__builtins__", "f_globals
 # result is fixed and no built-in is taken to be itself.
 REFLECT_NAMES = frozenset(("builtins", "__builtins__", "__builtin__", "setattr", "__setattr__", "__code__",
                            "__defaults__", "__kwdefaults__", "__class__", "__bases__", "__closure__",
-                           "__globals__", "__dict__", "__wrapped__"))
+                           "__globals__", "__dict__", "__wrapped__", "__subclasses__", "__mro__", "mro"))
 # ... and those that read an attribute under a name that is worked out: with one in the file no function is
 # known to be reached only by the calls that are read.
 BY_NAME_NAMES = frozenset(("attrgetter", "methodcaller", "__getattribute__", "__getattr__", "getattr_static"))

@@ -96,6 +96,19 @@ semantic versioning.
 - Python value flow: the text of a data class's object was judged by what the object was made from alone. Made from a
   number and given the request's text in another field later, or with a default from the environment, it was called
   checked. No finding was marked or left out on that. No release has this fault.
+- Python value flow: ten more ways in which a text was said to be fixed that is not. No release has any of them.
+  - What a class body gives a name is what a field holds until something stores there. The constructor of a base from a
+    library may (one for settings reads each field from the environment), and so may a library that was given the object
+    or the class. The same goes for what such a constructor was handed.
+  - A class may say itself what every attribute of its objects reads as (`__getattribute__`), and what a call of it
+    hands back (`__new__`, a metaclass).
+  - An object in a list, a dict or a field is handed on with it. One stored in something of a library is handed on, and
+    so is one a library's function gets through `sorted`, `map` and their kin. Only an object handed on by itself
+    counted.
+  - A name that a function inside binds too (`nonlocal job`) kept the class of the object, or the pattern of the match,
+    that it was given first.
+  - `NAMES += more` in a class body adds to the module's list as it stands. It was read as a name of the class alone.
+  - After `from lib import *`, a built-in such as `list` or `len` may be the library's own and change what it is given.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
   temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
   A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run
@@ -157,9 +170,10 @@ semantic versioning.
 ### Measured
 
 - The value-flow reading of Python is held against random programs on every change. Python runs each program and
-  what arrived at its calls is compared with what the scan said of them. The last five value-flow faults under
-  Fixed were found this way. What the programs hold, and what they do not, is in
-  [references/development.md](references/development.md).
+  what arrived at its calls is compared with what the scan said of them. Five of the value-flow faults under Fixed
+  were found this way. The programs the tests hold are used the same way: what makes a text in them fixed is undone,
+  one way after another, and Python shows whether something from outside then arrives. The last ten faults were found
+  so. What both hold, and what they do not, is in [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
   code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
   on fresh real web code and held back: more than one in ten of its findings was judged wrong each time (on the

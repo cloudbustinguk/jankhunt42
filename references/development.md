@@ -9,6 +9,7 @@ bash scripts/selftest.sh                       # end-to-end regression
 python3 scripts/jankhunt42 selftest --full     # everything, with a gate
 JH_UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_terminal.py   # accept an intended view change
 python3 tests/flow_programs.py --programs 20000 --jobs 4                          # random programs (below)
+python3 tests/flow_attacks.py --programs 20000 --jobs 4                           # proofs undone (below)
 ```
 
 To add a rule, add it to `RULES` in `jh_rules.py` (or a `check=` in `jh_checks.py`), add a fixture case to `selftest.sh`, and run the self-scan. To add a map adapter, add it to `jh_map.py` with positive *and* negative fixtures in `tests/test_map.py`. Keep every claim's `verification` honest, and update `tests/fixtures/self-expected.json` by hand if this repository's own connectivity changes. Fixtures must be synthetic.
@@ -48,6 +49,22 @@ python3 tests/flow_programs.py --show 1234      # that program, what is said of 
 A fault found this way gets a case written by hand as well (`tests/test_flow_found.py`), because the programs change when the generator does. To hold the reading to something it learns, add it to `SHAPES`, `READS`, `STORES` or a `do_` method: Python supplies the answer.
 
 Runs that contradict nothing are not a proof. The programs are single Python files that hold what those tables hold: no other framework, no second file, no escaping or checking of what the request sends, no shell text that reads the environment, no SQL builder, no JavaScript or C#. A change to a part of the engine that they do not reach needs tests of its own.
+
+### Undoing what makes a text fixed
+
+A random program holds what its generator knows, and a clean run says nothing of the rest. The programs of the tests hold much more of Python. `tests/flow_attacks.py` takes each of them in which a text is called fixed and changes it in one place: a text is replaced by one from a library nobody knows, a name is bound again by any statement that binds one, a class gets a method Python calls by itself, an object is handed on inside a list, and so on. Python runs the changed program with stand-ins (`tests/stand_ins.py`). Where the reading still calls the text of a call fixed, nothing from outside may arrive.
+
+```sh
+python3 tests/flow_attacks.py --programs 20000 --jobs 4     # needs Python 3.11; prints the program when something arrives
+```
+
+The unit tests run a fixed set of a few programs, and show that each fault found this way is caught when it is put back (`tests/test_flow_attacks.py`). The `flow-programs` workflow runs many more on every change.
+
+What the stand-ins cannot do is never tested. They may fail, change, keep and call what they are given, and fill in the fields of a class that has one of them as a base. When a fault turns up that no run shows, widen them first: that is how the faults in fields a library fills in were found.
+
+What both the reading and the stand-ins take for granted: a call that logs, or that runs a command or a query, does not change what it is given; a star import does not put something else under a module's name; no other file of the project binds this one's names anew; what a route hands back is not changed afterwards; a wrapped method is still called with an object of its class.
+
+And a clean run says nothing of kinds of code that no program of the tests holds. A new kind belongs in the tests as a program of its own.
 
 ## Architecture
 

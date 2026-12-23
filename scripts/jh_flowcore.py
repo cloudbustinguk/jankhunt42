@@ -110,6 +110,7 @@ TABLE_DEFAULTS = {
     "URL_PARAM_HANDLERS": frozenset(), "CLASS_ENTRY": {}, "ARG_DECORATORS": frozenset(), "FIELD_TYPES": {},
     "REQUEST_READERS": frozenset(), "PROPERTY_DECORATORS": frozenset(), "SHARED_OBJECTS": frozenset(),
     "BUFFERS": frozenset(), "TEXT_CLAUSE_METHODS": frozenset(), "PARTIALS": frozenset(), "CALLBACK_FUNCS": {},
+    "CALLS_BACK": frozenset(),
     "CALLBACK_RESULTS": frozenset(),
     "CALLBACK_METHODS": {},
     "LETTER_KINDS": frozenset(("sql", "command")),
@@ -6162,9 +6163,18 @@ def first_pass(module, t, max_work):
             facts.rebound.add(b)
             facts.captured.add(b)
 
-    def read(node):
+    module_names = {}                   # name -> the module's variables so called
+    for b, name in enumerate(facts.names):
+        if bscope[b] == 0:
+            module_names.setdefault(name, []).append(b)
+    by_builtin = set()                  # names a built-in only reads, so long as it is the built-in
+    built_reads = []                    # the variables so read, once for each read
+
+    def read(node, builtin=False):
         if node.kind == "Name" and id(node) not in classified:
             classified.add(id(node))
+            if builtin:
+                by_builtin.add(id(node))
 
     def own(node):
         if node.kind == "Name" and id(node) not in classified:
@@ -6188,7 +6198,7 @@ def first_pass(module, t, max_work):
                     return
             for a in args:
                 if not a.spread:
-                    read(a.value)
+                    read(a.value, True)
 
     def block(stmts, sid, loop):
         # the single assignments of an unpacked target follow the assignment of their temporary
@@ -6282,12 +6292,19 @@ def first_pass(module, t, max_work):
                                 to[b] += 1
                         else:
                             tr[b] += 1
+                            if id(node) in by_builtin:
+                                built_reads.append(b)
                     if cut:
                         facts.captured.add(b)
             elif b is not None:
                 stored.add(id(node))
                 if id(node) in aug_ids:
                     bind(b, sid, True, True, node.line)
+                    if skind[bscope[b]] == "class":
+                        # `NAMES += more` in a class body, where the class has no such name yet: Python takes the
+                        # module's list, adds to it as it stands, and calls it the class's too
+                        for m in module_names.get(facts.names[b], ()):
+                            tl[m] += 1
                 else:
                     bind(b, sid, loop, id(node) in simple_ids, node.line)
             else:
@@ -6381,7 +6398,7 @@ def first_pass(module, t, max_work):
                             continue
                         if a.kind == "Name":
                             if f.binding is None:
-                                read(a)
+                                read(a, True)
                         elif a.kind == "Call":
                             lazy_read(a, f.binding is None)
             elif f.kind == "Member" and f.name == "join" and f.obj.kind == "Const":
@@ -6659,6 +6676,9 @@ def first_pass(module, t, max_work):
                 facts.strange = True
         for c in jh_ir.children(node):
             push((c, sid, loop, 0))
+    if any(wide >= STAR_BUILTINS for _line, _base, wide in facts.star_lines):
+        for b in built_reads:           # (`from lib import *` may have brought a `list` that changes what it is given)
+            tr[b] -= 1
     return facts
 
 
@@ -6926,7 +6946,7 @@ _NO_CTOR_BASES = frozenset(("builtins.object", "typing.Generic", "typing_extensi
 
 class Class(object):
     __slots__ = ("name", "node", "scope", "kind", "bases", "subs", "members", "fields", "exotic", "replaced",
-                 "escaped", "paths", "raw_init", "objbases", "odd_base")
+                 "escaped", "listed", "paths", "raw_init", "objbases", "odd_base", "quiet_bases")
 
     def __init__(self, name, node):
         self.name = name
@@ -6940,10 +6960,12 @@ class Class(object):
         self.exotic = False         # a metaclass or another class keyword: attribute lookup is not modelled
         self.replaced = False       # under a decorator that may hand back something else
         self.escaped = False        # it, or an instance of it, was handed to a call that is not read
+        self.listed = False         # it was in something that was (a table of routes, say): see _Engine.hold
         self.paths = ()             # the routes it was registered under: a path, or ("re", pattern)
         self.raw_init = False       # a class keyword says its constructor checks nothing (RAW_INIT_KEYWORDS)
         self.objbases = 0           # of the bases from elsewhere, those that are the language's own `object`
         self.odd_base = False       # a base from elsewhere that is not one of ENUM_STANDARD_BASES
+        self.quiet_bases = 0        # of the bases from elsewhere, those that store nothing they are not handed
 
     def member(self, name):
         """(value, class it was found in) for a class attribute, as Python's own lookup finds it; None when
@@ -9505,6 +9527,12 @@ class _Engine(object):
         self.field_ids = {}             # attribute name -> place of each store of it that was read
         self.typed_ids = {}             # ... of those, the stores made on an instance of a class of this file
         self.shifted = {}               # id of a `fn.call(...)` node -> the call of `fn` it stands for
+        self.held = {}                  # (id of a class, is it the class itself?) -> the class: it, or an object of it,
+                                        # was put into a list, a dict, a field (see hold)
+        self.carried = False            # something that may hold objects went where the reading does not follow
+        self.given_out = set()          # ids of the functions that did (whoever calls one has what it hands back)
+        self.reads_own = False          # a class of the file has a `__getattribute__` (see says_itself)
+        self.stored_unseen = {}         # id of a class -> (what this rests on, the answers): see filled_in
         self.wild = None                # every value stored under an attribute name worked out at run time
         self.fields_open = False        # an attribute of an object no class is known for was stored under a
                                         # name worked out at run time: no attribute is proved what it holds
@@ -9686,9 +9714,12 @@ class _Engine(object):
         if v.fixed or v.pure or v.items is not None or v.ectx is not None:
             v = v.but(fixed=False, items=None, open=False, pure=False)
         if b is not None and b in self.facts.rebound:
-            e = self.facts.every.get(b)         # a scope inside binds it too: what it was ever given
-            if e is not None and e.labels:
-                v = v.but(labels=merge_labels(v.labels, e.labels))
+            # a scope inside binds it too: it holds one of all it was ever given, of whatever class or kind (what
+            # is not known yet is told once that scope is read)
+            e = self.facts.every.get(b)
+            v = join(v, e) if e is not None else Val(labels=v.labels)
+            if v.fixed or v.pure or v.items is not None or v.ectx is not None:
+                v = v.but(fixed=False, items=None, open=False, pure=False)
         return self.unbox(v) if v.box is not None else v
 
     def unwritten(self, v, depth):
@@ -10030,7 +10061,7 @@ class _Engine(object):
         if b < 0:
             return v if v is not None else UNKNOWN
         if v is not None:
-            if v.fixed or v.pure or v.items is not None or v.box is not None:
+            if v.fixed or v.pure or v.items is not None or v.box is not None or b in self.facts.rebound:
                 return self.settle(b, v, True)
             return v
         facts = self.facts
@@ -11249,8 +11280,10 @@ class _Engine(object):
                 mode = "suppress"
             elif isinstance(fv.obj, Func):
                 mode = self.gen_manager(fv.obj)
-        if mode is None and isinstance(v.typ, Class) and v.aux != "maybe":
-            mode = self.class_manager(v.typ, node.is_async, v.aux is _SUB)
+        if mode is None and isinstance(v.typ, Class):
+            got = self.class_manager(v.typ, node.is_async, v.aux is _SUB)
+            if v.aux != "maybe" or got == "suppress":
+                mode = got                  # (an object that may be of a class that swallows may swallow)
         if ins[5] or wr.mode == "keep":
             new = mode
         elif mode == "keep":
@@ -11728,6 +11761,7 @@ class _Engine(object):
     def i_add(self, ins):
         node = ins[1]
         e = self.eval(ins[3])
+        self.hold(e)
         if ins[4] is not None:
             k = self.eval(ins[4])
             e = Val(k.fixed and e.fixed, merge_labels(k.labels, e.labels), mut=max(k.mut, e.mut),
@@ -11814,9 +11848,7 @@ class _Engine(object):
         if base.aux != "maybe":
             c = base.typ if isinstance(base.typ, Class) else (base.obj if isinstance(base.obj, Class) else None)
         if c is not None:
-            if not c.escaped:
-                c.escaped = True
-                self.heap.gen += 1
+            self.let_go(c)
         elif not self.fields_open:
             self.fields_open = True
             self.heap.gen += 1
@@ -11944,6 +11976,50 @@ class _Engine(object):
             return
         self.expose(v)
         self.written_unseen(v)
+
+    def hold(self, v):
+        """`v` is put into a list, a dict, a field, or handed back by a function that is itself handed on: whoever
+        has that has the object too."""
+        c = v.typ if isinstance(v.typ, Class) else v.obj
+        if isinstance(c, Class) and (id(c), c is v.obj) not in self.held:
+            self.held[(id(c), c is v.obj)] = c
+            if self.carried:
+                self.let_go(c, c is v.obj)
+
+    def put_away(self, into, v):
+        """`v` is stored in `into`: where that is not something this file made, or is an object a library has or whose
+        class has a base from elsewhere, `v` is where the reading does not follow (`lib.jobs[name] = job`)."""
+        if isinstance(into.typ, Class):
+            if self.filled_in(into.typ, True):
+                self.carry((v,))
+        elif into.box is None and into.items is None and into.obj is None and into.kind not in _CONTAINERS:
+            self.carry((v,))
+
+    def let_go(self, c, table=False):
+        """An object of `c`, or the class, is where the reading does not follow: whoever has it may call its methods
+        with anything, and store to its fields. (A class in a list or a dict, `table`, is most often one a framework's
+        table names: it calls the methods with what the table says. The fields are open all the same.)"""
+        if table:
+            if not c.listed:
+                c.listed = True
+                self.heap.gen += 1
+        elif not c.escaped:
+            c.escaped = True
+            self.heap.gen += 1
+
+    def carry(self, values):
+        """`values` went where the reading does not follow: with any that may hold objects, all of those that were ever
+        put into something may have gone (which is in which is not kept)."""
+        for v in values:
+            if isinstance(v.obj, Func):
+                self.given_out.add(id(v.obj))
+                self.hold(v.obj.ret)
+        if not self.carried and any(
+                v is UNKNOWN or v.box is not None or v.items is not None or v.obj is not None or v.typ is not None
+                or v.kind in _CONTAINERS or (v.kind is None and not v.fixed) for v in values):
+            self.carried = True
+            for (_c, table), c in list(self.held.items()):
+                self.let_go(c, table)
 
     def escape(self, v, depth=0):
         """`v` was handed to code that may store anything into it: its container is read as a whole."""
@@ -12472,6 +12548,7 @@ class _Engine(object):
                     self.escaped(None, v)       # a variable whose value escapes
                 self.set_name(target.binding, v, line)
             return
+        self.hold(v)
         if self.elem_refs and not self.ghost:
             self.elem_store(target)
         if self.has_guards:
@@ -12504,6 +12581,7 @@ class _Engine(object):
                         self.setk(k, UNKNOWN)
         if T == "Member":
             base = self.eval(target.obj)
+            self.put_away(base, v)
             a = target.name
             if base.ref is not None and base.ref in self.t.ENV_OBJECTS:
                 self.env_store(target, base, v)
@@ -12560,6 +12638,7 @@ class _Engine(object):
         elif T == "Index":
             sl = target.key
             cut = sl.kind == "Derived"          # a slice, or a key the front end could not put otherwise
+            self.put_away(self.peek(target.obj), v)
             if self.t.ENV_OBJECTS:
                 ev = self.peek(target.obj)
                 if ev.ref is not None and ev.ref in self.t.ENV_OBJECTS:
@@ -13169,6 +13248,7 @@ class _Engine(object):
     def ev_Yield(self, node):
         if node.value is not None:
             v = self.eval(node.value)
+            self.hold(v)
             if self.rets is not None and v.labels and not self.ghost:
                 self.rets[self.at + (_k(node),)] = Val(labels=v.labels)     # (each round of a loop its own: see record)
         if self.elem_refs and not self.ghost:
@@ -13898,11 +13978,14 @@ class _Engine(object):
             c = None
             if isinstance(t, Class):
                 c = t
+                if self.reads_own and self.says_itself(c):
+                    return Val(labels=soil(base.labels)) if base.labels else UNKNOWN
                 own = self.own_field(base, c, a, line)
+                if own is None:
+                    own = self.ctor_member(base, c, a, line)
                 if own is not None:
-                    return own
-                own = self.ctor_member(base, c, a, line)
-                if own is not None:
+                    if own.fixed and self.filled_in(c, True):
+                        own = own.but(fixed=False, items=None, open=False, pure=False)
                     return own
                 ft = self.t.FIELD_TYPES.get(c.kind)
                 if ft is not None:
@@ -13919,7 +14002,7 @@ class _Engine(object):
                             return Val(obj=m.obj, aux=base)
                         # the object may be of a class of this file that derives from this one and has its own
                         m = self.with_subs(c, a, m)
-                        return self.class_const(m, got[1], a, base.aux != "maybe")
+                        return self.class_const(m, got[1], a, base.aux != "maybe" and not self.filled_in(c, True))
                 t = self.t.SELF_TAGS.get(c.kind if c.kind is not None else self.kind_of(c))
             if t is not None:
                 if t in self.t.URL_TYPES:
@@ -13966,7 +14049,7 @@ class _Engine(object):
                     m = got[0]
                     if isinstance(m.obj, Func):
                         return Val(obj=m.obj)
-                    return self.class_const(m, got[1], a, True)
+                    return self.class_const(m, got[1], a, not self.filled_in(c, False))
                 return UNKNOWN
             f = self.field_of(c, a)             # assigned on the class or on an instance somewhere
             if got is not None:
@@ -14061,6 +14144,26 @@ class _Engine(object):
                 m = join(m, x)
             todo.extend(k.subs)
         return m
+
+    def says_itself(self, c):
+        """May an object of `c`, or of a class of this file under it, say itself what any attribute of it reads as
+        (Python runs `__getattribute__` before it looks anywhere)?"""
+        family = c.family()
+        return family is None or any("__getattribute__" in k.members for k in family)
+
+    def filled_in(self, c, of_object):
+        """May code the reading does not follow have stored to a name the body of `c` binds? A library that was handed
+        the class, or an object of it (a web form stores what the request sent into the object it is given); and for
+        a field of an object (`of_object`), a base from elsewhere: the constructor of one for settings reads each
+        from the environment, and what the class body says is what it holds when nothing is set there."""
+        kept = self.stored_unseen.get(id(c))
+        stamp = (self.heap.gen, self.class_links)
+        if kept is None or kept[0] != stamp:
+            family = c.family()
+            handed = family is None or any(k.escaped or k.listed for k in family)
+            kept = self.stored_unseen[id(c)] = (stamp, handed, handed or any(
+                k.bases.count(None) > k.quiet_bases for k in family))
+        return kept[2 if of_object else 1]
 
     def class_const(self, m, c, a, sure):
         """A class attribute that is not a function, read through the class or an instance of it."""
@@ -15167,6 +15270,7 @@ class _Engine(object):
                 v = Val(v.fixed and flat, vl, pure=v.pure and flat, mut=0 if flat else 1)
             else:
                 v = self.eval(e)
+                self.hold(v)
                 if items is not None and not opn:
                     items.append(v)
                 if first:
@@ -15206,6 +15310,7 @@ class _Engine(object):
                 fixed = fixed and kv.fixed
                 pure = pure and kv.pure
             v = self.eval(e.value)
+            self.hold(v)
             labels = merge_labels(labels, v.labels)
             fixed = fixed and v.fixed
             pure = pure and v.pure
@@ -15688,8 +15793,10 @@ class _Engine(object):
         return self.dispatch(sub, sub.func, inner, None, None, rest, nst, {}, None, depth + 1)
 
     def callback(self, node, fn, args, kws, sure=False):
-        """`fn`, a function of this file, will be called with these arguments by what it was handed to."""
+        """`fn` will be called with these arguments by what it was handed to: a function of this file is read with
+        them, and one from elsewhere has them (see called_back)."""
         self.work += 1
+        self.called_back((fn,), args)
         if isinstance(fn.obj, Func) and self.phase != 1:
             saved = self.sure_call
             self.sure_call = fn.obj if sure else None
@@ -15697,6 +15804,19 @@ class _Engine(object):
             self.sure_call = saved
             return r
         return UNKNOWN
+
+    def called_back(self, functions, given):
+        """What `given` holds is handed to `functions`, by a function that calls them (`sorted(jobs, key=lib.look)`):
+        with one from elsewhere among them it goes where the reading does not follow."""
+        for v in given:
+            self.hold(v)
+        for fn in functions:
+            while fn.typ == "partial":
+                fn = fn.aux[0]
+            if fn.obj is None and (fn.ref.split(".", 1)[0] not in _PY_STD if fn.ref is not None else
+                                   fn.typ is None and fn.kind is None and not fn.fixed):
+                self.carry(given)
+                return
 
     def callback_call(self, node, how, args, nstar, kws):
         """A call from the tables that takes a function and what to call it with (see CALLBACK_FUNCS)."""
@@ -15951,9 +16071,8 @@ class _Engine(object):
             # what another service sends back: neither what was sent to it nor fixed
             for v in args:
                 c = v.typ if isinstance(v.typ, Class) else v.obj
-                if isinstance(c, Class) and not c.escaped:
-                    c.escaped = True
-                    self.heap.gen += 1
+                if isinstance(c, Class):
+                    self.let_go(c)
             return UNKNOWN
         if (f is not None and f.kind == "Member" and f.name in self.t.VALUE_KEYWORD_METHODS
                 and fval.typ is None and fval.ref is None and fval.obj is None):
@@ -15976,16 +16095,12 @@ class _Engine(object):
                                      and f.name not in self.t.PURE_STR_METHODS
                                      and f.name not in _READING_METHODS):
                 self.handed_away(recv)
-        for v in args:
+        given = args + list(kws.values()) + ([extra] if extra is not None else [])
+        for v in given:
             c = v.typ if isinstance(v.typ, Class) else v.obj
-            if isinstance(c, Class) and not c.escaped:
-                c.escaped = True                # whoever got it may call its methods with anything
-                self.heap.gen += 1
-        for k in kws:
-            c = kws[k].typ if isinstance(kws[k].typ, Class) else kws[k].obj
-            if isinstance(c, Class) and not c.escaped:
-                c.escaped = True
-                self.heap.gen += 1
+            if isinstance(c, Class):
+                self.let_go(c)
+        self.carry(given)
         if self.has_paths:
             for a in self.pargs(node):
                 if a.kind == "Name" and a.binding is not None:
@@ -16478,6 +16593,12 @@ class _Engine(object):
             # text gathered piece by piece: a list of the pieces, as far as this reading goes
             return Val(labels=self.union(args, kws, extra), kind="list", mut=1,
                        pure=self.allpure(args, kws, extra), box=self.box_at(node), items=(), open=True)
+        if ref in self.t.PARTIALS or ref in self.t.PASSTHROUGH:
+            for v in args + list(kws.values()):
+                self.hold(v)
+        if ref in self.t.CALLS_BACK:
+            given = args + list(kws.values()) + ([extra] if extra is not None else [])
+            self.called_back(given, given)
         if ref in self.t.PARTIALS and args and nstar is None and extra is None:
             return Val(typ="partial", aux=(args[0], tuple(args[1:]), tuple(sorted(kws.items(), key=_first))),
                        labels=self.union(args[1:], kws, extra))
@@ -16491,7 +16612,7 @@ class _Engine(object):
         a0 = args[0] if args and nstar != 0 else None
         if ref in self.t.PASSTHROUGH:
             kind = self.t.PASSTHROUGH[ref]
-            if kind is not None:
+            if kind is not None and trusted:
                 self.bless(node)                # read here and now; iter() and its kin read later
             cont = kind in ("list", "set", "dict")
             if role == "sorted" and kws:
@@ -17401,7 +17522,12 @@ class _Engine(object):
             put = args if nstar is not None and nstar < 2 else args[2:]     # (start, count, what goes in...)
         elif attr == "fill":
             put = args if nstar is not None and nstar < 1 else args[:1]     # (what every place may now hold, ...)
+        elif attr == "sort":
+            self.called_back(args + list(kws.values()), [recv])
         add = step_labels(self.union(put, kws, extra), node.line) if adds else None
+        if adds:
+            for x in put + list(kws.values()):
+                self.hold(x)
         pure = self.allpure(put, kws, extra)
         if recv.labels:
             self.expose(recv)
@@ -20388,6 +20514,9 @@ class _Engine(object):
 
     def map_args(self, fi, skip, args, nstar, kws, extra):
         out = {}
+        if fi.vararg is not None or fi.kwarg is not None:
+            for v in args + list(kws.values()):
+                self.hold(v)                    # (it may be one of those in the tuple, or the dict, they make)
         pos = fi.pos[skip:]
         n = len(args) if nstar is None else nstar
         for j in range(n):
@@ -20657,6 +20786,15 @@ class _Engine(object):
         return tuple(out)
 
     def construct(self, node, f, cls, fval, args, nstar, kws, extra):
+        v = self.constructed(node, f, cls, fval, args, nstar, kws, extra)
+        if v.typ is cls and ("__new__" in self.facts.attr_stores or any(
+                "__new__" in k.members or any(a.name == "metaclass" for a in k.node.bases) for k in self.file_bases(cls))):
+            # what the call hands back is what the class's `__new__` does, or its metaclass: an object of another
+            # class, perhaps
+            return Val(typ=cls, labels=v.labels, pure=False, aux="maybe")
+        return v
+
+    def constructed(self, node, f, cls, fval, args, nstar, kws, extra):
         if cls.kind == "enum" and (args or kws):
             return UNKNOWN                  # an enum looked up by value: a member, or ValueError
         init = cls.method(self.t.INIT_METHOD)
@@ -20689,6 +20827,8 @@ class _Engine(object):
         of it read where this one is not known apart. (The object as a whole is not pure, whatever it was handed:
         put into a text it reads as all its fields, and those hold defaults and what is stored later too.)"""
         labels = self.union(args, kws, extra)
+        for v in args + list(kws.values()):
+            self.hold(v)
         if spec == "any":
             if args or kws or extra is not None:
                 v = None
@@ -23232,6 +23372,9 @@ class _Engine(object):
                     c.bases.append(None)
                     if bv.ref is not None and bv.ref == self.t.BUILTINS + ".object" and not a.spread:
                         c.objbases += 1
+                    of = self.peek(a.value.obj).ref if a.value.kind == "Index" else bv.ref      # (`Generic[T]`)
+                    if of is not None and not a.spread and (of in _NO_CTOR_BASES or of in self.t.RECORD_BASES):
+                        c.quiet_bases += 1
                     if a.spread or bv.ref is None or bv.ref not in self.t.ENUM_STANDARD_BASES:
                         c.odd_base = True
                     if bv.ref is not None:
@@ -23272,6 +23415,9 @@ class _Engine(object):
                     self.setk(k, wrote[k])
         c.members = members
         self.members_gen += 1
+        if "__getattribute__" in members and not self.reads_own:
+            self.reads_own = True
+            self.heap.gen += 1
         # under a decorator this reader does not know, the name may hold anything
         return UNKNOWN if c.replaced else Val(obj=c)
 
@@ -23325,6 +23471,8 @@ class _Engine(object):
         for key in sorted(rets):
             ret = join(ret, rets[key])
         fi.ret = ret if ret is not None else UNKNOWN
+        if id(fi) in self.given_out:
+            self.hold(fi.ret)
         fi.noreturn = end is None and not fi.gen and not fi.is_async and not self.placeholder(fi)
         if self.checks is not None:
             fi.ens, fi.rtrue, fi.rfalse = self.checks
