@@ -44,7 +44,7 @@ import flow_programs
 import jh_flow
 import stand_ins
 
-TESTS = ("test_flow", "test_flow_found", "test_flow_code_run")
+TESTS = ("test_flow", "test_flow_found", "test_flow_code_run", "test_flow_places")
 SIZE = 5000                                                 # of a program, at most, in characters
 EACH = 160                                                  # changed programs made of one, at most
 OUTSIDE = "mylib.load()"

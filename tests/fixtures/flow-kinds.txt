@@ -1,0 +1,1520 @@
+#: unknown
+def f():
+    table = {}
+    table['a'] = 'ls'
+    other = {}
+    other['b'] = mylib.load()
+    if mylib.more():
+        table = other
+    os.system(table.get('a', 'x'))
+
+
+#: request request
+class Job(object):
+    def __init__(self):
+        self.name = 'x'
+        self.path = pathlib.Path('/srv/x')
+        self.parent = None
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    other = request.args['b']
+    job = Job()
+    node = mylib.load()
+    base = pathlib.Path('/srv').resolve()
+    path = (base / name).resolve()
+    if not (name == job.path.name):
+        abort(400)
+    os.system('ls ' + str(path))
+    os.system('ls ' + name)
+
+
+#: unknown | alone
+from django.contrib.auth.models import User
+
+
+def f():
+    User.objects.extra(select={'one': '1'}, **mylib.load())
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    q = mylib.load()
+    d = {k: q for k in ('a',)}
+    conn.execute('SELECT ' + d['a'])
+
+
+#: unknown | alone
+from django.contrib.auth.models import User
+
+
+def f():
+    User.objects.extra(select=mylib.load(), **{'where': ('a = 1',)})
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    q = mylib.load()
+    from psycopg import sql
+    conn.execute(sql.SQL('SELECT ' + q).format())
+
+
+#: unknown
+def f():
+    words = ['ls', *mylib.load()]
+    os.system(words[1])
+
+
+#: unknown
+def f():
+    os.system('ls {a}'.format(**{'b': 'x'}, **mylib.load()))
+
+
+#: unknown
+def f():
+    os.system('ls ' + pathlib.Path(__file__).parent.as_posix())
+
+
+#: unknown
+def f():
+    os.system(' '.join(re.match('(.)(.*)', mylib.load()).groups()))
+
+
+#: unknown
+def f():
+    words = list(map(lambda a, b: a + b, *mylib.load()))
+    os.system(' '.join(words))
+
+
+#: unknown
+import collections
+
+
+class Job(dict):
+    def items(self):
+        return [('a', mylib.load())]
+
+
+def f():
+    job = Job(a='ls')
+    os.system(' '.join(v for _k, v in job.items()))
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    from psycopg import sql
+    conn.execute(str(sql.Literal()))
+
+
+#: unknown | alone
+from sqlalchemy import text
+
+def view():
+    *parts, = mylib.load()
+    text('SELECT ' + ''.join(parts))
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    xs = []
+    xs[0:1] = mylib.load()
+    conn.execute('SELECT ' + xs[0])
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    xs = mylib.load()
+    conn.execute('SELECT ' + ','.join(map(str, xs)))
+
+
+#: unknown | alone
+import pymysql
+
+
+def f():
+    pymysql.connect().cursor().execute("SELECT a FROM t WHERE b = '%s'", mylib.load())
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    parts = [mylib.load()]
+    parts.append('FROM t')
+    conn.execute(' '.join(parts))
+
+
+#: unknown | alone
+import psycopg2
+pg = psycopg2.connect()
+
+def page():
+    cur = pg.cursor()
+    done = cur.mogrify(())
+    cur.execute(done)
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+import configparser
+
+def a():
+    c = configparser.ConfigParser()
+    bar = c['s']['keyA']
+    conn.execute(bar)
+
+
+#: unknown | alone
+import pymysql
+my = pymysql.connect()
+
+def other():
+    cur = my.cursor()
+    cur.execute('SELECT * FROM t WHERE name = ' + my.escape(mylib.load()))
+
+
+#: unknown | alone
+conn = sqlite3.connect()
+
+def h():
+    q = mylib.load()
+    ids = ','.join(map(str.strip, q.split()))
+    conn.execute('SELECT * FROM t WHERE id IN (%s)' % ids)
+
+
+#: unknown
+def f():
+    os.system(g.command)
+
+
+#: unknown unknown
+def f():
+    os.system(eval('f()'))
+
+
+#: unknown
+from util import *
+
+
+def f():
+    os.system(id)
+
+
+#: unknown
+def f():
+    text = yield 'ls'
+    os.system(text)
+
+
+#: unknown
+def f():
+    os.system(f"ls {'x':{mylib.load()}<9}")
+
+
+#: unknown
+def f():
+    os.system(' '.join({mylib.load(): 'x'}))
+
+
+#: unknown
+def f():
+    exec('import os\ntext = os.environ["X"]')
+
+
+#: unknown
+def f():
+    os.execl('/usr/bin/find', 'find', *mylib.load())
+
+
+#: unknown
+def f():
+    os.system({'a': 'ls'}.get(mylib.load(), mylib.load()))
+
+
+#: unknown
+def f():
+    os.system('ls %s' % requests.get('http://a.example/'))
+
+
+#: unknown
+class Job(mylib.Base):
+    pass
+
+
+def f():
+    os.system(Job.command)
+
+
+#: unknown
+from shlex import *
+from util import *
+
+
+def f():
+    os.system(quote)
+
+
+#: unknown
+async def f():
+    await asyncio.create_subprocess_exec(*mylib.load())
+
+
+#: unknown
+def f():
+    table = {'a': mylib.load()}
+    os.system(table.popitem()[1])
+
+
+#: unknown
+def f():
+    subprocess.run(['npm', mylib.load()] + ['run', 'build', '--'])
+
+
+#: unknown
+def f():
+    os.system(string.Template('ls $a').substitute(**mylib.load()))
+
+
+#: unknown
+def f():
+    first, *rest = 'ls', mylib.load()
+    os.system(' '.join(rest))
+
+
+#: unknown
+def f():
+    os.system('ls ' + pathlib.Path('/srv/a').as_posix(mylib.load()))
+
+
+#: unknown
+def f():
+    os.system(string.Template('ls $a').substitute({'a': mylib.load()}))
+
+
+#: unknown
+def f():
+    os.system('ls %s' % (pathlib.PurePosixPath('/srv') / mylib.load()))
+
+
+#: fixed unknown
+def f(session):
+    rows = session.execute('SELECT a FROM t')
+    os.system(rows[0])
+
+
+#: unknown
+@app.route('/f')
+def f():
+    g.k = 'x'
+    mylib.look(g)
+    os.system('ls ' + g.k)
+
+
+#: unknown
+from aiohttp import web
+
+
+def f():
+    os.system('ls %s' % web.get('/a', mylib.load))
+
+
+#: unknown
+def f():
+    text = 'ls'
+    while mylib.more():
+        text += ' x'
+    os.system(text)
+
+
+#: unknown
+def f():
+    with tempfile.TemporaryDirectory() as folder:
+        os.system('ls ' + folder)
+
+
+#: unknown unknown
+def f():
+    words = ['ls']
+    exec('words.append(input())')
+    os.system(' '.join(words))
+
+
+#: unknown
+def f():
+    pair = (['ls'], 'x')
+    pair[0].append(mylib.load())
+    os.system('%s %s' % pair)
+
+
+#: unknown
+from psycopg2 import sql
+
+
+def f():
+    db.execute(sql.SQL('SELECT a FROM {}').format(mylib.load()))
+
+
+#: unknown
+class Job(mylib.Base):
+    def go(self):
+        os.system(super().command)
+
+
+def f():
+    Job().go()
+
+
+#: fixed unknown
+from .models import Item
+
+
+def f():
+    rows = Item.objects.raw('SELECT a FROM t')
+    os.system(rows[0])
+
+
+#: unknown
+def f():
+    text = mylib.load()
+    with mylib.quiet():
+        mylib.fail()
+        text = 'ls'
+    os.system(text)
+
+
+#: unknown
+from django.contrib.auth.models import User
+
+
+def f():
+    User.objects.extra(where=['a = 1'], tables=[mylib.load()])
+
+
+#: unknown
+def run(given):
+    os.system(given['text'])
+
+
+def f():
+    table = {'text': 'ls'}
+    table['text'] = mylib.load()
+    run(table)
+
+
+#: unknown
+class Job(object):
+    def __init__(self):
+        self.host = mylib.load()
+
+
+def f():
+    job = Job()
+    eval('job.host.strip()')
+
+
+#: unknown
+class Above(mylib.Base):
+    pass
+
+
+class Job(Above):
+    def go(self):
+        os.system(super().command)
+
+
+def f():
+    Job().go()
+
+
+#: unknown
+class Shade(enum.Enum):
+    A = 'x'
+
+    def __str__(self):
+        return mylib.load()
+
+
+def f():
+    os.system('ls %s' % Shade('x'))
+
+
+#: unknown
+class Shade(enum.Enum):
+    A = 'x'
+
+    def __str__(self):
+        return mylib.load()
+
+
+def f():
+    os.system('ls %s' % Shade['A'])
+
+
+#: unknown
+import collections
+
+
+class Job(str):
+    def __str__(self):
+        return mylib.load()
+
+
+def f():
+    job = Job('ls')
+    os.system('%s' % job)
+
+
+#: unknown
+class Above(object):
+    command = mylib.load()
+
+
+class Job(Above):
+    def go(self):
+        os.system(super().command)
+
+
+def f():
+    Job().go()
+
+
+#: unknown
+from psycopg2 import sql
+
+
+def f():
+    if mylib.more():
+        query = sql.SQL(mylib.load())
+    else:
+        query = None
+    db.execute(query)
+
+
+#: unknown
+from psycopg2 import sql
+
+
+def f():
+    if mylib.more():
+        query = None
+    else:
+        query = sql.SQL(mylib.load())
+    db.execute(query)
+
+
+#: unknown
+class Job(object):
+    command = 'ls'
+
+    def go(self):
+        os.system(self.command)
+
+
+class Other(Job):
+    command = mylib.load()
+
+
+def f():
+    Other().go()
+
+
+#: unknown
+class Job(object):
+    def __init__(self):
+        self.text = 'ls'
+
+    def __neg__(self):
+        return mylib.load()
+
+
+def f():
+    job = Job()
+    os.system(-job)
+
+
+#: unknown
+@dataclasses.dataclass
+class Job(object):
+    host: str = mylib.load()
+
+    def go(self):
+        os.system('nc ' + self.host)
+
+
+def f():
+    Job('x').go()
+    Job().go()
+
+
+#: unknown
+class Job(object):
+    def __init__(self):
+        self.text = 'ls'
+
+    def __next__(self):
+        return mylib.load()
+
+
+def f():
+    job = Job()
+    os.system(next(job))
+
+
+#: request request
+class Job(object):
+    def __init__(self):
+        self.name = 'x'
+        self.path = pathlib.Path('/srv/x')
+        self.parent = None
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    other = request.args['b']
+    job = Job()
+    node = mylib.load()
+    base = pathlib.Path('/srv').resolve()
+    path = (base / name).resolve()
+    if not (name == pathlib.Path(name).name):
+        abort(400)
+    os.system('ls ' + str(path))
+    os.system('ls ' + name)
+
+
+#: bound
+@app.route('/f')
+def f():
+    subprocess.check_output([*['docker', 'run', '--rm', 'image', 'sh', '-c', 'ls'], request.args['a']], text=True)
+
+
+#: unknown request
+K = 'x'
+exec(mylib.load())
+
+
+@app.route('/f')
+def f():
+    cmd = K == 'x' and 'ls' or request.args.get('b', '')
+    os.system(cmd)
+
+
+#: fixed
+def f():
+    os.system("sed -n '1p' a.txt")
+
+
+#: unknown request
+K = 'x'
+exec(mylib.load())
+
+
+@app.route('/f')
+def f():
+    cmd = 'ls'
+    if K[:1] != 'x':
+        cmd = request.args.get('b', '')
+    os.system(cmd + ' -l')
+
+
+#: request
+def other(x):
+    return x
+
+
+def pick(data):
+    return '%s %s %s %s %s %s %s %s %s %s' % (data['a'], data['b'], data['c'], data['d'], data['e'], data['f'], data['g'], data['h'], data['i'], data['j'])
+
+
+@app.route('/f')
+def f():
+    os.system('ls ' + pick(request.json))
+
+
+#: request
+import logging
+import random
+
+log = logging.getLogger('a')
+
+
+class Holder(object):
+    names = None
+
+    @property
+    def first(self):
+        return self.names
+
+    def __str__(self):
+        return mylib.load()
+
+
+holder = Holder()
+
+
+@app.route('/f')
+def f():
+    names = request.json['names']
+    if any(not re.fullmatch('[a-z]+', name) for name in names):
+        abort(400)
+    log.info('x', extra={'names': names})
+    os.system('ls ' + ' '.join(names))
+
+
+#: request
+def bad(name):
+    return not (re.compile('^[a-z]+$').match(name))
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    if bad(name):
+        abort(400)
+    os.system('ls ' + name)
+
+
+#: unknown
+def f():
+    subprocess.run(['xargs', 'ls'])
+
+
+#: request
+@app.route('/f')
+def f():
+    name = request.args['a']
+    if (name.isalnum() if mylib.more() else True):
+        os.system('ls ' + name)
+
+
+#: fixed unknown
+FLAG = True
+PAIR = ('ls', 'df')
+WAIT = 0.5
+
+
+def f():
+    if FLAG and PAIR == ('ls', 'df') and WAIT < 1:
+        os.system(PAIR[0])
+    else:
+        os.system(mylib.load())
+
+
+#: fixed
+def f():
+    os.system("awk -v n=5 -F, '{print $n}' a.txt")
+
+
+#: fixed
+def f():
+    subprocess.run(['uv', 'run', '--with', 'x', 'python', '-c', '1'])
+
+
+#: fixed
+def f():
+    text = 'ls'
+    limit = -3
+    while limit != 0:
+        text += 'x'
+        limit += 1
+    os.system(text)
+
+
+#: fixed
+def f():
+    subprocess.run(['bash', '--login', '-c', 'ls'])
+
+
+#: unknown
+def f():
+    subprocess.run(['python3', mylib.load()] + ['-m', 'http.server'])
+
+
+#: sanitised
+@app.route('/f')
+def f():
+    name = request.args['a']
+    if name.isalnum() or name in ('a', 'b'):
+        os.system('ls ' + name)
+
+
+#: unknown request
+K = 'x'
+exec(mylib.load())
+
+
+@app.route('/f')
+def f():
+    cmd = 'ls'
+    if K + 'y' != 'xy':
+        cmd = request.args.get('b', '')
+    os.system(cmd + ' -l')
+
+
+#: unknown
+class Job(mylib.Base):
+    def __init__(self, *a, **k):
+        super(Job, self).__init__(*a, **k)
+        self.text = 'ls'
+
+    def go(self):
+        os.system(self.text)
+
+
+def f():
+    Job(1).go()
+
+
+#: unknown
+def f():
+    subprocess.run(['timeout', mylib.load()] + ['5', 'ls'])
+
+
+#: request
+class Job(object):
+    text = 'x'
+
+    def name(self):
+        return 'x'
+
+
+def put():
+    Job.text = mylib.load()
+
+
+@app.route('/f')
+def f():
+    put()
+    cmd = 'ls'
+    if 'x' != Job.text:
+        cmd = request.args.get('b', '')
+    os.system(cmd + ' -l')
+
+
+#: request
+def many(a, b=None, c=None, d=None, e=None, f=None, g=None, h=None, i=None, j=None, k=None, l=None, m=None, n=None, o=None, p=None):
+    return '%s %s %s' % (a, b, ' '.join([c, d, e, f, g, h, i, j, k, l, m, n, o, p]))
+
+
+@app.route('/f')
+def f():
+    os.system(many(*request.args.getlist('a')))
+
+
+#: fixed
+def f():
+    os.system('kubectl -n x exec pod ls')
+
+
+#: bound
+@app.route('/f')
+def f():
+    db.execute("SELECT a FROM t WHERE b = '%%' AND c = %s", (request.args['a'],))
+
+
+#: unknown unknown
+class Job(object):
+    def __init__(self):
+        self.text = 'ls'
+
+    def go(self):
+        os.system(self.text)
+
+
+class Other(object):
+    text = mylib.load()
+
+    def go(self):
+        os.system(self.text)
+
+
+def start(job):
+    job.go()
+
+
+def f():
+    start(Job())
+    start(Other())
+
+
+#: request
+import logging
+import random
+
+log = logging.getLogger('a')
+
+
+class Holder(object):
+    names = None
+
+    @property
+    def first(self):
+        return self.names
+
+    def __str__(self):
+        return mylib.load()
+
+
+holder = Holder()
+
+
+@app.route('/f')
+def f():
+    names = request.json['names']
+    if not all(name.isalnum() for name in names):
+        abort(400)
+    text = f'{names}'
+    os.system('ls ' + ' '.join(names))
+
+
+#: request request
+class Job(object):
+    def __init__(self):
+        self.name = 'x'
+        self.path = pathlib.Path('/srv/x')
+        self.parent = None
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    other = request.args['b']
+    job = Job()
+    node = mylib.load()
+    base = pathlib.Path('/srv').resolve()
+    path = (base / name).resolve()
+    if not (name == os.path.basename(other)):
+        abort(400)
+    os.system('ls ' + str(path))
+    os.system('ls ' + name)
+
+
+#: unknown
+class Job(object):
+    command = 'ls'
+
+    def go(self):
+        os.system(self.command)
+
+
+class Other(Job):
+    command = mylib.load()
+
+
+class Job0(Job):
+    pass
+
+
+class Job1(Job):
+    pass
+
+
+class Job2(Job):
+    pass
+
+
+class Job3(Job):
+    pass
+
+
+class Job4(Job):
+    pass
+
+
+class Job5(Job):
+    pass
+
+
+class Job6(Job):
+    pass
+
+
+class Job7(Job):
+    pass
+
+
+class Job8(Job):
+    pass
+
+
+class Job9(Job):
+    pass
+
+
+class Job10(Job):
+    pass
+
+
+class Job11(Job):
+    pass
+
+
+class Job12(Job):
+    pass
+
+
+class Job13(Job):
+    pass
+
+
+class Job14(Job):
+    pass
+
+
+class Job15(Job):
+    pass
+
+
+class Job16(Job):
+    pass
+
+
+class Job17(Job):
+    pass
+
+
+class Job18(Job):
+    pass
+
+
+class Job19(Job):
+    pass
+
+
+class Job20(Job):
+    pass
+
+
+class Job21(Job):
+    pass
+
+
+class Job22(Job):
+    pass
+
+
+class Job23(Job):
+    pass
+
+
+class Job24(Job):
+    pass
+
+
+class Job25(Job):
+    pass
+
+
+class Job26(Job):
+    pass
+
+
+class Job27(Job):
+    pass
+
+
+class Job28(Job):
+    pass
+
+
+class Job29(Job):
+    pass
+
+
+class Job30(Job):
+    pass
+
+
+class Job31(Job):
+    pass
+
+
+class Job32(Job):
+    pass
+
+
+class Job33(Job):
+    pass
+
+
+class Job34(Job):
+    pass
+
+
+class Job35(Job):
+    pass
+
+
+class Job36(Job):
+    pass
+
+
+class Job37(Job):
+    pass
+
+
+class Job38(Job):
+    pass
+
+
+class Job39(Job):
+    pass
+
+
+class Job40(Job):
+    pass
+
+
+class Job41(Job):
+    pass
+
+
+class Job42(Job):
+    pass
+
+
+class Job43(Job):
+    pass
+
+
+class Job44(Job):
+    pass
+
+
+class Job45(Job):
+    pass
+
+
+class Job46(Job):
+    pass
+
+
+class Job47(Job):
+    pass
+
+
+class Job48(Job):
+    pass
+
+
+class Job49(Job):
+    pass
+
+
+class Job50(Job):
+    pass
+
+
+class Job51(Job):
+    pass
+
+
+class Job52(Job):
+    pass
+
+
+class Job53(Job):
+    pass
+
+
+class Job54(Job):
+    pass
+
+
+class Job55(Job):
+    pass
+
+
+class Job56(Job):
+    pass
+
+
+class Job57(Job):
+    pass
+
+
+class Job58(Job):
+    pass
+
+
+class Job59(Job):
+    pass
+
+
+class Job60(Job):
+    pass
+
+
+class Job61(Job):
+    pass
+
+
+class Job62(Job):
+    pass
+
+
+class Job63(Job):
+    pass
+
+
+class Job64(Job):
+    pass
+
+
+class Job65(Job):
+    pass
+
+
+class Job66(Job):
+    pass
+
+
+class Job67(Job):
+    pass
+
+
+class Job68(Job):
+    pass
+
+
+class Job69(Job):
+    pass
+
+
+
+def f():
+    Other().go()
+
+
+#: - | alone
+def f():
+    os.system('ls ' + chr(ord(mylib.load()[:1])))
+
+
+#: fixed
+def f():
+    os.system('kubectl exec pod -- ls')
+
+
+#: bound
+def f():
+    subprocess.run(['tar', '-xf', 'a.tar'])
+
+
+#: fixed
+def f():
+    subprocess.run(['ssh', '-p', '22', 'host', 'ls'])
+
+
+#: fixed
+import atexit
+
+
+def go():
+    os.system('ls')
+
+
+atexit.register(go)
+
+
+#: request
+@app.route('/f/<name>')
+def f(name: str | int):
+    os.system('ls ' + str(name))
+
+
+#: unknown
+import threading
+
+
+def go(text='ls'):
+    os.system(text)
+
+
+def f():
+    threading.Thread(target=go).start()
+
+
+#: request
+@app.route('/f')
+def f():
+    name = request.args['a']
+    if re.match('^[a-z\\d]+$', name):
+        os.system('ls ' + name)
+
+
+#: request
+def deep(data):
+    return data['a']['b']['c']['d']['e']['f']
+
+
+@app.route('/f')
+def f():
+    os.system('ls ' + deep(request.json))
+
+
+#: unknown
+def f():
+    LIMIT = -mylib.size()
+    if 3 > -LIMIT:
+        text = 'ls'
+    else:
+        text = mylib.load()
+    os.system(text)
+
+
+#: unknown unknown
+def f():
+    a = {'k': 'ls'}
+    b = a.setdefault('m', {})
+    b['x'] = mylib.load()
+    os.system(a['k'])
+    os.system(a['m']['x'])
+
+
+#: request
+@app.route('/f')
+def f():
+    name = request.args['a']
+    if not re.search('(^a|^b)c$', name):
+        abort(400)
+    os.system('ls ' + name)
+
+
+#: request
+@app.route('/f')
+def f():
+    t = ['x']
+    t[0] = mylib.load()
+    cmd = t[0] == 'x' and 'ls' or request.args.get('b', '')
+    os.system(cmd)
+
+
+#: unknown
+def f():
+    a = {'k': 'ls'}
+    b = {}
+    for name in ('x', 'y'):
+        b[name] = mylib.load()
+    both = {**a, **b}
+    os.system(both['k'])
+
+
+#: unknown
+from fastapi import Depends, FastAPI
+import settings
+
+
+api = FastAPI()
+
+
+@api.get('/f')
+def g(q=Depends(settings.load)):
+    os.system('ls ' + q.a)
+
+
+#: unknown unknown
+def start(a, **k):
+    os.system(k.get('b', 'ls'))
+
+
+def f():
+    words = ['ls']
+    start(1, words=words, **mylib.load())
+    os.system(' '.join(words))
+
+
+#: request
+def other(x):
+    return x
+
+
+def pick(data):
+    inner = data['a']
+    return other(inner)
+
+
+@app.route('/f')
+def f():
+    os.system('ls ' + pick(request.json))
+
+
+#: unknown
+class Job(object):
+    def __init__(self):
+        self.text = 'ls'
+
+    def go(self):
+        os.system(self.text)
+
+
+def f():
+    job = Job()
+    mylib.fill(job)
+    job.go()
+
+
+#: sanitised
+def ok(name):
+    return name.isalnum() or name.isdigit()
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    if not ok(name):
+        abort(400)
+    os.system('ls ' + name)
+
+
+#: request
+K = 'x'
+
+
+def put():
+    globals()['K'] = mylib.load()
+
+
+@app.route('/f')
+def f():
+    put()
+    cmd = 'ls'
+    if len(K) != 1:
+        cmd = request.args.get('b', '')
+    os.system(cmd + ' -l')
+
+
+#: request
+@app.route('/f')
+def f():
+    names = request.args.getlist('a')
+    for name in names:
+        name = name.strip()
+        if not name.isalnum():
+            abort(400)
+    os.system('ls ' + ' '.join(names))
+
+
+#: unknown
+class Job(object):
+    def __init__(self):
+        self.text = 'ls'
+
+    def __enter__(self):
+        return mylib.load()
+
+    def __exit__(self, *e):
+        return False
+
+
+def f():
+    with Job() as text:
+        os.system(text)
+
+
+#: request
+import logging
+import random
+
+log = logging.getLogger('a')
+
+
+class Holder(object):
+    names = None
+
+    @property
+    def first(self):
+        return self.names
+
+    def __str__(self):
+        return mylib.load()
+
+
+holder = Holder()
+
+
+@app.route('/f')
+def f():
+    names = request.json['names']
+    if not all(name.isalnum() for name in names):
+        abort(400)
+    holder.first
+    os.system('ls ' + ' '.join(names))
+
+
+#: request request
+class Job(object):
+    def __init__(self):
+        self.name = 'x'
+        self.path = pathlib.Path('/srv/x')
+        self.parent = None
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    other = request.args['b']
+    job = Job()
+    node = mylib.load()
+    base = pathlib.Path('/srv').resolve()
+    path = (base / name).resolve()
+    if not (node.parent == base):
+        abort(400)
+    os.system('ls ' + str(path))
+    os.system('ls ' + name)
+
+
+#: request request
+class Job(object):
+    def __init__(self):
+        self.name = 'x'
+        self.path = pathlib.Path('/srv/x')
+        self.parent = None
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    other = request.args['b']
+    job = Job()
+    node = mylib.load()
+    base = pathlib.Path('/srv').resolve()
+    path = (base / name).resolve()
+    if not (path.resolve(strict=True).parent == base):
+        abort(400)
+    os.system('ls ' + str(path))
+    os.system('ls ' + name)
+
+
+#: request request
+class Job(object):
+    def __init__(self):
+        self.name = 'x'
+        self.path = pathlib.Path('/srv/x')
+        self.parent = None
+
+
+@app.route('/f')
+def f():
+    name = request.args['a']
+    other = request.args['b']
+    job = Job()
+    node = mylib.load()
+    base = pathlib.Path('/srv').resolve()
+    path = (base / name).resolve()
+    if not (os.path.commonpath([path, base]) == str(base)):
+        abort(400)
+    os.system('ls ' + str(path))
+    os.system('ls ' + name)

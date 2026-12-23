@@ -10,6 +10,7 @@ python3 scripts/jankhunt42 selftest --full     # everything, with a gate
 JH_UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_terminal.py   # accept an intended view change
 python3 tests/flow_programs.py --programs 20000 --jobs 4                          # random programs (below)
 python3 tests/flow_attacks.py --programs 20000 --jobs 4                           # proofs undone (below)
+python3 tests/flow_places.py --jobs 4                                             # places a proof is refused (below)
 ```
 
 To add a rule, add it to `RULES` in `jh_rules.py` (or a `check=` in `jh_checks.py`), add a fixture case to `selftest.sh`, and run the self-scan. To add a map adapter, add it to `jh_map.py` with positive *and* negative fixtures in `tests/test_map.py`. Keep every claim's `verification` honest, and update `tests/fixtures/self-expected.json` by hand if this repository's own connectivity changes. Fixtures must be synthetic.
@@ -66,7 +67,19 @@ What the stand-ins cannot do is never tested. They may fail, change, keep and ca
 
 What both the reading and the stand-ins take for granted: a call that logs, or that runs a command or a query, does not change what it is given; a star import does not put something else under a module's name; no other file of the project binds this one's names anew; what a route hands back is not changed afterwards; a wrapped method is still called with an object of its class.
 
-And a clean run says nothing of kinds of code that no program of the tests holds. A new kind belongs in the tests as a program of its own.
+And a clean run says nothing of kinds of code that no program of the tests holds. A new kind belongs in the tests as a program of its own: `tests/fixtures/flow-kinds.txt` holds one for each kind that real files made the engine read and no other test did.
+
+### Where a proof is refused
+
+The engine calls a text fixed only while nothing is in doubt. It gives that up in some seven hundred places: a value nobody knows is handed on, a value is made and not said to be fixed, a proof is taken back, a value is asked whether it is fixed. If one of these stopped working, would a test see it? `tests/flow_places.py` finds them in the engine's syntax tree, weakens each in turn, and has the engine read the programs of the tests again. A place is watched when one of them is then called safer than it is.
+
+```sh
+python3 tests/flow_places.py --jobs 4      # counts them; needs Python 3.12 and some minutes
+```
+
+Most are not watched. Often another safeguard stands behind the one that was weakened, but the count does not tell these from the ones where nothing does. `tests/fixtures/flow-places.json` holds the numbers, function by function, and the `flow-programs` workflow fails when one grows: a new refusal needs a program that shows what it is for. When one shrinks, `--record` writes it down.
+
+A clean run of random or changed programs says little while so many places are not watched. Both numbers belong together when it is decided what may rest on a proof.
 
 ## Architecture
 
