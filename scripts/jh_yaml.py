@@ -68,6 +68,9 @@ def _flow_starts(content: str) -> bool:
     return bool(kv and kv[1].startswith(("[", "{")))
 
 
+_DASHES_RE = re.compile(r"(?:-[ ]+)*")              # those of a list, not those a key begins with
+
+
 def _strip_comment(line: str) -> str:
     if "#" not in line:
         return line.rstrip()
@@ -315,7 +318,7 @@ def load_all(text: str) -> List[Any]:
         docs[-1].append((no, indent, content))
         if _BLOCK_INDICATOR_RE.search(content):
             block_indent = indent
-            dashes = len(content) - len(content.lstrip("- "))
+            dashes = len(_DASHES_RE.match(content).group())
             text_indent = indent + (dashes if content[dashes:dashes + 1] not in ("|", ">") else 0)
         if len(docs) > MAX_DOCS:
             raise YamlError("too many documents")

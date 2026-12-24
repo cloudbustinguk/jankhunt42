@@ -1940,10 +1940,19 @@ MUTANTS = [
     ('M2714-a-hash-sign-in-a-text', 'what stands behind a hash sign in a prompt is not read', 'jh_yaml.py', 'stripped = line.rstrip() if in_text else _strip_comment(line)', 'stripped = _strip_comment(line)', 'test_nothing_hides.py'),
     ('M2715-a-comment-behind-a-text', 'a comment beside a text in a list is read as part of it', 'jh_yaml.py', 'text_indent = indent + (dashes if content[dashes:dashes + 1] not in ("|", ">") else 0)', 'text_indent = indent', 'test_plain_config.py'),
     ('M2716-a-word-under-a-bar', 'a setting whose value stands under a bar is not seen', 'jh_plainyaml.py', '(node.starts is None or _WORD_RE.match(node.value))', '(node.starts is None)', 'test_plain_config.py'),
-    ('M2717-an-entry-joined-to-the-value-above', 'a value that ends in a backslash or a bar takes the next entry with it', 'jh_layout.py', """if sf.lang == "yaml" and any(""", """if sf.lang == "none" and any(""", 'test_nothing_hides.py'),
+    ('M2717-an-entry-joined-to-the-value-above', 'a value that ends in a backslash or a bar takes the next entry with it', 'jh_layout.py', """ends = _entry_ends(text.raw) if sf.lang == "yaml" else""", """ends = set() if sf.lang == "yaml" else""", 'test_nothing_hides.py'),
     ('M2718-a-text-that-does-not-end', 'the entry beside a text in a list counts as part of it', 'jh_yaml.py', '            if in_text:\n', '            if indent > block_indent:\n', 'test_plain_config.py'),
     ('M2719-the-head-of-a-text-joined-to-it', 'a table under a bar is joined to the name of its entry', 'jh_layout.py', '            if in_text:\n                ends.add(at - 1)\n', '', 'test_nothing_hides.py'),
     ('M2720-a-comment-that-names-an-agent', 'a comment in a script that names an agent counts as running it', 'jh_checks.py', 'bool(_AI_CLI_RE.search(commands))', 'bool(_AI_CLI_RE.search(run))', 'test_nothing_hides.py'),
+    ('M2721-a-heading-hides-the-agent', 'a heading in the text handed to an agent hides the command behind it', 'jh_checks.py', """#(?:[^\\n\\"'`&|;$]|\\$(?!\\())*")""", """#[^\\n]*")""", 'test_nothing_hides.py'),
+    ('M2722-a-hash-sign-in-a-script', 'a hash sign in a quoted text hides the command behind it, in a script of a workflow', 'jh_layout.py', 'return sf if code == sf.code and nocomment == sf.nocomment else replace(sf, code=code, nocomment=nocomment)', 'return sf', 'test_nothing_hides.py'),
+    ('M2723-a-hash-sign-in-a-here-document', 'a hash sign in a quoted text hides the command behind it, in a Dockerfile', 'jh_layout.py', '    elif sf.lang == "docker":\n        sf = _with_scripts(sf)\n', '', 'test_nothing_hides.py'),
+    ('M2724-a-false-end-of-a-here-document', 'a line that only looks like the end of a here-document ends it', 'jh_layout.py', '(tabbed if m.group(1) else ends).get(', 'tabbed.get(', 'test_nothing_hides.py'),
+    ('M2725-a-here-document-in-quotes', 'a text that names a here-document counts as one', 'jh_layout.py', 'if opened[m.start():m.start() + 2] != "<<":', 'if False:', 'test_nothing_hides.py'),
+    ('M2726-dashes-of-a-key', 'the text of a key that begins with dashes is cut at a hash sign', 'jh_yaml.py', '_DASHES_RE.match(content).group()', 're.match("[- ]*", content).group()', 'test_plain_config.py'),
+    ('M2727-dashes-of-a-key-in-the-layout', 'a command under a key that begins with dashes is not read as one', 'jh_layout.py', 'len(_YAML_DASHES_RE.match(line).group()) if _YAML_KEY_RE.match(line) else lead\n', 'len(re.match("[- ]*", line).group()) if _YAML_KEY_RE.match(line) else lead\n', 'test_plain_config.py'),
+    ('M2728-a-command-joined-to-a-word', 'a command in a text is joined to the word before it', 'jh_allcode.py', 'kept = [_run_in(a, c) if raw', 'kept = [a if raw', 'test_nothing_hides.py'),
+    ('M2729-a-command-joined-to-the-end-mark', 'the last line of a here-document is joined to the line that ends it', 'jh_layout.py', 'if sf.lang in ("yaml", "docker") and any(', 'if sf.lang == "yaml" and any(', 'test_nothing_hides.py'),
 ]
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}")

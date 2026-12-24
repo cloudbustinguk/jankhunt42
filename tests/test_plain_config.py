@@ -11,6 +11,7 @@ import time
 import unittest
 
 import _util  # noqa: F401  (puts scripts/ on the path)
+import jh_layout
 import jh_plaintoml
 import jh_plainyaml
 import jh_yaml
@@ -226,6 +227,12 @@ class TheSameData(unittest.TestCase):
                             ("- a: |\n    x\n  b: 1\n    # c\n  d: [e,\n    f]\n", [{"a": "x", "b": 1, "d": ["e", "f"]}])):
             with self.subTest(text=text):
                 self.assertEqual(jh_yaml.load_all(text), [value])
+
+    def test_a_key_that_begins_with_dashes(self):
+        """The dashes of a list say how far in its entry stands; those of a name do not."""
+        text = "- --x: |\n    a \\\n    b # c\n  y: 1\n"
+        self.assertEqual(jh_yaml.load_all(text), [[{"--x": "a \\\nb # c", "y": 1}]])
+        self.assertNotIn(text.index("\\\n") + 1, jh_layout._entry_ends(text))
 
     def test_random_yaml_is_read_as_it_was_meant(self):
         pick = random.Random(4241)

@@ -34,6 +34,7 @@ import warnings
 from dataclasses import replace
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
+from jh_allcode import _joined as _either, with_all_code
 from jh_core import SourceFile, _regex_literal_end, detect_kinds, sanitize
 from jh_plaintoml import plain_toml
 from jh_plainyaml import Line, plain_yaml
@@ -1169,11 +1170,67 @@ def _written_anew(sf: SourceFile, lines: List[Line]) -> SourceFile:
     text = "\n".join(line for line, _, _ in lines)
     code, nocomment, comments = sanitize(text, sf.lang)
     kinds = tuple(sorted({*detect_kinds(sf.rel, text, sf.lang), *sf.kinds}))
-    return replace(sf, kinds=kinds, text=text, raw=text.split("\n"), code=code, nocomment=nocomment, comments=comments)
+    return _with_scripts(replace(sf, kinds=kinds, text=text, raw=text.split("\n"), code=code, nocomment=nocomment,
+                                 comments=comments))
 
 
 _YAML_KEY_RE = re.compile(r"[ -]*(?![ -])(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'|[^\s\"'][^:]*(?::(?!\s)[^:]*)*):(?=\s|\Z)")
-_YAML_TEXT_RE = re.compile(r"(?:\A|[:-])[ ]+[|>][-+0-9]*[ ]*\Z|\A[|>][-+0-9]*[ ]*\Z")
+_YAML_DASHES_RE = re.compile(r"[ ]*(?:-[ ]+)*")
+_YAML_TEXT_RE = re.compile(r"(?:\A|[:-])[ ]+(?:[&!]\S*[ ]+)*[|>][-+0-9]*[ ]*\Z|\A[|>][-+0-9]*[ ]*\Z")
+
+
+_DOCKER_TEXT_RE = re.compile(r"<<(-?)[ \t]*([\"']?)([\w.-]+)\2")
+
+
+def _scripts(lang: str, raw: List[str], code: List[str], nocomment: List[str]) -> List[Tuple[int, int]]:
+    """Where the texts of a YAML file (under | and >) and the here-documents of a Dockerfile stand: first line, and end."""
+    out: List[Tuple[int, int]] = []
+    at = 0
+    ends: Dict[str, List[int]] = {}                             # on which lines a here-document of that name ends, and with <<-
+    tabbed: Dict[str, List[int]] = {}
+    if lang == "docker":
+        for i, line in enumerate(raw):
+            ends.setdefault(line, []).append(i)
+            tabbed.setdefault(line.lstrip("\t"), []).append(i)
+    while at < len(raw):
+        line, opened, at = nocomment[at], code[at], at + 1
+        if lang == "docker":
+            for m in _DOCKER_TEXT_RE.finditer(line):
+                if opened[m.start():m.start() + 2] != "<<":
+                    continue                                    # in quotes
+                stops = (tabbed if m.group(1) else ends).get(m.group(3), [])
+                i = bisect.bisect_left(stops, at)
+                if i < len(stops):
+                    out.append((at, stops[i]))
+                    at = stops[i] + 1
+        elif _YAML_TEXT_RE.search(line):
+            base = len(_YAML_DASHES_RE.match(line).group()) if _YAML_KEY_RE.match(line) else len(line) - len(line.lstrip(" "))
+            first = at
+            while at < len(raw) and (not raw[at].strip() or len(raw[at]) - len(raw[at].lstrip(" ")) > base):
+                at += 1
+            out.append((first, at))
+    return out
+
+
+def _with_scripts(sf: SourceFile) -> SourceFile:
+    """`sf` with its texts read as the shell reads a script: a # in the middle of a quoted text begins no comment."""
+    if sf.lang not in ("yaml", "docker") or "#" not in sf.text:
+        return sf
+    code, nocomment = list(sf.code), list(sf.nocomment)
+    for first, end in _scripts(sf.lang, sf.raw, sf.code, sf.nocomment):
+        cut = [i for i in range(first, end) if sf.nocomment[i].rstrip() != sf.raw[i].rstrip()]
+        if not cut:
+            continue
+        lead = min(len(line) - len(line.lstrip()) for line in sf.raw[first:end] if line.strip())
+        raw = [line[lead:] for line in sf.raw[first:end]]
+        views = sanitize("\n".join(raw), "shell")
+        inner = with_all_code(replace(sf, rel="a.sh", fs_rel="a.sh", lang="shell", kinds=(), text="\n".join(raw), raw=raw,
+                                      code=views[0], nocomment=views[1], comments=views[2]))
+        for i in cut:
+            pad, size = sf.raw[i][:lead], len(sf.raw[i])
+            code[i] = _either(code[i].ljust(size), (pad + inner.code[i - first]).ljust(size))
+            nocomment[i] = _either(nocomment[i].ljust(size), (pad + inner.nocomment[i - first]).ljust(size))
+    return sf if code == sf.code and nocomment == sf.nocomment else replace(sf, code=code, nocomment=nocomment)
 
 
 def _entry_ends(raw: str) -> Set[int]:
@@ -1189,7 +1246,7 @@ def _entry_ends(raw: str) -> Set[int]:
     for line, lead, follow in zip(lines, leads, follows):
         at += len(line) + 1
         if lead >= 0 and not (in_text and lead > base):
-            base = len(line) - len(line.lstrip("- ")) if _YAML_KEY_RE.match(line) else lead
+            base = len(_YAML_DASHES_RE.match(line).group()) if _YAML_KEY_RE.match(line) else lead
             in_text = _YAML_TEXT_RE.search(line) is not None
             if in_text:
                 ends.add(at - 1)
@@ -1198,12 +1255,19 @@ def _entry_ends(raw: str) -> Set[int]:
     return ends
 
 
+def _here_ends(text: _Text) -> Set[int]:
+    """The line ends in front of the line that ends a here-document of a Dockerfile: Docker joins nothing to that line."""
+    raw = text.raw.split("\n")
+    starts = _line_starts(text.raw)
+    return {starts[end] - 1 for _, end in _scripts("docker", raw, text.code.split("\n"), text.kept.split("\n"))}
+
+
 def _in_steps(text: _Text, sf: SourceFile, held: Sequence[Tuple[int, int]]) -> _Text:
     """The layout, step by step; what stands between the places of `held` stays as it is written."""
     for step in (_spelled, _laid, _named):
         edits = step(text, sf.lang)
-        if sf.lang == "yaml" and any("\n" in text.kept[e[0]:e[1]] for e in edits):
-            ends = _entry_ends(text.raw)
+        if sf.lang in ("yaml", "docker") and any("\n" in text.kept[e[0]:e[1]] for e in edits):
+            ends = _entry_ends(text.raw) if sf.lang == "yaml" else _here_ends(text)
             edits = [e for e in edits if not any(text.kept[i] == "\n" and i in ends for i in range(e[0], e[1]))]
         if held:
             edits = [e for e in edits if _nearest(held, text.back(e[0])) < 0 and _nearest(held, text.back(max(e[0], e[1] - 1))) < 0]
@@ -1341,6 +1405,8 @@ def plain(first: SourceFile, sf: SourceFile) -> Optional[Plain]:
     lines = lines or None                                       # (a file of remarks only has no line)
     if lines is not None:
         sf = _written_anew(sf, lines)
+    elif sf.lang == "docker":
+        sf = _with_scripts(sf)
     text = _Text(sf) if sf.lang in LANGS else None
     if text is not None:
         if text.aligned():

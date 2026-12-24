@@ -3131,6 +3131,8 @@ _AI_ACTIONS = ("anthropics/claude-code-action", "anthropics/claude-code-base-act
                "openai/codex-action", "actions/ai-inference", "qodo-ai/pr-agent", "codium-ai/pr-agent")
 _AI_CLI_RE = re.compile(r"(?:^|[\s;&|(])(?:claude|gemini|codex|copilot|aider|cursor-agent|opencode)\s+"
                         r"(?:-p\b|--print\b|--prompt\b|exec\b|run\b|-m\b|--message\b)")
+# a remark in a script, as far as it surely is one: behind a quote, a `$(` or a separator a text may end and a command begin
+_REMARK_RE = re.compile(r"(?m)^[ \t]*#(?:[^\n\"'`&|;$]|\$(?!\())*")
 _OUTSIDER_EVENTS = ("issues", "issue_comment", "discussion", "discussion_comment", "pull_request_target",
                     "pull_request_review", "pull_request_review_comment", "workflow_run")
 
@@ -3253,7 +3255,7 @@ def gh_agent_prompt(sf: SourceFile, rule: Rule) -> List[Finding]:
                 continue
             uses = str(step.get("uses") or "")
             run = str(step.get("run") or "")
-            commands = "\n".join(line for line in run.split("\n") if not line.lstrip().startswith("#"))
+            commands = _REMARK_RE.sub("", run).lstrip("\n")
             ai = uses.split("@")[0].lower() in _AI_ACTIONS or bool(_AI_CLI_RE.search(commands))
             if not ai:
                 continue

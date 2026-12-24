@@ -618,7 +618,8 @@ def with_all_code(sf: SourceFile) -> SourceFile:
     if len(opened) != len(sf.code):
         return sf
     if sf.lang == "shell":                  # "# ..." in the text of a here-document is a remark there too; a $( ) in it still runs
-        kept = [a if raw.lstrip().startswith("#") and not b.strip() else c for raw, b, a, c in zip(sf.raw, sf.nocomment, opened, kept)]
+        kept = [_run_in(a, c) if raw.lstrip().startswith("#") and not b.strip() else c
+                for raw, b, a, c in zip(sf.raw, sf.nocomment, opened, kept)]
     code, nocomment = [_joined(a, b) for a, b in zip(sf.code, opened)], [_joined(a, b) for a, b in zip(sf.nocomment, kept)]
     if sf.lang in _TEXT_AS_CODE and '"""' in sf.text:
         code = opened                       # there its own view shows the text between """ as code, and the marks in it as strings
@@ -627,6 +628,19 @@ def with_all_code(sf: SourceFile) -> SourceFile:
     if code == sf.code and nocomment == sf.nocomment:
         return sf
     return replace(sf, code=code, nocomment=nocomment)
+
+
+_RUN_MARK_RE = re.compile(r"\$\(|[`)]")
+
+
+def _run_in(opened: str, kept: str) -> str:
+    """What runs in a line of a text (`opened`), with the marks around it: joined to the line before, `a\\` and `$(curl` are
+    two words."""
+    out = list(opened)
+    for m in _RUN_MARK_RE.finditer(kept):
+        if opened[m.end():m.end() + 1].strip() or opened[max(0, m.start() - 1):m.start()].strip():
+            out[m.start():m.end()] = m.group()
+    return "".join(out)
 
 
 def _joined(a: str, b: str) -> str:
