@@ -377,7 +377,7 @@ def _schemas(config: Optional[SourceFile]) -> Set[str]:
     if config is None:
         return {"public"}
     api = re.search(r"(?ms)^\[api\]\s*$(.*?)(?=^\[|\Z)", config.text)
-    listed = re.search(r"(?ms)^\s*schemas\s*=\s*\[(.*?)\]", api.group(1)) if api else None
+    listed = re.search(r"(?ms)^[^\S\n]*schemas\s*=\s*\[(.*?)\]", api.group(1)) if api else None
     if not listed:
         return {"public"}
     return {x.strip().strip("'\"") for x in listed.group(1).split(",") if x.strip().strip("'\"")} or {"public"}
@@ -433,7 +433,7 @@ def table_findings(sf: SourceFile, rule: Rule, ctx: Dict[str, Dict[str, Any]]) -
                 "public tables to the API automatically, so anyone with the anon key reads and changes every row; "
                 "a newer one serves it once it is granted." % _show(key))
         out.append(make_finding(rule, sf, t["line"], severity=sev, confidence=conf, message=msg + policies))
-    return out[:20]
+    return out
 
 
 def findings(sf: SourceFile, rule: Rule, ctx: Dict[str, Dict[str, Any]]) -> List[Finding]:
@@ -466,4 +466,4 @@ def findings(sf: SourceFile, rule: Rule, ctx: Dict[str, Dict[str, Any]]) -> List
                     "The %s %s, so their row-level security does not apply: whoever may read the view sees every "
                     "row. Create it with (security_invoker = true), or keep it out of the API schema." % (
                         what, ", ".join(guarded[:3])))))
-    return out[:20]
+    return out

@@ -44,11 +44,16 @@ def _string(value: str) -> Optional[str]:
     return parsed if isinstance(parsed, str) else None
 
 
+_NOT_TOML_RE = re.compile("\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")     # no TOML tool reads a file with one of these
+
+
 def _context_supported(text: str) -> bool:
     """Only credit the bounded, unambiguous declaration subset we understand."""
+    if _NOT_TOML_RE.search(text):
+        return False
     seen = set()
     section = ""
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         line = _strip_toml_comment(raw).strip()
         if not line:
             continue
@@ -97,7 +102,7 @@ def _toml_tables(text: str) -> List[Tuple[int, str, str, str]]:
         if m:
             section = m.group(1).replace('"', "").replace("'", "")
             continue
-        m = re.match(r"""^\s*("(?:[^"\\]|\\.)*"|'[^']*'|[\w.\-*]+)\s*=\s*(.+?)\s*$""", line)
+        m = re.match(r"""^\s*("(?:[^"\\]|\\.)*"|'[^']*'|[\w.\-*]+)\s*=\s*(\S(?:.*\S)?)\s*$""", line)
         if m:
             key = _string(m.group(1)) if m.group(1)[0] in "\"'" else m.group(1)
             if key is not None:

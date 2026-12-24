@@ -197,9 +197,13 @@ def _codex_servers(text: str) -> List[McpServer]:
             continue
         key, raw = km.group(1) or km.group(2), km.group(3)
         # A multi-line array continues until its brackets balance.
-        while raw.strip().startswith("[") and raw.count("[") > raw.count("]") and i < len(lines):
-            raw += " " + lines[i].strip()
-            i += 1
+        if raw.lstrip().startswith("["):
+            parts, open_ = [raw], raw.count("[") - raw.count("]")
+            while open_ > 0 and i < len(lines):
+                parts.append(lines[i].strip())
+                open_ += parts[-1].count("[") - parts[-1].count("]")
+                i += 1
+            raw = " ".join(parts)
         value = _toml_value(raw)
         if sub == "env":
             if isinstance(value, str):
@@ -246,7 +250,7 @@ def json_lines(text: str, string_value_keys: Tuple[str, ...] = ()) -> Dict[tuple
     """Locate members and array entries in an already parsed JSONC document, including duplicate names in
     different objects. Record the key line for a member and the value line for an array element, down to
     JSON_LINES_DEPTH levels. For selected string properties, locate the value itself."""
-    tokens = re.finditer(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:/"]+', text.lstrip("\ufeff"), re.S)
+    tokens = re.finditer(r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:/"]+', text.lstrip("\ufeff"), re.S)
     text = text.lstrip("\ufeff")
     lines = {}
     path = ()
@@ -496,7 +500,7 @@ _SECRET_FLAG_RE = re.compile(r"(?i)^--?(?:token|api[-_]?key|access[-_]?token|pas
 
 def _literal(value: str) -> bool:
     v = re.sub(r"(?i)^(?:bearer|token|basic)\s+", "", value.strip())
-    return len(v) >= 8 and not _REFERENCE_RE.search(v) and not _PLACEHOLDER_RE.search(v)
+    return len(v) >= 8 and not _REFERENCE_RE.search(v[:4000]) and not _PLACEHOLDER_RE.search(v)
 
 
 def _url_password_literal(value: str) -> bool:

@@ -36,6 +36,7 @@ import jh_ceiling
 import jh_egress
 import jh_fence
 import jh_graph
+from jh_core import port_number
 
 MAX_LOG_BYTES = 64 * 1024 * 1024
 MAX_LOGS = 8
@@ -58,12 +59,12 @@ def _endpoint(host: Any, port: Any = None) -> Optional[Tuple[str, Optional[int]]
         closing = h.find("]")
         tail = h[closing + 1:] if closing > 0 else ""
         h = h[1:closing] if closing > 0 else h
-        if p is None and tail.startswith(":") and tail[1:].isdigit() and 0 < int(tail[1:]) < 65536:
-            p = int(tail[1:])
+        if p is None and tail.startswith(":"):
+            p = port_number(tail[1:])
     elif h.count(":") == 1:                             # host:port
         head, _, tail = h.partition(":")
-        if tail.isdigit() and 0 < int(tail) < 65536:
-            h, p = head, (p or int(tail))
+        if port_number(tail):
+            h, p = head, (p or port_number(tail))
     try:
         return str(ipaddress.ip_address(h)), p
     except ValueError:
@@ -116,7 +117,7 @@ def parse(text: str) -> Dict[str, Any]:
     """The network events in one log, with counts of what was read and skipped."""
     events: List[Dict[str, Any]] = []
     lines = unparsed = 0
-    for raw in text.splitlines():
+    for raw in text.split("\n"):          # a JSON text may hold the other characters Python ends a line at
         line = raw.strip()
         if not line:
             continue

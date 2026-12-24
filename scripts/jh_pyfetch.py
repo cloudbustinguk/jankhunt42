@@ -81,7 +81,7 @@ def plan_requirements(root: str) -> Dict[str, Any]:
         return plan
     pins: Dict[str, List[Dict[str, Any]]] = {}
     for line, raw_line in _logical_lines(text):
-        value = re.sub(r"(^|\s+)#.*$", "", raw_line).strip()
+        value = re.sub(r"(^|(?<!\s)\s+)#.*$", "", raw_line).strip()
         if not value or value == "--require-hashes":
             continue
         m = _PIN.fullmatch(value)

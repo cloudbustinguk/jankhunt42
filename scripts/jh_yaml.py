@@ -7,7 +7,8 @@ scalars, flow sequences/maps of scalars (also spread over several lines,
 as formatters write long `needs:` lists), comments, `---` document breaks,
 and block scalars (`|`, `>`), which are kept as opaque strings. Anchors,
 aliases, tags, and merge keys are not interpreted; their text is kept as a
-plain scalar. Anything it cannot parse raises YamlError so callers can
+plain scalar, and so is what a flow collection holds below MAX_DEPTH levels.
+Anything it cannot parse raises YamlError so callers can
 record a parse limitation instead of guessing.
 
 It never evaluates anything, never resolves tags to Python objects, and
@@ -39,7 +40,11 @@ def _opens_quote(text: str, i: int) -> bool:
 
 def _flow_depth(text: str) -> int:
     """Open flow brackets ([ and {) outside quotes."""
-    depth, quote = 0, ""
+    return _flow_state(text, 0, "")[0]
+
+
+def _flow_state(text: str, depth: int, quote: str) -> Tuple[int, str]:
+    """The open flow brackets and the open quote behind `text`, a line that begins with `depth` and `quote` open."""
     for i, ch in enumerate(text):
         if quote:
             if ch == quote:
@@ -51,7 +56,7 @@ def _flow_depth(text: str) -> int:
             depth += 1
         elif ch in "]}":
             depth -= 1
-    return depth
+    return depth, quote
 
 
 def _flow_starts(content: str) -> bool:
@@ -61,6 +66,9 @@ def _flow_starts(content: str) -> bool:
     rest = content[2:].lstrip() if content.startswith("- ") else content
     kv = _split_key(rest)
     return bool(kv and kv[1].startswith(("[", "{")))
+
+
+_DASHES_RE = re.compile(r"(?:-[ ]+)*")              # those of a list, not those a key begins with
 
 
 def _strip_comment(line: str) -> str:
@@ -82,22 +90,24 @@ def _strip_comment(line: str) -> str:
     return "".join(out).rstrip()
 
 
-def _scalar(text: str) -> Any:
+def _scalar(text: str, depth: int = 0) -> Any:
     t = text.strip()
     if not t:
         return None
     if (t[0] == t[-1]) and t[0] in ("'", '"') and len(t) >= 2:
         return t[1:-1]
+    if depth >= MAX_DEPTH:              # the rest of this value stays text; the rest of the file is read
+        return t
     if t.startswith("[") and t.endswith("]"):
         inner = t[1:-1].strip()
-        return [_scalar(p) for p in _split_flow(inner)] if inner else []
+        return [_scalar(p, depth + 1) for p in _split_flow(inner)] if inner else []
     if t.startswith("{") and t.endswith("}"):
         inner = t[1:-1].strip()
         out = {}
         for part in _split_flow(inner) if inner else []:
             if ":" in part:
                 k, v = part.split(":", 1)
-                out[str(_scalar(k))] = _scalar(v)
+                out[str(_scalar(k, depth + 1))] = _scalar(v, depth + 1)
         return out
     low = t.lower()
     if low in ("true", "yes", "on"):
@@ -252,13 +262,22 @@ class _Parser:
         return out
 
 
+# Some YAML tools end a line at these and others do not, so what follows one may be a setting or part of a comment.
+_ODD_LINE_END_RE = re.compile("[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+
+
 def load_all(text: str) -> List[Any]:
-    raw = text.splitlines()
+    odd = _ODD_LINE_END_RE.search(text)
+    if odd:
+        raise YamlError("line %d: a character that not every YAML tool ends a line at" % (text.count("\n", 0, odd.start()) + 1))
+    raw = re.split("\r\n?|\n", text)
     if len(raw) > MAX_LINES:
         raise YamlError("too many lines")
     docs: List[List[Tuple[int, int, str]]] = [[]]
-    pending: Optional[Tuple[int, int, str]] = None     # a flow collection still open
+    pending: Optional[Tuple[int, int, List[str]]] = None    # a flow collection still open, its lines, and what is open in it
+    size, depth, quote = 0, 0, ""
     block_indent: Optional[int] = None                  # inside a block scalar deeper than this
+    text_indent = 0                                     # and what stands deeper than this is its text: a # is no comment there
     for no, line in enumerate(raw, 1):
         if pending is None and (line.startswith("---") and line[3:].strip() in ("",) or line.strip() == "---"):
             docs.append([])
@@ -268,35 +287,39 @@ def load_all(text: str) -> List[Any]:
             continue
         if "\t" in line[: len(line) - len(line.lstrip())]:
             raise YamlError("line %d: tab indentation" % no)
-        stripped = _strip_comment(line)
+        in_text = block_indent is not None and len(line) - len(line.lstrip(" ")) > text_indent
+        stripped = line.rstrip() if in_text else _strip_comment(line)
         if not stripped.strip():
             continue
         indent = len(stripped) - len(stripped.lstrip(" "))
         content = stripped.strip()
         if pending is not None:
-            pno, pind, ptext = pending
-            joined = ptext + " " + content
-            if _flow_depth(joined) <= 0:
-                docs[-1].append((pno, pind, joined))
+            pno, pind, parts = pending
+            parts.append(content)
+            size += 1 + len(content)
+            depth, quote = _flow_state(content, depth, quote)       # (what is open is carried on, not counted again)
+            if depth <= 0:
+                docs[-1].append((pno, pind, " ".join(parts)))
                 pending = None
-            elif len(joined) > 100000:
+            elif size > 100000:
                 raise YamlError("line %d: flow collection too long" % pno)
-            else:
-                pending = (pno, pind, joined)
             continue
         if block_indent is not None:
-            if indent > block_indent:
+            if in_text:
                 docs[-1].append((no, indent, content))
                 continue
             block_indent = None
         if content.startswith("%"):
             continue
         if _flow_starts(content) and _flow_depth(content) > 0:
-            pending = (no, indent, content)
+            pending, size = (no, indent, [content]), len(content)
+            depth, quote = _flow_state(content, 0, "")
             continue
         docs[-1].append((no, indent, content))
         if _BLOCK_INDICATOR_RE.search(content):
             block_indent = indent
+            dashes = len(_DASHES_RE.match(content).group())
+            text_indent = indent + (dashes if content[dashes:dashes + 1] not in ("|", ">") else 0)
         if len(docs) > MAX_DOCS:
             raise YamlError("too many documents")
     if pending is not None:

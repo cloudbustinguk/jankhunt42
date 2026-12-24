@@ -428,7 +428,7 @@ def _spdx_tag_value(text: str) -> Dict[str, Any]:
             packages.append(current)
         current = None
 
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         line = raw.strip()
         if not line or line.startswith("#") or ":" not in line:
             continue
@@ -1044,7 +1044,7 @@ def _parse_jfrog_bundle(path: str, rel: str, data: Dict[str, Any]) -> Tuple[
                     continue
                 downloaded_data = _json(downloaded)
                 if downloaded_data is None:
-                    for line in downloaded.splitlines():
+                    for line in downloaded.split("\n"):
                         if line.strip():
                             downloaded_data = _json(line.strip())
                             if downloaded_data is not None:
@@ -1151,7 +1151,7 @@ def parse_evidence_file(path: str, rel: str, text: str, forced: str = "") -> Dic
             docs = [data]
         else:
             # JSONL: one bundle per line.
-            for line in text.splitlines():
+            for line in text.split("\n"):
                 line = line.strip()
                 if not line:
                     continue

@@ -68,9 +68,9 @@ class SecureCookie(unittest.TestCase):
         self.assertEqual([(f.line, f.column) for f in scan("JH164", src, "app.py")],
                          [(1, src.index("r.set")+1), (1, src.rindex("r.set") + 1)])
 
-    def test_a_byte_order_mark_is_the_first_character_of_line_one(self):
+    def test_a_byte_order_mark_is_no_character_of_line_one(self):
         src = "\ufeffr.set_cookie('a', 1, secure=False)\nr.set_cookie('b', 2, secure=False)"
-        self.assertEqual([(f.line, f.column) for f in scan("JH164", src, "app.py")], [(1, 2), (2, 1)])
+        self.assertEqual([(f.line, f.column) for f in scan("JH164", src, "app.py")], [(1, 1), (2, 1)])
 
     def test_two_on_one_line_are_two_sarif_alerts(self):
         root = tempfile.mkdtemp(prefix="jh-cookie-")

@@ -565,6 +565,7 @@ def _lex(s, keep=True, jsx=None, ts=True):
         statement = (group == "case" or raw == ";" or (raw == "{" and stack and stack[-1][2] in
                                      ("block", "function_expr", "function_decl"))
                      or (raw in ("}", ")") and allow)
+                     or (raw in ("else", "do") and prev not in (".", "?."))
                      or (raw == ":" and (not stack or stack[-1][2] == "block")
                          and prev_kind in _WORDS and prev2 in ("", "{", ";", "}")))
         newline = False

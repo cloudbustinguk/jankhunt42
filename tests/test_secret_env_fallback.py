@@ -47,16 +47,20 @@ COMMENTED = {
 QUIET = {
     "quiet/placeholder.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "your-stripe-key")\n',
     "quiet/changeme.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "sk_live_changeme")\n',
-    "quiet/comment.py": 'STRIPE_KEY = os.environ["STRIPE_KEY"]  # was %s\n' % STRIPE,
-    "quiet/comment_after_fallback.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "dev")  # was %s\n' % STRIPE,
-    "quiet/name.py": 'STRIPE_KEY = os.environ.get("%s")\n' % STRIPE,
     "quiet/example.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "%s")  # example\n' % STRIPE,
     "quiet/local_db.py": 'URL = os.environ.get("DATABASE_URL", "postgres://postgres:postgres@localhost/app")\n',
     "quiet/empty.js": 'const key = process.env.STRIPE_KEY || "";\n',
-    "quiet/argument.js": 'log(process.env.STRIPE_KEY, "%s");\n' % STRIPE,
-    "quiet/destructure_name.js": 'const { STRIPE_KEY: stripe = "dev" } = process.env; // %s\n' % STRIPE,
     "quiet/compose.yml": "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}\n",
     "quiet/shell_name.sh": "echo ${%s}\n" % "GH_TOKEN",
+}
+
+# a whole key beside the read, in a comment, an argument or the variable's name: it is in the repository all the same, and is no fallback
+BESIDE = {
+    "beside/name.py": 'STRIPE_KEY = os.environ.get("%s")\n' % STRIPE,
+    "beside/comment.py": 'STRIPE_KEY = os.environ["STRIPE_KEY"]  # was %s\n' % STRIPE,
+    "beside/comment_after_fallback.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "dev")  # was %s\n' % STRIPE,
+    "beside/argument.js": 'log(process.env.STRIPE_KEY, "%s");\n' % STRIPE,
+    "beside/destructure_name.js": 'const { STRIPE_KEY: stripe = "dev" } = process.env; // %s\n' % STRIPE,
 }
 
 
@@ -72,7 +76,7 @@ class EnvironmentFallbacks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp(prefix="jh-env-fallback-")
-        write(cls.root, dict(FOUND, **QUIET, **COMMENTED))
+        write(cls.root, dict(FOUND, **QUIET, **COMMENTED, **BESIDE))
         cls.out = run_cli("scan", cls.root, "--json", "--min-severity", "info", "--no-progress", "--rule", "JH101").stdout
         cls.found = json.loads(cls.out)["findings"]
 
@@ -105,7 +109,13 @@ class EnvironmentFallbacks(unittest.TestCase):
         line = {f["path"]: f for f in self.found}["settings.py"]
         self.assertEqual(line["column"], FOUND["settings.py"].index(STRIPE) + 1)
 
-    def test_the_read_its_comment_and_placeholders_stay_quiet(self):
+    def test_a_key_beside_the_read_is_found_and_no_fallback(self):
+        got = {f["path"]: f for f in self.found if f["path"].startswith("beside/")}
+        self.assertEqual(set(got), set(BESIDE))
+        for f in got.values():
+            self.assertNotIn("fallback", f["message"], f)
+
+    def test_the_read_and_placeholders_stay_quiet(self):
         self.assertEqual([(f["path"], f["line"]) for f in self.found if f["path"].startswith("quiet/")], [])
 
     def test_no_token_reaches_the_report(self):

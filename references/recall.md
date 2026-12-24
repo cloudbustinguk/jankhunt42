@@ -60,14 +60,14 @@ Scored once before the fixes and once after. Before them, 138 of 288 flawed file
 | `JH101` | 2/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 2/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 37/42 |
 | `JH102` | 3/3 | 2/3 | 2/3 | – | – | – | – | 3/3 | 2/3 | – | – | – | – | – | 12/15 |
 | `JH103` | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 2/3 | 0/3 | 2/3 | 3/3 | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 27/42 |
-| `JH104` | 3/3 | 3/3 | 2/3 | 1/3 | 1/3 | 2/3 | 2/3 | 0/3 | 2/3 | 0/3 | 1/3 | 2/3 | 0/3 | 1/3 | 20/42 |
+| `JH104` | 3/3 | 3/3 | 2/3 | 1/3 | 1/3 | 2/3 | 2/3 | 0/3 | 3/3 | 1/3 | 1/3 | 2/3 | 0/3 | 1/3 | 22/42 |
 | `JH105` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
 | `JH106` | 3/3 | 1/2 | 1/2 | 2/3 | 2/3 | 3/3 | – | 3/3 | 1/3 | – | – | – | – | – | 16/22 |
 | `JH107` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | 41/42 |
 | `JH115` | 3/3 | 3/3 | 2/3 | 2/3 | 2/3 | 3/3 | 2/3 | 1/3 | 2/3 | 2/3 | 2/3 | 2/3 | 1/2 | 1/3 | 28/41 |
-| all | 23/24 | 21/23 | 18/23 | 16/21 | 17/21 | 19/21 | 12/18 | 17/24 | 19/24 | 9/18 | 12/18 | 13/18 | 12/17 | 14/18 | 222/288 |
+| all | 23/24 | 21/23 | 18/23 | 16/21 | 17/21 | 19/21 | 12/18 | 17/24 | 20/24 | 10/18 | 12/18 | 13/18 | 12/17 | 14/18 | 224/288 |
 
-Flawed files reported: 222 of 288. Safe files reported anyway: 0 of 97.
+Flawed files reported: 224 of 288. Safe files reported anyway: 0 of 97.
 <!-- end of held-out recall table -->
 
 ### The first set
@@ -80,14 +80,14 @@ Before the fixes, 205 of 479 flawed files and 6 of 194 safe files were reported.
 | `JH101` | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 4/5 | 3/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 | 4/5 | 61/70 |
 | `JH102` | 5/5 | 4/5 | 2/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 16/24 |
 | `JH103` | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 | 47/70 |
-| `JH104` | 4/5 | 4/5 | 2/5 | 2/5 | 1/5 | 3/5 | 3/5 | 1/5 | 4/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 29/70 |
-| `JH105` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 5/5 | 67/70 |
+| `JH104` | 4/5 | 5/5 | 2/5 | 2/5 | 1/5 | 3/5 | 3/5 | 1/5 | 4/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 30/70 |
+| `JH105` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 68/70 |
 | `JH106` | 4/5 | 2/4 | 1/4 | 3/5 | 2/5 | 2/5 | – | 4/5 (1 safe) | 2/5 | – | – | – | – | – | 20/38 |
 | `JH107` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 66/70 |
 | `JH115` | 4/5 | 4/5 | 4/5 | 2/5 | 3/5 | 4/5 | 3/5 | 1/4 | 4/5 | 4/5 | 4/5 | 3/5 | 1/3 | 2/5 | 43/67 |
-| all | 36/40 | 33/39 | 28/39 | 26/35 | 26/35 | 27/35 | 19/30 | 27/38 | 32/40 | 16/30 | 19/30 | 18/30 | 19/28 | 23/30 | 349/479 |
+| all | 36/40 | 34/39 | 28/39 | 26/35 | 26/35 | 27/35 | 19/30 | 27/38 | 32/40 | 17/30 | 19/30 | 18/30 | 19/28 | 23/30 | 351/479 |
 
-Flawed files reported: 349 of 479. Safe files reported anyway: 1 of 194.
+Flawed files reported: 351 of 479. Safe files reported anyway: 1 of 194.
 <!-- end of recall table -->
 
 ## The rest of the core
@@ -376,7 +376,7 @@ public API, is no longer reported as rerouting the agent.
   text, or a parameter of a private method that every call in the file gives fixed text.
 - **What is still missed.** Rust's shell commands and SQL built with `format!` (both withdrawn earlier: most of the
   findings sampled on real code were wrong), and the shell commands held back above. SQL in the new forms built from a function's parameter or any value
-  not read from a request in sight: most of `JH104`'s misses (29 of 70 and 20 of 42 reported). A JWT payload
+  not read from a request in sight: most of `JH104`'s misses (30 of 70 and 22 of 42 reported). A JWT payload
   decoded by hand with base64, which nothing in the code shows is trusted rather than shown. Decoding that is the
   first step of a check (jwt-cpp's `jwt::decode`, Nimbus's `SignedJWT.parse`), jjwt's `parse`, and a key function
   whose error is thrown away. `JH106` and `JH102`

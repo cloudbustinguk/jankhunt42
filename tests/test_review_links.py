@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _util  # noqa: F401  (puts scripts/ on the path)
+import jh_review
 from _util import run_cli
 
 SECRET = "API_KEY = 'sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0fGh3iJk'\n"
@@ -42,7 +44,7 @@ class LinksOutOfTheRepository(unittest.TestCase):
         os.symlink(self.outside / "secret.py", self.root / "link.py")
         doc = self.review()
         self.assertEqual(doc["findings"], [])
-        self.assertIn({"path": "link.py", "reason": "link outside the repository"},
+        self.assertIn({"path": "link.py", "reason": jh_review.UNREAD["out"]},
                       doc["review"]["scope"]["skipped_files"])
 
     def test_a_link_inside_the_repository_is_read(self):
@@ -50,7 +52,8 @@ class LinksOutOfTheRepository(unittest.TestCase):
         (self.root / "keys" / "k.py").write_text(SECRET, encoding="utf-8")
         os.symlink(os.path.join("keys", "k.py"), self.root / "inner.py")
         doc = self.review()
-        self.assertIn(("JH101", "inner.py"), [(f["rule"], f["path"]) for f in doc["findings"]])
+        self.assertIn(("JH101", "keys/k.py"), [(f["rule"], f["path"]) for f in doc["findings"]])
+        self.assertIn("inner.py", [f["path"] for f in doc["review"]["scope"]["skipped_files"]])
 
     def test_a_committed_link_is_read_as_the_name_it_points_to(self):
         os.symlink(self.outside / "secret.py", self.root / "link.py")

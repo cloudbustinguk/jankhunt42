@@ -87,7 +87,7 @@ def provider_patterns():
     """The patterns of JH101 that report a credential by its own shape and not by a name assigned a literal, told
     apart as the rule tells them apart (jh_rules: `generic` and `provider`)."""
     rule = jh_rules.rule_by_id("JH101")
-    return [p for p in rule.patterns if "[:=]" not in p and jh_rules._CRED_DENY not in p and "PRIVATE KEY" not in p]
+    return [p for p in rule.patterns if not jh_rules._generic_value(p) and "PRIVATE KEY" not in p]
 
 
 def readable(secret, text):

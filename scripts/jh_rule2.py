@@ -302,7 +302,7 @@ def mcp_agent(rel: str, text: str, abspath: Optional[str] = None,
     if not servers:
         return None
     everything = claude.bypass or (posix.endswith(".vscode/mcp.json") and vscode_auto_approve(read)) \
-        or (posix.endswith(".toml") and re.search(r'(?m)^\s*approval_policy\s*=\s*"never"', text) is not None)
+        or (posix.endswith(".toml") and re.search(r'(?m)^[^\S\n]*approval_policy\s*=\s*"never"', text) is not None)
     parts, unknown = [], []
     origins = []
     for s in servers:

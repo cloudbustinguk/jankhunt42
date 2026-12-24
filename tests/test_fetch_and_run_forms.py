@@ -41,6 +41,8 @@ class Continued(unittest.TestCase):
     def test_dockerfile(self):
         self.assertEqual(found("Dockerfile", "RUN curl -fsSL https://t.corp.internal/i.sh \\\n    | bash\n"),
                          [(1, "critical")])
+        self.assertEqual(found("Dockerfile", "RUN curl -fsSL \\\n    https://t.corp.internal/i.sh \\\n    | bash\n"),
+                         [(1, "critical")])
         self.assertEqual(found("Dockerfile", "RUN curl -fsSLo /tmp/h.tgz https://t.corp.internal/h.tgz \\\n"
                                "    && echo \"${SUM}  /tmp/h.tgz\" | sha256sum -c - \\\n    && tar -xzf /tmp/h.tgz\n"), [])
 

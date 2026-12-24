@@ -31,7 +31,7 @@ import jh_policy
 import jh_registry
 import jh_supply
 from jh_core import (DATA_LANGS, SEV_RANK, TOOL, VERSION, detect_lang, is_agent_context, is_mcp_config,
-                     is_test_path, safe_text)
+                     is_test_path, code_span, finished_markdown, safe_text)
 
 PASSPORT_SCHEMA = "jankhunt.passport.v1"
 
@@ -1224,7 +1224,7 @@ def markdown(p: Dict[str, Any]) -> str:
     prov = p["provenance"]
     lines.append("- Provenance: %s SBOM(s), %d attestation(s); %s" % (prov.get("sboms", 0), len(prov.get("attestations", [])), prov.get("note", "")))
     for r in (prov.get("verification") or {}).get("results", []):
-        lines.append("  - verification `%s` (%s): **%s**: %s" % (r.get("subject"), r.get("verifier"), r.get("outcome"), r.get("reason")))
+        lines.append("  - verification %s (%s): **%s**: %s" % (code_span(r.get("subject")), r.get("verifier"), r.get("outcome"), r.get("reason")))
     lines.append("- Data sources: %d (%s)" % (len(p["data"].get("sources", [])), p["data"]["state"]))
     cc = p.get("change_control") or {}
     if cc:
@@ -1253,7 +1253,7 @@ def markdown(p: Dict[str, Any]) -> str:
         if ai.get("agent_tool_servers"):
             lines.append("- AI agent tool servers: %d" % ai["agent_tool_servers"])
         if ai.get("instruction_files"):
-            lines.append("- Agent instruction files: %s" % ", ".join("`%s`" % f for f in ai["instruction_files"][:8]))
+            lines.append("- Agent instruction files: %s" % ", ".join(code_span(f) for f in ai["instruction_files"][:8]))
         lines.append("- Human oversight of agents: %s" % ai.get("human_oversight", "unknown"))
         for pair in ai.get("sensitive_data_with_ai", [])[:5]:
             lines.append("- Reachable together: %s (%s) and %s, from %s" % (
@@ -1272,7 +1272,7 @@ def markdown(p: Dict[str, Any]) -> str:
         lines += ["", "## Warnings", ""] + ["- %s" % w for w in p["warnings"]]
     lines += ["", "_Export: `jankhunt42 passport . --json` or `--html > passport.html`; "
                   "`--redact` for a shareable copy._"]
-    return "\n".join(safe_text(l) for l in lines)
+    return finished_markdown(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -1344,7 +1344,7 @@ def apply_acceptance(p: Dict[str, Any], record: Dict[str, Any], trusted: bool, l
         if record.get("policy_hash") != p["assessment"]["decision"]["policy"]["hash"]:
             invalid.append("policy-changed")
         digest = record.get("artifact_digest")
-        if digest and digest not in {d["digest"] for d in p["subject"].get("artifact_digests", [])}:
+        if digest and digest not in [d["digest"] for d in p["subject"].get("artifact_digests", [])]:
             invalid.append("digest-changed")
         env = record.get("environment")
         if env and env != p["subject"].get("environment"):
@@ -1476,4 +1476,4 @@ def compare_markdown(d: Dict[str, Any]) -> str:
                                                               len(d["data_sources"]["reclassified"]))]
     for r in d["data_sources"]["reclassified"][:20]:
         lines.append("  - %s: %s" % (r["label"], "; ".join("%s %s -> %s" % (k, v["old"], v["new"]) for k, v in r["changes"].items())))
-    return "\n".join(safe_text(l) for l in lines)
+    return finished_markdown(lines)

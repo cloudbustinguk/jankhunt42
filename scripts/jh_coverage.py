@@ -261,7 +261,7 @@ def _lcov(raw: bytes, report: Report, keep: Callable[[str], bool], budget: _Budg
             for number, hits in lines:
                 _add(report, keep, name, number, hits)
 
-    for row in text.lstrip("﻿").splitlines():
+    for row in text.lstrip("﻿").split("\n"):
         if len(row) > MAX_TEXT_LINE:
             raise CoverageRefused("%s holds a line over %d characters" % (report.shown, MAX_TEXT_LINE))
         row = row.strip()
