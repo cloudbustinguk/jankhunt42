@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _util import SCRIPTS, run_cli
 
@@ -58,6 +59,18 @@ def tearDownModule():
 class ShippedGate(unittest.TestCase):
     def test_only_python_is_read_by_the_scan(self):
         self.assertEqual(_SHIPPED_LANGS, frozenset(("python",)))
+
+    def test_a_file_with_too_many_pairs_keeps_every_finding(self):
+        text = "import os\nfrom flask import request\n\n\ndef f():\n    os.system(request.args['a'])\n    os.system('ls')\n"
+        sf = jh_core.source_from_text("a.py", "a.py", text)
+        found = {}
+        for most in (jh_flowwire.MOST_PAIRS, 0):
+            with mock.patch.object(jh_flowwire, "MOST_PAIRS", most), mock.patch.object(jh_flowwire, "NEW_FINDINGS", False):
+                got = jh_rules.scan_sources([sf], jh_rules.ScanOptions(rule_ids={"JH103"}, min_severity="info")).findings
+            found[most] = [(f.line, f.severity) for f in got]
+            self.assertEqual(any((f.extra or {}).get("flow") for f in got), most > 0)
+        self.assertEqual(found[0], found[jh_flowwire.MOST_PAIRS])
+        self.assertIn(6, [line for line, _ in found[0]])
 
     def test_path_traversal_is_not_shipped(self):
         # in no rule table, so no scan runs it: not in process, and not from the command line
@@ -168,12 +181,12 @@ db = sqlite3.connect("x.db")
 def a():
     x = request.args.get("x")
     eval(x)
-    run_it = eval
+    run_it = [eval][0]
     run_it(x)
     eval("1 + %s" % "2")
     eval(str(int(x)))
     os.system("ls " + x)
-    launch = os.system
+    launch = [os.system][0]
     launch(x)
     os.system("ls -l " + "/srv")
     os.system("ls " + shlex.quote(x))
@@ -213,7 +226,7 @@ app.get("/a", (req, res) => {
   eval("1 + " + "2");
   eval(String(Number(x)));
   cp.exec("ls " + x);
-  const launch = cp.execSync;
+  const launch = [cp.execSync][0];
   launch(x);
   cp.exec("ls -l /srv");
   db.query("SELECT a FROM t WHERE a = '" + x + "'");
@@ -258,7 +271,7 @@ SOURCE_LINE = {"python": "x = request.args.get", "js": "= req.query.x", "ts": "=
 # Each file above evaluates request text (eval(x)), which could rebind the very checks and receivers a proof rests
 # on (int, shlex.quote, Number, db.execute): the reading withdraws its sanitised and bound proofs there. The same
 # files without any eval of request or unknown text, where the reading proves each case as named:
-_EVALS = {"python": ("    eval(x)\n    run_it = eval\n    run_it(x)\n", "    eval(y)\n"),
+_EVALS = {"python": ("    eval(x)\n    run_it = [eval][0]\n    run_it(x)\n", "    eval(y)\n"),
           "js": ("  eval(x);\n  vm.runInNewContext(x);\n", "  eval(y);\n")}
 PY_CLEAN = PY.replace(_EVALS["python"][0], "").replace(_EVALS["python"][1], "")
 JS_CLEAN = JS.replace(_EVALS["js"][0], "").replace(_EVALS["js"][1], "")
@@ -699,11 +712,11 @@ class NotRead(Folder):
                         jh_flow.analyse_python, jh_flow.analyse_js = saved
 
     def test_a_file_whose_lines_the_two_would_count_differently(self):
-        # the scan splits lines on "\n" alone; Python and JavaScript also end a line at a lone "\r", and JavaScript
-        # at U+2028 and U+2029: line numbers would not agree, so such a file is not read
+        # JavaScript also ends a line at U+2028 and U+2029, where the scan counts none: line numbers would not agree, so
+        # such a file is not read
         calls = self.count_readings()
         for lang, (name, text, lines) in CASES.items():
-            marks = ["\r"] + ([] if lang == "python" else [" ", " "])
+            marks = ([] if lang == "python" else [" ", " "])
             for mark in marks:
                 with self.subTest(lang=lang, mark=repr(mark)):
                     for path in self.root.iterdir():
@@ -1072,7 +1085,7 @@ class Matching(Folder):
                 "const app = express();\nconst db = mysql.createConnection({});\n"
                 'app.get("/a", (req, res) => {\n'
                 "  const x = req.query.x;\n"
-                "  const launch = cp.exec;\n"
+                "  const launch = [cp.exec][0];\n"
                 "  launch(x, (err, out) => {\n"                         # 10: the patterns miss it
                 '    utils.execSync("ls -l");\n'                         # 11: a finding the reading knows nothing of
                 "    res.end(out);\n  });\n"

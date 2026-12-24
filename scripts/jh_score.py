@@ -22,7 +22,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from jh_core import Finding, SEV_RANK
+from jh_core import Finding, SEV_RANK, finished_markdown
 
 SCORE_VERSION = "3.0"
 
@@ -323,7 +323,7 @@ def scorecard_markdown(report: ScoreReport, heading: str = "## Jank score") -> s
                        % (nc.get("since", "?"), nc.get("changed_lines", 0),
                           nc.get("findings", 0), nc.get("score", 0),
                           nc.get("grade", "A"), nc.get("policy", "pass")))
-    return "\n".join(out)
+    return finished_markdown(out)
 
 
 def scorecard_tty(report: ScoreReport, color: Any, width: int) -> List[str]:

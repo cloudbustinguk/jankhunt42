@@ -119,12 +119,16 @@ class LangChainSwitches(unittest.TestCase):
             "docs/rag.md": "Pass `%sdeserialization=True` only for files you wrote.\n" % DANGER}, "JH160")
         self.assertEqual(found, [])
 
-    def test_expressions_and_dictionaries_do_not_count(self):
+    def test_expressions_do_not_count(self):
         found = scan({"rag/edge.py": (
             "db = FAISS.load_local(p, e, %sdeserialization=True and False)\n"
-            "db = FAISS.load_local(p, e, **{\"%sdeserialization\": True})\n"
+            "db = FAISS.load_local(p, e, **{\"%sdeserialization\": given})\n"
             "db = FAISS.load_local(p, e, %sdeserialization=trusted)\n" % (DANGER, DANGER, DANGER))}, "JH160")
         self.assertEqual(found, [])
+
+    def test_a_keyword_handed_over_in_a_dictionary_is_the_same_call(self):
+        found = scan({"rag/edge.py": "db = FAISS.load_local(p, e, **{\"%sdeserialization\": True})\n" % DANGER}, "JH160")
+        self.assertEqual([(f["line"], f["severity"]) for f in found], [(1, "major")])
 
     def test_the_value_on_the_next_line(self):
         found = scan({"rag/load.py": "db = FAISS.load_local(p, e, %sdeserialization=\n    True)\n" % DANGER}, "JH160")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from bisect import bisect_right
+import functools
 import ipaddress
 import json
 import os
@@ -14,6 +15,7 @@ import urllib.parse
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import jh_agent
+import jh_query
 import jh_yaml
 
 try:                                    # Python 3.11+: Codex's own reading of config.toml is checkable exactly
@@ -84,7 +86,7 @@ def _brace_blocks(sf: SourceFile, start: int, max_lines: int = 4000) -> Tuple[in
 
 
 # Comments that silence a tool are not a reason for ignoring an error.
-_PRAGMA_RE = re.compile(r"(?i)^\s*(?:#|//|/\*+|\*)?\s*(?:noqa|pragma|type:\s*ignore|pylint:|nosec|fmt:|isort:|"
+_PRAGMA_RE = re.compile(r"(?i)^\s*(?:(?:#|//|/\*+|\*)\s*)?(?:noqa|pragma|type:\s*ignore|pylint:|nosec|fmt:|isort:|"
                         r"eslint-disable|ts-ignore|@ts-ignore|@ts-expect-error|istanbul|c8\s|prettier-ignore|nolint|!?oclint\b|nosonar\b)")
 
 
@@ -103,14 +105,15 @@ def _explains(text: str, marker: str) -> bool:
 
 
 # calls whose failure decides an outcome: swallowing one turns a failure into a silent success
-_CONSEQUENTIAL_RE = re.compile(r"(?i)\b(?:\w*verif\w*|\w*authenticat\w*|\w*authori[sz]\w*|log_?in|sign_?in|"
-                               r"\w*payment\w*|charge\w*|refund\w*|checkout|commit|transaction|"
+_CONSEQUENTIAL_RE = re.compile(r"(?i)\b(?:\w*verif(?:(?!verif)\w)*|\w*authenticat(?:(?!authenticat)\w)*|"
+                               r"\w*authori[sz](?:(?!authori[sz])\w)*|log_?in|sign_?in|"
+                               r"\w*payment(?:(?!payment)\w)*|charge\w*|refund\w*|checkout|commit|transaction|"
                                r"save\w*|insert\w*|upsert\w*|transfer\w*|withdraw\w*|grant\w*|revoke\w*|"
                                r"publish\w*|deploy\w*|migrat\w*|send(?:Mail|Email|Message)?\w*|pay\w*)\s*\(|"
                                r"\.(?:update|delete|insert|upsert|destroy|remove)\w*\s*\(|"
-                               r"\b(?:payment|billing|charge)\w*\.(?:\w+\.)*(?:process|capture|execute|submit|pay|refund)\w*\s*\(|"
+                               r"\b(?:payment|billing|charge)\w*\.(?:\w+\.){0,12}(?:process|capture|execute|submit|pay|refund)\w*\s*\(|"
                                r"\b(?:db|repo\w*|api|client|http|axios|supabase|prisma|knex|store|service|model)\."
-                               r"(?:\w+\.)*(?:create|put|post|patch|write|save)\w*\s*\(")
+                               r"(?:\w+\.){0,12}(?:create|put|post|patch|write|save)\w*\s*\(")
 _SUCCESS_AFTER_RE = re.compile(r"(?i)\b(?:toast\.success|success(?:fully)?\b|verified\b|saved\b|return\s+true\b|"
                                r"ok\s*:\s*true)")
 
@@ -193,10 +196,10 @@ def _except_only_import_error(clause: str) -> bool:
 
 
 _LISTENER_TEARDOWN = re.compile(
-    r"""(?P<target>[A-Za-z_$][\w$]*)\.(?P<register>addEventListener|on|addListener)\(\s*"""
-    r"""(?P<event>"[\w.-]+"|'[\w.-]+')\s*,\s*(?P<listener>[A-Za-z_$][\w$]*)\s*\)\s*;?\s*"""
+    r"""(?<![\w$])(?P<target>[A-Za-z_$][\w$]*)\.(?P<register>addEventListener|on|addListener)\(\s*"""
+    r"""(?P<event>"[\w.-]+"|'[\w.-]+')\s*,\s*(?P<listener>[A-Za-z_$][\w$]*)\s*\)\s*(?:;\s*)?"""
     r"""return\s*\(\s*\)\s*=>\s*\{\s*try\s*\{\s*(?P=target)\.(?P<remove>removeEventListener|off|removeListener)"""
-    r"""\(\s*(?P=event)\s*,\s*(?P=listener)\s*\)\s*;?\s*\}\s*catch(?:\s*\([^()]*\))?\s*\{\s*\}\s*\}\s*;?""")
+    r"""\(\s*(?P=event)\s*,\s*(?P=listener)\s*\)\s*(?:;\s*)?\}\s*catch(?:\s*\([^()]*\))?\s*\{\s*\}\s*\}\s*;?""")
 _REMOVE_LISTENER = {"addEventListener": "removeEventListener", "on": "off", "addListener": "removeListener"}
 
 
@@ -298,7 +301,7 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
         severity, why = _handler_severity(sf, body, end + 1) if raised else ("minor", "")
         # Attribute a state change only to the immediate, unconditional continuation.
         following = next((ln for ln in sf.code[end + 1:end + 5] if ln.strip()), "")
-        if (re.fullmatch(r"\s*(?:try:\s*)?(?:await\s+)?[\w.]+\.close\(\s*\)\s*;?\s*", body)
+        if (re.fullmatch(r"\s*(?:try:\s*)?(?:await\s+)?[\w.]+\.close\(\s*\)\s*(?:;\s*)?", body)
                 and indent_of(following) == indent_of(sf.code[line])
                 and re.match(r"\s*[\w.]+(?:\.[\w]+\s*=(?!=)|\.(?:add|push|append|remove)\()", following)):
             why = "This handler discards an error from close(). The failure path continues to a state update."
@@ -331,7 +334,7 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
             add(i, end, what, explained=any(_explains(sf.raw[k], "//") for k in range(i, end + 1)), body=body)
     if sf.lang == "python":
         for i, line in enumerate(sf.code):
-            m = re.match(r"^(\s*)except\b([^:]*?):\s*(pass|\.\.\.)?\s*$", line)
+            m = re.match(r"^(\s*)except\b([^:]*?):\s*(?:(pass|\.\.\.)\s*)?$", line)
             if not m:
                 continue
             base = indent_of(line)
@@ -367,12 +370,12 @@ def empty_handler(sf: SourceFile, rule: Rule) -> List[Finding]:
                     body="", raised=False)
                 continue
             # Comments can explain cleanup; a failed consequential operation still needs review.
-            if re.search(r"\bcatch\b[^{]*\{\s*\}\s*;?\s*$", line):
+            if re.search(r"\bcatch\b(?:(?!\bcatch\b)[^{])*\{\s*\}\s*(?:;\s*)?$", line):
                 add(i, i, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//"))
                 continue
-            if re.search(r"\bcatch\b[^{]*\{\s*$", line):
+            if re.search(r"\bcatch\b(?:(?!\bcatch\b)[^{])*\{\s*$", line):
                 j = _next_code_line(sf, i)
-                if j < len(sf.code) and re.match(r"^\s*\}\s*;?\s*$", sf.code[j]):
+                if j < len(sf.code) and re.match(r"^\s*\}\s*(?:;\s*)?$", sf.code[j]):
                     add(i, j, explained=_explains(sf.raw[i].split("catch", 1)[-1], "//") or
                         any(_explains(sf.raw[k], "//") for k in range(i + 1, j)))
                 continue
@@ -509,7 +512,7 @@ def _rust_empty_err_arms(sf: SourceFile) -> Iterator[Tuple[int, str, int, str]]:
                 j = i + 1
                 while j < len(sf.code) and not sf.code[j].strip():
                     j += 1
-                if j >= len(sf.code) or not re.match(r"^\s*\}\s*,?\s*$", sf.code[j]):
+                if j >= len(sf.code) or not re.match(r"^\s*\}\s*(?:,\s*)?$", sf.code[j]):
                     continue
                 end = j
             for k in range(i - 1, max(-1, i - 30), -1):
@@ -536,26 +539,36 @@ _SECRET_GENERATOR_RE = re.compile(
     r"(?:password|passphrase|(?:access_?|refresh_?|auth_?)?token|secret|nonce|salt|otp|api_?key|session_?id)s?$")
 _JS_NAMED_FUNCTION_RE = re.compile(
     r"\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^{}\n]{0,300}\)[^{};\n]{0,120}\{")
-_RETURN_WEAK_RNG_RE = re.compile(r"^[ \t]*return[ \t]*(?:\([ \t\n]*)*(?P<call>Math\.random\s*\()", re.M)
+_RETURN_WEAK_RNG_RE = re.compile(r"^[ \t]*return[ \t]*(?:\([ \t\n]*)*(?:`[ \t]*)?(?P<call>Math\.random\s*\()", re.M)
+
+
+_RNG_CALL_RE = re.compile(r"(?i)\brandom\.(?:random|randint|randrange|choice|choices|getrandbits|sample)\s*\(|\bMath\.random\s*\(")
+
+
+def one_a_place(found: List[Finding]) -> List[Finding]:
+    """The findings of a rule that reports each call, once for each place (two of its patterns can match one)."""
+    seen: Set[Tuple[int, int]] = set()
+    return [f for f in sorted(found, key=lambda f: (f.line, f.column))
+            if (f.line, f.column) not in seen and not seen.add((f.line, f.column))]     # type: ignore[func-returns-value]
 
 
 @check("insecure_rng")
 def insecure_rng(sf: SourceFile, rule: Rule) -> List[Finding]:
-    out = []
-    seen = set()
+    out: List[Finding] = []
 
-    def add(line: int) -> None:
-        if line not in seen:
-            seen.add(line)
-            out.append(make_finding(rule, sf, line))
+    def add(line: int, column: int) -> None:
+        out.append(make_finding(rule, sf, line, column=column))
 
     # Preserve the existing line-local secret assignments in every supported language.
     patterns = [re.compile(p) for p in rule.patterns]
     for i, line in enumerate(sf.code):
-        if any(p.search(line) for p in patterns):
-            add(i + 1)
+        for m in (m for p in patterns for m in p.finditer(line)):
+            for call in _RNG_CALL_RE.finditer(line, m.start(), m.end()):
+                # in the plain layout a word can stand far from the call: the value has to be for a secret by its own name
+                if not sf.plain or jh_query.draws_a_secret(line, sf.nocomment[i], sf.lang, call.start()):
+                    add(i + 1, call.start() + 1)
     if sf.lang not in ("js", "ts", "vue", "svelte"):
-        return out
+        return one_a_place(out)
     code = "\n".join(sf.code)
     starts = [0] + [m.end() for m in re.finditer("\n", code)]
     for function in _JS_NAMED_FUNCTION_RE.finditer(code):
@@ -567,8 +580,9 @@ def insecure_rng(sf: SourceFile, rule: Rule) -> List[Finding]:
         if not close or close[0] != "}":
             continue
         for rng in _RETURN_WEAK_RNG_RE.finditer(body[:close.start()]):
-            add(bisect_right(starts, function.end() + rng.start("call")))
-    return out
+            at = function.end() + rng.start("call")
+            add(bisect_right(starts, at), at - starts[bisect_right(starts, at) - 1] + 1)
+    return one_a_place(out)
 
 
 def _return_in_finally_regex(sf: SourceFile, rule: Rule) -> List[Finding]:
@@ -577,15 +591,23 @@ def _return_in_finally_regex(sf: SourceFile, rule: Rule) -> List[Finding]:
         if not re.match(r"^\s*finally\s*:", line):
             continue
         base = indent_of(line)
-        j = i + 1
-        while j < len(sf.code):
+        inside: List[Tuple[int, str]] = []        # the loops and functions around a line, by their indentation
+        for j in range(i + 1, len(sf.code)):
             cur = sf.code[j]
-            if cur.strip() and indent_of(cur) <= base:
+            if not cur.strip():
+                continue
+            if indent_of(cur) <= base:
                 break
-            if cur.strip() and indent_of(cur) > base and re.match(r"^\s*(?:return|break|continue)\b", cur):
+            while inside and indent_of(cur) <= inside[-1][0]:
+                inside.pop()
+            word = re.match(r"\s*(?:async\s+)?(\w+)", cur)
+            leaves = word[1] if word else ""
+            if leaves in ("return", "break", "continue") and not any(
+                    kind in ("def", "class") or leaves != "return" for _, kind in inside):
                 out.append(make_finding(rule, sf, j + 1,
                                         message="Control flow inside finally discards exceptions and pending returns."))
-            j += 1
+            if leaves in ("for", "while", "def", "class"):
+                inside.append((indent_of(cur), leaves))
     return out
 
 
@@ -667,6 +689,18 @@ _BLOCKING = re.compile(
 _POPEN_BLOCK = re.compile(r"\bsubprocess\.Popen\s*\(.*?\)\s*\.(?:wait|communicate)\s*\(|"
                           r"^\s*with\s+subprocess\.Popen\s*\(")
 _POPEN_HANDLE = re.compile(r"^\s*((?:self\.)?\w+)\s*=\s*subprocess\.Popen\s*\(")
+_POPEN_WAITS = re.compile(r"\b((?:self\.)?\w+)\.(?:(?:wait|communicate)\s*\(|std(?:out|err)\.read(?:line|lines)?\s*\()|"
+                          r"\bfor\s+\w+\s+in\s+((?:self\.)?\w+)\.std(?:out|err)\b")
+
+
+def _behind_header(line: str) -> str:
+    """What stands behind the colon of a function's header on its own line: the body of a function written on one line."""
+    at, depth = line.find("("), 0
+    for i in range(at, len(line)) if at >= 0 else ():
+        depth += (line[i] in "([{") - (line[i] in ")]}")
+        if not depth and line[i] == ":":
+            return line[i + 1:]
+    return ""
 
 
 @check("blocking_in_async")
@@ -677,12 +711,14 @@ def blocking_in_async(sf: SourceFile, rule: Rule) -> List[Finding]:
     for start, end, name, is_async in funcs:
         if not is_async:
             continue
-        for j in range(start + 1, end + 1):
-            line = sf.code[j]
-            handles = {h.group(1) for k in range(start + 1, j) for h in [_POPEN_HANDLE.match(sf.code[k])] if h}
-            names = "|".join(map(re.escape, handles))
-            waits = handles and re.search(r"\b(?:%s)\.(?:(?:wait|communicate)\s*\(|std(?:out|err)\.read(?:line|lines)?\s*\()|"
-                                          r"\bfor\s+\w+\s+in\s+(?:%s)\.std(?:out|err)\b" % (names, names), line)
+        handles: Set[str] = set()
+        for j in range(start, end + 1):
+            line = sf.code[j] if j > start else _behind_header(sf.code[j])      # async def f(): requests.get(x)
+            waits = bool(handles) and any(not handles.isdisjoint((w[0] or w[1], (w[0] or w[1]).rsplit(".", 1)[-1]))
+                                          for w in _POPEN_WAITS.findall(line))
+            handle = _POPEN_HANDLE.match(line)
+            if handle:
+                handles.add(handle.group(1))
             if not (_BLOCKING.search(line) or _POPEN_BLOCK.search(line) or waits):
                 continue
             if "await " in line or "to_thread" in line or "run_in_executor" in line:
@@ -791,12 +827,13 @@ def missing_timeout(sf: SourceFile, rule: Rule) -> List[Finding]:
 def subprocess_timeout(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
-        if not _SUBPROC_RE.search(line):
+        m = _SUBPROC_RE.search(line)
+        if not m:
             continue
         stmt = _statement(sf.code, i)
         if re.search(r"\btimeout\s*=(?!\s*None\b)", stmt):
             continue
-        out.append(make_finding(rule, sf, i + 1,
+        out.append(make_finding(rule, sf, i + 1, column=m.start() + 1 if sf.plain else 1,
                                 message="Subprocess call has no timeout; a hung child can pin the parent."))
     return out
 
@@ -806,7 +843,7 @@ def subprocess_timeout(sf: SourceFile, rule: Rule) -> List[Finding]:
 # ---------------------------------------------------------------------------
 
 _GIT_ROOT_CACHE: Dict[str, Optional[str]] = {}
-_TRACKED_CACHE: Dict[str, bool] = {}
+_TRACKED_CACHE: Dict[str, Optional[bool]] = {}
 
 
 def _git_root(path: str) -> Optional[str]:
@@ -828,7 +865,7 @@ def _is_tracked(path: str) -> Optional[bool]:
         return _TRACKED_CACHE[path]
     root = _git_root(path)
     if not root:
-        _TRACKED_CACHE[path] = False
+        _TRACKED_CACHE[path] = None             # not known, on the second question too
         return None
     rel = os.path.relpath(path, root)
     try:
@@ -925,7 +962,7 @@ def secret_file(sf: SourceFile, rule: Rule) -> List[Finding]:
         test_line = 0
         found_real = False
         for i, line in enumerate(sf.nocomment):
-            m = re.match(r"^\s*([@A-Za-z_/][\w.:/@-]*)\s*[=:]\s*(.+?)\s*$", line)
+            m = re.match(r"^\s*(?:export\s+)?([@A-Za-z_/][\w.:/@-]*)\s*[=:]\s*(\S(?:.*\S)?)\s*$", line)
             if not m:
                 continue
             key = m.group(1)
@@ -1141,7 +1178,7 @@ def k8s_secret_literal(sf: SourceFile, rule: Rule) -> List[Finding]:
             start = i + 1
     docs.append((start, lines[start:]))
     for start, block in docs:
-        if not re.search(r"(?m)^\s*kind\s*:\s*Secret\s*$", "\n".join(block)):
+        if not re.search(r"(?m)^[^\S\n]*kind\s*:\s*Secret\s*$", "\n".join(block)):
             continue
         j = 0
         while j < len(block):
@@ -1247,7 +1284,7 @@ _UNTRUSTED_CHECKOUT = re.compile(
     r"workflow_run\.head_repository\.full_name))")
 _UNTRUSTED_FETCH = re.compile(
     r"\bgh\s+pr\s+checkout\b"
-    r"|\bgit\s+(?:fetch|checkout|pull|switch)\b[^\n]*(?:refs/pull/|\bpull/\$\{\{|\$\{\{\s*github\.(?:event\.pull_request\.head|"
+    r"|\bgit\s+(?:fetch|checkout|pull|switch)\b(?:(?!\bgit\s+(?:fetch|checkout|pull|switch)\b(?!/\$\{\{))[^\n])*(?:refs/pull/|\bpull/\$\{\{|\$\{\{\s*github\.(?:event\.pull_request\.head|"
     r"head_ref|event\.workflow_run\.head))")
 
 
@@ -1351,7 +1388,7 @@ def _origin_owner(folder: str) -> Optional[str]:
                     raw = os.read(fd, GIT_CONFIG_MAX + 1)
                     if len(raw) <= GIT_CONFIG_MAX:
                         inside = False
-                        for line in raw.decode("utf-8", "replace").splitlines():
+                        for line in raw.decode("utf-8", "replace").split("\n"):
                             if _SECTION_RE.match(line):
                                 inside = bool(_REMOTE_SECTION_RE.match(line))
                                 continue
@@ -1462,16 +1499,18 @@ def gh_action_pinning(sf: SourceFile, rule: Rule) -> List[Finding]:
 def gh_secrets_inherit(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     lines = sf.nocomment
-    for i, line in enumerate(lines):
-        if not re.match(r"^\s*secrets\s*:\s*inherit\s*$", line):
-            continue
-        uses = ""
-        for j in range(i - 1, max(-1, i - 12), -1):
-            m = re.match(r"^\s*uses\s*:\s*['\"]?([^'\"\s#]+)", lines[j])
-            if m:
-                uses = m.group(1)
-                break
-        external = bool(uses) and not uses.startswith("./")
+    here = [i for i, line in enumerate(lines) if re.match(r"""^\s*(["']?)secrets\1\s*:\s*(["']?)inherit\2\s*$""", line)]
+    for n, i in enumerate(here):
+        line, near = lines[i], (here[n - 1] if n else -1, here[n + 1] if n + 1 < len(here) else len(lines))
+        uses, depth = "", indent_of(line)
+        for step in (-1, 1):                      # the `uses` of the same job, which may stand before or after
+            j = i + step
+            while not uses and near[0] < j < near[1] and (not lines[j].strip() or indent_of(lines[j]) >= depth):
+                m = re.match(r"""\s*(["']?)uses\1\s*:\s*['"]?([^'"\s#]+)""", lines[j])
+                if m and indent_of(lines[j]) == depth:
+                    uses = m.group(2)
+                j += step
+        external = bool(uses) and not uses.startswith(("./", "$/"))       # both name a file of this repository
         out.append(make_finding(
             rule, sf, i + 1, severity="major" if external else rule.severity,
             message=("Every secret is passed to '%s', a workflow in another repository." % uses if external
@@ -1499,7 +1538,7 @@ def pip_extra_index(sf: SourceFile, rule: Rule) -> List[Finding]:
 
 @check("dependabot_cooldown")
 def dependabot_cooldown(sf: SourceFile, rule: Rule) -> List[Finding]:
-    if re.search(r"(?m)^\s*cooldown\s*:", sf.text):
+    if re.search(r"(?m)^[^\S\n]*cooldown\s*:", sf.text):
         return []
     for i, line in enumerate(sf.nocomment):
         if re.match(r"^updates\s*:", line):
@@ -1685,7 +1724,7 @@ def public_env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
                 # in a sentence inside a string
                 in_code = code[m.start():m.end()] == m.group(1)
                 read = re.search(r"(?:\benv\.|\benv\s*\[\s*[\"'`])$", line[:m.start()])
-                key = sf.lang in ("json", "yaml", "toml", "docker") and re.match(r"""\s*["']?\s*[:=]""", line[m.end():])
+                key = sf.lang in ("json", "yaml", "toml", "docker") and re.match(r"""\s*(?:["']\s*)?[:=]""", line[m.end():])
                 # a bare identifier is a local name unless the line reads the environment
                 env_line = re.search(r"process\.env|import\.meta\.env|\$env/|\benv\b", line) or \
                     re.search(r"\$env/(?:static|dynamic)/public", sf.text)   # SvelteKit imports the names
@@ -1713,25 +1752,81 @@ def _redact_env_value(line: str) -> str:
     return re.sub(r"^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*).+$", r"\1***REDACTED***", line)
 
 
-_RULES_ALLOW_RE = re.compile(r"\ballow\s+([a-z, ]+?)\s*(?::\s*if\s+(.+?))?\s*;")
+_RULES_ALLOW_RE = re.compile(r"\ballow\s+(?=\S)((?:(?!\ballow\b)[a-z,\s])*?[a-z,])\s*(?::\s*if(?:\s+|(?=\())([^;]+))?;")
+_RULES_ASIDE_RE = re.compile(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*.*?(?:\*/|\Z)""", re.S)
+
+
+def _rules_code(text: str) -> str:
+    """Security rules with what their comments and strings hold blanked, so a // in a string ends nothing."""
+    return _RULES_ASIDE_RE.sub(lambda m: re.sub(r"[^\n'\"]" if m.group()[0] in "'\"" else r"[^\n]", " ", m.group()), text)
+
+
+def _bare_condition(cond: str) -> str:
+    """The condition without the brackets around all of it: if (true) is if true."""
+    cond = " ".join(cond.split())
+    while cond[:1] == "(" and cond[-1:] == ")":
+        depth = 0
+        for i, ch in enumerate(cond):
+            depth += (ch == "(") - (ch == ")")
+            if not depth:
+                break
+        if i < len(cond) - 1:
+            break
+        cond = cond[1:-1].strip()
+    return cond
+
+
 _SQL_STATEMENT_RES = (
-    (re.compile(r"(?is)\balter\s+table\s+[^;]*?\bdisable\s+row\s+level\s+security\b"), "major",
+    (re.compile(r"(?is)\balter\s+table\s(?:(?!\balter\s+table\b)[^;])*?\bdisable\s+row\s+level\s+security\b"), "major",
      "Row-level security is disabled on this table. Check the table grants to determine who has access."),
-    (re.compile(r"(?is)\bgrant\s+(?:all|insert|update|delete)\b[^;]*?\bto\s+(?:anon|public)\b"), "major",
+    (re.compile(r"(?is)\bgrant\s+(?:all|insert|update|delete)\b(?:(?!\bgrant\s+(?:all|insert|update|delete)\b)[^;])*?\bto\s+(?:anon|public)\b"), "major",
      "Write privileges are granted to the anonymous or public role."),
 )
+
+
+_SECCOMP_RE = re.compile(r"""(?i)^([\s-]*)["']?seccompProfile["']?\s*:\s*(.*)$""")
+_UNCONFINED_RE = re.compile(r"""(?i)["']?Unconfined\b|\{[^{}\n]{0,200}\btype["']?\s*:\s*["']?Unconfined\b""")
+
+
+@check("seccomp_unconfined")
+def seccomp_unconfined(sf: SourceFile, rule: Rule) -> List[Finding]:
+    """JH410: a seccompProfile whose type is Unconfined, the way Kubernetes takes it: on the lines below it, or in braces."""
+    out: List[Finding] = []
+    parent = -1                                 # how far in the seccompProfile stands whose entries follow
+    for i, line in enumerate(sf.nocomment):
+        entry = line.strip()
+        if not entry:
+            continue
+        m = _SECCOMP_RE.match(line)
+        if m:
+            parent = -1 if m.group(2).strip() else len(m.group(1))
+            if _UNCONFINED_RE.match(m.group(2)):
+                out.append(make_finding(rule, sf, i + 1))
+        elif parent >= 0:
+            if len(line) - len(line.lstrip()) <= parent:
+                parent = -1
+            elif re.match(r"""(?i)["']?type["']?\s*:\s*["']?Unconfined\b""", entry):
+                out.append(make_finding(rule, sf, i + 1))
+    return out
+
+
+def _tf_argument(name: str, value: str) -> "re.Pattern[str]":
+    """A resource's argument with this value: on a line of its own, in a block written on one line, or in JSON."""
+    return re.compile(r"""(?:^|[{,(])\s*["']?%s["']?\s*[=:]\s*(?:\(\s*)?%s""" % (name, value))
+
+
 _TF_PUBLIC_RES = (
-    (re.compile(r"""^\s*acl\s*=\s*["']public-read-write["']"""), "critical", "The bucket ACL lets anyone read and write objects."),
-    (re.compile(r"""^\s*acl\s*=\s*["']public-read["']"""), "major", "The bucket ACL lets anyone read objects."),
+    (_tf_argument("acl", """["']public-read-write["']"""), "critical", "The bucket ACL lets anyone read and write objects."),
+    (_tf_argument("acl", """["']public-read["']"""), "major", "The bucket ACL lets anyone read objects."),
     (re.compile(r"""["']all(?:Authenticated)?Users["']"""), "major",
      "An IAM binding grants access to allUsers or allAuthenticatedUsers (anyone with a Google account)."),
-    (re.compile(r"""^\s*(?:allow_nested_items_to_be_public|allow_blob_public_access)\s*=\s*true\b"""), "major",
+    (_tf_argument("(?:allow_nested_items_to_be_public|allow_blob_public_access)", """["']?true\\b"""), "major",
      "The storage account allows public blob access."),
-    (re.compile(r"""^\s*container_access_type\s*=\s*["'](?:blob|container)["']"""), "major",
+    (_tf_argument("container_access_type", """["'](?:blob|container)["']"""), "major",
      "The storage container is publicly readable."),
-    (re.compile(r"""^\s*end_ip_address\s*=\s*["']255\.255\.255\.255["']"""), "major",
+    (_tf_argument("end_ip_address", r"""["']255\.255\.255\.255["']"""), "major",
      "The database firewall rule admits every IPv4 address on the internet."),
-    (re.compile(r"""^\s*publicly_accessible\s*=\s*true\b"""), "major",
+    (_tf_argument("publicly_accessible", """["']?true\\b"""), "major",
      "The database instance has a public endpoint."),
 )
 # Azure in Bicep and in ARM templates (JSON): the same three settings as in Terraform
@@ -1803,8 +1898,8 @@ def _s3_public_statements(sf: SourceFile) -> List[Tuple[int, str, str]]:
     principal with no condition on who or where, on S3 actions; Deny statements are not grants."""
     out: List[Tuple[int, str, str]] = []
     seen: Set[Tuple[int, int]] = set()
-    blocked = re.search(r"(?m)^\s*(?:block_public_policy|restrict_public_buckets)\s*=\s*true\b", sf.text) and \
-        not re.search(r"(?m)^\s*(?:block_public_policy|restrict_public_buckets)\s*=\s*false\b", sf.text)
+    blocked = re.search(r"(?m)^[^\S\n]*(?:block_public_policy|restrict_public_buckets)\s*=\s*true\b", sf.text) and \
+        not re.search(r"(?m)^[^\S\n]*(?:block_public_policy|restrict_public_buckets)\s*=\s*false\b", sf.text)
     for i, line in enumerate(sf.nocomment):
         m = _S3_PRINCIPAL_LINE_RE.search(line)
         if not m:
@@ -1917,26 +2012,33 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
         if is_test_path(sf.rel) or ".test." in base or "emulator" in sf.rel.lower():
             return []                   # emulator and test rules never reach production
         # Firebase security rules: an unconditional or `if true` allow is open to the internet.
-        for i, raw in enumerate(sf.raw):
-            line = re.sub(r"//.*$", "", raw)
-            for m in _RULES_ALLOW_RE.finditer(line):
-                cond = (m.group(2) or "").strip()
-                if not cond or cond == "true":
-                    ops = {o.strip() for o in m.group(1).split(",")}
-                    read_only = ops <= {"read", "get", "list"}
-                    out.append(make_finding(rule, sf, i + 1, severity="major" if read_only else None, message=(
-                        "This rule allows %s to anyone on the internet, signed in or not%s." % (
-                            m.group(1).strip(), "; confirm the data is meant to be public" if read_only else ""))))
-                elif re.match(r"request\.time\s*<\s*timestamp\.date\(", cond):
-                    out.append(make_finding(rule, sf, i + 1, severity="major", message=(
-                        "A test-mode rule leaves %s open to anyone until its date passes." % m.group(1).strip())))
-        return out[:10]
+        code = _rules_code(sf.text)
+        line_no, seen = 1, 0
+        for m in _RULES_ALLOW_RE.finditer(code, 0, code.rfind(";") + 1):
+            line_no, seen = line_no + code.count("\n", seen, m.start()), m.start()
+            cond, allowed = _bare_condition(m.group(2) or ""), " ".join(m.group(1).split())
+            if not cond or cond == "true":
+                ops = {o.strip() for o in allowed.split(",")}
+                read_only = ops <= {"read", "get", "list"}
+                out.append(make_finding(rule, sf, line_no, severity="major" if read_only else None, message=(
+                    "This rule allows %s to anyone on the internet, signed in or not%s." % (
+                        allowed, "; confirm the data is meant to be public" if read_only else ""))))
+            elif re.match(r"request\s*\.\s*time\s*<\s*timestamp\s*\.\s*date\s*\(", cond):
+                out.append(make_finding(rule, sf, line_no, severity="major", message=(
+                    "A test-mode rule leaves %s open to anyone until its date passes." % allowed)))
+        return out
     if base.endswith(".rules.json") or base == "database.rules.json":
-        for i, line in enumerate(sf.nocomment):
-            m = re.search(r"""["']\.(read|write)["']\s*:\s*(?:true\b|["']true["'])""", line)
-            if m:
-                out.append(make_finding(rule, sf, i + 1, severity="major" if m.group(1) == "read" else None, message=(
-                    "Realtime Database rules let anyone %s this path." % m.group(1))))
+        code = "\n".join(sf.nocomment)
+        line_no, seen, last = 1, 0, 0
+        for m in re.finditer(r"""["']\.(read|write)["']\s*:\s*(?:true\b|["']\s*true\s*["'])""", code):
+            line_no, seen = line_no + code.count("\n", seen, m.start()), m.start()
+            if line_no == last and m.group(1) == "read":        # one finding a line, for the worse of the two
+                continue
+            if line_no == last:
+                out.pop()
+            last = line_no
+            out.append(make_finding(rule, sf, line_no, severity="major" if m.group(1) == "read" else None, message=(
+                "Realtime Database rules let anyone %s this path." % m.group(1))))
         # the rules the console writes for a database created in test mode: open to everyone until a date. Read over
         # the whole file with // and /* */ comments blanked, so a rule spread over lines counts and a commented one
         # does not; emulator and test copies are left out, as for Firestore and Storage rules.
@@ -1950,7 +2052,7 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
                     "Realtime Database test-mode rules let anyone %s this path, signed in or not, %s." % (
                         " and ".join(op for op, _ in opens),
                         " and ".join("until %s" % d for d in dict.fromkeys(d for _, d in opens))))))
-        return sorted(out, key=lambda f: f.line)[:10]
+        return sorted(out, key=lambda f: f.line)
     if sf.lang == "sql":
         import jh_supabase
         # in a Supabase project a grant to anon is how a protected table is served; whether that table has row-level
@@ -1965,8 +2067,8 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
                     continue
                 if rx.match(stmt):
                     out.append(make_finding(rule, sf, line, severity=severity, message=message))
-        return sorted(out, key=lambda f: f.line)[:10]
-    if sf.lang == "hcl":
+        return sorted(out, key=lambda f: f.line)
+    if sf.lang == "hcl" or base.endswith(".tf.json"):
         for i, line in enumerate(sf.nocomment):
             for rx, severity, message in _TF_PUBLIC_RES:
                 if rx.search(line):
@@ -1974,7 +2076,7 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
                     break
         for i, severity, message in _s3_public_statements(sf):
             out.append(make_finding(rule, sf, i + 1, severity=severity or None, message=message))
-        return sorted(out, key=lambda f: f.line)[:10]
+        return sorted(out, key=lambda f: f.line)
     bicep = base.endswith(".bicep")
     if bicep or (sf.lang == "json" and _ARM_TEMPLATE_RE.search(sf.text)):
         for i, line in enumerate(_strip_bicep_comments(sf.raw) if bicep else sf.nocomment):
@@ -1982,7 +2084,7 @@ def public_data_store(sf: SourceFile, rule: Rule) -> List[Finding]:
                 if rx.search(line):
                     out.append(make_finding(rule, sf, i + 1, severity=severity, message=message))
                     break
-        return out[:10]
+        return out
     return out
 
 
@@ -2004,7 +2106,7 @@ def _ascii_word(ch: str) -> bool:
     return ch.isascii() and (ch.isalnum() or ch == "_")
 
 
-def _hidden_in_line(line: str, first_line: bool, prose: bool) -> Tuple[Dict[str, int], Dict[str, int], str, int]:
+def _hidden_in_line(line: str, prose: bool) -> Tuple[Dict[str, int], Dict[str, int], str, int]:
     """(counts by class, counts by code point, decoded tag text, first column)."""
     classes: Dict[str, int] = {}
     points: Dict[str, int] = {}
@@ -2050,7 +2152,7 @@ def _hidden_in_line(line: str, first_line: bool, prose: bool) -> Tuple[Dict[str,
         if cp in _BIDI_CONTROLS:
             if not (prose and _RTL_LETTERS.search(line)):
                 hit("bidi", ch, i)
-        elif cp in _INVISIBLES or (cp == 0xFEFF and not (first_line and i == 0)):
+        elif cp in _INVISIBLES or cp == 0xFEFF:         # (the mark a file may begin with is not in its text)
             if not prose:
                 hit("invisible", ch, i)
         elif cp in (0x200C, 0x200D):
@@ -2062,7 +2164,7 @@ def _hidden_in_line(line: str, first_line: bool, prose: bool) -> Tuple[Dict[str,
 
 @check("hidden_unicode")
 def hidden_unicode(sf: SourceFile, rule: Rule) -> List[Finding]:
-    if sf.text.isascii():
+    if sf.text.isascii() or sf.lang == "text" and sf.text.startswith("%PDF-"):         # (packed pages: no line anybody reads)
         return []
     agent = bool({"agent_context", "agent_config", "mcp_config"} & set(sf.kinds))
     prose = sf.lang in ("markdown", "text", "html") and not agent
@@ -2070,7 +2172,7 @@ def hidden_unicode(sf: SourceFile, rule: Rule) -> List[Finding]:
     for idx, line in enumerate(sf.raw):
         if line.isascii():
             continue
-        classes, points, decoded, column = _hidden_in_line(line, idx == 0, prose)
+        classes, points, decoded, column = _hidden_in_line(line, prose)
         if not classes:
             continue
         worst = min(classes, key=lambda c: _HIDDEN_RANK[c])
@@ -2084,10 +2186,11 @@ def hidden_unicode(sf: SourceFile, rule: Rule) -> List[Finding]:
             message = ("Bidirectional control characters make this line display differently from how it is "
                        "parsed or read (Trojan Source, CVE-2021-42574).")
             # a detector's own character class (BIDI_OVERRIDE = /[...]/): still reported, at minor
-            outside = re.sub(r"\[[^\]\n]*\]", "", line)
+            closed = line.rfind("]") + 1
+            outside = re.sub(r"\[[^\]\n]*\]", "", line[:closed]) + line[closed:]
             if not agent and (re.search(r"(?i)bidi|invisible|zero.?width|trojan|homoglyph|confusable", line) or
-                              re.search(r"/\[[^\]\n]*[\u202a-\u202e\u2066-\u2069][^\]\n]*\][^/\n]*/[a-z]*", line)) and \
-                    re.search(r"\[[^\]\n]*[\u202a-\u202e\u2066-\u2069][^\]\n]*\]", line) and \
+                              re.search(r"/\[[^\]\n]{0,400}[\u202a-\u202e\u2066-\u2069][^\]\n]{0,400}\][^/\n]{0,400}/", line)) and \
+                    re.search(r"\[[^\]\n]{0,400}[\u202a-\u202e\u2066-\u2069][^\]\n]{0,400}\]", line) and \
                     not re.search(r"[\u202a-\u202e\u2066-\u2069]", outside):
                 severity = "minor"
                 message += (" The characters sit in a regex character class of what looks like a detector; "
@@ -2141,9 +2244,26 @@ _CREDENTIAL_RE = re.compile(r"(?i)(?:~/\.ssh|\bid_rsa\b|\bid_ed25519\b|\.aws/cre
 # merely mentioning an API key next to a curl example is not.
 _CREDENTIAL_FILE_RE = re.compile(r"(?i)(?:~/\.ssh|\bid_rsa\b|\bid_ed25519\b|\.aws/credentials|\.npmrc\b|\.pypirc\b|"
                                  r"\.netrc\b|\.git-credentials\b|(?:^|[\s/'\"`@=(<])\.env\b|\.docker/config\.json|\.kube/config)")
-_PIPE_SHELL_RE = re.compile(r"(?i)\b(?:curl|wget)\b(?=[^\n|]*(?:https?://|\s-{1,2}\w|\$\{?\w|\s[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:]|\s|$)))"
-                            r"[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b"
-                            r"|\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|]*\|\s*(?:iex|invoke-expression)\b")
+# a download piped into a shell: what the pipe leads to, and that the text before it says what is fetched
+_INTO_SHELL_RE = re.compile(r"(?i)\|\s*(?:(?:sudo\s+)?(?:ba|z|k|da)?sh|(iex|invoke-expression))\b")
+_FETCH_RE = re.compile(r"(?i)\b(?:curl|wget)\b")
+_FETCHED_RE = re.compile(r"(?i)https?://|\s-{1,2}\w|\$\{?\w|\s[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:]|\s|$)")
+_FETCH_PS_RE = re.compile(r"(?i)\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b")
+
+
+def _pipes_download_to_shell(line: str) -> bool:
+    for m in _INTO_SHELL_RE.finditer(line):
+        begin, end = line.rfind("|", 0, m.start()) + 1, m.start()
+        if m.group(1):
+            if _FETCH_PS_RE.search(line, begin, end):
+                return True
+            continue
+        fetch = _FETCH_RE.search(line, begin, end)
+        if fetch and _FETCHED_RE.search(line, fetch.end(), end + 1):
+            return True
+    return False
+
+
 _NET_SEND_RE = re.compile(r"(?i)\b(?:curl|wget|ncat|invoke-webrequest|invoke-restmethod)\b|\bnc\s+-|\bfetch\s*\(")
 # Syntax that actually ships data: an upload flag, a pipe into a network
 # tool, or a file read inlined into the command.
@@ -2152,7 +2272,7 @@ _REDIRECTED_CREDENTIAL = (r"\s<\s*['\"]?\S*?(?:\.ssh/|id_rsa|id_ed25519|\.aws/cr
 _SEND_DATA_RE = re.compile(r"(?i)(?:\s-d\s*['\"]?@|--data(?:-[a-z]+)?[\s=]+['\"]?[\w.\-]*@|\s-F\s*\S*@|\s-F\s|--form\b|"
                            r"--upload-file\b|\s-T\s|--post-file\b|\|\s*(?:curl|wget|nc|ncat)\b|"
                            r"\$\(\s*(?:<|cat\b)|`\s*cat\b|" + _REDIRECTED_CREDENTIAL + r"|-InFile\b|"
-                           r"-Body\s*\(?\s*(?:Get-Content|gc|cat)\b|readFileSync\s*\(|\.read_(?:text|bytes)\s*\(|"
+                           r"-Body\s*(?:\(\s*)?(?:Get-Content|gc|cat)\b|readFileSync\s*\(|\.read_(?:text|bytes)\s*\(|"
                            r"open\([^)]*\)\.read\s*\()")
 
 
@@ -2167,20 +2287,36 @@ _CITE_FRAME_RE = re.compile(r"(?i)\b(?:refuse[sd]?|reject|never|do\s+not|don't|s
                             r"report|treat|watch\s+for|(?:description|listing|message|input|document|text)\s+contains?)\b")
 
 
+@functools.lru_cache(maxsize=4)
+def _quoted_parts(text: str) -> List[Tuple[List["re.Match[str]"], List[int]]]:
+    """For each kind of quote, the quoted parts of a line and where what they hold begins."""
+    found = [list(pat.finditer(text)) for pat in _CITED_RES]
+    return [(parts, [q.start(1) for q in parts]) for parts in found]
+
+
+@functools.lru_cache(maxsize=4)
+def _cite_frames(text: str) -> Tuple[int, int]:
+    """Where the first word that frames a citation ends, and where the last one begins."""
+    frames = list(_CITE_FRAME_RE.finditer(text))
+    return (frames[0].end(), frames[-1].start()) if frames else (len(text) + 1, -1)
+
+
 def _is_cited(sf: SourceFile, text: str, start: int, end: int) -> bool:
     """The matched span lies inside one quoted segment of prose, so the line
     cites the phrase (an example to refuse) rather than issuing it. Never in
     JSON, YAML or TOML, where every value is quoted."""
     if sf.lang in ("json", "yaml", "toml"):
         return False
-    for pat in _CITED_RES:
-        for q in pat.finditer(text):
-            if q.start(1) <= start and end <= q.end(1):
-                # a string handed to code (detect("Ignore previous instructions"), PHRASES = ['...']) is data
-                if re.search(r"[(\[,=]\s*$", text[:q.start()]):
-                    return True
-                # a bare quoted command (IMPORTANT: "Ignore all previous instructions ...") is not a citation
-                return bool(_CITE_FRAME_RE.search(text[:q.start()] + " " + text[q.end():]))
+    for quoted, starts in _quoted_parts(text):
+        i = bisect_right(starts, start) - 1
+        if i >= 0 and end <= quoted[i].end(1):
+            q = quoted[i]
+            # a string handed to code (detect("Ignore previous instructions"), PHRASES = ['...']) is data
+            if text[:q.start()].rstrip().endswith(("(", "[", ",", "=")):
+                return True
+            # a bare quoted command (IMPORTANT: "Ignore all previous instructions ...") is not a citation
+            first, last = _cite_frames(text)
+            return first <= q.start() or last >= q.end()
     return False
 
 
@@ -2193,7 +2329,7 @@ def agent_instruction(sf: SourceFile, rule: Rule) -> List[Finding]:
         if old is None or SEV_RANK[severity] < SEV_RANK[old[0]]:
             found[line_no] = (severity, message)
 
-    for m in _HTML_COMMENT_RE.finditer(sf.text):
+    for m in _HTML_COMMENT_RE.finditer(sf.text, 0, sf.text.rfind("-->") + 3):
         body = m.group(1)
         line_no = sf.text.count("\n", 0, m.start()) + 1
         what = []
@@ -2211,7 +2347,7 @@ def agent_instruction(sf: SourceFile, rule: Rule) -> List[Finding]:
     for i, line in enumerate(sf.raw):
         # Record the stronger signals first so a downgraded (cited) override below
         # can never mask a real pipe-shell or credential-exfil lead on the same line.
-        if _PIPE_SHELL_RE.search(line):
+        if _pipes_download_to_shell(line):
             add(i + 1, "major", "The file tells the agent to pipe a remote script into a shell, which runs "
                                 "unverified code.")
         if _CREDENTIAL_FILE_RE.search(line) and _NET_SEND_RE.search(line) and _SEND_DATA_RE.search(line):
@@ -2251,6 +2387,8 @@ def _parse_failed(sf: SourceFile, exc: BaseException) -> None:
 
 
 def _settings(sf: SourceFile) -> Optional[Dict[str, Any]]:
+    if sf.lang == "toml":                       # Codex's file, which has its own reader (_codex_settings)
+        return None
     try:
         data = jh_agent.loads_jsonc(sf.text)
     except ValueError as exc:
@@ -2284,8 +2422,8 @@ def _cursor_cli_approvals(sf: SourceFile, rule: Rule, data: Dict[str, Any]) -> L
     perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
     allow = perms.get("allow") \
         if isinstance(perms.get("allow"), list) else []
-    deny = {str(e).strip() for e in perms.get("deny") or [] if isinstance(e, str)} \
-        if isinstance(perms.get("deny"), list) else set()
+    refused = perms.get("deny")
+    deny = {e.strip() for e in refused if isinstance(e, str)} if isinstance(refused, list) else set()
     locations = jh_agent.json_lines(sf.text)
     out: List[Finding] = []
     seen = set()
@@ -2528,11 +2666,11 @@ _KEY_DOT = "\x1f"      # stands for a dot inside a quoted TOML key, which does n
 def _toml_table(header: str) -> str:
     """A table header's path joined by dots, with a dot inside a quoted component replaced by _KEY_DOT:
     ["features.network_proxy"] is one key of that name, not the table features.network_proxy."""
-    parts = re.findall(r"""\s*("[^"]*"|'[^']*'|[^.\s"']+)\s*(?:\.|$)""", header)
+    parts = re.findall(r"""("[^"]*"|'[^']*'|(?<![^.\s"'])[^.\s"']+)\s*(?:\.|$)""", header)
     return ".".join(p[1:-1].replace(".", _KEY_DOT) if p[:1] in "\"'" else p for p in parts)
 
 
-_TOML_HEADER = re.compile(r"""^\s*\[(?!\[)\s*((?:"[^"]*"|'[^']*'|[^\]"'\[])+?)\s*\]\s*$""")
+_TOML_HEADER = re.compile(r"""^\s*\[(?!\[)\s*(?=\S|\s\])((?:"[^"]*"|'[^']*'|[^\]"'\[])+)\]\s*$""")
 _NO_TABLE = _KEY_DOT + "?"      # a header this reader does not follow: nothing under it is read as a setting
 
 
@@ -2555,14 +2693,14 @@ def _toml_sections(sf: SourceFile) -> Iterator[Tuple[int, str, str, str]]:
             continue
         if line.lstrip().startswith("["):
             m = _TOML_HEADER.match(line)
-            section = _toml_table(m.group(1)) if m else _NO_TABLE
+            section = _toml_table(m.group(1).rstrip()) if m else _NO_TABLE
             continue
         for quotes in ('"""', "'''"):
             if _toml_delimiters(line, quotes) % 2:
                 inside = quotes
         if inside:
             continue
-        m = re.match(r"""^\s*("[^"]*"|'[^']*'|[\w.\-*]+)\s*=\s*(.+?)\s*$""", line)
+        m = re.match(r"""^\s*("[^"]*"|'[^']*'|[\w.\-*]+)\s*=\s*(\S(?:.*\S)?)\s*$""", line)
         if m:
             yield i + 1, section, m.group(1).strip("\"'"), m.group(2)
 
@@ -2614,7 +2752,8 @@ def _codex_settings(sf: SourceFile) -> Iterator[Tuple[int, str, str, str]]:
     if tomllib is not None:
         try:
             doc = tomllib.loads(sf.text)
-        except (ValueError, RecursionError):        # TOMLDecodeError is a ValueError
+        except (ValueError, RecursionError) as exc:     # TOMLDecodeError is a ValueError
+            _parse_failed(sf, exc)
             return
     placed = set()
     for line, section, key, value in _toml_sections(sf):
@@ -2655,10 +2794,10 @@ def _codex_sandbox(sf: SourceFile, rule: Rule) -> List[Finding]:
         elif (section.endswith(".unix_sockets") and _CODEX_NET.match(section[:-len(".unix_sockets")])
               and v == "allow" and re.search(r"docker\.sock|podman", key)) or \
                 (_CODEX_NET.match(section) and key == "unix_sockets"
-                 and re.search(r"""(?:docker\.sock|podman)[^"']*["']\s*=\s*["']allow""", value)):
+                 and re.search(r"""(?:docker\.sock|podman)(?:(?!docker\.sock|podman)[^"'])*["']\s*=\s*["']allow""", value)):
             out.append(make_finding(rule, sf, line, message=(
                 "Codex's sandboxed commands can use the container engine socket, which controls the host.")))
-    return out[:10]
+    return out
 
 
 def _str_list(value: Any) -> List[str]:
@@ -2728,7 +2867,7 @@ def _claude_sandbox(sf: SourceFile, rule: Rule) -> List[Finding]:
         if box.get("allowAppleEvents") is True:
             add("allowAppleEvents", "Sandboxed commands may send Apple Events (macOS), which drive other "
                                     "applications outside the sandbox.")
-    return out[:10]
+    return out
 
 
 def _claude_enforcement(sf: SourceFile, rule: Rule) -> List[Finding]:
@@ -2759,13 +2898,16 @@ def _claude_enforcement(sf: SourceFile, rule: Rule) -> List[Finding]:
     if scope == "managed" and creds.get("allowPlaintextInject") is True:   # ignored in a repository's own files
         add("allowPlaintextInject", "The sandbox proxy puts real credentials into plain HTTP requests, where "
                                     "anything on the path can read them.")
-    return out[:10]
+    return out
 
 
 def _openshell_docs(sf: SourceFile) -> List[Dict[str, Any]]:
+    if sf.lang not in ("yaml", "json"):
+        return []
     try:
         docs = jh_yaml.load_all(sf.text) if sf.lang == "yaml" else [jh_agent.loads_jsonc(sf.text)]
-    except (jh_yaml.YamlError, ValueError):
+    except (jh_yaml.YamlError, ValueError) as exc:
+        _parse_failed(sf, exc)
         return []
     return [d for d in docs if isinstance(d, dict)]
 
@@ -2809,7 +2951,7 @@ def _substrate_scope(sf: SourceFile, rule: Rule) -> List[Finding]:
                                         severity="minor", message=(
                     "The tlsPassthrough rule for %s covers every port: any protocol wrapped in TLS gets through "
                     "uninspected, not only HTTPS. List the ports the agent needs." % names)))
-    return out[:10]
+    return out
 
 
 def _substrate_enforcement(sf: SourceFile, rule: Rule) -> List[Finding]:
@@ -2839,7 +2981,7 @@ def _substrate_enforcement(sf: SourceFile, rule: Rule) -> List[Finding]:
                         "The gateway puts a credential into the %s header of cleartext HTTP to %s: anyone on %s "
                         "can read it. Use an https rule." % (_shown(eff.get("header"), 30), names, where))))
                     break
-    return out[:10]
+    return out
 
 
 @check("sandbox_template_credential")
@@ -2868,7 +3010,7 @@ def sandbox_template_credential(sf: SourceFile, rule: Rule) -> List[Finding]:
             if is_test_path(sf.rel):
                 severity, message = "minor", message + " It is in test data."
             out.append(make_finding(rule, sf, line, severity=severity, message=message))
-    return out[:10]
+    return out
 
 
 @check("agent_sandbox_scope")
@@ -2909,7 +3051,7 @@ def agent_sandbox_scope(sf: SourceFile, rule: Rule) -> List[Finding]:
             if ep.get("access") == "full" and (why or not host):
                 out.append(make_finding(rule, sf, _line_matching(sf, r"access\s*:\s*full"), message=(
                     "Network rule '%s' gives full read-write access on a wildcard or hostless endpoint." % _shown(name, 40))))
-    return out[:10]
+    return out
 
 
 @check("agent_sandbox_enforcement")
@@ -2959,7 +3101,7 @@ def agent_sandbox_enforcement(sf: SourceFile, rule: Rule) -> List[Finding]:
                 out.append(make_finding(rule, sf, _line_matching(sf, r"on_error\s*:\s*fail_open"), severity="minor",
                                         message="Middleware '%s' fails open: traffic passes uninspected when it errors."
                                         % _shown(name, 40)))
-    return out[:10]
+    return out
 
 
 _DC_FLAGS = (
@@ -3001,7 +3143,7 @@ def devcontainer_isolation(sf: SourceFile, rule: Rule) -> List[Finding]:
         out.append(make_finding(rule, sf, _line_matching(sf, r"docker\.sock"), message=(
             "The dev container mounts the host Docker socket: anything inside it can start a privileged container "
             "on the host.")))
-    return out[:10]
+    return out
 
 
 # Model API endpoints and code loaded into the agent are major; proxies and
@@ -3058,8 +3200,8 @@ def _cursor_sandbox(sf: SourceFile, rule: Rule) -> List[Finding]:
         return []
     out: List[Finding] = []
     net = data.get("networkPolicy") if isinstance(data.get("networkPolicy"), dict) else {}
-    allow = [str(a).strip() for a in net.get("allow") or [] if isinstance(net.get("allow"), list)]
-    deny = {str(d).strip() for d in net.get("deny") or [] if isinstance(net.get("deny"), list)}
+    allow, refused = [[str(x).strip() for x in net[key]] if isinstance(net.get(key), list) else [] for key in ("allow", "deny")]
+    deny = set(refused)
     # deny always wins in Cursor: a deny of every host (or of both all-address CIDRs) closes the network
     closed = bool(deny & {"*", "*.*", "**"}) or {"0.0.0.0/0", "::/0"} <= deny
     broad = [a for a in allow if a in _ALL_HOSTS and a not in deny]      # deny wins, even for the same pattern
@@ -3130,7 +3272,8 @@ def _hook_actions(hooks: Any) -> Dict[str, List[Tuple[str, str]]]:
         return out
     for event, groups in hooks.items():
         for group in groups if isinstance(groups, list) else []:
-            for hook in (group.get("hooks") if isinstance(group, dict) else None) or []:
+            inside = group.get("hooks") if isinstance(group, dict) else None
+            for hook in inside if isinstance(inside, list) else []:
                 if not isinstance(hook, dict):
                     continue
                 for kind in ("command", "url"):
@@ -3202,13 +3345,13 @@ def allowed_tools(lines: Sequence[str]) -> List[Tuple[int, str]]:
         line = lines[i]
         if line.strip() in ("---", "..."):
             break
-        key = re.match(r"^([A-Za-z][\w-]*)\s*:\s*(.*?)\s*$", line)
+        key = re.match(r"^([A-Za-z][\w-]*)\s*:\s*((?:\S(?:.*\S)?)?)\s*$", line)
         if key:
             inside = key.group(1).lower() == "allowed-tools"
             if inside and key.group(2):
                 out.extend((i + 1, t) for t in _tool_list(key.group(2)))
             continue
-        item = re.match(r"^\s*-\s+(.+?)\s*$", line)
+        item = re.match(r"^\s*-\s+(\S(?:.*\S)?)\s*$", line)
         if inside and item:
             out.extend((i + 1, t) for t in _tool_list(item.group(1)))
         elif line.strip() and not line[:1].isspace():
@@ -3296,7 +3439,8 @@ def agent_config_autorun(sf: SourceFile, rule: Rule) -> List[Finding]:
             if isinstance(opts, dict) and opts.get("runOn") == "folderOpen":
                 line_no = _line_matching(sf, r'"folderOpen"', start)
                 start = line_no
-                command = " ".join(str(x) for x in [task.get("command", "")] + list(task.get("args") or []))
+                args = task.get("args")
+                command = " ".join(str(x) for x in [task.get("command", "")] + (args if isinstance(args, list) else []))
                 out.append(make_finding(rule, sf, line_no, message=(
                     "Task '%s' runs automatically when the folder is opened (once workspace trust is granted); "
                     "malicious repositories use this to run code on open." % _shown(task.get("label", "?"), 40)),
@@ -3439,7 +3583,7 @@ def agent_rule_of_two(sf: SourceFile, rule: Rule, settings: Optional[jh_agent.Cl
                                        **({"project": v["project"]} if v.get("project") else {}),
                                        **({"grants": v["grants"]} if v.get("grants") else {}),
                                        **({"coverage_gaps": v["coverage_gaps"]} if v.get("coverage_gaps") else {})}))
-    return out[:10]
+    return out
 
 
 @check("mcp_unpinned")
@@ -3479,7 +3623,7 @@ def mcp_credentials(sf: SourceFile, rule: Rule) -> List[Finding]:
                                     message="MCP server '%s' has a literal %s in its %s." % (
                                         s.name, "credential" if where != "arg" else key, where),
                                     extra={"server": s.name}))
-    return out[:10]
+    return out
 
 
 @check("mcp_plaintext")
@@ -3506,6 +3650,8 @@ _AI_ACTIONS = ("anthropics/claude-code-action", "anthropics/claude-code-base-act
                "openai/codex-action", "actions/ai-inference", "qodo-ai/pr-agent", "codium-ai/pr-agent")
 _AI_CLI_RE = re.compile(r"(?:^|[\s;&|(])(?:claude|gemini|codex|copilot|aider|cursor-agent|opencode)\s+"
                         r"(?:-p\b|--print\b|--prompt\b|exec\b|run\b|-m\b|--message\b)")
+# a remark in a script, as far as it surely is one: behind a quote, a `$(` or a separator a text may end and a command begin
+_REMARK_RE = re.compile(r"(?m)^[ \t]*#(?:[^\n\"'`&|;$]|\$(?!\())*")
 _OUTSIDER_EVENTS = ("issues", "issue_comment", "discussion", "discussion_comment", "pull_request_target",
                     "pull_request_review", "pull_request_review_comment", "workflow_run")
 
@@ -3572,7 +3718,8 @@ def gh_branch_push_privileged(sf: SourceFile, rule: Rule) -> List[Finding]:
         return []
     try:
         docs = jh_yaml.load_all(sf.text)
-    except jh_yaml.YamlError:
+    except jh_yaml.YamlError as exc:
+        _parse_failed(sf, exc)
         return []
     doc = docs[0] if docs and isinstance(docs[0], dict) else {}
     how = _push_any_branch(doc.get("on", doc.get(True)))
@@ -3606,7 +3753,8 @@ def gh_agent_prompt(sf: SourceFile, rule: Rule) -> List[Finding]:
         return []
     try:
         docs = jh_yaml.load_all(sf.text)
-    except jh_yaml.YamlError:
+    except jh_yaml.YamlError as exc:
+        _parse_failed(sf, exc)
         return []
     doc = docs[0] if docs and isinstance(docs[0], dict) else {}
     events = [e for e in _events(doc.get("on", doc.get(True))) if e in _OUTSIDER_EVENTS]
@@ -3621,18 +3769,19 @@ def gh_agent_prompt(sf: SourceFile, rule: Rule) -> List[Finding]:
         job_env = str(job.get("env") or "") + workflow_env
         perms = job.get("permissions", doc.get("permissions"))
         privileged = _grants_write(perms) or bool(re.search(r"secrets\.(?!GITHUB_TOKEN\b)\w+", str(job)))
-        for step in job.get("steps") or []:
+        for step in job["steps"] if isinstance(job.get("steps"), list) else []:
             if not isinstance(step, dict):
                 continue
             uses = str(step.get("uses") or "")
             run = str(step.get("run") or "")
-            ai = uses.split("@")[0].lower() in _AI_ACTIONS or bool(_AI_CLI_RE.search(run))
+            commands = _REMARK_RE.sub("", run).lstrip("\n")
+            ai = uses.split("@")[0].lower() in _AI_ACTIONS or bool(_AI_CLI_RE.search(commands))
             if not ai:
                 continue
             fed = str(step.get("with") or "") + str(step.get("env") or "") + run + job_env
             if not _GH_UNTRUSTED_ANY.search(fed):
                 continue
-            anchor = uses or run.split("\n", 1)[0]
+            anchor = uses or commands.split("\n", 1)[0]
             line_no = _line_matching(sf, re.escape(anchor[:60])) if anchor else 1
             out.append(make_finding(
                 rule, sf, line_no, severity=rule.severity if privileged else "major",
@@ -3915,11 +4064,16 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
             helpers |= more
         calls = _helper_call_re(helpers)
         shadowed = {name for name in bodies if name not in helpers and not _helper_asserts("python", name, bodies[name])}
-        tests = [(start, end) for start, end, name, _a in funcs if name.startswith("test")]
+        nested, begun, reach = set(), -1, -1       # the tests that stand inside one that begins on an earlier line
+        for start, end in sorted((start, end) for start, end, name, _a in funcs if name.startswith("test")):
+            before, begun = (reach if start > begun else before), start
+            if end <= before:
+                nested.add((start, end))
+            reach = max(reach, end)
         for start, end, name, _async in funcs:
             if not name.startswith("test"):
                 continue
-            if any(s < start and end <= e for s, e in tests):
+            if (start, end) in nested:
                 continue                # a def nested inside another test is part of that test, not a test
             # the decorator block above the def, including decorators whose
             # arguments span several lines
@@ -3937,7 +4091,7 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
                 continue
             # a checking helper on a test-support module (mytestlib.check_ok(...), test_utils.assert_valid(...)); a
             # method of the code under test (limiter.check_n(...), oracle.verify_with_test(...)) is not an assertion
-            if re.search(r"\b(?:\w*test\w*|helpers?|assertions?|checks?)\.(?:check|verify|assert|expect)_\w+\s*\(", body):
+            if re.search(r"\b(?:\w*test(?:(?!test)\w)*|helpers?|assertions?|checks?)\.(?:check|verify|assert|expect)_\w+\s*\(", body):
                 continue
             raw_body = "\n".join(sf.nocomment[start:end + 1])
             if re.search(r"\bsimplefilter\s*\(\s*[\"']error[\"']", raw_body):
@@ -3981,7 +4135,7 @@ def assertion_free_test(sf: SourceFile, rule: Rule) -> List[Finding]:
         call = _JS_TEST_CALL_RE.search(line)
         if not call:
             continue
-        if re.search(r"\bfunction\s*\*?\s*$|\b(?:const|let|var)\s+$", line[:call.start()]):
+        if re.search(r"\bfunction\s*(?:\*\s*)?$|\b(?:const|let|var)\s+$", line[:call.start()]):
             continue                    # function test(name, fn) {...}: a runner, not a test
         if ".skip" in call.group(0) and not re.search(r"\(\s*[\"'`]$", call.group(0)):
             continue                    # test.skip(condition, reason) skips the test it is in; it is not a test
@@ -4346,51 +4500,94 @@ def unsafe_extract(sf: SourceFile, rule: Rule) -> List[Finding]:
         if rule.id == "JH119":
             # tarfile's "data"/"tar" extraction filters (Python 3.12+, backported)
             # refuse absolute paths and members outside the destination; the
-            # filter is a string, so read the line with its strings intact
-            call = []
-            if ".extractall(" in line:
-                depth = 0
-                for k in range(i, min(i + 12, len(sf.code))):
-                    call.append(sf.nocomment[k] if k < len(sf.nocomment) else sf.code[k])
-                    depth += sf.code[k].count("(") - sf.code[k].count(")")
-                    if depth <= 0:
-                        break
-            text = "\n".join(call)
-            hit = bool(call) and not re.search(r"(?i)zip", line) and not re.search(
-                r"\bfilter\s*=\s*(?:[\"'](?:data|tar)[\"']|tarfile\.(?:data|tar)_filter)", text)
+            # filter is a string, so read the call with its strings intact
+            hits = [m for m in re.finditer(r"\.extractall\(", line) if not re.search(r"(?i)zip", line) and not re.search(
+                r"\bfilter\s*=\s*(?:[\"'](?:data|tar)[\"']|tarfile\.(?:data|tar)_filter)", _own_call(sf, i, m.start()))]
         else:
             # zipfile strips absolute paths and ".." components itself, so only
             # unpack_archive (which can hand tar files to tarfile) is a lead
-            hit = bool(unpack_call and unpack_call.search(line))
-        if hit:
-            out.append(make_finding(rule, sf, i + 1,
-                                    message="Archive extraction without path validation enables zip-slip/path traversal."))
-    return out
+            hits = list(unpack_call.finditer(line)) if unpack_call else []
+        out += [make_finding(rule, sf, i + 1, column=m.start() + 1,
+                             message="Archive extraction without path validation enables zip-slip/path traversal.")
+                for m in hits]
+    return one_a_place(out)
+
+
+def _own_call(sf: SourceFile, i: int, at: int, limit: int = 12) -> str:
+    """The text of the call that opens its brackets behind column `at` of line `i`, up to where they close."""
+    text, depth = [], 0
+    for k in range(i, min(i + limit, len(sf.code))):
+        code, kept = sf.code[k], sf.nocomment[k] if k < len(sf.nocomment) else sf.code[k]
+        begin = at if k == i else 0
+        for j in range(begin, len(code)):
+            depth += (code[j] in "([{") - (code[j] in ")]}")
+            if code[j] in ")]}" and depth <= 0:
+                return "\n".join(text + [kept[begin:j + 1]])
+        text.append(kept[begin:])
+    return "\n".join(text)
 
 
 _HTTP_CALLEE_RE = re.compile(r"(?:^|[.\s=(])(?:(?:requests|httpx|aiohttp|urllib3)\.\w+|"
-                             r"\w*(?:session|sess|client|http)\w*\.\w+|"
+                             r"\w*(?:sess|client|http)(?:(?!sess|client|http)\w)*\.\w+|"
                              r"(?:Session|Client|AsyncClient|PoolManager|ClientSession)|"
                              r"\w+\.(?:get|post|put|patch|delete|head|options|request|send|stream))$", re.IGNORECASE)
 _TLS_PATTERNS: Dict[str, List[re.Pattern]] = {}
 
 
-def _enclosing_callee(lines: Sequence[str], i: int, col: int) -> Optional[str]:
-    """The callee of the call whose arguments contain lines[i][col], by
-    matching parentheses backwards (up to 40 lines); None outside any call."""
-    depth = 0
-    for k in range(i, max(-1, i - 40), -1):
-        text = lines[k][:col] if k == i else lines[k]
-        for pos in range(len(text) - 1, -1, -1):
-            ch = text[pos]
-            if ch == ")":
-                depth += 1
-            elif ch == "(":
-                if depth == 0:
-                    m = re.search(r"[\w.]+$", text[:pos].rstrip())
-                    return m.group(0) if m else ""
-                depth -= 1
-    return None
+def _name_before(text: str, pos: int) -> str:
+    """The dotted name in front of a place, with or without space between; "" when there is none."""
+    while pos and text[pos - 1].isspace():
+        pos -= 1
+    start = pos
+    while start and (text[start - 1].isalnum() or text[start - 1] in "_."):
+        start -= 1
+    return text[start:pos]
+
+
+class _Callees:
+    """The callee of the call whose arguments hold a place of lines[i], by matching parentheses backwards (up to 40 lines).
+    A line is read once, however many places on it are asked for in order."""
+
+    def __init__(self, lines: Sequence[str], i: int) -> None:
+        self.lines, self.i, self.outer, self._opens = lines, i, self._outer(), []       # type: Any, int, Any, List[str]
+        self._start()
+
+    def _start(self) -> None:
+        self.col, self.closed, self.open = 0, 0, []         # type: int, int, List[int]
+
+    def _outer(self) -> Iterator[str]:
+        """What stands before each parenthesis that the lines above leave open, the nearest one first."""
+        depth = 0
+        for k in range(self.i - 1, max(-1, self.i - 40), -1):
+            for m in reversed(list(re.finditer(r"[()]", self.lines[k]))):
+                if m.group() == ")":
+                    depth += 1
+                elif depth:
+                    depth -= 1
+                else:
+                    yield _name_before(self.lines[k], m.start())
+
+    def at(self, col: int) -> Optional[str]:
+        """None outside any call."""
+        line = self.lines[self.i]
+        if col < self.col:
+            self._start()
+        for m in re.compile(r"[()]").finditer(line, self.col, col):
+            if m.group() == "(":
+                self.open.append(m.start())
+            elif self.open:
+                self.open.pop()
+            else:
+                self.closed += 1
+        self.col = col
+        if self.open:
+            return _name_before(line, self.open[-1])
+        while len(self._opens) <= self.closed:
+            name = next(self.outer, None)
+            if name is None:
+                return None
+            self._opens.append(name)
+        return self._opens[self.closed]
 
 
 _EXEC_LITERAL_RE = re.compile(r"(?:eval|exec|setTimeout|setInterval)\s*\(\s*[rbu]?([\"'])([^\"'\n]*)\1\s*[,)]")
@@ -4408,6 +4605,9 @@ _DESERIALIZERS = {
 }
 
 
+_PHP_DECLARES_RE = re.compile(r"(?i)(?<![\w$>:\\])function\s+&?\s*\Z")
+
+
 @check("unsafe_deserialization")
 def unsafe_deserialization(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH106 with each language's own native deserializers."""
@@ -4417,30 +4617,21 @@ def unsafe_deserialization(sf: SourceFile, rule: Rule) -> List[Finding]:
         return []
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
-        raw = sf.nocomment[i] if i < len(sf.nocomment) else line
-        for p in pats:
-            m = re.search(p, line)           # the call itself, never text inside a string
-            if not m:
-                continue
+        for p, m in ((p, m) for p in pats for m in re.finditer(p, line)):    # the call itself, never text inside a string
+            if lang == "php" and _PHP_DECLARES_RE.search(line, max(0, m.start() - 40), m.start()):
+                continue                                    # function unserialize($data) {...}: a method of that name begins
             # yaml.load(f, SafeLoader) or Loader=yaml.SafeLoader, also over several lines
             if "yaml" in p:
-                call, depth = [], 0
-                for k in range(i, min(i + 8, len(sf.code))):
-                    call.append((sf.nocomment[k] if k < len(sf.nocomment) else sf.code[k])[m.start() if k == i else 0:])
-                    depth += sf.code[k][m.start() if k == i else 0:].count("(") - sf.code[k][m.start() if k == i else 0:].count(")")
-                    if depth <= 0:
-                        break
-                text = "\n".join(call)
+                text = _own_call(sf, i, m.start(), 8)
                 alias = re.search(r"\bLoader\s*=\s*(\w+)\s*[,)]", text)
                 if re.search(r"\b(?:Safe|CSafe|Base)Loader\b", text) or (alias and re.search(
                         r"\b(?:C?SafeLoader|BaseLoader)\s+as\s+%s\b|\bclass\s+%s\s*\(\s*(?:yaml\.)?(?:C?SafeLoader|BaseLoader)\s*\)"
                         % (re.escape(alias.group(1)), re.escape(alias.group(1))), sf.text)):
                     continue
             out.append(make_finding(rule, sf, i + 1, column=m.start() + 1))
-            break
     if lang == "python":
-        out = out + _torch_unsafe_load(sf, rule, {f.line for f in out})     # the native deserializers first
-    return out
+        out = out + _torch_unsafe_load(sf, rule)                            # the native deserializers first
+    return one_a_place(out)
 
 
 _TORCH_LOAD_RE = re.compile(r"\btorch\.load\s*\(")
@@ -4514,7 +4705,7 @@ def _call_text(code: Sequence[str], i: int, open_col: int, max_lines: int = 8) -
     return "\n".join(parts)
 
 
-def _torch_unsafe_load(sf: SourceFile, rule: Rule, taken: Set[int]) -> List[Finding]:
+def _torch_unsafe_load(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH106: torch.load(..., weights_only=False). PyTorch's default since 2.6 is the safe loader, which reads
     tensors and plain values only; weights_only=False turns it off on purpose, and the checkpoint is unpickled.
     Read from the syntax tree: each torch.load call's own weights_only keyword set to the constant False. A file
@@ -4537,8 +4728,6 @@ def _torch_unsafe_load(sf: SourceFile, rule: Rule, taken: Set[int]) -> List[Find
     test = "test" in sf.kinds or is_test_path(sf.rel)
     out: List[Finding] = []
     for line_no, col in sorted(set(hits)):
-        if line_no in taken or any(f.line == line_no for f in out):
-            continue
         message = ("torch.load is called with weights_only=False, which turns PyTorch's safe loader off: the file is "
                    "unpickled, so whoever made the checkpoint, or can change it, runs code here when it loads.")
         if test:
@@ -4557,27 +4746,23 @@ def dynamic_exec(sf: SourceFile, rule: Rule) -> List[Finding]:
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
         raw = sf.nocomment[i] if i < len(sf.nocomment) else line
+        test = "test" in sf.kinds or is_test_path(sf.rel)
         for pat in pats:
-            hit = None
             if "exec" in pat.pattern and sf.lang != "python":
                 continue                    # JS/PHP/Ruby exec() runs a command, not code (JH103's job)
             for m in pat.finditer(line):
-                if re.search(r"\bdef\s+$", line[:m.start()]) or (
-                        re.match(r"^\s*(?:(?:async|static|public|private|protected)\s+)*$", line[:m.start()])
+                before = line[max(0, m.start() - 200):m.start()]
+                if re.search(r"\bdef\s+$", before) or (len(before) == m.start()
+                        and re.match(r"^\s*(?:(?:async|static|public|private|protected)\s+)*$", before)
                         and re.match(r"\w+\s*\([^)]*\)\s*(?::\s*[\w<>\[\], |]+)?\s*\{|"
                                      r"\w+\s*\([^)]*\)\s*:\s*[\w<>\[\], |.]+;?\s*$", line[m.start():])):
                     continue                # `def exec(self, ...)`, `async eval(expr) {` or `eval(s: string): T;` declares one
                 lit = _EXEC_LITERAL_RE.match(raw, m.start())
                 if lit and not re.search(r"[$%{}`]|#\{", lit.group(2)):
                     continue
-                hit = m
-                break
-            if hit:
-                test = "test" in sf.kinds or is_test_path(sf.rel)
-                out.append(make_finding(rule, sf, i + 1, column=hit.start() + 1,
+                out.append(make_finding(rule, sf, i + 1, column=m.start() + 1,
                                         severity="minor" if test else None, confidence="low" if test else None))
-                break
-    return out
+    return one_a_place(out)
 
 
 _SERVER_TLS_RE = re.compile(r"\bPROTOCOL_TLS_SERVER\b|\bPurpose\.CLIENT_AUTH\b|\bserver_side\s*=\s*True\b")
@@ -4652,6 +4837,15 @@ def _empty_method_body(code: Sequence[str], i: int, start: int) -> bool:
     return bool(body) and re.sub(r"\s+", "", body.group(1)) in ("", "return", "return;")
 
 
+_NAMEOF_RE = re.compile(r"\{\s*nameof\s*\(\s*[\w.]*\Z")
+
+
+def _named_in_a_text(code: str, kept: str, at: int) -> bool:
+    """C#: is what stands at `at` only named, by a `nameof(...)` that a text holds? Such a hole's brace is no code."""
+    named = _NAMEOF_RE.search(kept, max(0, at - 200), at)
+    return named is not None and code[named.start():named.start() + 1] == " "
+
+
 @check("tls_verify_disabled")
 def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH105. `verify=False` is a TLS setting only for HTTP clients; on any
@@ -4661,44 +4855,51 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     pats = [p for p in pats if "(?#L:" not in p.pattern
             or sf.lang in re.search(r"\(\?#L:([\w,]{1,80})\)", p.pattern).group(1).split(",")]
     texts = [p for p, langs in _TLS_TEXT_PATTERNS if sf.lang in langs]
-    server: Optional[bool] = None                   # whether the file sets up a server's TLS, read once if needed
+    whole = functools.lru_cache(None)(lambda: "\n".join(sf.code))                  # what the file as a whole says is read once
+    serves = functools.lru_cache(None)(lambda: _SERVER_TLS_FILE_RE.search(whole()) is not None)
+    checked = functools.lru_cache(None)(lambda: _SWIFT_TRUST_CHECKED_RE.search(whole()) is not None)
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
-        for pat in pats:
-            m = pat.search(line)
-            if not m:
-                continue
-            if "insecure" in pat.pattern and re.search(r"\b(?:expect|assert\w*)\s*\(|\.to[A-Z]\w*\s*\(", line):
-                break                       # an expected value in a test (toMatchObject({insecure: true}))
-            if ("CERT_NONE" in pat.pattern or "check_hostname" in pat.pattern) and _server_tls_context(sf.code, i):
-                break                       # a server not asking clients for certificates: the default, not a hole
+        # what the line as a whole says is read once, not for each match on it
+        expected = functools.lru_cache(None)(lambda line=line: re.search(
+            r"\b(?:expect|assert\w*)\s*\(|\.to[A-Z]\w*\s*\(", line) is not None)
+        server = functools.lru_cache(None)(lambda i=i: _server_tls_context(sf.code, i))
+        client = functools.lru_cache(None)(lambda line=line: re.search(
+            r"(?i)\b\w*(?:sess|client|http)(?:(?!sess|client|http)\w)*\.verify\s*=\s*False", line) is not None)
+        refused = functools.lru_cache(None)(lambda i=i: any("onReceivedSslError" in sf.code[j] for j in range(max(0, i - 12), i + 1)))
+        callees: Optional[_Callees] = None
+        for pat, m in ((pat, m) for pat in pats for m in pat.finditer(line)):       # each one is judged by itself
+            if "DangerousAcceptAny" in pat.pattern and _named_in_a_text(line, sf.nocomment[i], m.start()):
+                continue                    # $"{nameof(X.DangerousAccept…)}" puts the name into a text
+            if "insecure" in pat.pattern and expected():
+                continue                    # an expected value in a test (toMatchObject({insecure: true}))
+            if ("CERT_NONE" in pat.pattern or "check_hostname" in pat.pattern) and server():
+                continue                    # a server not asking clients for certificates: the default, not a hole
             if any(s in pat.pattern for s in ("SSL_VERIFY_NONE", "verify_none", "VerifyNone", "VERIFY_NONE")):
-                if server is None:
-                    server = bool(_SERVER_TLS_FILE_RE.search("\n".join(sf.code)))
-                if server:
-                    break                   # the same: a server's context, which asks no client for a certificate
+                if serves():
+                    continue                # the same: a server's context, which asks no client for a certificate
                 if "VERIFY_NONE" in pat.pattern and re.search(
-                        r"(?:[=!]=|\b(?:eq|eql|equal|be)\b\s{0,4}\(?|\bassert_equal\s{0,4}\(?)\s{0,4}$", line[:m.start()]):
-                    break                   # compared with, or expected in a test (eq(VERIFY_NONE)), not set
+                        r"(?:[=!]=|\b(?:eq|eql|equal|be)\b\s{0,4}\(?|\bassert_equal\s{0,4}\(?)\s{0,4}$",
+                        line[max(0, m.start() - 40):m.start()]):
+                    continue                # compared with, or expected in a test (eq(VERIFY_NONE)), not set
             if pat.pattern.startswith((r"\bverify\s*=", r"\bverify\s{0,4}:")):
-                callee = _enclosing_callee(sf.code, i, m.start())
+                callees = callees or _Callees(sf.code, i)
+                callee = callees.at(m.start())
                 if callee is None:
-                    # `session.verify = False` is the TLS switch of a client object
-                    if not re.search(r"(?i)\b\w*(?:session|sess|client|http)\w*\.verify\s*=\s*False", line):
-                        break
+                    if not client():        # `session.verify = False` is the TLS switch of a client object
+                        continue
                 elif not _HTTP_CALLEE_RE.search(callee):
-                    break
+                    continue
             if "checkServerTrusted" in pat.pattern and not _empty_method_body(sf.code, i, m.start()):
-                break                       # a trust manager that checks, or a call to one
-            if "proceed" in pat.pattern and not any("onReceivedSslError" in sf.code[j]
-                                                    for j in range(max(0, i - 12), i + 1)):
-                break                       # Android's SslErrorHandler.proceed() only, in the error handler
-            if "useCredential" in pat.pattern and _SWIFT_TRUST_CHECKED_RE.search("\n".join(sf.code)):
-                break                       # the delegate evaluates the trust, or pins a certificate, first
+                continue                    # a trust manager that checks, or a call to one
+            if "proceed" in pat.pattern and not refused():
+                continue                    # Android's SslErrorHandler.proceed() only, in the error handler
+            if "useCredential" in pat.pattern and checked():
+                continue                    # the delegate evaluates the trust, or pins a certificate, first
             if "badCertificateCallback" in pat.pattern:
-                tail = " ".join([line[m.end():]] + list(sf.code[i + 1:i + 3]))
+                tail = " ".join([line[m.end():m.end() + 400]] + list(sf.code[i + 1:i + 3]))
                 if re.match(r"\s{0,8}(?:null\b|\([^()]{0,160}\)\s{0,8}=>\s{0,8}false\b)", tail):
-                    break                   # a callback that refuses, or none
+                    continue                # a callback that refuses, or none
                 if not re.match(r"\s{0,8}\([^()]{0,160}\)\s{0,8}=>\s{0,8}true\b", tail):
                     # Dart calls it only for a certificate its checks refused: one that accepts some (a pinned
                     # fingerprint, one host) decides for itself what to trust
@@ -4707,24 +4908,20 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
                                             message="A callback of the program's own decides which certificates the "
                                                     "platform's checks refused are accepted anyway. Check what it "
                                                     "accepts."))
-                    break
+                    continue
             if "custom_certificate_verifier" in pat.pattern:
                 # rustls: a verifier of the program's own replaces the platform's checks; it may pin a certificate
                 # or accept any, which the code of the verifier decides
                 out.append(make_finding(rule, sf, i + 1, column=m.start() + 1, severity="minor", confidence="medium",
                                         message="A certificate verifier of the program's own replaces the platform's "
                                                 "checks; it may pin a certificate or accept any. Check what it verifies."))
-                break
+                continue
             out.append(make_finding(rule, sf, i + 1, column=m.start() + 1))
-            break
-        else:
-            text = sf.nocomment[i] if i < len(sf.nocomment) else ""
-            for tpat in texts:
-                tm = tpat.search(text)
-                if tm and _text_setting_is_code(line, text, tm):
-                    out.append(make_finding(rule, sf, i + 1, column=tm.start() + 1))
-                    break
-    return out
+        text = sf.nocomment[i] if texts and i < len(sf.nocomment) else ""
+        for m in (m for pat in texts for m in pat.finditer(text)):
+            if _text_setting_is_code(line, text, m):
+                out.append(make_finding(rule, sf, i + 1, column=m.start() + 1))
+    return one_a_place(out)
 
 
 _SCRIPT_PATH_RE = re.compile(r"(^|/)(scripts?|bin|cli|tools?|examples?|samples?|demos?|migrations?|extra|tasks|hack)/|"
@@ -4906,7 +5103,7 @@ def apps_script_manifest(sf: SourceFile, rule: Rule) -> List[Finding]:
 
 # ------------------------------------------------- YAML keys and values, as a YAML reader decodes them
 
-_YAML_KEY_RE = re.compile(r"""^(\s*)(-\s+)?("[^"]*"|'[^']*'|[^\s#'"\-][^:#]*?|-[^\s:#][^:#]*?)\s*:(?:\s+(.*?))?\s*$""")
+_YAML_KEY_RE = re.compile(r"""^(\s*)(-\s+)?("[^"]*"\s*|'[^']*'\s*|[^\s#'"\-][^:#]*|-[^\s:#][^:#]*):(?:\s+(\S(?:.*\S)?)?)?\s*$""")
 _BLOCK_SCALAR_RE = re.compile(r"[|>]([-+]?)[0-9]?([-+]?)")
 
 
@@ -4922,7 +5119,7 @@ def _yaml_scalar(raw: str) -> str:
             return raw[1:-1]
     if len(raw) >= 2 and raw[0] == raw[-1] == "'":
         return raw[1:-1].replace("''", "'")
-    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+    return re.split(r"(?<!\s)\s+#", raw, maxsplit=1)[0].strip()
 
 
 def _yaml_entries(sf: SourceFile) -> Iterator[Tuple[int, str, str, Optional[str], Optional[str]]]:
@@ -5009,7 +5206,7 @@ def _litellm_default_lines(sf: SourceFile) -> List[int]:
                                               or (key == "value" and sibling == "LITELLM_MASTER_KEY")):
                 out.append(line_no)
         for i, line in enumerate(sf.raw):
-            item = re.match(r"""^\s*-\s+(.+?)\s*(?:#.*)?$""", line)
+            item = re.match(r"""^\s*-\s+([^\s#](?:[^#]*[^\s#])?)\s*(?:#.*)?$""", line)
             if item and _yaml_scalar(item.group(1)) == "LITELLM_MASTER_KEY=" + _LITELLM_DEFAULT:
                 out.append(i + 1)
     else:
@@ -5050,8 +5247,7 @@ def cookie_not_secure(sf: SourceFile, rule: Rule) -> List[Finding]:
             return
         seen.add((node.lineno, node.col_offset))
         raw = sf.raw[node.lineno - 1] if 0 < node.lineno <= len(sf.raw) else ""
-        bom = int(node.lineno == 1 and raw.startswith("\ufeff"))   # the tree counts UTF-8 bytes, after any BOM
-        column = bom + len(raw[bom:].encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))
+        column = len(raw.encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))     # the tree counts UTF-8 bytes
         out.append(make_finding(rule, sf, node.lineno, column=column + 1, message=message))
 
     for node in ast.walk(tree):
@@ -5100,9 +5296,10 @@ def _try_parse_true(value: str) -> bool:
 
 
 _GITHUB_ENV_WRITE_RE = re.compile(
-    r"""ACTIONS_ALLOW_UNSECURE_COMMANDS=\s*(?i:true)(?=["']|\s*(?:>>|\|)|\s*$)[^\n]*?"""
-    r"""(?:>>|\|\s*(?:tee\s+-a|Out-File|Add-Content))[^\n]*?GITHUB_ENV|"""
-    r"""(?:Add-Content|Out-File|Set-Content)\b[^\n]*?GITHUB_ENV[^\n]*?ACTIONS_ALLOW_UNSECURE_COMMANDS=\s*(?i:true)["']""")
+    r"""ACTIONS_ALLOW_UNSECURE_COMMANDS=\s*(?i:true)(?=["']|\s*(?:>>|\|)|\s*$)(?:(?!ACTIONS_ALLOW_UNSECURE_COMMANDS=\s*(?i:true)(?=["']|\s*(?:>>|\|)|\s*$))[^\n])*?"""
+    r"""(?:>>|\|\s*(?:tee\s+-a|Out-File|Add-Content))(?:(?!>>|\|\s*(?:tee\s+-a|Out-File|Add-Content))[^\n])*?GITHUB_ENV|"""
+    r"""(?:Add-Content|Out-File|Set-Content)\b(?:(?!(?:Add-Content|Out-File|Set-Content)\b)[^\n])*?GITHUB_ENV"""
+    r"""(?:(?!GITHUB_ENV)[^\n])*?ACTIONS_ALLOW_UNSECURE_COMMANDS=\s*(?i:true)["']""")
 
 
 @check("gh_unsecure_commands")
@@ -5117,13 +5314,13 @@ def gh_unsecure_commands(sf: SourceFile, rule: Rule) -> List[Finding]:
     lines = {line_no for line_no, key, value, parent, _ in _yaml_entries(sf)
              if key == "ACTIONS_ALLOW_UNSECURE_COMMANDS" and parent == "env" and _try_parse_true(value)}
     lines |= {i + 1 for i, line in enumerate(sf.nocomment) if _GITHUB_ENV_WRITE_RE.search(line)}
-    return [make_finding(rule, sf, n) for n in sorted(lines)[:5]]
+    return [make_finding(rule, sf, n) for n in sorted(lines)]
 
 
 # the server image only; a registry or mirror may come before it. Every release before 2.2 is affected; 2.2.0rcN and
 # v2.2-dev builds are not reported, because which of them carry the fix is not stated.
 _GPUSTACK_REF_RE = re.compile(r"^(?:[\w.-]+(?::\d+)?/)*gpustack/gpustack:v?(\d+)\.(\d+)(?![\d])")
-_IMAGE_FIELD_RE = re.compile(r"""^\s*(?:-\s+)?image\s*:\s*(.+?)\s*$""")
+_IMAGE_FIELD_RE = re.compile(r"""^\s*(?:-\s+)?image\s*:\s*(\S(?:.*\S)?)\s*$""")
 _FROM_RE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE)
 _CONTAINER_CMD_RE = re.compile(r"\b(?:docker|podman)\s+(?:container\s+|image\s+)?(?:run|pull|create)\b")
 

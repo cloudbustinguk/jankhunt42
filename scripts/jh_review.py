@@ -17,17 +17,25 @@ import subprocess
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from jh_core import (  # noqa: F401
+    code_span,
     display_path,
+    finished_markdown,
     fs_bytes,
     git_inputs_unsafe,
+    is_code_name,
+    is_lfs_pointer,
+    link_adds_role,
+    LinkNames,
+    read_by_link_too,
+    link_inside,
     tree_skip_reason,
     run_git,
     Finding,
@@ -35,11 +43,12 @@ from jh_core import (  # noqa: F401
     GENERATED_RE,
     skipped_dir_reason,
     SEV_RANK,
+    SEVERITIES,
     TOOL,
     VERSION,
     is_test_path,
     sev_at_least,
-    source_from_text,
+    source_from_bytes,
     trim,
 )
 from jh_rules import RULES, ScanOptions, ScanResult, rule_by_id, scan_sources
@@ -65,6 +74,21 @@ class DiffFile:
     hunks: List[Tuple[int, int, int, int]] = field(default_factory=list)
     binary: bool = False
     old_path: str = ""
+    kept: Dict[int, int] = field(default_factory=dict)      # a line a hunk shows unchanged -> its number before the change
+    link: bool = False                                      # the change makes or moves a link of this name
+
+    def before(self, line: int) -> Optional[int]:
+        """The number `line` had before the change; None for a line the change adds."""
+        if line in self.added:
+            return None
+        if line in self.kept:
+            return self.kept[line]
+        moved = 0
+        for old_start, old_count, new_start, new_count in self.hunks:
+            if new_start + new_count > line:
+                break
+            moved = old_start + old_count - new_start - new_count
+        return line + moved
 
 
 @dataclass
@@ -79,6 +103,7 @@ class DiffScope:
     warning: str = ""
     revision: Optional[str] = None
     index: bool = False
+    tree: Any = None                                        # its files and links, listed once (_tree)
 
     @property
     def changed_files(self) -> List[str]:
@@ -95,11 +120,12 @@ class DiffScope:
 
 def _run_git(root: str, args: Sequence[str], timeout: int = 45) -> subprocess.CompletedProcess:
     try:
-        # a file name that is not UTF-8 survives decoding (the file system's own rule), never crashes it
-        return run_git(["git", "-C", root] + list(args), capture_output=True,
-                              text=True, errors="surrogateescape", timeout=timeout)
+        proc = run_git(["git", "-C", root] + list(args), capture_output=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ReviewError(str(exc))
+    # a file name that is not UTF-8 survives decoding (the file system's own rule), never crashes it. Decoded here, not by
+    # subprocess: its text mode writes every carriage return as a line end, and a changed line that holds one falls in two
+    return subprocess.CompletedProcess(proc.args, proc.returncode, os.fsdecode(proc.stdout), os.fsdecode(proc.stderr))
 
 
 def git_root(path: str) -> str:
@@ -145,9 +171,15 @@ def _gh_pr_context(root: str, number: str) -> Tuple[str, str]:
     return base, head
 
 
+def _is_tree(root: str, name: str) -> bool:
+    """Does `name` stand for the files of a commit (its tree) and not for a commit?"""
+    return not name.startswith("-") and _run_git(root, ["cat-file", "-t", name]).stdout.strip() == "tree"
+
+
 def _diff_command(root: str, mode: str, base: str = "", commit: str = "",
-                  pr: str = "") -> Tuple[str, str, str, str, str, str, Optional[str], bool]:
-    """Return (diff_text, mode, base, head, commit, pr, revision, index)."""
+                  pr: str = "") -> Tuple[str, str, str, str, str, str, Optional[str], bool, List[Tuple[str, str, str]],
+                                          Dict[str, Tuple[str, str]]]:
+    """Return (diff_text, mode, base, head, commit, pr, revision, index, inventory, modes)."""
     unsafe = git_inputs_unsafe(root)
     if unsafe:                       # git reads these while it lists and diffs; a named pipe would stall it
         raise ReviewError("%s is not a regular file (a named pipe, link or device would stall git); not reviewed"
@@ -164,12 +196,15 @@ def _diff_command(root: str, mode: str, base: str = "", commit: str = "",
     elif mode == "base":
         if not base:
             raise ReviewError("--base requires a git ref")
-        args = ["diff", "%s...HEAD" % base, "--unified=3", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--no-ext-diff", "--find-renames"]
+        # (the files a commit held, a tree, have no history: HEAD is compared with them as they are)
+        args = ["diff", *([base, "HEAD"] if _is_tree(root, base) else ["%s...HEAD" % base]), "--unified=3", "--no-color",
+                "--src-prefix=a/", "--dst-prefix=b/", "--no-ext-diff", "--find-renames"]
         revision = "HEAD"
     elif mode == "commit":
         if not commit:
             raise ReviewError("--commit requires a commit")
-        args = ["show", "--format=", "--unified=3", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--no-ext-diff",
+        # (a merge against its first parent: what it brings to the branch it was made on. git shows none of it otherwise)
+        args = ["show", "--format=", "-m", "--first-parent", "--unified=3", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--no-ext-diff",
                 "--find-renames", commit]
         revision = commit
         head = commit
@@ -190,21 +225,25 @@ def _diff_command(root: str, mode: str, base: str = "", commit: str = "",
                 raise ReviewError("git could not name the empty tree")
             args = ["diff", empty.stdout.strip(), "--unified=3", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--no-ext-diff", "--find-renames"]
         revision = None
+    text = git_patch(root, args, revision, index)
+    return text, mode, base_ref, head, commit, pr_ref, revision, index, _inventory(root, args), _modes(root, args)
+
+
+def git_patch(root: str, args: Sequence[str], revision: Optional[str] = None, index: bool = False) -> str:
+    """The patch git gives for `args`, with the lines of the text files the repository marks binary (an attribute,
+    -diff), of which git shows none. Those files alone get a text diff, and only when they are small and read as text;
+    real binaries keep git's one-line summary, so a changed image or zip never becomes megabytes of patch."""
     proc = _run_git(root, args)
     if proc.returncode != 0:
         msg = (proc.stderr or "git diff failed").strip().splitlines()
         raise ReviewError(msg[0] if msg else "git diff failed")
-    text = proc.stdout
-    # A text file the repository marks binary (an attribute, -diff) has no lines in the patch. Those files alone get
-    # a text diff, and only when they are small and read as text; real binaries keep git's one-line summary, so a
-    # changed image or zip never becomes megabytes of patch.
     readable = _binary_but_text(root, args, revision, index)
     if readable:
-        main = _run_git(root, args + ["--", ":(top)"] + [":(top,exclude,literal)" + p for p in readable])
-        extra = _run_git(root, args + ["--text", "--"] + [":(top,literal)" + p for p in readable])
+        main = _run_git(root, list(args) + ["--", ":(top)"] + [":(top,exclude,literal)" + p for p in readable])
+        extra = _run_git(root, list(args) + ["--text", "--"] + [":(top,literal)" + p for p in readable])
         if main.returncode == 0 and extra.returncode == 0:
-            text = main.stdout + extra.stdout
-    return text, mode, base_ref, head, commit, pr_ref, revision, index, _inventory(root, args)
+            return main.stdout + extra.stdout
+    return proc.stdout
 
 
 _TEXT_DIFF_LIMIT = 1500000                         # the scan's default per-file limit: larger files are never read
@@ -256,6 +295,189 @@ def _reads_as_text(root: str, rel: str, revision: Optional[str], index: bool) ->
 _STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "added", "T": "modified"}
 
 
+def _modes(root: str, args: Sequence[str]) -> Dict[str, Tuple[str, str]]:
+    """What each changed path was and is to git: its mode before and after ("120000" is a link, "160000" a repository of its
+    own, "000000" nothing). Of a repository inside this one (a submodule) git keeps the name of a commit and nothing else.
+    Commits alone are compared there, so git runs nothing under the settings such a folder brings along."""
+    proc = _run_git(root, [a for a in args if not a.startswith("--unified")] +
+                    ["--raw", "-z", "--no-renames", "--ignore-submodules=dirty"])
+    parts = proc.stdout.split("\0") if proc.returncode == 0 else []
+    out: Dict[str, Tuple[str, str]] = {}
+    for head, path in zip(parts[::2], parts[1::2]):             # ":old-mode new-mode old new status", then the path
+        old, new = head.lstrip(":").split(" ")[:2]
+        out[path] = old, new
+    return out
+
+
+def _where(root: str, rel: str, link_at: Callable[[str], Optional[str]], kind_at: Callable[[str], str]) -> Tuple[str, str]:
+    """What a link of the repository leads to, over other links too: ("file", its path), ("folder", its path), ("out", "") for
+    a place outside the repository, ("nowhere", "") for none."""
+    parents: List[str] = []
+    pending, links = deque(rel.split("/")), 0
+    while pending:
+        part = pending.popleft()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parents:
+                return "out", ""
+            parents.pop()
+            continue
+        place = "/".join(parents + [part])
+        if place == ".git":
+            return "out", ""
+        target = link_at(place)
+        if target is not None:
+            links += 1
+            if links > 40 or not target or "\0" in target:
+                return "nowhere", ""
+            if os.path.isabs(target):
+                if os.path.splitdrive(target)[0] != os.path.splitdrive(root)[0]:
+                    return "out", ""
+                target, parents = os.path.relpath(target, root).replace(os.sep, "/"), []
+            pending.extendleft(reversed(target.split("/")))
+            continue
+        kind = kind_at(place)
+        if kind == "folder":
+            parents.append(part)
+        else:
+            return ("file", place) if kind and not pending else ("nowhere", "")
+    return "folder", "/".join(parents)
+
+
+class _Tree:
+    """The files and links of the tree under review: the index, a revision, or the working tree."""
+
+    def __init__(self, root: str, scope: DiffScope) -> None:
+        self.root, self.kept = root, bool(scope.index or scope.revision)
+        command = ["ls-tree", "-r", "-z", "--end-of-options", scope.revision] if scope.revision and not scope.index else \
+            ["ls-files", "--stage", "-z"]
+        listed = run_git(["git", "-C", root, *command], capture_output=True, timeout=120)
+        self.modes: Dict[str, Tuple[str, str]] = {}         # path -> (mode, the name git keeps the text under)
+        for record in listed.stdout.split(b"\0") if listed.returncode == 0 else ():
+            head, _, name = record.partition(b"\t")
+            said = head.decode("ascii", "replace").split()
+            if len(said) == 3:
+                self.modes[os.fsdecode(name)] = said[0], said[2] if command[0] == "ls-tree" else said[1]
+        self.links = {name for name, (mode, _oid) in self.modes.items() if mode == "120000"}
+        self.targets: Dict[str, str] = {}
+        self.folders: Set[str] = set()
+        if not self.kept:
+            now = {*self.links, *(name for name, df in scope.files.items() if df.link)}
+            self.links = {name for name in now if os.path.islink(os.path.join(root, name))}
+            for name, df in scope.files.items():
+                if df.status == "untracked":
+                    self.modes[name] = "", ""
+        elif self.links:
+            self.targets = _blobs(root, sorted({self.modes[name][1] for name in self.links}))
+            for name, (mode, _oid) in self.modes.items():
+                if mode == "160000":
+                    self.folders.add(name)
+                at = name.rfind("/")
+                while at > 0 and name[:at] not in self.folders:
+                    self.folders.add(name[:at])
+                    at = name.rfind("/", 0, at)
+        self.led: Dict[str, Tuple[str, str]] = {}
+        self.cut = ""                                       # a file behind more links than are followed
+
+    def _link_at(self, place: str) -> Optional[str]:
+        if self.kept:
+            mode, oid = self.modes.get(place, ("", ""))
+            return self.targets.get(oid, "") if mode == "120000" else None
+        path = os.path.join(self.root, place)
+        return os.readlink(path) if os.path.islink(path) else None
+
+    def _kind_at(self, place: str) -> str:
+        if self.kept:
+            return "folder" if place in self.folders else "file" if place in self.modes else ""
+        path = os.path.join(self.root, place)
+        return "folder" if os.path.isdir(path) else "file" if os.path.isfile(path) else ""
+
+    def lead(self, rel: str) -> Tuple[str, str]:
+        """What a name of the tree is in the end (_where); a tree without links holds each file under its own name alone."""
+        if not self.links:
+            return "file", rel
+        if rel not in self.led:
+            self.led[rel] = _where(self.root, rel, self._link_at, self._kind_at)
+            if self.led[rel][0] == "out" and not self.kept:     # out of this folder, and maybe into it again by its name
+                top, path = os.path.realpath(self.root), os.path.realpath(os.path.join(self.root, rel))
+                place = os.path.relpath(path, top).replace(os.sep, "/") if path.startswith(os.path.join(top, "")) else ".git"
+                kind = "" if place == ".git" or place.startswith(".git/") else self._kind_at(place)
+                self.led[rel] = (kind, place) if kind else ("out", "")
+        return self.led[rel]
+
+
+def _tree(root: str, scope: DiffScope) -> _Tree:
+    if scope.tree is None:
+        scope.tree = _Tree(root, scope)
+    return scope.tree
+
+
+def _set_aside(rel: str, has_marker: Callable[[str], bool]) -> str:
+    """Why no scan reads a file of this name: generated, or in a folder of installed code."""
+    return tree_skip_reason(rel, has_marker) or ("generated/vendor" if GENERATED_RE.search(rel) else "")
+
+
+def _files_through_links(root: str, scope: DiffScope) -> Dict[str, DiffFile]:
+    """What the change makes of a file under the other names links give it, where such a name makes it something else: a text
+    named like a program, settings where an agent looks for them. All of it is new when the name led to no such file before."""
+    tree = _tree(root, scope)
+    if not tree.links:
+        return {}
+    led: Dict[str, List[str]] = {}
+    for link in sorted(tree.links):
+        kind, place = tree.lead(link)
+        if kind in ("file", "folder"):
+            led.setdefault(place, []).append(link)
+    changed = {rel for rel, df in scope.files.items() if not df.link and df.status not in ("deleted", "repository")}
+    ends = [tree.lead(rel) for rel, df in scope.files.items() if df.link and df.status != "deleted"]
+    changed.update(place for kind, place in ends if kind == "file")
+    under = tuple(place + "/" if place else "" for kind, place in ends if kind == "folder")
+    if under:
+        changed.update(name for name in tree.modes if name.startswith(under) and name not in tree.links)
+    revision, was = _revision_before(root, scope), None
+    out: Dict[str, DiffFile] = {}
+
+    @lru_cache(maxsize=None)
+    def has_marker(path: str) -> bool:
+        return _in_reviewed_tree(root, scope, path)
+
+    names = LinkNames(led, {link for place, links in led.items() for link in links
+                            if tree.lead(link)[0] == "file" or _set_aside(place + "/x", has_marker)})
+    for place in sorted(changed):
+        for name in names.of(place):
+            if name in scope.files and scope.files[name].status != "deleted" or name in out or tree_skip_reason(name, has_marker) or \
+                    not (read_by_link_too(name, place, tree.links) or _set_aside(place, has_marker)):
+                continue
+            if was is None and revision:
+                was = _Tree(root, DiffScope(mode="commit", text="", files={}, revision=revision))
+            now = scope.files.get(place)
+            if was is None or name not in was.modes and not was.links or was.lead(name) != ("file", place):
+                out[name] = DiffFile(path=name, status="added", link=True)
+            elif now is not None and not now.link:
+                out[name] = replace(now, path=name, old_path="", added=set(now.added), hunk_lines=set(now.hunk_lines),
+                                    status="modified" if now.status == "renamed" else now.status)
+    tree.cut = names.cut
+    return out
+
+
+def _blobs(root: str, oids: Sequence[str]) -> Dict[str, str]:
+    """The texts git keeps under these names, all in one question."""
+    proc = run_git(["git", "-C", root, "cat-file", "--batch"], input="".join(oid + "\n" for oid in oids).encode("ascii"),
+                   capture_output=True, timeout=120)
+    out, at = {}, 0
+    for oid in oids if proc.returncode == 0 else ():
+        head, _, _ = proc.stdout[at:at + 200].partition(b"\n")
+        said = head.split()
+        if len(said) != 3:                                  # "<name> missing"
+            at += len(head) + 1
+            continue
+        begin, size = at + len(head) + 1, int(said[2])
+        out[oid] = os.fsdecode(proc.stdout[begin:begin + size])
+        at = begin + size + 1
+    return out
+
+
 def _inventory(root: str, args: Sequence[str]) -> List[Tuple[str, str, str]]:
     """Every changed path, exactly as git names it, with its status: (status, old path, new path). A binary file has
     no text header in the patch, so the patch alone cannot be the inventory."""
@@ -305,7 +527,7 @@ def _unquote_git_path(value: str) -> str:
 
 def _clean_diff_path(raw: str) -> str:
     # git ends a ---/+++ path that holds a space with a tab; the quotes come off before the a/ or b/ prefix
-    value = _unquote_git_path(raw.rstrip("\t\r\n").strip(" "))
+    value = _unquote_git_path(raw.rstrip("\r\n")[:-1] if raw.rstrip("\r\n").endswith("\t") else raw.rstrip("\r\n"))
     if value.startswith("/dev/null"):
         return "/dev/null"
     if value.startswith(("a/", "b/")):
@@ -313,25 +535,45 @@ def _clean_diff_path(raw: str) -> str:
     return value
 
 
-def parse_diff(text: str) -> Dict[str, DiffFile]:
+def parse_diff(text: str, on_added: Optional[Callable[[str, int, str], None]] = None) -> Dict[str, DiffFile]:
+    """The changed files of a patch and the lines it adds to each. A patch's lines end at line feeds alone, and a hunk
+    has as many lines as its header says: until they are read, each is content, whatever it looks like. So nothing
+    written in a changed line (a form feed and "@@ -1 +9000 @@", "diff --git a/x b/x") can pass for a header and take
+    the lines after it out of the review. `on_added` gets the path, the number and the text of each added line."""
     files: Dict[str, DiffFile] = {}
     current: Optional[DiffFile] = None
     old_path = ""
     rename_from = ""
-    in_hunk = False
-    new_ln = 0
-    hunk_end = 0
-    for line in text.splitlines():
+    new_ln = old_ln = 0
+    old_left = new_left = 0                     # how many lines of the hunk are still to come, on either side
+    for line in text.split("\n"):
+        if old_left > 0 or new_left > 0:
+            if line.startswith("+"):
+                current.added.add(new_ln)
+                current.hunk_lines.add(new_ln)
+                if on_added is not None:
+                    on_added(current.path, new_ln, line[1:])
+                new_ln += 1
+                new_left -= 1
+            elif line.startswith("-"):
+                old_ln += 1
+                old_left -= 1
+            elif not line.startswith("\\"):      # (a backslash: "\\ No newline at end of file", not a line of the file)
+                current.kept[new_ln] = old_ln
+                new_ln += 1
+                old_ln += 1
+                old_left -= 1
+                new_left -= 1
+            continue
         if line.startswith("diff --git "):
-            in_hunk = False
             current = None
             old_path = ""
             rename_from = ""
             continue
-        if not in_hunk and line.startswith("rename from "):
+        if line.startswith("rename from "):
             rename_from = _clean_diff_path(line[12:])
             continue
-        if not in_hunk and line.startswith("rename to "):
+        if line.startswith("rename to "):
             new_path = _clean_diff_path(line[10:])
             if new_path:
                 current = files.setdefault(new_path, DiffFile(
@@ -344,10 +586,10 @@ def parse_diff(text: str) -> Dict[str, DiffFile]:
             if current is not None:
                 current.binary = True
             continue
-        if not in_hunk and line.startswith("--- "):
+        if line.startswith("--- "):
             old_path = _clean_diff_path(line[4:])
             continue
-        if not in_hunk and line.startswith("+++ "):
+        if line.startswith("+++ "):
             new_path = _clean_diff_path(line[4:])
             if new_path == "/dev/null":
                 path = old_path
@@ -359,37 +601,23 @@ def parse_diff(text: str) -> Dict[str, DiffFile]:
             else:
                 path = new_path
                 status = "added" if old_path == "/dev/null" else "modified"
+                if path in files and files[path].status == "deleted":
+                    del files[path]             # taken away and put there anew: a link that becomes a file, or the reverse
                 current = files.setdefault(path, DiffFile(path=path, status=status,
                                                           old_path=old_path))
             continue
         m = _HUNK_RE.match(line)
-        if m and current is not None:
+        if m:
+            if current is None:                 # (no header named a file: its lines are still read as content)
+                current = DiffFile(path="", status="")
             old_start = int(m.group(1))
             old_count = int(m.group(2)) if m.group(2) is not None else 1
             new_start = int(m.group(3))
             new_count = int(m.group(4)) if m.group(4) is not None else 1
             current.hunks.append((old_start, old_count, new_start, new_count))
             current.hunk_lines.update(range(new_start, new_start + max(0, new_count)))
-            new_ln = new_start
-            hunk_end = new_start + max(0, new_count)
-            in_hunk = True
-            continue
-        if not in_hunk or current is None:
-            continue
-        if line.startswith("\\ No newline"):
-            continue
-        if line.startswith("+"):
-            current.added.add(new_ln)
-            current.hunk_lines.add(new_ln)
-            new_ln += 1
-        elif line.startswith(" "):
-            new_ln += 1
-        elif line.startswith("-"):
-            pass
-        else:
-            # A malformed or truncated hunk; stop treating content as diff.
-            if new_ln >= hunk_end:
-                in_hunk = False
+            new_ln, old_ln = new_start, old_start
+            old_left, new_left = old_count, new_count
     return files
 
 
@@ -400,28 +628,85 @@ def _untracked(root: str) -> List[str]:
     return [p for p in proc.stdout.split("\0") if p]      # git always writes "/"; a backslash is part of a name
 
 
+def _changed_repositories(root: str) -> List[str]:
+    """The submodules that hold changes of their own that are not committed: git says nothing about them here."""
+    listed = _run_git(root, ["ls-files", "--stage", "-z"])
+    out: List[str] = []
+    for entry in listed.stdout.split("\0") if listed.returncode == 0 else ():
+        if not entry.startswith("160000 "):
+            continue
+        rel = entry.partition("\t")[2]
+        path = os.path.join(root, rel)
+        if os.path.lexists(os.path.join(path, ".git")) and not link_inside(path, [root]) and \
+                (_run_git(path, ["diff", "--name-only", "HEAD"]).stdout or _untracked(path)):
+            out.append(rel)
+    return out
+
+
+def _as_git_keeps_it(root: str, rel: str) -> bytes:
+    """A file of the working tree as git would store it. A link is the path it names; what a link leads to is no part of the
+    change, and may be any file of the person who runs the review."""
+    path = os.path.join(root, rel)
+    if link_inside(os.path.dirname(path), [root]):
+        return b""
+    return os.fsencode(os.readlink(path)) if os.path.islink(path) else Path(path).read_bytes()
+
+
+def unwatched(root: str) -> List[str]:
+    """Files git was told not to look at (update-index --assume-unchanged, --skip-worktree) that hold something else than
+    the index does: `git diff` says nothing about them, so they are read whole, as a new file is."""
+    proc = _run_git(root, ["ls-files", "-v", "-z"])
+    found: List[str] = []
+    for entry in proc.stdout.split("\0") if proc.returncode == 0 else ():
+        rel = entry[2:]
+        if rel and (entry[0].islower() or entry[0] == "S"):
+            path = os.path.join(root, rel)
+            try:
+                if os.path.isfile(path) or os.path.islink(path):
+                    now = _as_git_keeps_it(root, rel)
+                    if now.replace(b"\r\n", b"\n") != _git_show(root, ":" + rel).replace(b"\r\n", b"\n"):
+                        found.append(rel)
+            except OSError:
+                found.append(rel)               # it cannot be read here: the review says so when it tries
+    return found
+
+
 def collect_diff(root: str, mode: str, base: str = "", commit: str = "",
                  pr: str = "") -> DiffScope:
-    text, mode, base_ref, head, commit_ref, pr_ref, revision, index, inventory = _diff_command(
+    text, mode, base_ref, head, commit_ref, pr_ref, revision, index, inventory, modes = _diff_command(
         root, mode, base, commit, pr
     )
     files = parse_diff(text)
     for status, old, new in inventory:       # a path the patch gave no text header (a binary file) is still changed
         path = old if status == "deleted" else new
-        if path not in files:
+        if path not in files or files[path].status == "deleted" != status:
             files[path] = DiffFile(path=path, status=status, old_path=old if status == "renamed" else "",
                                    binary=True)
+    for path, (before, after) in modes.items():
+        if "160000" in (before, after) and path not in files:
+            files[path] = DiffFile(path=path, status="deleted" if after == "000000" else "modified")
+        if after == "160000":
+            files[path].status = "repository"
+        elif path in files:
+            files[path].link = after == "120000"
     if mode == "working":
-        for rel in _untracked(root):
-            if rel in files:
+        for rel in _untracked(root) + unwatched(root):
+            if rel in files and files[rel].status != "deleted":     # (taken out of the index and still there: git rm --cached)
                 continue
-            files[rel] = DiffFile(path=rel, status="untracked")
+            if rel.endswith("/"):               # git lists a repository inside this one as a folder, not by its files
+                files[rel[:-1]] = DiffFile(path=rel[:-1], status="repository")
+                continue
+            files[rel] = DiffFile(path=rel, status="untracked", link=os.path.islink(os.path.join(root, rel)))
+        for rel in _changed_repositories(root):
+            files.setdefault(rel, DiffFile(path=rel, status="repository"))
             # Filled after the source is loaded; see load_sources().
-    return DiffScope(
+    scope = DiffScope(
         mode=mode, text=text, files=files, base=base_ref, head=head,
         commit=commit_ref, pr=pr_ref, revision=revision, index=index,
         warning="",
     )
+    files.update(_files_through_links(root, scope))
+    return scope
 
 
 def _snapshot_entry(root: str, scope: DiffScope, rel: str) -> Tuple[bytes, bytes]:
@@ -479,68 +764,82 @@ def _in_reviewed_tree(root: str, scope: "DiffScope", rel: str) -> bool:
     return False
 
 
-def _git_show(root: str, rev: str, rel: str) -> Optional[str]:
+def _git_show(root: str, name: str) -> bytes:
+    """What git holds under `name` (":path" in the index, "revision:path" in a commit); nothing when it holds none."""
     try:
-        proc = run_git(
-            ["git", "-C", root, "show", "%s:%s" % (rev, rel)],
-            capture_output=True, timeout=30,
-        )
+        proc = run_git(["git", "-C", root, "show", name], capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    raw = proc.stdout
-    if b"\x00" in raw[:8192]:
-        return None
-    return raw.decode("utf-8", "replace")
+        return b""
+    return proc.stdout if proc.returncode == 0 else b""
 
 
-def _index_text(root: str, rel: str) -> Optional[str]:
+def _review_bytes(root: str, rel: str, scope: DiffScope, status: str = "") -> bytes:
+    """What the change makes of a file: in the index, in the revision or in the working tree. A link is the file it leads to."""
+    kind, rel = _tree(root, scope).lead(rel)
+    if kind != "file":
+        return b""
+    if scope.index and status != "untracked":
+        return _git_show(root, ":%s" % rel)
+    if scope.revision and status != "untracked":
+        return _git_show(root, "%s:%s" % (scope.revision, rel))
     try:
-        proc = run_git(["git", "-C", root, "show", ":%s" % rel],
-                              capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0 or b"\x00" in proc.stdout[:8192]:
-        return None
-    return proc.stdout.decode("utf-8", "replace")
-
-
-def _reads_working_tree(scope: DiffScope, status: str) -> bool:
-    return status == "untracked" or not (scope.index or scope.revision)
-
-
-def _leaves_root(root: str, rel: str) -> bool:
-    """Whether a changed path in the working tree is, or lies under, a link to somewhere outside the repository.
-    The committed and staged reviews read git's own record of a link (its target's name), never the target."""
-    top = os.path.realpath(root)
-    full = os.path.realpath(os.path.join(root, rel))
-    return full != top and os.path.commonpath([full, top]) != top
+        return _as_git_keeps_it(root, rel)
+    except OSError:
+        return b""
 
 
 def load_review_source(root: str, rel: str, scope: DiffScope, status: str = ""):
-    text: Optional[str] = None
-    if scope.index and status != "untracked":
-        text = _index_text(root, rel)
-    elif scope.revision and status != "untracked":
-        text = _git_show(root, scope.revision, rel)
-    elif _leaves_root(root, rel):
-        return None
-    else:
-        try:
-            raw = (Path(root) / rel).read_bytes()
-        except OSError:
-            raw = b""
-        if b"\x00" not in raw[:8192]:
-            text = raw.decode("utf-8", "replace") if raw else None
-    if text is None:
-        return None
-    return source_from_text(rel, os.path.join(root, rel), text)
+    return source_from_bytes(rel, os.path.join(root, rel), _review_bytes(root, rel, scope, status))
+
+
+# why a changed file was not reviewed although it may hold code: every form of the report names these, and the end-of-turn
+# check tells the user
+UNREAD = {
+    "repository": "a git repository of its own: its code is reviewed there",
+    "lfs": "kept in Git LFS: only the pointer to it is here",
+    "archive": "an archive: a scan reads the flows and apps in it, a review does not",
+    "out": "a link to a place outside the repository: what is there is not part of the change",
+    "nowhere": "a link that leads to no file",
+    "links": "behind more links than are followed: a link may make something else of it",
+    "code": "named like code, but it does not read as text",
+    "large": "larger than max-file-bytes",
+    "many": "max-files reached",
+}
+
+
+def unread_lines(scope: Dict[str, Any], limit: int = 10) -> List[str]:
+    """The changed files that were not reviewed: each that may hold code, with the reason, and how many others there are
+    (those the run was told to leave out, and files that are gone, are not among them)."""
+    skipped = scope.get("skipped_files") or []
+    found = [s for s in skipped if s.get("reason") in UNREAD.values()]
+    others: Dict[str, int] = {}
+    for s in skipped:
+        reason = "%d more like these" if s in found[limit:] else str(s.get("reason"))
+        if s not in found[:limit] and reason not in ("deleted", "outside selected paths", "excluded by pattern"):
+            others[reason] = others.get(reason, 0) + 1
+    out = ["%s: %s" % (safe_text(s.get("path")), s["reason"]) for s in found[:limit]]
+    rest = [reason % n if "%d" in reason else "%d %s" % (n, reason) for reason, n in sorted(others.items(), key=lambda x: (-x[1], x[0]))]
+    return out + (["%s; see scope.skipped_files" % ", ".join(rest)] if rest else [])
 
 
 # ---------------------------------------------------------------------------
 # Scope and scanning
 # ---------------------------------------------------------------------------
+
+def _revision_before(root: str, scope: DiffScope) -> str:
+    """The commit a review compares with: HEAD, the point where the branch left its base, or a commit's first parent."""
+    if (scope.base + scope.commit).startswith("-"):
+        return ""
+    if scope.mode in ("base", "pr"):
+        if _is_tree(root, scope.base):
+            return scope.base
+        proc = _run_git(root, ["merge-base", scope.base, "HEAD"])
+    elif scope.mode == "commit":
+        proc = _run_git(root, ["rev-parse", "--verify", "--quiet", "%s^" % scope.commit])
+    else:
+        return scope.head
+    return proc.stdout.split()[0] if proc.returncode == 0 and proc.stdout.strip() else ""
+
 
 def _path_selected(rel: str, paths: Sequence[str], root: str = "") -> bool:
     if not paths:
@@ -575,6 +874,58 @@ def _excluded(rel: str, patterns: Sequence[str]) -> bool:
     return False
 
 
+def _brought_in(root: str, scope: DiffScope, sources: Sequence[Any], found: Sequence[Finding], args: Any) -> Dict[int, str]:
+    """The findings on lines a change leaves as they are that the version before it does not have, or has as less serious: a
+    guard it takes away, a comment it opens, a value that now comes from outside, a file it moves out of a folder no scan
+    reads. By id, with what to say about each. The version before is read under the same settings; a file it had that no
+    scan would have read showed nothing."""
+    shown = {display_path(s.rel): s for s in sources}
+    asked: Dict[str, List[Finding]] = {}
+    for f in found:
+        imported = isinstance(f.extra, dict) and f.extra.get("import")
+        if f.path in shown and not imported:        # (what another tool said about the version before is not known here)
+            asked.setdefault(shown[f.path].rel, []).append(f)
+    if not asked:
+        return {}
+    then = DiffScope(mode="commit", text="", files={}, revision=_revision_before(root, scope))
+    before: Dict[str, Any] = {}
+    for rel in asked:
+        old = scope.files[rel].old_path or rel
+        if not then.revision or _excluded(old, getattr(args, "exclude", ()) or ()) or GENERATED_RE.search(old) \
+                or tree_skip_reason(old, lambda path: _in_reviewed_tree(root, then, path)):
+            continue
+        sf = load_review_source(root, old, then)
+        if sf is not None and _source_size(sf) <= int(getattr(args, "max_file_bytes", 1_500_000)):
+            before[rel] = sf
+    told: Dict[Tuple[str, str, int], int] = {}
+    for f in scan_review(list(before.values()), args, root, then, before=True).findings if before else ():
+        rank = SEV_RANK.get(f.severity, 99)
+        for line in range(f.line, (f.end_line or f.line) + 1):
+            told[(f.path, f.rule, line)] = min(rank, told.get((f.path, f.rule, line), 99))
+    out: Dict[int, str] = {}
+    for rel, findings in asked.items():
+        now, was, df = shown[display_path(rel)], before.get(rel), scope.files[rel]
+        for f in findings:
+            worst = min((told.get((display_path(was.rel), f.rule, line), 99) for line in _lines_before(now, was, df, f.line)),
+                        default=99) if was is not None else 99
+            if worst == 99:
+                out[id(f)] = ("The change does not touch this line, but the version before the change has no such finding: the "
+                              "change brought it about.")
+            elif worst > SEV_RANK.get(f.severity, 99):
+                out[id(f)] = "The change does not touch this line, but before the change this was only %s." % SEVERITIES[worst]
+    return out
+
+
+def _lines_before(now: Any, was: Any, df: DiffFile, line: int) -> List[int]:
+    """The line or lines of the file before the change that `line` was, in the numbers findings have (git counts line feeds
+    alone; SourceFile.git_line)."""
+    first, last = now.git_line[line - 1] if now.git_line and line <= len(now.git_line) else (line, line)
+    old = {n for n in map(df.before, range(first, last + 1)) if n is not None}
+    if not was.git_line:
+        return sorted(old)
+    return [n for n, (a, b) in enumerate(was.git_line, 1) if any(a <= o <= b for o in old)]
+
+
 def _source_size(sf) -> int:
     return len(sf.text.encode("utf-8", "replace"))
 
@@ -604,21 +955,33 @@ def build_review_scope(root: str, scope: DiffScope, args: Any) -> Tuple[List[Any
             continue
         # the shared folder rule: an env folder holding pyvenv.cfg (on disk or among the changes) is installed code,
         # and so is an installed plugin's bundle
-        folder_why = tree_skip_reason(rel, has_marker)
-        if GENERATED_RE.search(rel) or folder_why:
-            skipped.append({"path": rel, "reason": "generated/vendor" if not folder_why else folder_why})
+        folder_why = _set_aside(rel, has_marker)
+        if folder_why:
+            skipped.append({"path": rel, "reason": folder_why})
             continue
-        if _reads_working_tree(scope, df.status) and _leaves_root(root, rel):
-            skipped.append({"path": rel, "reason": "link outside the repository"})
+        if df.status == "repository":
+            skipped.append({"path": rel, "reason": UNREAD["repository"]})
             continue
-        sf = load_review_source(root, rel, scope, df.status)
+        kind, place = _tree(root, scope).lead(rel) if df.link else ("file", rel)
+        if kind == "folder" or kind == "file" and df.link and not link_adds_role(rel, place) and \
+                not _set_aside(place, has_marker) and not _excluded(place, getattr(args, "exclude", ()) or ()):
+            skipped.append({"path": rel, "reason": "a link to a %s of the repository" % kind})
+            continue
+        raw = _review_bytes(root, rel, scope, df.status)
+        why = kind if kind != "file" else "lfs" if is_lfs_pointer(rel, raw) else ""
+        sf = None if why else source_from_bytes(rel, os.path.join(root, rel), raw)
         if sf is None:
-            skipped.append({"path": rel, "reason": "binary or unreadable"})
+            why = why or ("archive" if rel.lower().endswith((".zip", ".msapp")) else "code" if raw and is_code_name(rel) else "")
+            skipped.append({"path": rel, "reason": UNREAD.get(why) or "binary or unreadable"})
             continue
         if _source_size(sf) > int(getattr(args, "max_file_bytes", 1_500_000)):
-            skipped.append({"path": rel, "reason": "larger than max-file-bytes"})
+            skipped.append({"path": rel, "reason": UNREAD["large"]})
             continue
-        if df.status == "untracked" or df.status == "added":
+        if sf.git_line:                          # its lines as git counts them, in the numbers the findings have
+            for name in ("added", "hunk_lines"):
+                setattr(df, name, {n for n, (first, last) in enumerate(sf.git_line, 1)
+                                   if any(line in getattr(df, name) for line in range(first, last + 1))})
+        if df.status == "untracked" or df.status == "added" or df.link:    # (a link makes every line of the file its own)
             real = len(sf.raw) - (1 if sf.raw and sf.raw[-1] == "" else 0)   # a final newline ends a line, adds none
             lines = set(range(1, real + 1))
             df.added.update(lines)
@@ -629,7 +992,9 @@ def build_review_scope(root: str, scope: DiffScope, args: Any) -> Tuple[List[Any
             break
     for rel in sorted(scope.files):
         if rel not in handled:
-            skipped.append({"path": rel, "reason": "max-files reached"})
+            skipped.append({"path": rel, "reason": UNREAD["many"]})
+    if _tree(root, scope).cut:
+        skipped.append({"path": _tree(root, scope).cut, "reason": UNREAD["links"]})
     changed_lines = sum(len(scope.files[p].added) for p in reviewed)
     hunk_lines = sum(len(scope.files[p].hunk_lines) for p in reviewed)
     meta = {
@@ -655,9 +1020,11 @@ def build_review_scope(root: str, scope: DiffScope, args: Any) -> Tuple[List[Any
     return sources, meta
 
 
-def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Optional[DiffScope] = None) -> ScanResult:
+def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Optional[DiffScope] = None,
+                before: bool = False) -> ScanResult:
     """Scan the reviewed sources. With `root` and `scope`, a check that asks whether another file exists is answered
-    from the tree under review (the index or the revision), not from whatever the working folder holds now."""
+    from the tree under review (the index or the revision), not from whatever the working folder holds now. `before`: they
+    are the files as they were before the change."""
     opts = ScanOptions(
         min_severity=getattr(args, "min_severity", "minor"),
         categories=set(getattr(args, "category", ()) or ()) or None,
@@ -672,7 +1039,7 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         honor_suppressions=not getattr(args, "no_inline_ignore", False),
         # other tools' findings, classed against the diff and the baseline like the shipped ones
         imported=jh_import.findings(args.imports, root or ".", sources, int(getattr(args, "max_file_bytes", 1500000)))
-        if getattr(args, "imports", None) else None,
+        if getattr(args, "imports", None) and not before else None,
         set_aside_fixed_text=bool(getattr(args, "set_aside_fixed_text", False)),
     )
     import jh_checks
@@ -682,7 +1049,7 @@ def scan_review(sources: Sequence[Any], args: Any, root: str = "", scope: Option
         def on_added_line(f: Finding) -> bool:
             df = shown_files.get(f.path) or scope.files.get(f.path)
             return df is not None and bool(set(range(f.line, (f.end_line or f.line) + 1)) & df.added)
-        opts.keep_past_bound = on_added_line
+        opts.keep_past_bound = on_added_line if not before else lambda f: True
     if scope is not None and (scope.index or scope.revision):
         top = os.path.abspath(root)
 
@@ -772,10 +1139,9 @@ def ignore_comments_kept(root: str, scope: DiffScope, sources: Sequence[Any], fi
         if df is None or sf is None or df.status == "added":
             continue
         base_path = df.old_path or df.path
-        text = _git_show(root, base_rev, base_path)
-        if text is None:
+        base_sf = source_from_bytes(base_path, os.path.join(root, base_path), _git_show(root, "%s:%s" % (base_rev, base_path)))
+        if base_sf is None:
             continue
-        base_sf = source_from_text(base_path, os.path.join(root, base_path), text)
         opts = dict(vars(args)) if hasattr(args, "__dict__") else {}   # the same levels and filters as the head's
         opts.update(no_inline_ignore=True, imports=None, rule=sorted({f.rule for f in group}))
         base_found = scan_review([base_sf], SimpleNamespace(**opts))
@@ -969,15 +1335,15 @@ def sarif_code_flows(uri: str, flow: Any) -> List[Dict[str, Any]]:
 def _finding_from_any(item: Dict[str, Any]) -> Dict[str, Any]:
     loc = item.get("location") if isinstance(item.get("location"), dict) else {}
     return {
-        "rule": item.get("rule") or item.get("rule_id") or "",
-        "title": item.get("title") or "",
-        "severity": item.get("severity") or "info",
-        "confidence": item.get("confidence") or "low",
-        "path": item.get("path") or loc.get("file") or item.get("file") or "",
+        "rule": str(item.get("rule") or item.get("rule_id") or ""),
+        "title": str(item.get("title") or ""),
+        "severity": str(item.get("severity") or "info"),
+        "confidence": str(item.get("confidence") or "low"),
+        "path": str(item.get("path") or loc.get("file") or item.get("file") or ""),
         "line": int(item.get("line") or loc.get("line") or 0),
-        "evidence": item.get("evidence") or "",
-        "message": item.get("message") or item.get("why") or "",
-        "fix": item.get("fix") or "",
+        "evidence": str(item.get("evidence") or ""),
+        "message": str(item.get("message") or item.get("why") or ""),
+        "fix": str(item.get("fix") or ""),
     }
 
 
@@ -991,6 +1357,12 @@ def _fingerprints(findings: Sequence[Dict[str, Any]]) -> List[str]:
         counts[basis] = n
         out.append("%s#%d" % (basis, n))
     return out
+
+
+def _jank_of(report: Dict[str, Any]) -> Any:
+    summary = report.get("summary")
+    jank = summary.get("jank") if isinstance(summary, dict) else None
+    return jank.get("score") if isinstance(jank, dict) else None
 
 
 def load_baseline(path: str) -> Dict[str, Any]:
@@ -1008,20 +1380,21 @@ def load_baseline(path: str) -> Dict[str, Any]:
         findings = review.get("findings") or data.get("findings") or data.get("receipts") or []
         for candidate in (
             review.get("score", {}).get("score") if isinstance(review.get("score"), dict) else None,
-            review.get("summary", {}).get("jank", {}).get("score")
-            if isinstance(review.get("summary"), dict) else None,
+            _jank_of(review),
             data.get("summary", {}).get("jank_score") if isinstance(data.get("summary"), dict) else None,
-            data.get("summary", {}).get("jank", {}).get("score")
-            if isinstance(data.get("summary"), dict) else None,
+            _jank_of(data),
             data.get("score"),
         ):
-            if isinstance(candidate, (int, float)):
+            if isinstance(candidate, (int, float)) and abs(candidate) <= 100:
                 score = int(candidate)
                 break
     if not isinstance(findings, list):
         raise ReviewError("baseline has no findings list")
-    normalized = [_finding_from_any(x) for x in findings if isinstance(x, dict)]
-    fps = _fingerprints(normalized)
+    try:
+        normalized = [_finding_from_any(x) for x in findings if isinstance(x, dict)]
+        fps = _fingerprints(normalized)
+    except (TypeError, ValueError, AttributeError, OverflowError) as exc:
+        raise ReviewError("baseline is no report of jankhunt42: %s" % exc)
     index = {fp: f for fp, f in zip(fps, normalized)}
     return {"path": path, "score": score, "findings": normalized, "fingerprints": index}
 
@@ -1169,13 +1542,21 @@ def run_review(args: Any) -> Dict[str, Any]:
     contextual: List[Finding] = []
     unchanged: List[Finding] = []
     shown_files = {display_path(k): v for k, v in diff_scope.files.items()}
+
+    def lines_of(f: Finding) -> Set[int]:
+        return set(range(f.line, (f.end_line or f.line) + 1))
+    others = [f for f in result.findings if f.path in shown_files and not lines_of(f) & shown_files[f.path].added]
+    brought = _brought_in(root, diff_scope, sources, others, args)
     for f in result.findings:
         df = shown_files.get(f.path) or diff_scope.files.get(f.path)   # a finding names the path as shown (unique)
         if df is None:
             unchanged.append(f)
             continue
-        lines = set(range(f.line, (f.end_line or f.line) + 1))
-        if lines & df.added:
+        lines = lines_of(f)
+        if id(f) in brought:
+            f.message = (f.message + " " + brought[id(f)]).strip()
+            new.append(f)
+        elif lines & df.added:
             new.append(f)
         elif lines & df.hunk_lines:
             contextual.append(f)
@@ -1261,6 +1642,10 @@ def run_review(args: Any) -> Dict[str, Any]:
         if gated:
             gate_reasons.append("%d new finding%s at or above %s"
                                 % (len(gated), "" if len(gated) == 1 else "s", fail_on))
+        stopped = result.set_aside.get("checks_failed")
+        if stopped:                              # a change that stops a check must not get past the gate by it
+            from jh_render import stopped_text
+            gate_reasons.append(stopped_text(stopped))
         if explained:
             gate_notes.append("%d new minor finding%s beside a comment calling %s deliberate not counted by "
                               "--fail-on (the comment was not checked); --include-explained counts them"
@@ -1295,14 +1680,15 @@ def run_review(args: Any) -> Dict[str, Any]:
     unknowns = [
         "No runtime or test execution was performed by this review.",
         "Static rules only; the project compiler, typechecker, tests, and native linters were not run.",
-        "Only changed files and diff hunks were considered; unchanged code and full-repo context were not re-reviewed.",
+        "Only changed files were considered, as they are and as they were before the change; what a change in one file "
+        "does to code in another file was not reviewed.",
         "Dependency advisories (CVEs) are out of scope; use Dependabot, osv-scanner or your registry's audit.",
     ]
     unknowns.extend(gate_notes)
     if scope_meta["skipped_files"]:
-        unknowns.append("%d changed file%s were skipped; see scope.skipped_files."
-                        % (len(scope_meta["skipped_files"]),
-                           "" if len(scope_meta["skipped_files"]) == 1 else "s"))
+        one = len(scope_meta["skipped_files"]) == 1
+        unknowns.append("%d changed file%s skipped; see scope.skipped_files."
+                        % (len(scope_meta["skipped_files"]), " was" if one else "s were"))
 
     new_receipts = [r for r in receipts if r.get("scope") == "new"]
     summary = {
@@ -1428,18 +1814,18 @@ def _receipt_block(receipt: Dict[str, Any], index: int) -> List[str]:
     out = [
         "### %d. `%s` · **%s** · %s" % (
             index, receipt["rule"], _sev_chip(receipt["severity"]),
-            "`%s:%d`" % (receipt["path"], receipt["line"])),
+            code_span("%s:%d" % (receipt["path"], receipt["line"]))),
         "",
         "- **Title:** %s" % receipt["title"],
         "- **Scope:** %s · **Verification:** %s · **Confidence:** %s"
         % (receipt["scope"], receipt["verification"], receipt["confidence"]),
     ]
     if receipt.get("evidence"):
-        out.append("- **Evidence:** `%s`" % safe_text(receipt["evidence"]).replace("`", "\\`"))
+        out.append("- **Evidence:** %s" % code_span(receipt["evidence"]))
     if receipt.get("message"):
         out.append("- **Why:** %s" % receipt["message"])
     out.append("- **Counterevidence:** %s" % receipt["counterevidence"])
-    out.append("- **Repro:** `%s`" % receipt["repro"])
+    out.append("- **Repro:** %s" % code_span(receipt["repro"]))
     if receipt.get("fix"):
         out.append("- **Fix direction:** %s" % receipt["fix"])
     out.append("- **Receipt:** `%s`" % receipt["id"])
@@ -1451,7 +1837,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     scope = review["scope"]
     summary = review["summary"]
     out: List[str] = ["# jankhunt42 review", ""]
-    out.append("**%s**" % _scope_line(review))
+    out.append("**%s**" % _scope_line(review).replace("*", "\\*"))
     out.append("")
     out.append("**New-code Jank:** %d/100 · %s · %s · policy **%s** · gate **%s**"
                % (review["score"]["score"], review["score"]["grade"],
@@ -1480,7 +1866,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     out.append("")
     out.append("| Metric | Value |")
     out.append("|---|---|")
-    out.append("| Findings on added lines | %d |" % summary["findings"])
+    out.append("| Findings the change brings | %d |" % summary["findings"])
     out.append("| New findings | %d |" % summary.get("new_findings", summary["findings"]))
     out.append("| Persisting baseline findings | %d |" % summary.get("persisting_findings", 0))
     out.append("| Contextual findings | %d |" % summary["contextual_findings"])
@@ -1517,7 +1903,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     if review.get("contextual"):
         out.append("## Contextual findings")
         out.append("")
-        out.append("These are in the changed hunks but not on added lines. They are leads, not PR-blocking findings.")
+        out.append("These stand beside the changed lines and were there before the change. They are leads, not PR-blocking findings.")
         out.append("")
         for idx, receipt in enumerate(review["contextual"][:max_findings], 1):
             out.extend(_receipt_block(receipt, idx))
@@ -1525,8 +1911,8 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
         out.append("## Resolved since baseline")
         out.append("")
         for item in review["resolved"][:max_findings]:
-            out.append("- `%s` · %s · `%s:%d`"
-                       % (item.get("rule"), item.get("title"), item.get("path"), item.get("line", 0)))
+            out.append("- `%s` · %s · %s"
+                       % (item.get("rule"), item.get("title"), code_span("%s:%d" % (item.get("path"), item.get("line", 0)))))
         out.append("")
     out.append("## Coverage and unknowns")
     out.append("")
@@ -1546,7 +1932,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     if scope.get("skipped_files"):
         out.append("")
         for item in scope["skipped_files"]:
-            out.append("- `%s` — %s" % (item.get("path"), item.get("reason")))
+            out.append("- %s — %s" % (code_span(item.get("path")), item.get("reason")))
     out.append("")
     out.append("## Gate")
     out.append("")
@@ -1559,7 +1945,7 @@ def markdown(review: Dict[str, Any], max_findings: int = 300) -> str:
     out.append("")
     out.append("> A review receipt is evidence of a deterministic check, not a runtime proof. "
                "`supported` is static evidence; `unverified` is a lead.")
-    return "\n".join(out)
+    return finished_markdown(out)
 
 
 def _coverage_markdown(coverage: Optional[Dict[str, Any]]) -> List[str]:
@@ -1570,7 +1956,7 @@ def _coverage_markdown(coverage: Optional[Dict[str, Any]]) -> List[str]:
     rows = jh_coverage.file_rows(coverage)
     if rows:
         out += ["", "| File | Added lines | Executable | Ran | Share | Not run |", "|---|---|---|---|---|---|"]
-        out += ["| `%s` | %d | %d | %d | %s | %s |" % (clean(p), a, e, c, s, clean(u) or "-")
+        out += ["| %s | %d | %d | %d | %s | %s |" % (code_span(p, cell=True), a, e, c, s, clean(u) or "-")
                 for p, a, e, c, s, u in rows]
     out += [""] + ["_%s_" % t for t in coverage.get("not_covered") or []]
     return out
@@ -1603,6 +1989,10 @@ def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int =
                                            r.get("line"), jh_render._short(r.get("title"), 60)))
     if len(found) > limit:
         lines.append("  ... %d more" % (len(found) - limit))
+    unread = unread_lines(scope)
+    if unread:
+        lines.append("not reviewed:")
+        lines.extend("  " + jh_render._short(text, 200) for text in unread)
     held = jh_render.set_aside_lines({"set_aside": review.get("set_aside") or {}})
     if held:
         lines.append("set aside:")
@@ -1639,15 +2029,15 @@ def brief(review: Dict[str, Any]) -> str:
         "",
         "## Diff scope",
         "",
-        _scope_line(review),
-        "",
-        "```json",
-        json.dumps({"scope": review["scope"], "gate": review["gate"],
-                    "summary": review["summary"]}, indent=2),
-        "```",
+        _scope_line(review).replace("*", "\\*"),
         "",
     ]
+    facts = ["```json", json.dumps({"scope": review["scope"], "gate": review["gate"], "summary": review["summary"]}, indent=2), "```", ""]
+    head, out = finished_markdown(out), []
     import jh_render
+    unread = unread_lines(review["scope"])
+    if unread:
+        out.extend(["## Not reviewed", ""] + ["- %s" % code_span(text) for text in unread] + [""])
     held = jh_render.set_aside_lines({"set_aside": review.get("set_aside") or {}})
     if held:                                     # what the pre-pass held back is part of what the reviewer must know
         out.append("## Set aside in this review")
@@ -1670,12 +2060,12 @@ def brief(review: Dict[str, Any]) -> str:
         for idx, r in enumerate(review["findings"], 1):
             out.extend(_receipt_block(r, idx))
     else:
-        out.append("_No deterministic leads on added lines._")
+        out.append("_No deterministic leads in what this change brings._")
         out.append("")
     if review.get("contextual"):
         out.append("## Contextual leads")
         out.append("")
-        out.append("These are in the changed hunks but not on added lines. Treat them as optional context.")
+        out.append("These stand beside the changed lines and were there before the change. Treat them as optional context.")
         out.append("")
         for idx, r in enumerate(review["contextual"], 1):
             out.extend(_receipt_block(r, idx))
@@ -1684,7 +2074,7 @@ def brief(review: Dict[str, Any]) -> str:
     out.append("Return JSON with `agent`, `findings`, and `rejected`. Each finding needs "
                "`title`, `severity`, `confidence`, `status`, `path`, `line`, `evidence`, "
                "and either `repro` or `runtime_evidence` when status is `confirmed`.")
-    return "\n".join(out)
+    return "\n".join([head] + facts + [finished_markdown(out)])
 
 
 def tty(review: Dict[str, Any], max_findings: int = 300, no_color: bool = False) -> str:
@@ -1721,6 +2111,8 @@ def tty(review: Dict[str, Any], max_findings: int = 300, no_color: bool = False)
                                         baseline.get("resolved", 0),
                                         "  not reassessed %d" % baseline["unassessed"]
                                         if baseline.get("unassessed") else "")))
+    for text in unread_lines(scope):
+        out.append("  " + color.grey("not reviewed: " + text))
     for label, text in jh_render.set_aside_lines({"set_aside": review.get("set_aside") or {}}):
         out.append("  " + color.grey("set aside: " + text.replace("`", "")))   # what the gate did not see
     for text in jh_coverage.lines(review.get("coverage") or {}):
@@ -1751,7 +2143,7 @@ def tty(review: Dict[str, Any], max_findings: int = 300, no_color: bool = False)
             out.append("      " + color.grey("receipt ") + r["id"])
             out.append("")
     else:
-        out.append("  " + color.green("✦ no deterministic finding on added lines"))
+        out.append("  " + color.green("✦ no deterministic finding in what this change brings"))
         out.append("  " + color.grey("That is not proof of correctness: run the project's compiler, tests, and linters."))
         out.append("")
     if review.get("unknowns"):
@@ -1838,6 +2230,7 @@ def sarif(review: Dict[str, Any], include_explained: bool = False) -> str:
     if skipped:
         held.append("%d changed file%s skipped (see the review's scope.skipped_files)"
                     % (len(skipped), "" if len(skipped) == 1 else "s"))
+        held.extend("not reviewed: " + text for text in unread_lines(rv.get("scope") or {}))
     if held:
         run["invocations"] = [{"executionSuccessful": True, "toolExecutionNotifications":
                                [{"level": "note", "message": {"text": h}} for h in held]}]

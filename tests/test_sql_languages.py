@@ -28,7 +28,10 @@ def tearDownModule():
 def found(name, text):
     """(line, severity) of each JH104 finding on one invented file."""
     sf = source_from_text(name, "/fixture/" + name, text)
-    return sorted((f.line, f.severity) for f in scan_sources([sf], ScanOptions(rule_ids={"JH104"})).findings)
+    result = scan_sources([sf], ScanOptions(rule_ids={"JH104"}))
+    if "checks_failed" in result.set_aside:     # a check that stops with an error no longer stops the scan
+        raise AssertionError("a check stopped with an error on %s: %r" % (name, text))
+    return sorted((f.line, f.severity) for f in result.findings)
 
 
 class RequestInputOnly(unittest.TestCase):

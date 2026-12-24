@@ -3885,13 +3885,14 @@ class Command(unittest.TestCase):
 
     def test_the_scanner_does_not_import_it(self):
         # but for jh_flowwire.py, the one module that puts the reading to use for the scan, and which the scan
-        # loads only when it meets a file to ask about (tests/test_flow_wiring.py)
+        # loads only when it meets a file to ask about (tests/test_flow_wiring.py). The reader of JavaScript and TypeScript
+        # is shared: jh_allcode.py asks it which characters are code
         for name in sorted(os.listdir(SCRIPTS)):
             if name in self.PARTS or name == "jh_flowwire.py" or not (name.endswith(".py") or name == "jankhunt42"):
                 continue
             with open(os.path.join(SCRIPTS, name), encoding="utf-8") as fh:
-                self.assertIsNone(re.search(r"\bjh_(flow|flowcore|pylower|ir|jslower|jsparse|cslower|csparse)\b",
-                                            fh.read()), name)
+                named = set(re.findall(r"\bjh_(?:flow|flowcore|pylower|ir|jslower|jsparse|cslower|csparse)\b", fh.read()))
+                self.assertEqual(named, {"jh_jsparse"} if name == "jh_allcode.py" else set(), name)
 
     def imports(self, name):
         import ast

@@ -27,14 +27,17 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from jh_core import git_inputs_unsafe, link_inside, run_git, sev_at_least
+from jh_core import git_inputs_unsafe, link_inside, nested_too_deep, run_git, sev_at_least, skipped_dir_reason
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jankhunt42")
 START_BUDGET = 2500                      # characters of briefing; agents cap session context at 10,000
 EDIT_FILES = 20                          # files one check after a change reviews; the rest at the next check
 EDIT_LINES = 8                           # problems one check after a change lists
+MAX_EVENT = 50000000                     # characters of hook input: the agent's last reply is part of it
+STOP_SECONDS = 270                       # one end-of-turn check; `hook install` gives it 300 before the agent's host ends it
 _UNSAFE = re.compile(r"[^A-Za-z0-9 ._:/@-]")
 _SESSION = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -54,30 +57,37 @@ def _read_event() -> Dict[str, Any]:
             import select
             if not select.select([sys.stdin], [], [], 2.0)[0]:
                 return {}
-        data = sys.stdin.read(1000000)
-    except (OSError, ValueError):
-        return {}
-    try:
+        data = sys.stdin.read(MAX_EVENT)
         event = json.loads(data) if data.strip() else {}
-    except ValueError:
+    except (OSError, ValueError, RecursionError) as exc:
+        print("jankhunt42 hook: the agent's input could not be read (%s)" % type(exc).__name__, file=sys.stderr)
         return {}
     return event if isinstance(event, dict) else {}
 
 
-def _engine(argv: List[str], timeout: int = 600) -> subprocess.CompletedProcess:
+def _folder(args: Any, event: Dict[str, Any]) -> str:
+    """The folder the agent is in: the one its input names, else the one this command was started in."""
+    said = event.get("cwd")
+    return os.path.abspath(args.path or (said if isinstance(said, str) and os.path.isabs(said) and os.path.isdir(said) else "."))
+
+
+def _texts(value: Any) -> Set[str]:
+    return {v for v in value if isinstance(v, str)} if isinstance(value, list) else set()
+
+
+def _engine(argv: List[str], timeout: float = 600) -> subprocess.CompletedProcess:
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     return subprocess.run([sys.executable, "-I", "-B", ENGINE] + argv, capture_output=True, text=True,
                           errors="replace", timeout=timeout, env=env)
 
 
-def _state_dir(root: str) -> str:
+def _cache_dir(name: str) -> str:
     """Hook state lives in the user's own cache, never in the repository: a repository could ship a link at any
     path inside itself (.jankhunt42 -> ~), and the hook would write through it."""
-    key = hashlib.sha256(os.path.realpath(root).encode("utf-8", "surrogateescape")).hexdigest()[:16]
     cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     uid = os.getuid() if hasattr(os, "getuid") else 0
     for base in (os.path.join(cache, "jankhunt42", "hooks"), os.path.join(tempfile.gettempdir(), "jankhunt42-hooks-%d" % uid)):
-        path = os.path.join(base, key)
+        path = os.path.join(base, name)
         try:
             os.makedirs(path, mode=0o700, exist_ok=True)
             return path
@@ -86,12 +96,16 @@ def _state_dir(root: str) -> str:
     raise OSError("no writable cache folder for hook state")
 
 
+def _state_dir(root: str) -> str:
+    return _cache_dir(hashlib.sha256(os.path.realpath(root).encode("utf-8", "surrogateescape")).hexdigest()[:16])
+
+
 def _load(path: str) -> Dict[str, Any]:
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
@@ -150,33 +164,42 @@ def _session_id(event: Dict[str, Any]) -> str:
 
 
 SECRET_RULES = ("JH101", "JH132", "JH133", "JH149", "JH401", "JH415", "JH706", "JH713")
-HISTORY_COMMITS = 20                     # commits of one session checked one by one for secrets
+HISTORY_COMMITS = 200                    # commits of one session checked one by one for secrets
+HISTORY_SECONDS = 30                     # of one end-of-turn check: a commit found clean is not read again, so the next goes on
 
 
-def _secrets_in_history(root: str, start: str, state_dir: str) -> List[str]:
+def _secrets_in_history(root: str, start: str, state_dir: str, clean: Set[str], until: float) -> Tuple[List[str], int]:
     """Commits since the session began that added a secret, even one a later commit removed: it stays in the
-    history, and anyone the branch is pushed to gets it."""
-    try:
-        proc = run_git(["git", "-C", root, "rev-list", "--reverse", "--max-count=%d" % HISTORY_COMMITS,
-                        "%s..HEAD" % start], capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    found = []
-    for sha in proc.stdout.split():
-        if not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+    history, and anyone the branch is pushed to gets it. With them, how many commits are not checked yet. `start` is "" when
+    the repository had no commit then."""
+    proc = run_git(["git", "-C", root, "rev-list", "%s..HEAD" % start if start else "HEAD", "--"], capture_output=True, text=True,
+                   timeout=20)
+    if proc.returncode != 0:
+        return [], 0                              # (the commit it began at is gone: the review of the commits says so)
+    found, left, until = [], 0, min(until, time.monotonic() + HISTORY_SECONDS)
+    for n, sha in enumerate(proc.stdout.split()):
+        if sha in clean:
+            continue
+        if n >= HISTORY_COMMITS or time.monotonic() > until:
+            left += 1
             continue
         argv = ["review", root, "--commit", sha, "--summary", "--fail-on", "major",
-                "--out", os.path.join(state_dir, "review-%s.json" % sha[:12])]
+                "--out", os.path.join(state_dir, "review-commit.json")]
         for rule in SECRET_RULES:
             argv += ["--rule", rule]
         try:
-            r = _engine(argv)
+            r = _engine(argv, timeout=HISTORY_SECONDS)
         except (OSError, subprocess.SubprocessError):
+            left += 1
             continue
         if r.returncode == 1:
             found.append("Commit %s added a secret. It stays in the history even after a later commit removes it: "
                          "rewrite the history before this branch is pushed.\n%s" % (sha[:12], r.stdout.strip()))
-    return found
+        elif r.returncode == 0:
+            clean.add(sha)
+        else:
+            left += 1
+    return found[::-1], left                      # the oldest first
 
 
 _DIRECTIVE = re.compile(r"jankhunt(?:42)?\s*:\s*ignore", re.I)
@@ -188,57 +211,38 @@ def _is_jankhunt42_config(rel: str) -> bool:
     return name in _CONFIG_NAMES or ("jankhunt42" in name.lower() and name.lower().endswith((".json", ".toml")))
 
 
-def _self_exemptions(root: str, start: Optional[str]) -> List[str]:
+def _self_exemptions(root: str, base: str) -> List[str]:
     """Ways to silence jankhunt42 the agent added this session (committed since the session began, uncommitted, or
     in new files): ignore comments and changes to jankhunt42's configuration, rulesets or policy. An agent told to
-    fix a finding must not be able to hide it instead."""
-    if git_inputs_unsafe(root):
-        return []
-    base = start or _head(root)
-    try:
-        if not base:
-            empty = run_git(["git", "-C", root, "hash-object", "-t", "tree", "/dev/null"], capture_output=True, timeout=20)
-            base = empty.stdout.decode().strip()
-        diff = run_git(["git", "-C", root, "diff", "--no-color", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", base],
-                       capture_output=True, timeout=60)
-        names = run_git(["git", "-C", root, "diff", "--name-only", "-z", base], capture_output=True, timeout=60)
-        new = run_git(["git", "-C", root, "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return []
+    fix a finding must not be able to hide it instead. What a comment says is taken from the text the scan reads, in the
+    commits and in the working tree each, so none counts there that is not told here."""
+    from jh_review import collect_diff, load_review_source
     found: List[str] = []
-    path = None
-    for line in diff.stdout.decode("utf-8", "replace").splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("+") and path and _DIRECTIVE.search(line):
-            found.append("%s: %s" % (_label(path), _label(line[1:].strip(), 90)))
-    untracked = [os.fsdecode(n) for n in new.stdout.split(b"\0") if n]
-    for rel in [os.fsdecode(n) for n in names.stdout.split(b"\0") if n] + untracked:
-        if _is_jankhunt42_config(rel):
-            found.append("%s: jankhunt42 configuration changed" % _label(rel))
-    for rel in untracked:                         # a new file has no diff lines: read it, never through a link
-        full = os.path.join(root, rel)
-        try:
-            if link_inside(full, [root]) or os.path.getsize(full) > 1500000:
+    for scope in ([collect_diff(root, "base", base)] if base else []) + [collect_diff(root, "working")]:
+        for rel, df in sorted(scope.files.items()):
+            if _is_jankhunt42_config(rel):
+                found.append("%s: jankhunt42 configuration changed" % _label(rel))
+            sf = None if df.status in ("deleted", "repository") else load_review_source(root, rel, scope, df.status)
+            if sf is None or len(sf.text) > 1500000 or not _DIRECTIVE.search(sf.text):
                 continue
-            fd = os.open(full, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-            with os.fdopen(fd, "rb") as fh:
-                data = fh.read()
-        except OSError:
-            continue
-        for n, text in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-            if _DIRECTIVE.search(text):
-                found.append("%s:%d: %s" % (_label(rel), n, _label(text.strip(), 90)))
-    return found[:20]
+            for n, text in enumerate(sf.raw, 1):
+                first, last = sf.git_line[n - 1] if sf.git_line and n <= len(sf.git_line) else (n, n)
+                # (of a file git calls binary no lines are known: every comment in it is told)
+                if _DIRECTIVE.search(text) and (df.status == "untracked" or df.binary or
+                                                any(line in df.added for line in range(first, last + 1))):
+                    found.append("%s:%d: %s" % (_label(rel), n, _label(text.strip(), 90)))
+    return list(dict.fromkeys(found))
 
 
-def _review(root: str, fail_on: str, out: str, base: Optional[str] = None) -> subprocess.CompletedProcess:
+def _review(root: str, fail_on: str, out: str, base: str = "", timeout: float = 600) -> subprocess.CompletedProcess:
     argv = ["review", root, "--summary", "--fail-on", fail_on, "--out", out]
-    return _engine(argv[:2] + (["--base", base] if base else []) + argv[2:])
+    return _engine(argv[:2] + (["--base", base] if base else []) + argv[2:], timeout=timeout)
 
 
 Problem = Tuple[str, str, str]                    # (section, identity, text shown)
 SECTION_HEAD = {
+    "unchecked": "jankhunt42 could not check all of what you changed, so it does not know whether the rest is sound. Take the "
+                 "cause away if you can:",
     "committed": "Committed since this session began:",
     "history": "",
     "working": "Not committed yet:",
@@ -248,7 +252,7 @@ SECTION_HEAD = {
 SECTION_LINES = 12
 
 
-def _gated(report: str, fail_on: str, section: str, fallback: str) -> List[Problem]:
+def _gated(report: str, fail_on: str, section: str, fallback: str, prefix: str = "") -> List[Problem]:
     """The findings that failed the review's gate (new, at or above --fail-on, not unverified: the review's own
     test), each with an identity that survives the code moving: rule, path and the redacted evidence."""
     data = _load(report)
@@ -258,10 +262,10 @@ def _gated(report: str, fail_on: str, section: str, fallback: str) -> List[Probl
             continue
         if not sev_at_least(str(f.get("severity") or ""), fail_on):
             continue
-        ident = hashlib.sha256(("%s|%s|%s" % (f.get("rule"), f.get("path"), f.get("evidence"))).encode(
-            "utf-8", "replace")).hexdigest()[:24]
+        path = prefix + str(f.get("path"))
+        ident = hashlib.sha256(("%s|%s|%s" % (f.get("rule"), path, f.get("evidence"))).encode("utf-8", "replace")).hexdigest()[:24]
         found.append((section, "f:" + ident, "  %s %s %s:%s %s" % (
-            _label(f.get("severity"), 10), _label(f.get("rule"), 12), _label(f.get("path"), 100), f.get("line") or "?",
+            _label(f.get("severity"), 10), _label(f.get("rule"), 12), _label(path, 100), f.get("line") or "?",
             _label(f.get("title"), 80))))
     if not found:                                 # the report could not be read: keep the review's own summary
         found.append((section, "s:" + hashlib.sha256(fallback.encode("utf-8", "replace")).hexdigest()[:24], fallback))
@@ -273,6 +277,7 @@ def _changed(root: str, head: Optional[str]) -> Optional[Dict[bytes, str]]:
     ignore, with the size, time and mode it has now ("gone" when it was deleted); None when git cannot say."""
     if git_inputs_unsafe(root):
         return None
+    from jh_review import ReviewError, unwatched
     try:
         base = head or run_git(["git", "-C", root, "hash-object", "-t", "tree", "/dev/null"],
                                capture_output=True, timeout=20).stdout.decode().strip()
@@ -280,12 +285,13 @@ def _changed(root: str, head: Optional[str]) -> Optional[Dict[bytes, str]]:
                         timeout=60)
         new = run_git(["git", "-C", root, "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True,
                       timeout=60)
-    except (OSError, subprocess.SubprocessError):
+        more = [os.fsencode(rel) for rel in unwatched(root)]
+    except (OSError, subprocess.SubprocessError, ReviewError):
         return None
     if names.returncode or new.returncode:
         return None
     out: Dict[bytes, str] = {}
-    for rel in set(names.stdout.split(b"\0") + new.stdout.split(b"\0")) - {b""}:
+    for rel in set(names.stdout.split(b"\0") + new.stdout.split(b"\0") + more) - {b""}:
         try:
             st = os.lstat(os.path.join(os.fsencode(root), rel))
             out[rel] = "%d:%d:%o" % (st.st_size, st.st_mtime_ns, st.st_mode)
@@ -322,89 +328,230 @@ def _describe(problems: List[Problem], reports: List[str]) -> str:
     return "\n\n".join(out)
 
 
+def _unread(report: str, prefix: str) -> List[Tuple[str, str]]:
+    """What a review says it did not read and may be code: (identity, text) for each file, one for each folder."""
+    from jh_review import UNREAD
+    out: Dict[str, str] = {}
+    folders: Dict[Tuple[str, str], int] = {}
+    for item in _load(report)["review"]["scope"]["skipped_files"]:
+        path, reason = str(item.get("path")), str(item.get("reason"))
+        segs = path.split("/")
+        depth = next((i for i, seg in enumerate(segs[:-1], 1) if skipped_dir_reason(seg) or seg == "env"), 0)
+        if reason in UNREAD.values():
+            out["r:" + prefix + path] = "%s (%s)" % (_label(prefix + path, 100), reason)
+        elif reason == "generated/vendor":
+            out["r:" + prefix + path] = "%s (named like a generated file)" % _label(prefix + path, 100)
+        elif reason not in ("deleted", "binary or unreadable"):
+            folder = prefix + "/".join(segs[:depth] or segs[:-1]) + "/"
+            folders[folder, reason] = folders.get((folder, reason), 0) + 1
+    for (folder, reason), count in folders.items():
+        out["r:" + folder] = "%s (%s, %d file%s)" % (_label(folder, 100), _label(reason), count, "" if count == 1 else "s")
+    return list(out.items())
+
+
+def _named_only(report: str, prefix: str) -> List[Tuple[str, str]]:
+    """What a review counted and named instead of reporting it: (identity, text), told again when it is in other files."""
+    aside = _load(report)["review"].get("set_aside") or {}
+    said = []
+    for key, what in (("second_reading_not_reported", "seen only when a whole statement is read at once"),
+                      ("secrets_called_examples", "like a secret, on a line that calls it an example")):
+        held = aside.get(key) or {}
+        paths = [prefix + str(p) for p in held.get("paths") or ()]
+        if paths:
+            files = sorted({re.sub(r":\d+\Z", "", p) for p in paths})
+            said.append(("n:%s:%s" % (key, "\n".join(files)), "%d place%s not reported (%s): %s%s" % (
+                held["count"], "" if held["count"] == 1 else "s", what, ", ".join(_label(p, 100) for p in paths[:8]),
+                " and %d more" % (held["count"] - 8) if held["count"] > 8 else "")))
+    return said
+
+
+class _Found:
+    """What one end-of-turn check found: problems, the reports that hold them, and what the user has to know once."""
+
+    def __init__(self) -> None:
+        self.problems: List[Problem] = []
+        self.reports: List[str] = []
+        self.unread: List[Tuple[str, str]] = []
+        self.notes: List[Tuple[str, str]] = []
+
+    def unchecked(self, what: str, why: str) -> None:
+        self.problems.append(("unchecked", "e:" + what, "- %s: %s" % (what, _label(why, 200))))
+
+
+def _compare_with(root: str, start: str) -> str:
+    """What the commits of a session are compared with: the commit it began at; that commit's files when the history since then
+    has nothing in common with it (a branch made anew); no files at all when the repository had no commit yet."""
+    def ask(*args: str) -> str:
+        proc = run_git(["git", "-C", root] + list(args), capture_output=True, text=True, timeout=20)
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+    if not start:
+        return ask("hash-object", "-t", "tree", "/dev/null")
+    return start if ask("merge-base", start, "HEAD") else ask("rev-parse", "--verify", "--quiet", start + "^{tree}") or start
+
+
+def _check(root: str, prefix: str, started: Optional[str], args: Any, clean: Set[str], until: float, found: _Found) -> None:
+    """One repository: what was committed since the session began, what is not committed yet, the ways to silence jankhunt42
+    among it, and each of the commits for secrets. `started` is the commit the session began at, "" when there was none yet,
+    None when it is not known."""
+    from jh_review import ReviewError
+    state_dir, head = _state_dir(root), _head(root)
+    base = _compare_with(root, started) if head and started is not None and started != head else ""
+
+    def review(section: str, what: str, name: str, against: str = "") -> None:
+        out = os.path.join(state_dir, name)
+        try:
+            done = _review(root, args.fail_on, out, against, max(10.0, until - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            return found.unchecked(what, "the review took too long")
+        except (OSError, subprocess.SubprocessError) as exc:
+            return found.unchecked(what, str(exc))
+        if done.returncode == 1:
+            found.problems.extend(_gated(out, args.fail_on, section, done.stdout.strip(), prefix))
+            found.reports.append(out)
+        elif done.returncode != 0:                # a named pipe git would wait for, a history that is gone, git itself
+            return found.unchecked(what, (done.stderr.strip().splitlines() or ["no reason given"])[-1])
+        found.unread.extend(_unread(out, prefix))
+        for ident, text in _named_only(out, prefix):
+            if ident not in [i for i, _ in found.notes]:        # (committed and not committed yet: once)
+                found.notes.append((ident, text))
+        return None
+
+    if base:
+        review("committed", "%scommits since this session began" % prefix, "review-committed.json", base)
+    review("working", "%schanges not committed yet" % prefix, "review.json")
+    try:
+        for text in _self_exemptions(root, base) if not git_inputs_unsafe(root) else ():
+            text = prefix + text                  # identity without the line number: the code may move
+            found.problems.append(("exempt", "x:" + re.sub(r"^([^:]*):\d+: ", r"\1: ", text), "- " + text))
+    except (OSError, subprocess.SubprocessError, ValueError, ReviewError) as exc:
+        found.unchecked("%signore comments added in this session" % prefix, str(exc))
+    if base:                                      # the net change can be clean while a commit in between leaked
+        secrets, left = _secrets_in_history(root, started or "", state_dir, clean, until)
+        found.problems.extend(("history", "h:" + line, line) for line in secrets)
+        if left:
+            found.notes.append(("history", "%d of the commits made since this session began %s not checked one by one for secrets"
+                                % (left, "was" if left == 1 else "were")))
+
+
+def _same(a: Optional[str], b: str) -> bool:
+    try:
+        return bool(a) and os.path.samefile(str(a), b)
+    except OSError:
+        return False
+
+
+def _session_file(session: str) -> str:
+    return os.path.join(_cache_dir("sessions"), session + ".json")
+
+
+def _began(session: str) -> str:
+    """The top folder of the repository a session began in, as the start hook wrote it down; "" when it did not."""
+    top = _load(_session_file(session)).get("top")
+    try:
+        return top if isinstance(top, str) and os.path.isabs(top) and b"\0" not in os.fsencode(top) else ""
+    except UnicodeEncodeError:
+        return ""
+
+
+def _warning(found: _Found, told: Set[str], accepted: int = 0) -> str:
+    """What the user has to know although the agent may stop. What was not read is told once a session."""
+    said = ["%d problem%s accepted earlier in this session %s still open; check before you ship" % (
+        accepted, "" if accepted == 1 else "s", "is" if accepted == 1 else "are")] if accepted else []
+    said += [text for ident, text in found.notes if ident not in told]
+    unread = [text for ident, text in found.unread if ident not in told]
+    if unread:
+        said.append("not reviewed: " + ", ".join(unread[:8]) + (" and %d more" % (len(unread) - 8) if len(unread) > 8 else ""))
+    told.update(ident for ident, _ in found.notes + found.unread)
+    return "jankhunt42: %s." % ". ".join(text[:1].upper() + text[1:] if n else text for n, text in enumerate(said)) if said else ""
+
+
 def stop(args: Any) -> int:
+    try:
+        return _stop(args)
+    except Exception as exc:                      # an error must not pass for a clean check
+        print("jankhunt42 hook stop: %s: %s" % (type(exc).__name__, exc), file=sys.stderr)
+        return _emit(args.format, warning="jankhunt42: the end-of-turn check stopped with an error (%s), so what the agent "
+                                          "changed was not all checked." % type(exc).__name__)
+
+
+def _stop(args: Any) -> int:
+    until = time.monotonic() + STOP_SECONDS
     event = _read_event()
-    root = _repo_top(os.path.abspath(args.path or event.get("cwd") or "."))
-    if root is None:                              # nothing to review, and nothing written outside a repository
+    session = _session_id(event)
+    # the repository the session began in, wherever the agent has gone since, and the one it is in now
+    began = "" if args.path or session == "default" else _began(session)
+    here = _repo_top(_folder(args, event))
+    roots = [began] if began and _same(_repo_top(began), began) else []
+    if here and not any(_same(here, root) for root in roots):
+        roots.append(here)
+    if not roots and not began:                   # nothing to review, and nothing written outside a repository
         print("jankhunt42 hook stop: not in a git repository; nothing reviewed", file=sys.stderr)
         return _emit(args.format)
-    session = _session_id(event)
     try:
-        state_dir = _state_dir(root)
+        state_dir = _state_dir(began or roots[0])
     except OSError as exc:
-        print("jankhunt42 hook stop: cannot keep state in %s: %s" % (root, exc), file=sys.stderr)
-        return _emit(args.format)
+        print("jankhunt42 hook stop: cannot keep state for %s: %s" % (began or roots[0], exc), file=sys.stderr)
+        return _emit(args.format, warning="jankhunt42: the end-of-turn check did not run, because it cannot keep its notes (%s)."
+                                          % type(exc).__name__)
     state_path = os.path.join(state_dir, "stop-%s.json" % session)
     state = _load(state_path)
     active = bool(event.get("stop_hook_active"))
     # rounds count the consecutive blocks within one turn: a turn the agent began afresh starts again at zero.
     # accepted: problems the agent already answered this session (it gave its reasons, or the cap was reached); the
     # user was told about each one, and none of them stops the agent again in this session.
-    rounds = int(state.get("rounds", 0) or 0) if active else 0
-    last = (state.get("last") or {}) if active else {}
-    accepted = set(state.get("accepted") or [])
+    rounds = state["rounds"] if active and isinstance(state.get("rounds"), int) else 0
+    last = state["last"] if active and isinstance(state.get("last"), dict) else {}
+    accepted, told, clean = _texts(state.get("accepted")), _texts(state.get("told")), _texts(state.get("clean"))
+    found = _Found()
+    if began and began not in roots:
+        found.notes.append(("gone", "the git repository this session began in is gone, so nothing in it was reviewed: %s"
+                            % _label(began, 200)))
     # what the agent changed: everything committed since the session began (the start hook records that commit)
     # and everything not committed yet. An agent that commits before it stops is reviewed all the same.
-    start = str(_load(os.path.join(state_dir, "session-%s.json" % session)).get("start") or "")
-    head = _head(root)
-    problems: List[Problem] = []
-    reports: List[str] = []
-    try:
-        if start and head and start != head:
-            out = os.path.join(state_dir, "review-committed.json")
-            committed = _review(root, args.fail_on, out, base=start)
-            if committed.returncode == 1:
-                problems.extend(_gated(out, args.fail_on, "committed", committed.stdout.strip()))
-                reports.append(out)
-            elif committed.returncode != 0:
-                print("jankhunt42 hook stop: no review of the commits since %s (%s)" % (start[:12], (
-                    committed.stderr.strip().splitlines() or ["unknown"])[-1][:160]), file=sys.stderr)
-            else:                                 # the net change can be clean while a commit in between leaked
-                problems.extend(("history", "h:" + line, line) for line in _secrets_in_history(root, start, state_dir))
-        elif not start:
+    for root in roots:
+        prefix = "" if root == roots[0] else os.path.relpath(root, roots[0]).replace(os.sep, "/") + "/"
+        started = _load(os.path.join(_state_dir(root), "session-%s.json" % session)).get("start")
+        if not isinstance(started, str) or not re.fullmatch(r"(?:[0-9a-f]{40,64})?", started):
+            started = None
+        if started is None and _head(root):
             print("jankhunt42 hook stop: no session start recorded (install the start hook too); reviewing the "
                   "uncommitted changes only", file=sys.stderr)
-        out = os.path.join(state_dir, "review.json")
-        working = _review(root, args.fail_on, out)
-    except (OSError, subprocess.SubprocessError) as exc:
-        print("jankhunt42 hook stop: review did not run: %s" % exc, file=sys.stderr)
-        return _emit(args.format)
-    if working.returncode == 1:
-        problems.extend(_gated(out, args.fail_on, "working", working.stdout.strip()))
-        reports.append(out)
-    elif working.returncode != 0:                 # not a git worktree, or another reason review cannot run
-        print("jankhunt42 hook stop: no review (%s)" % (working.stderr.strip().splitlines() or ["unknown"])[-1][:200],
-              file=sys.stderr)
-    for text in _self_exemptions(root, start or None):    # identity without the line number: the code may move
-        problems.append(("exempt", "x:" + re.sub(r"^([^:]*):\d+: ", r"\1: ", text), "- " + text))
+            found.notes.append(("start:" + root, "%sonly what is not committed was reviewed, because %s" % (
+                "in %s " % _label(prefix, 100) if prefix else "", "the session began elsewhere" if prefix else
+                "no start of this session is recorded (install the start hook too)")))
+        _check(root, prefix, started, args, clean, until, found)
+    problems, reports = found.problems, found.reports
     present = {p[1] for p in problems}
     accepted &= present                           # a problem fixed and later brought back is raised again
     still_accepted = len({p[1] for p in problems if p[1] in accepted})
     open_now = [p for p in problems if p[1] not in accepted]
+
+    def save(**more: Any) -> None:
+        _save(state_path, dict({"rounds": 0, "accepted": sorted(accepted), "told": sorted(told), "clean": sorted(clean)}, **more))
     if not open_now:
-        _save(state_path, {"rounds": 0, "accepted": sorted(accepted)})
-        if not still_accepted:
-            return _emit(args.format)
-        return _emit(args.format, warning="jankhunt42: %d problem%s accepted earlier in this session %s still open; "
-                     "check before you ship." % (still_accepted, "" if still_accepted == 1 else "s",
-                                                 "is" if still_accepted == 1 else "are"))
+        warning = _warning(found, told, still_accepted)
+        save()
+        return _emit(args.format, warning=warning)
     keys = sorted({p[1] for p in open_now})
-    tree = _tree_state(root, head)
+    trees = [_tree_state(root, _head(root)) for root in roots]
+    tree = None if None in trees else "-".join(str(t) for t in trees)
     # the agent was blocked, changed nothing, and tried to stop again: it answered with its reasons, not a fix.
     # Blocking again would only repeat the same message; the user sees what is open and decides.
-    explained = active and tree is not None and last.get("tree") == tree and set(keys) <= set(last.get("keys") or [])
+    explained = active and tree is not None and last.get("tree") == tree and set(keys) <= _texts(last.get("keys"))
     if explained or rounds >= args.rounds:
-        _save(state_path, {"rounds": 0, "accepted": sorted(accepted | set(keys))})
+        accepted |= set(keys)
         why = (": it gave its reasons instead of changing anything (read them in its reply)" if explained else
                " after %d rounds of the end-of-turn check" % args.rounds)
         warning = ("jankhunt42: the agent stopped with problems still open%s. They will not stop it again in this "
                    "session; check them before you ship:\n%s" % (why, _describe(open_now, [])))
         if len(warning) > 3000:
             warning = warning[:2999] + "…"
+        warning = "\n\n".join(filter(None, (warning, _warning(found, told))))
+        save()
         print(warning, file=sys.stderr)
         return _emit(args.format, warning=warning)
     rounds += 1
-    _save(state_path, {"rounds": rounds, "accepted": sorted(accepted), "last": {"tree": tree, "keys": keys}})
+    save(rounds=rounds, last={"tree": tree, "keys": keys})
     reason = ("%s\n\nThese are problems in what you changed (jankhunt42 end-of-turn check, round %d of %d). Fix them "
               "before you finish. If one is acceptable, finish without changing anything else and say why in your "
               "reply: the user sees it and decides, and it will not stop you again in this session."
@@ -536,21 +683,21 @@ def _saved_scan(root: str) -> Dict[str, Any]:
         with os.fdopen(fd, encoding="utf-8") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
 def _top_problems(scan: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The rules that fired most in a saved scan report, worst first: one example location each."""
-    order = {"critical": 0, "major": 1, "minor": 2, "info": 3}
+    order = {"blocker": 0, "critical": 0, "major": 1, "minor": 2, "info": 3}
     by_rule: Dict[str, List[Dict[str, Any]]] = {}
-    for f in scan.get("findings") or []:
+    for f in scan["findings"] if isinstance(scan.get("findings"), list) else ():
         if isinstance(f, dict) and f.get("rule"):
             by_rule.setdefault(str(f["rule"]), []).append(f)
-    ranked = sorted(by_rule.values(), key=lambda fs: (min(order.get(f.get("severity"), 4) for f in fs), -len(fs)))
+    ranked = sorted(by_rule.values(), key=lambda fs: (min(order.get(str(f.get("severity")), 4) for f in fs), -len(fs)))
     out = []
     for fs in ranked[:5]:
-        worst = min(fs, key=lambda f: order.get(f.get("severity"), 4))
+        worst = min(fs, key=lambda f: order.get(str(f.get("severity")), 4))
         out.append({"rule": worst.get("rule"), "plain": worst.get("title"), "path": worst.get("path"),
                     "line": worst.get("line"), "count": len(fs)})
     return out
@@ -601,28 +748,28 @@ def _record_start(event: Dict[str, Any], root: str) -> None:
     top = _repo_top(root)
     if top is None:
         return
+    session = _session_id(event)
     try:
-        path = os.path.join(_state_dir(top), "session-%s.json" % _session_id(event))
+        path, place = os.path.join(_state_dir(top), "session-%s.json" % session), _session_file(session)
     except OSError:
         return
-    if event.get("source") in ("resume", "compact") and _load(path):
+    if event.get("source") in ("resume", "compact") and "start" in _load(path):
         return
     head = _head(top)
     changed = _changed(top, head)
-    record: Dict[str, Any] = {}
-    if head:
-        record["start"] = head
+    record: Dict[str, Any] = {"start": head or ""}      # "": no commit yet, so all that is committed from here on is new
     if changed is not None:
         record["files"] = {os.fsdecode(rel): sig for rel, sig in changed.items()}
-    if record:
-        _save(path, record)
+    _save(path, record)
+    if session != "default":
+        _save(place, {"top": top})
 
 
 def start(args: Any) -> int:
     import shutil
     import tempfile
     event = _read_event()
-    root = os.path.abspath(args.path or event.get("cwd") or ".")
+    root = _folder(args, event)
     _record_start(event, root)
     work = tempfile.mkdtemp(prefix="jankhunt42-hook-")   # nothing is written into the project
     try:
@@ -667,8 +814,9 @@ def _merge(settings: Dict[str, Any], entries: Dict[str, Any]) -> bool:
         if not isinstance(current, list):
             raise ValueError("its hooks.%s value is not a list" % event)
         command = groups[0]["hooks"][0]["command"]
-        present = any(isinstance(g, dict) and any(isinstance(h, dict) and h.get("command") == command
-                                                  for h in g.get("hooks") or []) for g in current)
+        present = any(any(isinstance(h, dict) and h.get("command") == command
+                                                  for h in g["hooks"]) for g in current
+                      if isinstance(g, dict) and isinstance(g.get("hooks"), list))
         if not present:
             current.append(groups[0])
             changed = True
@@ -705,11 +853,14 @@ def install(args: Any) -> int:
         try:
             with open(target, encoding="utf-8") as fh:
                 settings = json.load(fh)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             print("jankhunt42 hook install: %s is not valid JSON (%s); not changed" % (target, exc), file=sys.stderr)
             return 2
         if not isinstance(settings, dict):
             print("jankhunt42 hook install: %s does not hold a JSON object; not changed" % target, file=sys.stderr)
+            return 2
+        if nested_too_deep(settings):               # it could not be written again
+            print("jankhunt42 hook install: %s is nested too deep; not changed" % target, file=sys.stderr)
             return 2
     try:
         changed = _merge(settings, entries)

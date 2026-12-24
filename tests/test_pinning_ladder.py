@@ -386,6 +386,9 @@ class ComposeImages(unittest.TestCase):
                 found = compose("services:\n  web:\n    image: %s\n" % value)
                 self.assertEqual([s for _, s, _ in found], ["info"])
                 self.assertIn("Compose image 'nginx:latest' uses the latest tag", found[0][2])
+        found = compose("services:\n  web:\n    image: 'nginx'\n")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Compose image 'nginx' has no tag", found[0][2])
         self.assertEqual(compose("services:\n  web:\n    image: \"nginx:1.27\"\n"), [])
 
     def test_an_image_under_a_service_among_other_keys(self):
@@ -395,9 +398,14 @@ class ComposeImages(unittest.TestCase):
         self.assertEqual([(n, s) for n, s, _ in compose(text)], [(10, "info")])
 
     def test_a_value_that_is_not_an_image_reference(self):
-        for value in ("*default-image", "&img nginx:latest", ">-", "|", "{}", "[]", "nginx latest"):
+        for value in ("*default-image", ">-", "|", "{}", "[]", "nginx latest"):
             with self.subTest(value=value):
                 self.assertEqual(compose("services:\n  s:\n    image: %s\n" % value), [])
+
+    def test_an_image_with_an_anchor_in_front_is_that_image(self):
+        plain, anchored = (compose("services:\n  s:\n    image: %snginx:latest\n" % mark) for mark in ("", "&img "))
+        self.assertEqual(len(plain), 1)
+        self.assertEqual(anchored, plain)
 
     def test_a_build_only_service_has_no_image(self):
         self.assertEqual(compose("services:\n  api:\n    build:\n      context: .\n      dockerfile: Dockerfile\n"),

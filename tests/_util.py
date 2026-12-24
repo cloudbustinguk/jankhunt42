@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -23,6 +24,15 @@ def run_cli(*args, env=None, cwd=None, input_text=None):
         e.update(env)
     return subprocess.run([sys.executable, CLI] + list(args), capture_output=True, text=True,
                           env=e, cwd=cwd, input=input_text, timeout=300)
+
+
+def first_reading_only(case):
+    """For one test: files are read line by line only. The second reading finds most of what a fault in the first one
+    loses, so a test of both together does not notice that fault."""
+    import jh_rules
+    patch = mock.patch.object(jh_rules, "_readings", lambda sources, failed: ((sf, None) for sf in sources))
+    patch.start()
+    case.addCleanup(patch.stop)
 
 
 def node(nid, kind="database", **kw):

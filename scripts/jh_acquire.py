@@ -303,7 +303,7 @@ def _stream(url: str, limit: int, usage: Dict[str, int], accept: str = "*/*") ->
         if resp.status != 200:
             raise AcquireError("HTTP %d%s" % (resp.status, " (redirects are refused)" if 300 <= resp.status < 400 else ""))
         length = resp.getheader("Content-Length")
-        if length and length.isdigit() and int(length) > limit:
+        if length and length.isdecimal() and (len(length) > 18 or int(length) > limit):
             raise AcquireError("larger than the size limit")
         while True:
             try:

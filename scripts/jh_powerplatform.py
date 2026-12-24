@@ -22,24 +22,26 @@ whether the flow is turned on are not in an export and are never assumed.
 """
 from __future__ import annotations
 
-import html
+import hashlib
 import io
 import json
 import os
 import re
 import urllib.parse
 import zipfile
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
-from jh_core import MAX_ARCHIVE_BYTES, Finding, Rule, SourceFile, _reads_as_a_secret, cut, display_path, make_finding, \
-    source_from_text
+import jh_agent
+import jh_checks
+from jh_core import MAX_ARCHIVE_BYTES, Finding, Rule, SourceFile, XmlElement, _reads_as_a_secret, cut, display_path, \
+    make_finding, source_from_text, text_from_bytes, xml_elements
+from jh_plainyaml import plain_yaml
 
 MAX_ZIP_BYTES = MAX_ARCHIVE_BYTES        # a solution zip larger than this is not opened
 MAX_MEMBERS = 5000                       # entries in the central directory
 MAX_MEMBER_BYTES = 4 * 1024 * 1024       # one member, uncompressed
 MAX_TOTAL_BYTES = 48 * 1024 * 1024       # everything read from one zip, uncompressed
 MAX_RATIO = 200                          # uncompressed / compressed, per member: beyond this it is a bomb
-MAX_DEPTH = 64                           # nesting of actions inside scopes, conditions and loops
 MAX_APP_BYTES = 16 * 1024 * 1024         # one canvas app inside a solution zip (images make apps large)
 MAX_APPS = 32                            # canvas apps opened from one solution zip
 MAX_APP_MEMBER_BYTES = 16 * 1024 * 1024  # one screen's formulas: a large screen's Controls/<n>.json passes 12 MB
@@ -47,18 +49,19 @@ MAX_APP_MEMBER_BYTES = 16 * 1024 * 1024  # one screen's formulas: a large screen
 # members read as text: the flows, and the manifest that identifies the zip. A solution export keeps flows in
 # Workflows/<flow>.json; the older flow package (Export > Package (.zip)) keeps each in
 # Microsoft.Flow/flows/<id>/definition.json beside a root manifest.json.
-_READ = re.compile(r"(?i)^(?:solution\.xml|manifest\.json|workflows/[^/]{1,200}\.json|"
-                   r"microsoft\.flow/flows/[^/]{1,100}/definition\.json|bots/[^/]{1,200}/(?:bot\.xml|configuration\.json)|"
-                   r"botcomponents/[^/]{1,200}/data|"
-                   r"environmentvariabledefinitions/[^/]{1,200}/environmentvariable(?:definition\.xml|values\.json))$")
+_READ = re.compile(r"(?i)^(?:solution\.xml|manifest\.json|workflows/[^/]+\.json|"
+                   r"microsoft\.flow/flows/[^/]+/definition\.json|bots/[^/]+/(?:bot\.xml|configuration\.json)|"
+                   r"botcomponents/[^/]+/data|"
+                   r"environmentvariabledefinitions/[^/]+/environmentvariable(?:definition\.xml|values\.json))$")
 # an agent's own files, kept by virtual path while a zip's members are loaded, for its components to look up
-_AGENT_FILE = re.compile(r"(?i)(?:^|/)bots/[^/]{1,200}/(?:bot\.xml|configuration\.json)$")
-_PACKAGE_FLOW = re.compile(r"(?i)^microsoft\.flow/flows/[^/]{1,100}/definition\.json$")
-_CANVAS_APP = re.compile(r"(?i)^canvasapps/[^/]{1,200}\.msapp$")
+_AGENT_FILE = re.compile(r"(?i)(?:^|/)bots/[^/]+/(?:bot\.xml|configuration\.json)$")
+_PACKAGE_FLOW = re.compile(r"(?i)^microsoft\.flow/flows/[^/]+/definition\.json$")
+_CANVAS_APP = re.compile(r"(?i)^canvasapps/[^/]+\.msapp$")
 # inside an .msapp, whose member names use backslashes (read here with forward slashes)
-_APP_SOURCE = re.compile(r"(?i)^src/[^/]{1,200}\.pa\.yaml$")
-_APP_CONTROLS = re.compile(r"(?i)^(?:controls|components)/[^/]{1,200}\.json$")
+_APP_SOURCE = re.compile(r"(?i)^src/[^/]+\.pa\.yaml$")
+_APP_CONTROLS = re.compile(r"(?i)^(?:controls|components)/[^/]+\.json$")
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._/ ()+-]")
+_IN_FRONT_RE = re.compile(r"^(?:\.?/)+")
 
 
 def is_archive(rel: str) -> bool:
@@ -70,16 +73,21 @@ def _open(data: Any, rel: str) -> Tuple[Optional[zipfile.ZipFile], List[zipfile.
         zf = zipfile.ZipFile(data)
         return zf, zf.infolist(), []
     except UnicodeDecodeError:
-        return None, [], ["%s: entry names are not valid UTF-8, not read" % rel]
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError, OSError, EOFError, NotImplementedError):
+        return None, [], ["%s: entry names are not valid UTF-8, not read" % display_path(rel)]
+    except Exception:                       # a damaged zip fails in many ways (struct, zlib, lzma and zstd have errors of their own)
         if rel.lower().endswith(".msapp"):
             return None, [], ["%s: not a readable zip, not read" % display_path(rel)]
         return None, [], []
 
 
+def _name(info: zipfile.ZipInfo) -> str:
+    """A member's name with forward slashes and nothing in front ("./", "/"), as what imports an export looks it up."""
+    return _IN_FRONT_RE.sub("", info.filename.replace("\\", "/"))
+
+
 def _kind(infos: List[zipfile.ZipInfo]) -> str:
     """'solution', 'package' (a flow package), 'app' (an .msapp), or '' for any other zip."""
-    names = {i.filename.replace("\\", "/").lower() for i in infos[:MAX_MEMBERS]}
+    names = {_name(i).lower() for i in infos}
     if "solution.xml" in names and "customizations.xml" in names:
         return "solution"
     if "manifest.json" in names and any(_PACKAGE_FLOW.match(n) for n in names):
@@ -97,6 +105,19 @@ class _Reader:
         self.gaps = gaps
         self.total = 0
         self.full = False
+        self.used: Set[str] = set()
+
+    def where(self, rel: str, name: str) -> str:
+        """The virtual path of a member, one for each: a zip may hold two of a name, or two names that are shown alike."""
+        name = _SAFE_NAME.sub("_", name)
+        if len(name) > 300:                 # its folder and its end say what it is
+            name = "%s~%s~%s" % (name[:200], hashlib.sha256(name.encode("utf-8")).hexdigest()[:8], name[-60:])
+        n, path = 1, "%s!/%s" % (rel, name)
+        while path in self.used:
+            n += 1
+            path = "%s!/(entry %d)/%s" % (rel, n, name)
+        self.used.add(path)
+        return path
 
     def read(self, zf: zipfile.ZipFile, info: zipfile.ZipInfo, where: str, limit: int = MAX_MEMBER_BYTES
              ) -> Optional[bytes]:
@@ -116,7 +137,7 @@ class _Reader:
         try:
             with zf.open(info) as fh:
                 raw = fh.read(limit + 1)                 # the header's size may lie; never read past the limit
-        except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError, EOFError, RuntimeError):
+        except Exception:                   # (see _open)
             self.gaps.append("%s: unreadable, not read" % where)
             return None
         if len(raw) > limit:
@@ -128,6 +149,11 @@ class _Reader:
         return raw
 
 
+def _text(where: str, raw: bytes) -> str:
+    """A member's text in the encoding its bytes are in: an export saved as UTF-16 imports like any other."""
+    return text_from_bytes(where, raw)[0] or raw.decode("utf-8-sig", "replace")
+
+
 def expand(data: Any, rel: str, size: Optional[int] = None) -> Tuple[List[Tuple[str, str]], List[str]]:
     """The text members of a Power Platform export or canvas app (bytes, or a seekable binary file of `size` bytes),
     as (virtual path, text), and what could not be read. Only the central directory and the members read are touched.
@@ -137,28 +163,28 @@ def expand(data: Any, rel: str, size: Optional[int] = None) -> Tuple[List[Tuple[
     if isinstance(data, (bytes, bytearray)):
         size, data = len(data), io.BytesIO(data)
     if size is None or size > MAX_ZIP_BYTES:
-        return out, ["%s: larger than %d MB, not opened" % (rel, MAX_ZIP_BYTES >> 20)]
+        return out, ["%s: larger than %d MB, not opened" % (display_path(rel), MAX_ZIP_BYTES >> 20)]
     zf, infos, gaps = _open(data, rel)
     kind = _kind(infos) if zf else ""
     if not kind:
         return out, gaps                                 # an ordinary zip, not a Power Platform export
     if len(infos) > MAX_MEMBERS:
-        return out, ["%s: more than %d entries, not read" % (rel, MAX_MEMBERS)]
+        return out, ["%s: more than %d entries, not read" % (display_path(rel), MAX_MEMBERS)]
     reader = _Reader(gaps)
     if kind == "app":
         _read_app(zf, infos, rel, reader, out)
         return out, gaps
     apps = 0
     for info in infos:
-        name = info.filename
-        if info.is_dir():
+        name = _name(info)
+        if info.is_dir() or not (_CANVAS_APP.match(name) or _READ.match(name)):
             continue
-        where = "%s!/%s" % (rel, _SAFE_NAME.sub("_", name))
+        where = reader.where(rel, name)
         if _CANVAS_APP.match(name):
             apps += 1
             if apps > MAX_APPS:
                 if apps == MAX_APPS + 1:
-                    gaps.append("%s: more than %d canvas apps, the rest not read" % (rel, MAX_APPS))
+                    gaps.append("%s: more than %d canvas apps, the rest not read" % (display_path(rel), MAX_APPS))
                 continue
             raw = reader.read(zf, info, where, MAX_APP_BYTES)
             if raw is None:
@@ -171,45 +197,44 @@ def expand(data: Any, rel: str, size: Optional[int] = None) -> Tuple[List[Tuple[
             else:
                 _read_app(inner, inner_infos, where, reader, out)        # one level deep: an app holds no apps
             continue
-        if not _READ.match(name):
-            continue
         raw = reader.read(zf, info, where)
         if raw is not None:
-            out.append((where, raw.decode("utf-8-sig", "replace")))
+            out.append((where, _text(where, raw)))
     return out, gaps
 
 
 def _read_app(zf: zipfile.ZipFile, infos: List[zipfile.ZipInfo], rel: str, reader: _Reader,
               out: List[Tuple[str, str]]) -> None:
     """A canvas app's formulas: Src/*.pa.yaml when the app has them, else a listing of Controls/ and Components/."""
-    named = [(i, i.filename.replace("\\", "/")) for i in infos if not i.is_dir()]
+    named = [(i, _name(i)) for i in infos if not i.is_dir()]
     source = [(i, n) for i, n in named if _APP_SOURCE.match(n)]
     for info, name in source or [(i, n) for i, n in named if _APP_CONTROLS.match(n)]:
-        where = "%s!/%s" % (rel, _SAFE_NAME.sub("_", name))
+        where = reader.where(rel, name)
         raw = reader.read(zf, info, where, MAX_APP_MEMBER_BYTES)
         if raw is None:
             continue
-        text = raw.decode("utf-8-sig", "replace")
+        text = _text(where, raw)
         if source:
             out.append((where, text))
         else:
-            listing = formulas(text)
+            try:
+                listing = formulas(text)
+            except (ValueError, RecursionError):
+                reader.gaps.append("%s: not readable JSON, not read" % where)
+                continue
             if listing:
                 out.append((where + "!/formulas.yaml", listing))
 
 
 def formulas(text: str) -> str:
     """The Power Fx formulas in a canvas app's Controls/<n>.json, one `<control>.<property>: =<formula>` per line
-    (a formula's further lines indented beneath it), or '' when the file holds none."""
-    try:
-        doc = json.loads(text)
-    except (ValueError, RecursionError):
-        return ""
+    (a formula's further lines indented beneath it), or '' when the file holds none. ValueError when it is no JSON."""
+    doc = json.loads(text)
     lines: List[str] = []
-    stack = [(doc.get("TopParent"), 0)] if isinstance(doc, dict) else []
+    stack = [doc.get("TopParent")] if isinstance(doc, dict) else []
     while stack:
-        node, depth = stack.pop()
-        if not isinstance(node, dict) or depth > MAX_DEPTH:
+        node = stack.pop()
+        if not isinstance(node, dict):
             continue
         control = cut(re.sub(r"\s+", " ", str(node.get("Name") or "?")), 100)
         for rule in node.get("Rules") if isinstance(node.get("Rules"), list) else []:
@@ -221,7 +246,7 @@ def formulas(text: str) -> str:
                 lines.extend("    " + more for more in rest)
         children = node.get("Children")
         if isinstance(children, list):
-            stack.extend((child, depth + 1) for child in reversed(children))
+            stack.extend(reversed(children))
     return "\n".join(lines) + "\n" if lines else ""
 
 
@@ -263,9 +288,9 @@ def flow(sf: SourceFile) -> Optional[Dict[str, Any]]:
         return cached
     doc: Any = None
     try:
-        doc = json.loads(sf.text)
-    except (ValueError, RecursionError):
-        doc = None
+        doc = jh_agent.loads_jsonc(sf.text)
+    except (ValueError, RecursionError) as exc:
+        jh_checks._parse_failed(sf, exc)
     result = None
     if isinstance(doc, dict):
         props = doc.get("properties") if isinstance(doc.get("properties"), dict) else doc
@@ -286,26 +311,21 @@ def flow(sf: SourceFile) -> Optional[Dict[str, Any]]:
 def nodes(definition: Dict[str, Any]) -> Iterator[Tuple[str, str, Dict[str, Any]]]:
     """(kind, name, node) for every trigger and every action, including those inside scopes, conditions, switches and
     loops."""
-    for name, node in (definition.get("triggers") or {}).items():
+    triggers = definition.get("triggers")
+    for name, node in triggers.items() if isinstance(triggers, dict) else ():
         if isinstance(node, dict):
             yield "trigger", str(name), node
-    pending = [(definition.get("actions") or {}, 0)]
+    pending = [definition.get("actions")]
     while pending:
-        actions, depth = pending.pop()
-        if not isinstance(actions, dict) or depth > MAX_DEPTH:
-            continue
-        for name, node in actions.items():
+        actions = pending.pop()
+        for name, node in actions.items() if isinstance(actions, dict) else ():
             if not isinstance(node, dict):
                 continue
             yield "action", str(name), node
-            pending.append((node.get("actions"), depth + 1))
-            if isinstance(node.get("else"), dict):
-                pending.append((node["else"].get("actions"), depth + 1))
-            if isinstance(node.get("default"), dict):
-                pending.append((node["default"].get("actions"), depth + 1))
-            for case in (node.get("cases") or {}).values() if isinstance(node.get("cases"), dict) else ():
-                if isinstance(case, dict):
-                    pending.append((case.get("actions"), depth + 1))
+            cases = node.get("cases")
+            for inside in (node, node.get("else"), node.get("default"), *(cases.values() if isinstance(cases, dict) else ())):
+                if isinstance(inside, dict):
+                    pending.append(inside.get("actions"))
 
 
 _API = re.compile(r"\bshared_[a-z0-9]+(?:_[a-z][a-z0-9]*)*", re.I)
@@ -321,7 +341,7 @@ def connector(node: Dict[str, Any], refs: Dict[str, Any]) -> Optional[str]:
         api = ref.get("api") if isinstance(ref, dict) else None
         if isinstance(api, dict) and isinstance(api.get("name"), str):
             return api["name"].lower()
-    for value in (host.get("apiId"), name, json.dumps(host)[:4000]):
+    for value in (host.get("apiId"), name, json.dumps(host)):
         if isinstance(value, str):
             m = _API.search(value)
             if m:
@@ -343,10 +363,10 @@ def _secured(node: Dict[str, Any], what: str) -> bool:
 
 
 def _at(sf: SourceFile, rule: Rule, name: str, **kw: Any) -> Finding:
-    """A finding at the line where a trigger or action is named. A flow package is one minified line, so the evidence
-    is the name itself rather than the start of the file."""
+    """A finding at the line where a trigger or action is defined, not where another one names it ("runAfter": {"Get": [...]}).
+    A flow package is one minified line, so the evidence is the name itself rather than the start of the file."""
     key = json.dumps(name)
-    m = re.search(re.escape(key) + r"\s*:", sf.text)
+    m = re.search(re.escape(key) + r"\s*:\s*\{", sf.text) or re.search(re.escape(key) + r"\s*:", sf.text)
     line = sf.text.count("\n", 0, m.start()) + 1 if m else 1
     return make_finding(rule, sf, line, evidence=cut(key, 120) + ": {", **kw)
 
@@ -372,7 +392,7 @@ _PERSONAL = re.compile(r"(?i)\[\s*'(?:[^'\]]*/)?(?:\w*(?:e-?mail|phone|mobile|bi
                        r"socialsecurity|nationalid|passport|fullname|surname|lastname|address(?:\d_line\d)?)\w*)'\s*\]")
 _REDACTOR = re.compile(r"(?i)redact|anonymi[sz]|pseudonymi[sz]|mask")
 # the step a field is read from: body('Redact_PII')?['email'], outputs('Anonymise')?['body/fullname']
-_SOURCE = re.compile(r"(?i)\b(?:body|outputs|actions|items|actionBody|actionOutputs)\s*\(\s*'([^']{1,200})'\s*\)\s*\??\s*(?:\[[^\]]*\]\s*\??\s*)*$")
+_SOURCE = re.compile(r"(?i)\b(?:body|outputs|actions|items|actionBody|actionOutputs)\s*\(\s*'([^']{1,200})'\s*\)\s*(?:\?\s*)?(?:\[[^\]]*\]\s*(?:\?\s*)?)*$")
 
 
 def _redacted_source(before: str) -> bool:
@@ -384,8 +404,7 @@ def _redacted_source(before: str) -> bool:
 
 # bots/<schema>/bot.xml. authenticationmode is the Dataverse bot table's choice: 0 Unspecified, 1 None (the maker's "No
 # authentication"), 2 Integrated (Authenticate with Microsoft), 3 Custom Entra ID, 4 Generic OAuth2.
-_BOT_FILE = re.compile(r"(?i)(?:^|/)bots/[^/]{1,200}/bot\.xml$")
-_AUTH_MODE = re.compile(r"<authenticationmode>\s*(\d{1,3})\s*</authenticationmode>")
+_BOT_FILE = re.compile(r"(?i)(?:^|/)bots/[^/]+/bot\.xml$")
 
 
 def _line_at(text: str, pos: int) -> int:
@@ -397,34 +416,48 @@ _SETTINGS_FILE = re.compile(r"(?i)(?:^|/)settings\.mcs\.ya?ml$")
 _MCS_NO_AUTH = re.compile(r"(?m)^authenticationMode:[ \t]*['\"]?None['\"]?[ \t]*\r?$")      # a file saved on Windows too
 
 
-def _no_sign_in(text: Optional[str], settings: bool) -> Optional["re.Match[str]"]:
-    """Where an agent's bot.xml (or settings.mcs.yml) says it needs no sign-in, or None."""
+def _elements(sf: SourceFile) -> List[XmlElement]:
+    """What an XML file holds, up to where it can be read; a file that is no XML is named in the report."""
+    elements, error = xml_elements(sf.text)
+    if error:
+        jh_checks._parse_failed(sf, error)
+    return elements
+
+
+def _bot_mode(elements: List[XmlElement]) -> int:
+    """The index of the element of a bot.xml that says the agent needs no sign-in, 0 for none."""
+    if not elements or elements[0].name != "bot":
+        return 0
+    return next((i for i, e in enumerate(elements) if e.name == "authenticationmode" and re.fullmatch(r"\s*0*1\s*", e.text)), 0)
+
+
+def _no_sign_in(text: Optional[str], settings: bool) -> bool:
+    """Whether another file of the export, an agent's bot.xml or its settings.mcs.yml, says that it needs no sign-in."""
     if not text:
-        return None
+        return False
     if settings:
-        return _MCS_NO_AUTH.search(text)
-    if not re.search(r"<bot[\s>]", text[:4096]):
-        return None
-    mode = _AUTH_MODE.search(text)
-    return mode if mode and mode.group(1) == "1" else None
+        return any(_MCS_NO_AUTH.search(line) for line, _, _ in plain_yaml(text))
+    return bool(_bot_mode(xml_elements(text)[0]))
 
 
 def _agent_open(sf: SourceFile, rule: Rule) -> List[Finding]:
-    settings = bool(_SETTINGS_FILE.search(sf.rel))
-    if not (settings or _BOT_FILE.search(sf.rel)):
-        return []
-    mode = _no_sign_in(sf.text, settings)
-    if not mode:
-        return []
-    if settings:
-        named = re.search(r"(?m)^displayName:[ \t]*['\"]?([^'\"\n]{1,200})", sf.text)
-        how = "authenticationMode: None"
+    if _SETTINGS_FILE.search(sf.rel):
+        mode = _MCS_NO_AUTH.search(sf.text)
+        if not mode:
+            return []
+        said = re.search(r"(?m)^displayName:[ \t]*['\"]?([^'\"\n]+)", sf.text)
+        at, named, how = mode.start(), said.group(1) if said else "", "authenticationMode: None"
+    elif _BOT_FILE.search(sf.rel):
+        elements = _elements(sf)
+        i = _bot_mode(elements)
+        if not i:
+            return []
+        at, how = elements[i].at, "authenticationmode 1"
+        named = next((e.text for e in elements if e.name == "name"), "") or "".join(elements[0].attrs.get("schemaname", ()))
     else:
-        named = re.search(r"<name>([^<]{1,200})</name>", sf.text) or \
-            re.search(r'<bot\s+schemaname="([^"]{1,200})"', sf.text)
-        how = "authenticationmode 1"
-    label = cut(html.unescape(named.group(1)).strip(), 80) if named else "?"
-    return [make_finding(rule, sf, _line_at(sf.text, mode.start()), message=(
+        return []
+    label = cut(named.strip(), 80) or "?"
+    return [make_finding(rule, sf, _line_at(sf.text, at), message=(
         "The Copilot Studio agent '%s' is set to No authentication (%s): anyone who can reach it, on a website, the "
         "demo page or another channel, can chat with it without signing in, and the connector actions it calls run "
         "with the maker's connections, since there is no user to sign in." % (label, how)))]
@@ -438,7 +471,7 @@ def _agent_open(sf: SourceFile, rule: Rule) -> List[Finding]:
 # and topics/ and actions/ of *.mcs.yml, in the same YAML. Only the keys these rules need are read, line by line by
 # indentation; no expression is evaluated and no connection is resolved.
 
-_COMPONENT = re.compile(r"(?i)(?:^|/)botcomponents/([^/]{1,200})/data$")
+_COMPONENT = re.compile(r"(?i)(?:^|/)botcomponents/([^/]+)/data$")
 _MCS = re.compile(r"(?i)\.mcs\.ya?ml$")
 
 
@@ -468,8 +501,8 @@ def _sibling(sf: SourceFile, rel: str) -> Optional[str]:
             return None                                  # above the folder being scanned
         if os.path.islink(target) or os.path.getsize(target) > MAX_MEMBER_BYTES:
             return None
-        with open(target, encoding="utf-8-sig", errors="replace") as fh:
-            return fh.read()
+        with open(target, "rb") as fh:
+            return _text(target, fh.read())
     except OSError:
         return None
 
@@ -564,7 +597,7 @@ def _maker_credentials(sf: SourceFile, rule: Rule) -> List[Finding]:
                 shown = step[1] or step[0]
                 what = "%s '%s' in topic '%s'" % (_TOOL_KIND.get(step[0].lower(), "step"), shown, cut(_short(name), 80))
             else:                                        # a tool: the whole component is the tool
-                kind = re.search(r"(?m)^\s+kind:\s*(Invoke\w+)\s*$", sf.text)
+                kind = re.search(r"(?m)^(?:[^\S\n]+|[^\S\n]*\n)kind:\s*(Invoke\w+)\s*$", sf.text)
                 what = "%s '%s'" % ("MCP server tool" if "ModelContextProtocolMetadata" in sf.text else
                                     _TOOL_KIND.get(kind.group(1).lower(), "tool") if kind else "tool", _label(sf, name))
             settings, mcs = _agent_settings(sf, name)
@@ -650,10 +683,10 @@ def _generative(text: Optional[str], settings: bool) -> bool:
     if not text:
         return False
     if settings:
-        return bool(re.search(r"(?mi)^[ \t]+GenerativeActionsEnabled:[ \t]*true[ \t]*\r?$", text))
+        return any(re.fullmatch(r"(?i)[ \t]+GenerativeActionsEnabled:[ \t]*true[ \t]*", line) for line, _, _ in plain_yaml(text))
     try:
-        doc = json.loads(text)
-    except ValueError:
+        doc = jh_agent.loads_jsonc(text)
+    except (ValueError, RecursionError):
         return False
     s = doc.get("settings") if isinstance(doc, dict) else None
     return isinstance(s, dict) and s.get("GenerativeActionsEnabled") is True
@@ -776,7 +809,7 @@ def header_secrets(sf: SourceFile, rule: Rule) -> List[Finding]:
 # environmentvariablevalues.json beside it holds the current value when the solution is exported with values. Type is
 # the Dataverse choice: 100000000 String (the maker's "Text"), 100000001 Number, 100000002 Boolean, 100000003 JSON,
 # 100000004 Data source, 100000005 Secret (an Azure Key Vault reference, never the secret itself).
-_ENV_FILE = re.compile(r"(?i)(?:^|/)environmentvariabledefinitions/([^/]{1,200})/"
+_ENV_FILE = re.compile(r"(?i)(?:^|/)environmentvariabledefinitions/([^/]+)/"
                        r"(environmentvariabledefinition\.xml|environmentvariablevalues\.json)$")
 TEXT_TYPE = "100000000"
 # a name, publisher prefix and punctuation removed, that ends in a credential word: AzureOpenAIAPIKey, ClientSecret,
@@ -806,12 +839,13 @@ def _secret_value(value: str, named: bool) -> bool:
     return len(v) >= 20 and bool(re.search(r"\d", v)) and bool(re.search(r"[A-Za-z]", v)) and not _GUID.match(v)
 
 
-def _values(doc: Any) -> List[str]:
-    """The value strings in an environmentvariablevalues.json."""
-    vals = doc.get("environmentvariablevalues") if isinstance(doc, dict) else None
-    vals = vals.get("environmentvariablevalue") if isinstance(vals, dict) else None
-    items = vals if isinstance(vals, list) else [vals]
-    return [i["value"] for i in items if isinstance(i, dict) and isinstance(i.get("value"), str)]
+def _values(doc: Any) -> List[Tuple[tuple, str]]:
+    """The value strings in an environmentvariablevalues.json, each with where it stands."""
+    names = ("environmentvariablevalues", "environmentvariablevalue")
+    vals = doc.get(names[0]) if isinstance(doc, dict) else None
+    vals = vals.get(names[1]) if isinstance(vals, dict) else None
+    items = [(names + (i,), item) for i, item in enumerate(vals)] if isinstance(vals, list) else [(names, vals)]
+    return [(path + ("value",), i["value"]) for path, i in items if isinstance(i, dict) and isinstance(i.get("value"), str)]
 
 
 def _env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
@@ -820,23 +854,23 @@ def _env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
         return []
     schema, member = where.group(1), where.group(2).lower()
     if member.endswith(".xml"):
-        typ = re.search(r"<type>\s*(\d{1,12})\s*</type>", sf.text)
-        if not typ or typ.group(1) != TEXT_TYPE:
+        elements = _elements(sf)
+        typ = next((e for e in elements if e.name == "type" and e.text.strip() == TEXT_TYPE), None)
+        if typ is None:
             return []
-        display = re.search(r'<displayname\s+default="([^"]{0,200})"', sf.text)
-        names = [schema] + ([html.unescape(display.group(1))] if display else [])
+        names = [schema] + [name for e in elements if e.name == "displayname" for name in e.attrs.get("default", ())]
         if not any(_SECRET_NAME.search(_bare_name(n)) for n in names):
             return []
-        default = re.search(r"<defaultvalue>([^<]{0,4000})</defaultvalue>", sf.text)
-        value = html.unescape(default.group(1)) if default else ""
-        if _secret_value(value, True):
-            return [make_finding(rule, sf, _line_at(sf.text, default.start()), severity="critical", confidence="high",
+        default = next((e for e in elements if e.name == "defaultvalue" and _secret_value(e.text, True)), None)
+        if default is not None:
+            value = default.text
+            return [make_finding(rule, sf, _line_at(sf.text, default.at), severity="critical", confidence="high",
                                  evidence="<defaultvalue>(%d characters, not shown)</defaultvalue>" % len(value.strip()),
                                  message=(
                 "The environment variable '%s' is Text, not Secret, and the export carries its default value (%d "
                 "characters, not shown): the secret ships with every copy of the solution. Rotate it, clear the default, "
                 "and make it a Secret variable, which keeps the value in Azure Key Vault." % (cut(schema, 80), len(value.strip()))))]
-        return [make_finding(rule, sf, _line_at(sf.text, typ.start()), evidence="<type>%s</type>" % TEXT_TYPE, message=(
+        return [make_finding(rule, sf, _line_at(sf.text, typ.at), evidence="<type>%s</type>" % TEXT_TYPE, message=(
             "The environment variable '%s' is named for a secret but is Text, not Secret: its value is stored in plain "
             "text, readable by anyone who can read environment variables, and exported with the solution. Make it a "
             "Secret variable, which keeps the value in Azure Key Vault." % cut(schema, 80)))]
@@ -844,14 +878,15 @@ def _env_secret(sf: SourceFile, rule: Rule) -> List[Finding]:
     if not named and not _KEY_NAME.search(_bare_name(schema)):
         return []
     try:
-        doc = json.loads(sf.text)
-    except (ValueError, RecursionError):
+        doc = jh_agent.loads_jsonc(sf.text)
+    except (ValueError, RecursionError) as exc:
+        jh_checks._parse_failed(sf, exc)
         return []
     out: List[Finding] = []
-    for value in _values(doc):
+    lines = jh_agent.json_lines(sf.text)
+    for path, value in _values(doc):
         if _secret_value(value, named):
-            at = sf.text.find(json.dumps(value)[1:-1])
-            out.append(make_finding(rule, sf, _line_at(sf.text, max(at, 0)), severity="critical", confidence="high",
+            out.append(make_finding(rule, sf, lines.get(path, 1), severity="critical", confidence="high",
                                     evidence='"value": "(%d characters, not shown)"' % len(value.strip()), message=(
                 "The export carries the current value of the environment variable '%s' (%d characters, not shown): the "
                 "secret ships with every copy of the solution. Rotate it, export the solution without current values, "
@@ -908,7 +943,7 @@ def findings(sf: SourceFile, rule: Rule) -> List[Finding]:
             elif typ.lower() == "http" and not _secured(node, "inputs") and (
                     isinstance(inputs.get("authentication"), dict) or
                     any(str(k).lower() in ("authorization", "x-api-key", "api-key", "apikey", "ocp-apim-subscription-key")
-                        for k in (inputs.get("headers") or {}) if isinstance(inputs.get("headers"), dict))):
+                        for k in (inputs["headers"] if isinstance(inputs.get("headers"), dict) else ()))):
                 out.append(_at(sf, rule, name, severity="minor", confidence="medium", message=(
                     "The HTTP action '%s' sends a credential without Secure inputs, so it is shown in the flow's run "
                     "history to anyone with access to it." % cut(name, 60))))
@@ -923,7 +958,7 @@ def findings(sf: SourceFile, rule: Rule) -> List[Finding]:
                 (typ.lower() == "http" and bool(_AI_HOST.match(uri)))
             if not ai:
                 continue
-            sent = json.dumps({k: v for k, v in inputs.items() if k not in ("host", "authentication")})[:200000]
+            sent = json.dumps({k: v for k, v in inputs.items() if k not in ("host", "authentication")})
             # a field counts unless it is read from a step named for redaction; a word in a prompt is not a redaction
             fields = sorted({m.group(0) for m in _PERSONAL.finditer(sent)
                              if not _redacted_source(sent[max(0, m.start() - 300):m.start()])})

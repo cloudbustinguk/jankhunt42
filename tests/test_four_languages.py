@@ -484,6 +484,11 @@ class JavaScript(unittest.TestCase):
                 found_ = self.js("JH103", "%s(`ping -c 1 ${host}`);" % name, top=top)
                 self.assertEqual([s for _, s in found_], ["major"])
 
+    def test_jh103_an_exec_of_another_module_beside_a_renamed_one(self):
+        top = "import { exec as run } from 'child_process';\nimport { exec } from './db';\n"
+        self.assertEqual(self.js("JH103", "exec(`select ${host}`);", top=top), [])
+        self.assertEqual([s for _, s in self.js("JH103", "run(`ping ${host}`);", top=top)], ["major"])
+
     def test_jh103_not_child_process_or_fixed(self):
         top = 'const { exec, execFile } = require("child_process");\n'
         self.assertEqual(self.js("JH103", 'execFile("git", ["status"]);', top=top), [])

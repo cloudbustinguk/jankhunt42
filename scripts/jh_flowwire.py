@@ -92,6 +92,9 @@ PROOF_VERDICTS = {"python": ("fixed",), "js": (), "ts": ()}
 # that the text is fixed confirms that claim rather than showing it false, so it never takes such a finding off.
 LITERAL_NOTE = "The command is a fixed literal"
 PROOF_CONFIDENCE = "high"
+# Each finding is held against each place the reading has. In a file with more pairs than this (a thousand calls and as
+# many findings, all in one file) the findings stay as they are, every one listed: only their notes are left out.
+MOST_PAIRS = 1000000
 TRACE_STEPS = 12
 TRACE_TEXT = 120
 SENTENCE = "Input from the request reaches this text: %s."
@@ -636,7 +639,7 @@ def apply(sf: SourceFile, rule: Rule, findings: Sequence[Finding]) -> List[Findi
     if kind is None or not (findings or (new and may_hold_sink(sf))):
         return findings
     rd = reading(sf)
-    if rd is None:
+    if rd is None or (not new and len(findings) * (len(rd.sinks[kind]) + len(rd.builds)) > MOST_PAIRS):
         return findings
     fixed = {i for i, f in enumerate(findings) if proved_fixed(rd, kind, f, sf)}
     own = [None if i in fixed else stands_for(rd, kind, f, sf) for i, f in enumerate(findings)]

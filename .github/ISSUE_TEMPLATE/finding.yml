@@ -22,7 +22,7 @@ body:
     attributes:
       label: Version
       description: What `jankhunt42 --version` prints.
-      placeholder: jankhunt42 4.24.0
+      placeholder: jankhunt42 4.24.1
     validations:
       required: true
   - type: input

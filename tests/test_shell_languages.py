@@ -5,7 +5,7 @@ shell: true, and shelljs. A command with a value in it is major, a fixed one min
 Also: ProcessBuilder given a program that is not a shell keeps its own -c. Invented text only."""
 import unittest
 
-import _util  # noqa: F401  (puts scripts/ on the path)
+import _util
 import jh_rules
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
@@ -338,6 +338,12 @@ class HeldBack(unittest.TestCase):
                                              "var p = new ProcessStartInfo(\"powershell\", $\"-NoProfile -Command {x}\");\n"),
                          [(1, "major"), (2, "major"), (3, "major"), (4, "major")])
 
+    def test_the_finding_stands_at_the_outer_call(self):
+        text = "var p = Process.Start(new ProcessStartInfo(\"cmd\", \"/c \" + command));\n"
+        sf = source_from_text("App/Run.cs", "/fixture/App/Run.cs", text)
+        self.assertEqual([(f.line, f.column) for f in scan_sources([sf], ScanOptions(rule_ids={"JH103"})).findings],
+                         [(1, text.index("Process.Start") + 1)])
+
 
 class ProcessBuilderOwnFlag(unittest.TestCase):
 
@@ -580,6 +586,13 @@ class CSharpArgumentsWhole(unittest.TestCase):
         self.assertEqual(self.args('$@"-Command dir {x}\\"'), [(4, "major")])
 
 
+class RubyNotRunLineByLine(RubyNotRun):
+    """The same with the first reading alone, which the second one would otherwise cover for."""
+
+    def setUp(self):
+        super().setUp()
+        _util.first_reading_only(self)
+
+
 if __name__ == "__main__":
     unittest.main()
-

@@ -61,7 +61,8 @@ longer available.
 **1,840** repositories from this corpus (1,239 found by code search, 396 ordinary, 205 vibe-coded), in the same
 locked-down containers; the release's changelog entry states what changed. 4.22.0, 4.22.1, 4.22.2, 4.23.1, 4.23.2,
 4.23.3 and 4.24.0 were measured this way; for 4.23.2 the reach map was measured as well, and for 4.23.3 and 4.24.0 the
-reach map and the passport. 4.24.0 was also measured on 635 more repositories, mainly .NET, and every finding it
+reach map and the passport. 4.24.1 was measured on the same 2,475 repositories as 4.24.0, and on 3,176 more that no
+earlier version was measured on. 4.24.0 was also measured on 635 more repositories, mainly .NET, and every finding it
 reports for the first time or at another level sits in a group (the file's language and the rule) of which a sample
 was labelled by frontier AI models. The groups unchanged since 4.23.3 were sampled too, and where every sampled
 finding of a group was wrong, every finding in it was read. Where a group was kept or narrowed, its findings were also

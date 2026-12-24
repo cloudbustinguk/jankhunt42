@@ -31,11 +31,22 @@ the command fails and asks you to check out the PR branch first.
 
 ## Scope model
 
-* **New** — the finding overlaps an added line (`+` in the diff).
-* **Contextual** — the finding is in a changed hunk but not on an added line.
-  It is useful context, not a review-gate finding.
-* **Unchanged** — the finding is in a changed file but outside every hunk. It
-  is counted as suppressed and is not presented as a review finding.
+* **New** — the change brings the finding: it overlaps an added line (`+` in
+  the diff), or it stands on a line the change leaves as it is and the version
+  before the change does not have it there, or has it as less serious. A guard
+  the change takes away, a comment it opens, an import that turns a name into a
+  shell call and a file it moves out of a vendored folder are found this way.
+  The version before is scanned under the same settings, and the finding says
+  that the line itself did not change.
+* **Contextual** — the finding is in a changed hunk, not on an added line, and
+  was there before the change. It is useful context, not a review-gate finding.
+* **Unchanged** — the finding is in a changed file but outside every hunk, and
+  was there before the change. It is counted as suppressed and is not presented
+  as a review finding.
+
+An imported finding (`--import`) is classed by the added lines alone: what the
+other tool said about the version before is not known. What a change in one
+file does to code in another file is not reviewed; scan the project for that.
 * **Persisting** — a new-line finding whose stable fingerprint exists in the
   baseline.
 * **Resolved** — a baseline finding whose fingerprint is absent from the
@@ -45,6 +56,19 @@ Deleted files, binary files, generated/vendor paths, excluded globs, files
 larger than `--max-file-bytes`, and files beyond `--max-files` are listed in
 `review.scope.skipped_files` with a reason. Untracked files are reviewed as
 all-new lines in working-tree mode.
+
+Every form of the report names the changed files that may hold code and were
+not read, with the reason: a submodule or a git repository inside this one, a
+pointer to a file in Git LFS, an archive, a link that leads outside the
+repository, a file named like code that is not text, and a file past a size or
+count limit. The first ten are named, the others counted. They do not fail the
+gate. Files that git ignores are not part of a review.
+
+A link is read as the file it leads to, in the state under review and under
+the link's own name: `run.py` leading to `notes.txt` is a program. So is a
+settings, workflow or instruction file in a folder that a tool opens by its
+name (`.claude` leading to `config`). A link is never followed out of the
+repository or into `.git`.
 
 The scope object also reports changed/reviewed file counts, changed lines,
 reviewed LOC, languages, touched test files, deleted files, and untracked

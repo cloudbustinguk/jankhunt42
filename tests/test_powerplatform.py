@@ -3,11 +3,13 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
 import zipfile
 
 import _util
@@ -282,6 +284,81 @@ class SolutionZip(unittest.TestCase):
         self.assertTrue(any('Lie.json' in g for g in gaps), gaps)
 
 
+class AnExportStoredAnotherWay(unittest.TestCase):
+    """What an import tool reads as a flow is read as one, however it is stored; a damaged export stops no scan."""
+    OPEN = flow(triggers={'manual': {'type': 'Request', 'kind': 'Http', 'inputs': {'triggerAuthenticationType': 'All'}}})
+
+    def rules(self, data, name='demo.zip'):
+        members, gaps = P.expand(data, name)
+        sources = [source_from_text(where, '/fixture/' + where, text) for where, text in members]
+        return [(f.rule, f.path) for f in scan_sources([s for s in sources if s], ScanOptions(rule_ids={'JH144', 'JH101'})).findings], gaps
+
+    def test_names_order_and_encoding(self):
+        for name, text in (('Workflows/F.json', self.OPEN), ('Workflows\\F.json', self.OPEN), ('./Workflows/F.json', self.OPEN), ('/Workflows/F.json', self.OPEN),
+                           ('WORKFLOWS/F.JSON', self.OPEN), ('Workflows/%s.json' % ('F' * 240), self.OPEN), ('Workflows/F.json', self.OPEN.encode('utf-16')),
+                           ('Workflows/F.json', b'\xef\xbb\xbf' + self.OPEN.encode()), ('Workflows/F.json', b'\xfe\xff' + self.OPEN.encode('utf-16-be'))):
+            with self.subTest(name=name[:30], text=text[:12]):
+                self.assertEqual([r for r, _ in self.rules(solution_zip({name: text}))[0]], ['JH144'])
+        source = 'Screens:\n  S:\n    Properties:\n      OnVisible: |-\n        =Set(password, "Zq8xT2mN4pR7vW1yKd5LhB3s")\n'
+        for data, name in ((msapp({'Src\\App.pa.yaml': source.encode('utf-16')}), 'a.msapp'), (solution_zip({'CanvasApps\\a.msapp': msapp({'Src\\App.pa.yaml': source})}), 'demo.zip')):
+            with self.subTest(name=name):
+                self.assertEqual([r for r, _ in self.rules(data, name)[0]], ['JH101'])
+
+    def test_two_members_of_one_name_are_two(self):
+        buf = io.BytesIO(solution_zip({'Workflows/F.json': flow()}))
+        with warnings.catch_warnings(), zipfile.ZipFile(buf, 'a') as zf:
+            warnings.simplefilter('ignore')
+            for name in ('Workflows/F.json', 'Workflows/\u00e9.json', 'Workflows/\u00e8.json'):
+                zf.writestr(name, self.OPEN)
+        self.assertEqual(sorted(self.rules(buf.getvalue())[0]),
+                         [('JH144', 'demo.zip!/(entry 2)/Workflows/F.json'), ('JH144', 'demo.zip!/(entry 2)/Workflows/_.json'), ('JH144', 'demo.zip!/Workflows/_.json')])
+
+    def test_an_export_behind_many_entries_is_named(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            for i in range(P.MAX_MEMBERS + 1):
+                zf.writestr('%d.txt' % i, '')
+            zf.writestr('solution.xml', '<ImportExportXml/>')
+            zf.writestr('customizations.xml', '<ImportExportXml/>')
+            zf.writestr('Workflows/F.json', self.OPEN)
+        self.assertEqual(self.rules(buf.getvalue()), ([], ['demo.zip: more than 5000 entries, not read']))
+
+    def test_what_stands_in_front_or_deep_inside(self):
+        inner = {'Send': {'type': 'Http', 'inputs': {'method': 'GET', 'uri': 'https://a.example', 'headers': {'Authorization': '@parameters(1)'}}}}
+        for i in range(100):
+            inner = {'S%d' % i: {'type': 'Scope', 'actions': inner}}
+        self.assertEqual([f.rule for f in found(flow(actions=inner), 'JH145')], ['JH145'])
+        node = {'type': 'OpenApiConnection', 'inputs': {'host': {'a': 'x' * 5000, 'connection': {'name': '/apis/shared_gmail'}, 'operationId': 'SendEmailV2'}}}
+        self.assertEqual([f.rule for f in found(flow(actions={'Mail': node}), 'JH146')], ['JH146'])
+        bot = '<!--%s-->\n<bot schemaname="cr1_a">\n  <authenticationmode>1</authenticationmode>\n</bot>\n'
+        self.assertEqual([len(scan({'bots/cr1_a/bot.xml': bot % ('x' * n)}, {'JH148'})) for n in (0, 5000)], [1, 1])
+
+    def test_a_damaged_export_stops_nothing(self):
+        for method in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w', method) as zf:
+                for name, text in (('solution.xml', '<ImportExportXml/>'), ('customizations.xml', '<ImportExportXml/>'), ('Workflows/F.json', self.OPEN * 3)):
+                    zf.writestr(name, text)
+            whole, dice, seen = buf.getvalue(), random.Random(4), set()
+            for _ in range(300):
+                bad = bytearray(whole)
+                for _ in range(dice.choice((1, 3, 9))):
+                    bad[dice.randrange(len(bad))] = dice.randrange(256)
+                seen.update(gap.split(', ')[0][-10:] for gap in P.expand(bytes(bad), 'demo.zip')[1])
+            self.assertIn('unreadable', seen, method)
+        root = tempfile.mkdtemp(prefix='jh-damaged-')
+        self.addCleanup(shutil.rmtree, root, True)
+        bad = bytearray(solution_zip({'Workflows/F.json': self.OPEN}))
+        at = bad.index(b'Workflows/F.json') + 40
+        bad[at:at + 12] = b'\xff' * 12
+        Path(root, 'a.zip').write_bytes(bad)
+        Path(root, 'a.py').write_text('import os\nos.system(x)\n')
+        done = run_cli('scan', root, '--json')
+        report = json.loads(done.stdout)
+        self.assertEqual([f['rule'] for f in report['findings'] if f['rule'] == 'JH103'], ['JH103'])
+        self.assertIn('a.zip!/Workflows/F.json: unreadable, not read', report['warnings'])
+
+
 # ---------------------------------------------------------------- canvas apps, Copilot Studio agents, env variables
 
 def msapp(members):
@@ -339,7 +416,7 @@ class CanvasApps(unittest.TestCase):
         self.assertEqual(P.formulas(json.dumps(doc)),
                          'Screen1.OnVisible: =Set(gblApiKey, "%s");\n    Navigate(Home)\n'
                          'btnGo.OnSelect: =Launch("https://example.invalid")\n' % self.KEY)
-        self.assertEqual(P.formulas('not json'), '')
+        self.assertRaises(ValueError, P.formulas, 'not json')
         self.assertEqual(P.formulas('{"TopParent": {"Name": "x", "Rules": []}}'), '')
         members, gaps = P.expand(msapp({'Controls\\1.json': json.dumps(doc), 'References\\DataSources.json': '{}'}),
                                  'apps/Demo.msapp')
@@ -529,6 +606,8 @@ class CopilotStudioComponents(unittest.TestCase):
         crlf = dict(files, **{'agent/settings.mcs.yml': (SETTINGS % ('None', 'true')).replace('\n', '\r\n')})
         self.assertEqual(sorted((f.rule, f.severity) for f in scan_tree(crlf, {'JH148', 'JH150', 'JH152'})),
                          [('JH148', 'major'), ('JH150', 'critical'), ('JH152', 'minor')])
+        quoted = {'agent/settings.mcs.yml': (SETTINGS % ("'None'", 'true')).replace('\n', '\r\n')}
+        self.assertEqual([(f.line, f.evidence) for f in scan_tree(quoted, {'JH148'})], [(4, "authenticationMode: 'None'")])
         root = tempfile.mkdtemp(prefix='jh-cs-')         # a scan of actions/ alone does not read the settings above it
         try:
             for rel, text in files.items():

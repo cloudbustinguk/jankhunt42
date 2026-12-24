@@ -365,6 +365,12 @@ class Structural(unittest.TestCase):
         # a signature in the query string (an Azure SAS link) is a credential too
         sas='<Project><Target Name="x"><Exec Command="curl https://config.example.invalid/file?sv=2024&amp;sig='+secret+' -o file"/></Target></Project>'
         self.assertNotIn(secret,found(sas,'JH143','app.csproj')[0].evidence)
+        # neither the user name of an address nor a mail address is shown
+        login='var c = "https://ann:'+secret+'@config.example.invalid"; '
+        for text in (login+'app.UseDeveloperExceptionPage();','app.UseDeveloperExceptionPage(); Log("ann.lee@example.invalid");'):
+            evidence=found(text,'JH137')[0].evidence
+            self.assertIn('UseDeveloperExceptionPage',evidence)
+            self.assertNotIn('ann',evidence)
         self.assertEqual(found('<!DOCTYPE Project [<!ENTITY x SYSTEM "file:///etc/passwd">]><Project>&x;</Project>','JH143','x.csproj'),[])
 
 

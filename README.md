@@ -15,7 +15,7 @@ AI app builders and coding agents let anyone turn an idea into running software 
 
 Either way there are no packages, no service, no telemetry, and no network access unless you ask for it (`sandbox --fetch`, `app`, `review --judge`).
 
-**Version:** 4.24.0 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only (`review --judge` needs the `anthropic` package)
+**Version:** 4.24.1 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only (`review --judge` needs the `anthropic` package)
 
 ## What it looks for first
 
@@ -60,7 +60,7 @@ Each answer keeps its own evidence model:
 ## Quick start
 
 ```sh
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/jankhunt42 && git -C ~/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/jankhunt42 && git -C ~/jankhunt42 checkout -q v4.24.1
 alias jankhunt42="python3 ~/jankhunt42/scripts/jankhunt42"
 
 cd your-repo
@@ -72,7 +72,7 @@ jankhunt42 map . --html > map.html # the blast radius explorer, offline
 
 Any folder works. Add the alias to your shell profile to keep it.
 
-The `checkout` puts your copy on the latest release, 4.24.0. To move to a later one, run
+The `checkout` puts your copy on the latest release, 4.24.1. To move to a later one, run
 `git -C ~/jankhunt42 fetch --tags` and then `git -C ~/jankhunt42 checkout -q v<version>`. Leave the `checkout` out
 and you get `main`, which also holds changes not yet released.
 
@@ -94,9 +94,9 @@ To let your coding agent use jankhunt42 too, clone it into the folder the agent 
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.claude/skills/jankhunt42 && git -C ~/.claude/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.claude/skills/jankhunt42 && git -C ~/.claude/skills/jankhunt42 checkout -q v4.24.1
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .claude/skills/jankhunt42 && git -C .claude/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git .claude/skills/jankhunt42 && git -C .claude/skills/jankhunt42 checkout -q v4.24.1
 ```
 
 </details>
@@ -106,9 +106,9 @@ git clone https://github.com/cloudbustinguk/jankhunt42.git .claude/skills/jankhu
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42 && git -C ~/.agents/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42 && git -C ~/.agents/skills/jankhunt42 checkout -q v4.24.1
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42 && git -C .agents/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42 && git -C .agents/skills/jankhunt42 checkout -q v4.24.1
 ```
 
 </details>
@@ -118,9 +118,9 @@ git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhu
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.cursor/skills/jankhunt42 && git -C ~/.cursor/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.cursor/skills/jankhunt42 && git -C ~/.cursor/skills/jankhunt42 checkout -q v4.24.1
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .cursor/skills/jankhunt42 && git -C .cursor/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git .cursor/skills/jankhunt42 && git -C .cursor/skills/jankhunt42 checkout -q v4.24.1
 ```
 
 </details>
@@ -130,9 +130,9 @@ git clone https://github.com/cloudbustinguk/jankhunt42.git .cursor/skills/jankhu
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.config/opencode/skills/jankhunt42 && git -C ~/.config/opencode/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.config/opencode/skills/jankhunt42 && git -C ~/.config/opencode/skills/jankhunt42 checkout -q v4.24.1
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .opencode/skills/jankhunt42 && git -C .opencode/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git .opencode/skills/jankhunt42 && git -C .opencode/skills/jankhunt42 checkout -q v4.24.1
 ```
 
 </details>
@@ -144,9 +144,9 @@ Codex CLI, Cursor and OpenCode all read `.agents/skills/`, and other agents that
 
 ```sh
 # For you, in every project:
-git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42 && git -C ~/.agents/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git ~/.agents/skills/jankhunt42 && git -C ~/.agents/skills/jankhunt42 checkout -q v4.24.1
 # Or for one repository only, from its root:
-git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42 && git -C .agents/skills/jankhunt42 checkout -q v4.24.0
+git clone https://github.com/cloudbustinguk/jankhunt42.git .agents/skills/jankhunt42 && git -C .agents/skills/jankhunt42 checkout -q v4.24.1
 ```
 
 </details>
@@ -175,8 +175,10 @@ jankhunt42 hook install --agent claude-code --write   # agent hooks: an end-of-t
   after three rounds; either way you see a warning with what is still open, and it is not raised again that session.
   A clean change prints nothing to the agent. It reviews everything since the
   session began, committed or not, checks each commit for secrets (one removed later stays in the history), and
-  treats ignore comments or jankhunt42 config changes the agent added as problems, not fixes. After each tool call,
-  `hook edit` reviews only the files that changed since its last check (20 at a time) and tells the agent at once
+  treats ignore comments or jankhunt42 config changes the agent added as problems, not fixes. It covers the repository
+  the session began in and the one the agent is in when it stops. What it could not review (a submodule, a file in Git
+  LFS, an archive, a review that did not run) it tells you; commits on a branch the agent has left, and files git
+  ignores, it does not see. After each tool call, `hook edit` reviews only the files that changed since its last check (20 at a time) and tells the agent at once
   about a problem it has not been told of yet, as context after the tool's result; a call that changed nothing costs
   two git calls. At session start, `hook start` briefs
   it on what the repository reaches (credential names, data stores, outside hosts, AI services), what not to widen,
@@ -452,7 +454,7 @@ jobs:
   assure:
     runs-on: ubuntu-latest
     env:
-      JH_VERSION: "4.24.0"
+      JH_VERSION: "4.24.1"
       JH_SHA256: "c5352d6acc862ad242ee3e6864ad1ffaebce967d43b4dd3218d86a41912bf0ec"
     steps:
       - uses: actions/checkout@v7        # the candidate, as data (pin actions to a SHA in production)

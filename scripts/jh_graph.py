@@ -23,6 +23,7 @@ import os
 import re
 import urllib.parse
 from collections import deque
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 MAP_SCHEMA = "jankhunt.map.v1"
@@ -85,7 +86,7 @@ _KV_SECRET_RE = re.compile(
     r"accountkey|sharedaccesskey|sharedaccesssignature|sig|client[_-]?secret|"
     r"user\s*id|uid|username|user)\s*[=:]\s*")
 _PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S)
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")
+_JWT_RE = re.compile(r"\beyJ(?:[A-Za-z0-9_\-]{8,2000}|(?:(?!\beyJ)[A-Za-z0-9_\-]){8,})\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")
 _LONG_SECRETISH_RE = re.compile(r"(?<![A-Za-z0-9/+_\-])[A-Za-z0-9+/_\-]{40,}={0,2}(?![A-Za-z0-9/+_\-])")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
@@ -174,6 +175,7 @@ def _mask_emails(text: str) -> str:
     return "".join(out) + text[pos:]
 
 
+@lru_cache(maxsize=16)                          # one line of a minified file can be the evidence of hundreds of findings
 def sanitize_text(text: str, limit: int = 200, source_line: bool = False, data: bool = False) -> str:
     """Redact credentials from free text (an evidence line, a config value).
 
@@ -829,7 +831,7 @@ def strongest(edges: Sequence[Dict[str, Any]], source: str, impact: str,
         a = e.get("attenuation", 1.0)
         try:
             a = float(a)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             a = 1.0
         if not a > 0.0:
             continue
