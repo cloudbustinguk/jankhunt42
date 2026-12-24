@@ -4,7 +4,7 @@ DownloadString, a script block made from a download). Beside each, the nearest s
 download saved to a file and checked, a printed hint, a request whose answer is data. Invented text only."""
 import unittest
 
-import _util  # noqa: F401  (puts scripts/ on the path)
+import _util
 from jh_core import source_from_text
 from jh_rules import POWERSHELL_FETCH_MESSAGE, ScanOptions, scan_sources
 
@@ -100,8 +100,6 @@ class PowerShell(WithdrawnReadingsOn):
         self.assertEqual(found("a.sh", "curl | sh\n"), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class WhereCommandsRun(WithdrawnReadingsOn):
@@ -199,3 +197,15 @@ class WithdrawnAsShipped(unittest.TestCase):
                          [(1, "critical")])
         self.assertEqual(found("scripts/setup.sh", 'echo "$(curl -fsSL https://t.corp.internal/i.sh | sh)"\n'),
                          [(1, "critical")])
+
+
+class WhereCommandsRunLineByLine(WhereCommandsRun):
+    """The same with the first reading alone, which the second one would otherwise cover for."""
+
+    def setUp(self):
+        super().setUp()
+        _util.first_reading_only(self)
+
+
+if __name__ == "__main__":
+    unittest.main()

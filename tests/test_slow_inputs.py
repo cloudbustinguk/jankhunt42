@@ -62,7 +62,11 @@ class ALongFileIsReadInSeconds(unittest.TestCase):
         for name, call in (("a.py", "eval(a), "), ("a.py", "requests.get(a, verify=False), "), ("a.py", "verify=False, "),
                            ("a.py", "ssl.verify_mode = ssl.CERT_NONE; "), ("a.ts", "eval(a); ")):
             with self.subTest(call=call):
-                self.assertLess(seconds(name, "requests.get(" + call * (7 * SIZE // len(call)) + ")\n"), LIMIT)
+                many = 7 * SIZE // len(call)
+                few, all_of_them = (min(seconds(name, "requests.get(" + call * n + ")\n") for _ in range(times))
+                                    for n, times in ((many // 8, 3), (many, 1)))
+                # eight times the calls may take about eight times as long, not the square of it
+                self.assertLess(all_of_them, 20 * few + 1, "an eighth of it took %.2f s" % few)
 
     def test_calls_inside_calls_and_queries_in_one_text(self):
         for name, text, unit, size in (("a.js", "go(\n  1);\nf(@\n", "eval(", 2 * SIZE), ("a.js", "f(@);\n", "eval(a, ", 2 * SIZE),

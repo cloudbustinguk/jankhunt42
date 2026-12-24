@@ -4,7 +4,7 @@ exception into a call has handed the error on, in either layout. Go, which has n
 checked and then dropped, and a recovered panic dropped. Invented text only."""
 import unittest
 
-import _util  # noqa: F401  (puts scripts/ on the path)
+import _util
 from jh_checks import AUTHOR_SAYS_NOTE, GO_ERR_DROPPED, GO_PANIC_DROPPED
 from jh_core import source_from_text
 from jh_rules import ScanOptions, scan_sources
@@ -402,6 +402,14 @@ class CsharpFileDeleteIsCleanup(unittest.TestCase):
         self.assertEqual(found("src/T.cs", text), [(5, "major")])
         java = "class A {\n  void run() {\n    try { File.Delete(p); } catch (Exception e) { }\n  }\n}\n"
         self.assertEqual(found("src/A.java", java), [(3, "major")])
+
+
+class GoPanicsDroppedLineByLine(GoPanicsDropped):
+    """The same with the first reading alone, which the second one would otherwise cover for."""
+
+    def setUp(self):
+        super().setUp()
+        _util.first_reading_only(self)
 
 
 if __name__ == "__main__":

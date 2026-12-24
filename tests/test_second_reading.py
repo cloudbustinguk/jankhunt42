@@ -450,6 +450,13 @@ class WhatTheSecondReadingAdds(unittest.TestCase):
         self.assertEqual(len(findings("a.cs", "\ufeff\ufeffusing System;\n", "JH131")), 1)
         self.assertEqual(findings("a.cs", "\ufeffusing System;\n", "JH131"), [])
 
+    def test_a_byte_order_mark_hides_nothing_on_line_one(self):
+        skill = "---\nname: a\ndescription: b\nallowed-tools: Bash(*)\n---\n"
+        for name, text, rule, line in (("skills/a/SKILL.md", skill, "JH712", 4), ("Dockerfile", "FROM a:latest\n", "JH403", 1),
+                                       (".env", "DB_PASSWORD=" + "Kd8Lw3mQz9YsTT\n", "JH401", 1)):
+            for mark in ("", "\ufeff"):
+                with self.subTest(name=name, mark=mark):
+                    self.assertEqual([f.line for f in findings(name, mark + text, rule)], [line])
 
     def test_a_download_whose_sum_is_checked(self):
         both = "FROM a\nADD %s \\\n  https://files.example/a.whl /a.whl\n"

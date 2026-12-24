@@ -5247,8 +5247,7 @@ def cookie_not_secure(sf: SourceFile, rule: Rule) -> List[Finding]:
             return
         seen.add((node.lineno, node.col_offset))
         raw = sf.raw[node.lineno - 1] if 0 < node.lineno <= len(sf.raw) else ""
-        bom = int(node.lineno == 1 and raw.startswith("\ufeff"))   # the tree counts UTF-8 bytes, after any BOM
-        column = bom + len(raw[bom:].encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))
+        column = len(raw.encode("utf-8")[:node.col_offset].decode("utf-8", "ignore"))     # the tree counts UTF-8 bytes
         out.append(make_finding(rule, sf, node.lineno, column=column + 1, message=message))
 
     for node in ast.walk(tree):
