@@ -6,6 +6,20 @@ semantic versioning.
 
 ## [4.24.1] — 2026-12-24
 
+### Before you update
+
+- **A build that passed can fail on code that nobody changed.** This is a patch release, but it finds more than 4.24.0,
+  and `scan --fail-on` counts the new findings too. In our measurement 383 of 2,475 repositories had at least one.
+- `--fail-on` now also fails when a check stopped with an error on a file, in `scan` and in `review`.
+- A baseline saved by an earlier version does not hold the new findings, so a review of a whole project against it shows
+  them as new. A review of an ordinary change does not count what was there before the change, with or without a
+  baseline.
+- What a report names as `NOT REPORTED` does not fail a build.
+- Run a scan with 4.24.1 by hand before you put it into a build, and read what is new: it can be code that 4.24.0 did
+  not see. Then save the baseline again.
+
+### What this release is about
+
 A release about what a scan or a review could miss. Code that runs could be written so that a scan did not see it, a
 change could be written so that the review gate let it pass, and a single odd file could stop a scan or hold it up.
 Earlier versions have these faults, and nothing in a report said so. There is no new rule here: a program that is
