@@ -5,23 +5,27 @@ project-local context supports fallback authorization and HTTPS middleware witho
 """
 from __future__ import annotations
 
+import bisect
 import os
-import json
 from functools import lru_cache
+from itertools import islice
 import re
-import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Sequence
 
-from jh_core import SourceFile, Rule, Finding, make_finding
+import jh_agent
+import jh_checks
+from jh_core import SourceFile, Rule, Finding, make_finding, xml_elements
 from jh_graph import sanitize_text
 
+_PACKAGES = {'packagereference', 'packageversion'}
+_ANY_ADDRESS = re.compile(r'(?i)http://(?:0\.0\.0\.0|\*|\+|\[::\])(?=[:/;]|$)')
 _PRIVATE = re.compile(r'(?i)users?|customers?|patients?|employees?|accounts?|profiles?|bookings?|intakes?|events?|'
                       r'reports?|invoices?|payments?|documents?|files?|messages?|config|admin|expenses?|timesheets?')
 _PERSONAL = re.compile(r'(?i)\b(?:Email|FullName|Phone|SSN|SocialSecurityNumber|DateOfBirth|MedicalRecord)\b')
 _AI = re.compile(r'(?i)openai|anthropic|generativelanguage|gemini|ai[-.]|/chat/completions|\b(?:I?ChatClient|AIClient)\b')
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=8)
 def _delimiters(code: str) -> Dict[int, int]:
     """Index masked delimiters once: malformed/nested calls must not repeatedly rescan a file."""
     stack, ends = [], {}
@@ -39,9 +43,14 @@ def _delimiters(code: str) -> Dict[int, int]:
 
 
 def _end(code: str, start: int, opening: str = '(', closing: str = ')') -> int:
+    """Where what opens at start closes. A bracket nothing closes (half a file) is read for a few lines, a block for more."""
     limit = min(len(code), start + 65536)
     finish = _delimiters(code).get(start)
-    return finish if finish is not None and finish <= limit else limit
+    return finish if finish is not None and finish <= limit else limit if opening == '{' else min(limit, start + 4000)
+
+
+_STATEMENT_STOP = re.compile(r'[(\[{)\]};]')
+_ARGUMENT_STOP = re.compile(r'[(\[{,]')
 
 
 def _statement(code: str, start: int) -> int:
@@ -49,18 +58,20 @@ def _statement(code: str, start: int) -> int:
     limit = min(len(code), start + 65536)
     i = start
     while i < limit:
-        c = code[i]
-        if c in '([{':
-            finish = ends.get(i)
-            if finish is None or finish > limit:
-                return limit
-            i = finish
-            continue
+        stop = _STATEMENT_STOP.search(code, i, limit)
+        if stop is None:
+            return limit
+        i, c = stop.start(), stop.group()
         if c in ')]}':
             return i
         if c == ';':
             return i + 1
-        i += 1
+        finish = ends.get(i)
+        if finish is None and c != '{':
+            return min(limit, i + 4000)
+        if finish is None or finish > limit:
+            return limit
+        i = finish
     return limit
 
 
@@ -68,22 +79,37 @@ def _args(code: str, start: int, end: int) -> List[tuple]:
     parts, last, i = [], start, start
     ends = _delimiters(code)
     while i < end:
-        c = code[i]
-        if c in '([{':
-            finish = ends.get(i)
-            if finish is None or finish > end:
-                break
-            i = finish
+        stop = _ARGUMENT_STOP.search(code, i, end)
+        if stop is None:
+            break
+        i = stop.start()
+        if stop.group() == ',':
+            parts.append((last, i))
+            last = i = i + 1
             continue
-        if c == ',':
-            parts.append((last,i))
-            last = i + 1
-        i += 1
+        finish = ends.get(i)
+        if finish is None or finish > end:
+            break
+        i = finish
     return parts + [(last, end)]
 
 
+_HOLE = re.compile(r'(?<!\{)\{(?!\{)([^}]+)\}')
+
+
+def _holes(text: str) -> List[str]:
+    """What an interpolated string puts in: the text between each { and the } after it."""
+    return _HOLE.findall(text, 0, text.rfind('}') + 1)
+
+
+_LAST: List[Any] = [None, None, None]             # the file asked for last, its two views as one text each, where its lines start
+
+
 def _views(sf: SourceFile) -> tuple:
-    return '\n'.join(sf.code), '\n'.join(sf.nocomment)
+    if _LAST[0] is not sf:
+        code = '\n'.join(sf.code)
+        _LAST[:] = [sf, (code, '\n'.join(sf.nocomment)), [0] + [m.end() for m in re.finditer('\n', code)]]
+    return _LAST[1]
 
 
 def _condition_value(code: str, raw: str, development: bool) -> Optional[bool]:
@@ -126,7 +152,7 @@ def _condition_value(code: str, raw: str, development: bool) -> Optional[bool]:
             value = evaluate(a + 1, b, depth + 1)
             return None if value is None else not value
         fragment = code[a:b]
-        comparison = re.fullmatch(r'(.+?)\s*(==|!=|is\s+not|is)\s*(true|false)', fragment, re.S)
+        comparison = re.fullmatch(r'(.*\S)\s*(==|!=|is\s+not|is)\s*(true|false)', fragment, re.S)
         reverse = False
         if not comparison:
             comparison = re.fullmatch(r'(true|false)\s*(==|!=)\s*(.+)', fragment, re.S)
@@ -178,8 +204,8 @@ def _unconditional_in_production(pos: int, branches: Sequence[tuple]) -> bool:
 
 
 def _finding(sf: SourceFile, rule: Rule, pos: int, **kw: Any) -> Finding:
-    code, _ = _views(sf)
-    line = code[:pos].count('\n') + 1
+    _views(sf)
+    line = bisect.bisect_right(_LAST[2], pos)
     evidence = sanitize_text(sf.raw[line - 1] if line <= len(sf.raw) else '', 200, True)
     return make_finding(rule, sf, line, evidence=evidence, **kw)
 
@@ -225,7 +251,7 @@ def context(sources: Sequence[SourceFile]) -> Dict[str, Dict[str, Any]]:
                 if _AI.search(raw[m.start():end]):
                     item['ai_types'].add(m[1])
     # the port can also come from the environment: a Dockerfile, compose file or manifest anywhere in the repository
-    env = any(re.search(r'\bASPNETCORE_HTTPS_PORTS?\b|\bASPNETCORE_URLS\b\W{1,4}[^\n]*https://', sf.text)
+    env = any(re.search(r'\bASPNETCORE_HTTPS_PORTS?\b|\bASPNETCORE_URLS\b\W{1,4}(?:(?!\bASPNETCORE_URLS\b)[^\n])*https://', sf.text)
               for sf in sources if not sf.rel.lower().endswith('launchsettings.json') and '.development.' not in sf.rel.lower())
     for item in groups.values():
         item['https_port'] = item.get('https_port') or env
@@ -239,9 +265,10 @@ def context(sources: Sequence[SourceFile]) -> Dict[str, Dict[str, Any]]:
 # schedulers and UI state too, so they count only on a receiver named like data access.
 _WRITES = re.compile(r'\.\s*(?:SaveChanges(?:Async)?|ExecuteNonQuery(?:Async)?|Execute(?:Update|Delete)(?:Async)?'
                      r'|ExecuteSql(?:Raw|Interpolated)?(?:Async)?|InsertAsync|UpdateAsync|DeleteAsync|ExecuteAsync'
-                     r'|(?:Insert|Replace|Update|Delete)(?:One|Many)(?:Async)?)\s*(?:<[^<>()]{0,200}>)?\s*\(')
-_DATA_WRITES = re.compile(r'\b(\w*(?:db|conn|context|repo|repository|collection|table|session|unitofwork|uow)\w*)'
-                          r'\s*\.\s*(?:Execute|Insert|Update|Delete)\s*(?:<[^<>()]{0,200}>)?\s*\(', re.I)
+                     r'|(?:Insert|Replace|Update|Delete)(?:One|Many)(?:Async)?)\s*(?:<[^<>()]{0,200}>\s*)?\(')
+_DATA_WRITES = re.compile(r'\b(\w*(?:db|conn|context|repo|collection|table|session|unitofwork|uow)'
+                          r'(?:(?!db|conn|context|repo|collection|table|session|unitofwork|uow)\w)*)'
+                          r'\s*\.\s*(?:Execute|Insert|Update|Delete)\s*(?:<[^<>()]{0,200}>\s*)?\(', re.I)
 
 
 def _writes(body: str) -> bool:
@@ -265,7 +292,7 @@ def _constant_response(body: str) -> bool:
 # A condition that checks who the caller is: the signed-in user, a role or claim, a signature, a key or a token.
 _CALLER_CHECK = re.compile(r'\b(?:User|Identity|IsAuthenticated|IsInRole|Claims?|FindFirst\w*|AuthorizeAsync|Principal'
                            r'|\w*(?:Signature|Hmac|ApiKey|Secret|Token|Authorization)\w*|Verify\w*|Valid\w*)\b')
-_REJECTION = re.compile(r'\bif\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*\{?\s*return\s+'
+_REJECTION = re.compile(r'\bif\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*(?:\{\s*)?return\s+'
                         r'(?:Results\s*\.\s*|TypedResults\s*\.\s*)?(?:Unauthorized|Forbid|Challenge)\s*\(')
 
 
@@ -426,27 +453,30 @@ def _http(sf: SourceFile, rule: Rule, ctx: Dict[str, Any]) -> List[Finding]:
         return out
     if sf.lang == 'json' and os.path.basename(sf.rel).lower().startswith('appsettings'):
         try:
-            config = json.loads(sf.text)
-        except (ValueError, RecursionError):
+            config = jh_agent.loads_jsonc(sf.text)      # .NET reads it with comments and with a comma behind the last entry
+        except (ValueError, RecursionError) as exc:
+            jh_checks._parse_failed(sf, exc)
             return []
-        values = set()
+        lines, found = jh_agent.json_lines(sf.text), set()
         pending = [(config, ())]
         while pending:
-            item, path = pending.pop()
+            item, keys = pending.pop()
             if isinstance(item, dict):
-                pending.extend((v,path+(str(k).lower(),)) for k,v in item.items())
-            elif isinstance(item, str) and (path == ('urls',) or (path[:2] == ('kestrel','endpoints') and path[-1:] == ('url',))):
-                values.add(item)
-        return [_finding(sf, rule, m.start(), message=message)
-                for m in re.finditer(r'"(?:urls|url)"\s*:\s*"([^"\\]*)"', sf.text, re.I)
-                if m[1] in values and re.search(r'http://(?:0\.0\.0\.0|\*|\+|\[::\])(?=[:/;]|$)',m[1],re.I)]
+                pending.extend((v, keys + (k,)) for k, v in item.items())
+            elif isinstance(item, str) and _ANY_ADDRESS.search(item):
+                path = ':'.join(keys).lower().split(':')            # "Kestrel:Endpoints:Http:Url" is the same setting
+                if path == ['urls'] or path[:2] == ['kestrel', 'endpoints'] and path[-1] == 'url':
+                    found.add(lines.get(keys) or 1)
+        return [make_finding(rule, sf, line, evidence=sanitize_text(sf.raw[line - 1], 200, True), message=message)
+                for line in sorted(found)]
     return []
 
 
 def _sql(sf: SourceFile, rule: Rule) -> List[Finding]:
     code, raw = _views(sf)
     out, seen = [], set()
-    pattern = r'\b(?:FromSqlRaw|ExecuteSqlRaw(?:Async)?|SqlQueryRaw|Query(?:Single|First|Multiple)?(?:OrDefault)?(?:Async)?|Execute(?:Scalar)?(?:Async)?|SqlCommand)\s*(?:<[^<>\n]{1,150}>)?\s*\(|\bCommandText\s*='
+    assigned: Dict[str, List[int]] = {}         # where each name is given a value
+    pattern = r'\b(?:FromSqlRaw|ExecuteSqlRaw(?:Async)?|SqlQueryRaw|Query(?:Single|First|Multiple)?(?:OrDefault)?(?:Async)?|Execute(?:Scalar)?(?:Async)?|SqlCommand)\s*(?:<[^<>\n]{1,150}>\s*)?\(|\bCommandText\s*='
     for m in re.finditer(pattern, code):
         if m[0].rstrip().endswith('='):
             a, b = m.end(), _statement(code, m.end())
@@ -458,15 +488,17 @@ def _sql(sf: SourceFile, rule: Rule) -> List[Finding]:
         first = raw[a:b].strip()
         pos = a
         if re.fullmatch(r'\w+', first):
-            assigns = list(re.finditer(r'\b' + re.escape(first) + r'\s*=\s*', code[:m.start()]))
-            if not assigns:
+            if first not in assigned:
+                assigned[first] = [a.end() for a in re.finditer(r'\b' + first + r'\s*=\s*', code)]
+            last = bisect.bisect_right(assigned[first], m.start()) - 1
+            if last < 0:
                 continue
-            pos = assigns[-1].end()
+            pos = assigned[first][last]
             first = raw[pos:_statement(code, pos)].strip()
         # The generic SQL rule already handles concatenation. This adds C# interpolation at string sinks only;
         # FromSql/FromSqlInterpolated are deliberately absent because EF parameterizes those arguments.
         if re.search(r'(?:\$@?|@\$)"', first) and re.search(r'\b(?:SELECT|INSERT|UPDATE|DELETE|EXEC)\b', first, re.I) and \
-                re.search(r'(?<!\{)\{(?!\{)[^}]+\}', first) and pos not in seen and not _fixed_interpolation(sf, code, pos, first):
+                pos not in seen and _HOLE.search(first, 0, first.rfind('}') + 1) and not _fixed_interpolation(sf, code, pos, first):
             out.append(_finding(sf, rule, pos))
             seen.add(pos)
     return out
@@ -477,7 +509,8 @@ def _fixed_interpolation(sf: SourceFile, code: str, pos: int, text: str) -> bool
     literal, or a name whose every assignment above, in this method, is fixed. A format after the value ({x:N0}) is
     left out; anything else (a call, a member, a parameter) is not fixed."""
     import jh_rules                         # late: jh_rules imports this module
-    values = [v.split(':', 1)[0].split(',', 1)[0].strip() for v in re.findall(r'(?<!\{)\{(?!\{)([^{}\n]{1,200})\}', text)]
+    holes = islice(re.finditer(r'(?<!\{)\{(?!\{)([^{}\n]{1,200})\}', text), jh_rules.SQL_RESOLVE_NAMES + 1)
+    values = [m[1].split(':', 1)[0].split(',', 1)[0].strip() for m in holes]
     line = code.count('\n', 0, pos) + 1
     return bool(values) and len(values) <= jh_rules.SQL_RESOLVE_NAMES and \
         all(jh_rules._fixed_operand(sf, line, v) for v in values)
@@ -485,22 +518,34 @@ def _fixed_interpolation(sf: SourceFile, code: str, pos: int, text: str) -> bool
 
 def _types(sf: SourceFile, rule: Rule) -> List[Finding]:
     code, _ = _views(sf)
-    uses = []
+    uses: List[List[int]] = []                  # the places inside a deserialization call; a call inside another adds nothing
     for use in re.finditer(r'\b(?:\w+\.)?Deserialize(?:Object)?(?:<[^<>]{1,100}>)?\s*\(', code):
-        uses.append((use.start(), _end(code, code.find('(',use.start()))))
+        end = _end(code, code.find('(', use.start()))
+        if uses and use.start() < uses[-1][1]:
+            uses[-1][1] = max(uses[-1][1], end)
+        else:
+            uses.append([use.start(), end])
+    names = {name for a, b in uses for name in re.findall(r'\w+', code[a:b])}
+    starts = [a for a, _ in uses]
     out = []
+    begin = finish = -1
+    variable: Optional[str] = None
+    bound = False
     for m in re.finditer(r'\bTypeNameHandling\s*\.\s*(?:All|Auto|Objects|Arrays)\b|\bnew\s+SimpleTypeResolver\s*\(', code):
         # Tie the setting to a deserialization call, rather than an unrelated serializer in this file.
-        begin = code.rfind(';', 0, m.start()) + 1
-        finish = _statement(code, begin)
-        fragment = code[begin:finish]
-        if re.search(r'\b(?:SerializationBinder|Binder)\s*=\s*new\b', fragment):
-            continue         # correctness of an explicit binder needs review beyond this lead
-        assigned = re.search(r'\b(\w+)\s*=\s*new\s+(?:\w+\.)*(?:JsonSerializerSettings|JavaScriptSerializer)\b', fragment)
-        variable = assigned[1] if assigned else None
-        direct = re.search(r'\b(\w+)\.TypeNameHandling\s*=', fragment)
-        variable = direct[1] if direct else variable
-        if any(a <= m.start() < b or (variable and re.search(r'\b'+re.escape(variable)+r'\b', code[a:b])) for a,b in uses):
+        if not begin <= m.start() < finish or code.rfind(';', begin, m.start()) >= 0:     # (else the same statement as before)
+            begin = code.rfind(';', 0, m.start()) + 1
+            finish = _statement(code, begin)
+            fragment = code[begin:finish]
+            # correctness of an explicit binder needs review beyond this lead
+            bound = re.search(r'\b(?:SerializationBinder|Binder)\s*=\s*new\b', fragment) is not None
+            assigned = re.search(r'\b(\w+)\s*=\s*new\s+(?:\w+\.)*(?:JsonSerializerSettings|JavaScriptSerializer)\b', fragment)
+            direct = re.search(r'\b(\w+)\.TypeNameHandling\s*=', fragment)
+            variable = direct[1] if direct else assigned[1] if assigned else None
+        if bound:
+            continue
+        i = bisect.bisect_right(starts, m.start()) - 1
+        if i >= 0 and m.start() < uses[i][1] or variable in names:
             out.append(_finding(sf, rule, m.start()))
     return out
 
@@ -536,14 +581,14 @@ def _local_personal(code: str, raw: str, name: str, call: int, unredacted: Any, 
         if unredacted(code[a:b]):
             return True
         if re.search(r'(?:\$@?|@\$)"', raw[a:b]) and \
-                any(unredacted(e) for e in re.findall(r'(?<!\{)\{(?!\{)([^}]+)\}', raw[a:b])):
+                any(unredacted(e) for e in _holes(raw[a:b])):
             return True
         return follow(a, b)
 
     def follow(a: int, b: int) -> bool:
         return depth < 2 and any(
             other != name and other not in _KEYWORDS and _local_personal(code, raw, other, a, unredacted, depth + 1)
-            for other in dict.fromkeys(re.findall(r'(?<![.\w])([A-Za-z_]\w*)(?=\s*(?:\.\s*ToString\s*\(\s*\))?\s*(?:[,;)}\]+]|$))',
+            for other in dict.fromkeys(re.findall(r'(?<![.\w])([A-Za-z_]\w*)(?=\s*(?:\.\s*ToString\s*\(\s*\)\s*)?(?:[,;)}\]+]|$))',
                                                   code[a:b])))
 
     def built(a: int, b: int) -> Dict[str, bool]:
@@ -565,7 +610,7 @@ def _local_personal(code: str, raw: str, name: str, call: int, unredacted: Any, 
             q = _end(code, p, '{', '}')
             for i, (x, y) in enumerate(_args(code, p + 1, q - 1)):
                 item = code[x:y]
-                member = re.match(r'\s*(\w+)\s*=(?![=>])', item) or re.search(r'(?<![\w(])(?:\w+\.)+(\w+)\s*$', item)
+                member = re.match(r'\s*(\w+)\s*=(?![=>])', item) or re.search(r'(?<![\w(])\w+\.(\w+)\s*$', item)
                 fields[member[1] if member else '#%d' % i] = taint(x, y)
         return fields
 
@@ -626,6 +671,8 @@ def _ai(sf: SourceFile, rule: Rule, ctx: Dict[str, Any]) -> List[Finding]:
         args = raw[start:end]
         known = m[1] in receivers or m[2] in {'CompleteChatAsync', 'GetChatCompletionsAsync', 'GetResponseAsync'} or \
                 (m[2] in {'PostAsJsonAsync','PostAsync','SendAsync'} and _AI.search(args))
+        if not known:
+            continue
         # UserEmail, CustomerPhone and HomePhoneNumber are the same fields under a prefix or suffix
         field = (r'\b\w+\.\w*(?:Email|FullName|Phone|SSN|SocialSecurityNumber|DateOfBirth|NationalId|'
                  r'NationalInsuranceNumber|PassportNumber)(?:Address|Number)?\b|'
@@ -637,56 +684,42 @@ def _ai(sf: SourceFile, rule: Rule, ctx: Dict[str, Any]) -> List[Finding]:
             return any(not any(a <= p.start() < b for a,b in spans) for p in re.finditer(field,fragment,re.I))
         personal = unredacted(code[start:end])
         # A local built before the call and passed by name: its fields as they stand at the call (_local_personal)
-        if known and not personal:
+        if not personal:
             for name in dict.fromkeys(re.findall(r'(?<![.\w])([A-Za-z_]\w*)(?![\w(]|\s*[.(=])', code[start + 1:end - 1])):
                 if name not in _KEYWORDS and _local_personal(code, raw, name, m.start(), unredacted):
                     personal = True
                     break
         # Interpolated strings are blank in the code view. Only expressions inside their braces count.
         if not personal and re.search(r'(?:\$@?|@\$)"', args):
-            personal = any(unredacted(expr) for expr in re.findall(r'(?<!\{)\{(?!\{)([^}]+)\}', args))
-        if known and personal:
+            personal = any(unredacted(expr) for expr in _holes(args))
+        if personal:
             out.append(_finding(sf, rule, m.start()))
     return out
 
 
 def _xml(sf: SourceFile, rule: Rule) -> List[Finding]:
-    text = sf.text
-    if '<!DOCTYPE' in text.upper() or '<!ENTITY' in text.upper():
-        return []
-    try:
-        root = ET.fromstring(text)
-    except (ET.ParseError, ValueError, RecursionError):
-        return []
-    # Remove comments/CDATA in linear time, preserving offsets for the real element starts.
-    view, cursor = [], 0
-    while cursor < len(text):
-        a = text.find('<!--', cursor)
-        b = text.find('<![CDATA[', cursor)
-        candidates = [(p,token) for p,token in ((a,'-->'),(b,']]>')) if p >= 0]
-        if not candidates:
-            view.append(text[cursor:]); break
-        pos, token = min(candidates)
-        view.append(text[cursor:pos])
-        finish = text.find(token, pos)
-        finish = len(text) if finish < 0 else finish + len(token)
-        view.append(''.join('\n' if c=='\n' else ' ' for c in text[pos:finish]))
-        cursor = finish
-    masked = ''.join(view)
-    starts = list(re.finditer(r'<(?:[\w.-]+:)?(?:PackageReference|PackageVersion|Exec)\b', masked))
-    elements = [e for e in root.iter() if e.tag.rsplit('}',1)[-1] in {'PackageReference','PackageVersion','Exec'}]
-    out = []
-    for match, element in zip(starts, elements):
-        tag = element.tag.rsplit('}',1)[-1]
-        if rule.id == 'JH142' and tag in ('PackageReference','PackageVersion'):
-            v = element.get('Version') or next((e.text or '' for e in element if e.tag.rsplit('}',1)[-1]=='Version'), '')
-            if '*' in v:
-                out.append(_finding(sf, rule, match.start()))
-        if rule.id == 'JH143' and tag == 'Exec':
-            command = element.get('Command', '')
+    """JH142 and JH143 in a project file, read as MSBuild reads it: the names of elements and attributes in any case, and a
+    document type declaration left out."""
+    elements, error = xml_elements(sf.text)
+    if error:
+        jh_checks._parse_failed(sf, error)
+    found = set()
+    for i, element in enumerate(elements):
+        if rule.id == 'JH143':
+            command = '\n'.join(element.attrs.get('command', ())) if element.name == 'exec' else ''
             if re.search(r'\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|DownloadString|DownloadFile)\b', command, re.I) and \
                     re.search(r'https?://', command, re.I):
-                out.append(_finding(sf, rule, match.start()))
+                found.add(i)
+        elif element.name in _PACKAGES and '*' in ''.join(element.attrs.get('version', ())):
+            found.add(i)
+        elif element.name == 'version' and '*' in element.text and element.inside >= 0 and \
+                elements[element.inside].name in _PACKAGES:
+            found.add(element.inside)
+    out, line, last = [], 1, 0
+    for i in sorted(found):
+        line += sf.text.count('\n', last, elements[i].at)
+        last = elements[i].at
+        out.append(make_finding(rule, sf, line, evidence=sanitize_text(sf.raw[line - 1], 200, True)))
     return out
 
 

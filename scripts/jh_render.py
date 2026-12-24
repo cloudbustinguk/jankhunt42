@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from jh_core import Finding, SEV_LABEL, SEV_WEIGHT, safe_text
+from jh_core import Finding, SEV_LABEL, SEV_WEIGHT, code_span, finished_markdown, safe_text
 import jh_score
 from jh_frameworks import OWASP_RISKS, owasp
 from jh_prompt import combined
@@ -270,7 +270,7 @@ def banner(subtitle: str, meta: str, color: Colors, width: int) -> List[str]:
 
 def _sample_paths(info: Dict[str, Any]) -> str:
     paths = info["paths"][:6]
-    names = ", ".join("`%s`" % safe_text(p).replace("`", "\\`") for p in paths)
+    names = ", ".join(code_span(p) for p in paths)
     return names + (", …" if info["count"] > len(paths) else "")
 
 
@@ -358,6 +358,13 @@ def import_lines(meta: Dict[str, object], path_width: Optional[int] = None) -> L
     return [_no_control(text) for text in jh_import.lines(summaries, path_width)] if isinstance(summaries, list) else []
 
 
+def stopped_text(stopped: Dict[str, Any]) -> str:
+    """Files on which a check stopped with an error, and what therefore did not run on them. A gate fails on these."""
+    rules = [safe_text(r) for r in stopped["rules"]]
+    return "%d file(s) made a check stop with an error, including %s; what did not run on them: %s" % (
+        stopped["count"], _sample_paths(stopped), ", ".join(rules[:12]) + (", …" if len(rules) > 12 else ""))
+
+
 def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
     """(label, sentence) for each thing the run held back (meta["set_aside"]), each with the switch that shows it.
     Shared by the Markdown and terminal reports so neither can be quieter than the other."""
@@ -390,11 +397,39 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
     if unparsed:
         out.append(("NOT PARSED", "%d supported file(s) could not be parsed, so their structured checks did not run, "
                     "including %s; fix the syntax and scan again" % (unparsed["count"], _sample_paths(unparsed))))
+    stopped = aside.get("checks_failed") or {}
+    if stopped:
+        out.append(("NOT CHECKED", stopped_text(stopped) + "; look at the file, and report the error"))
+    called = aside.get("secrets_called_examples") or {}
+    if called:
+        out.append(("NOT REPORTED", "%d value(s) that look like a secret stand on a line that calls them an example (example, sample, "
+                    "fake and the like) or are made up of plain words, including %s; that was not checked, so look at them"
+                    % (called["count"], _sample_paths(called))))
+    second = aside.get("second_reading_not_reported") or {}
+    if second:
+        checks = sorted((second.get("checks") or {}).items(), key=lambda x: (-x[1], x[0]))
+        out.append(("NOT REPORTED", "%d place(s) that a check finds only when it reads a whole statement at once, where such findings "
+                    "were wrong too often to report them (%s), including %s; look at them"
+                    % (second["count"], ", ".join("%s ×%d" % (safe_text(k), n) for k, n in checks[:8])
+                       + (", …" if len(checks) > 8 else ""), _sample_paths(second))))
+    unchecked = aside.get("files_not_checked_as_code") or {}
+    if unchecked:
+        names = sorted((unchecked.get("languages") or {}).items(), key=lambda x: (-x[1], x[0]))
+        out.append(("NOT CHECKED", "%d file(s) hold code that no code rule reads (%s), including %s: only the "
+                    "checks made on every file, such as the one for secrets, were run on them"
+                    % (unchecked["count"], ", ".join("%s ×%d" % (safe_text(k), n) for k, n in names[:8])
+                       + (", …" if len(names) > 8 else ""), _sample_paths(unchecked))))
     by_name = aside.get("files_by_name") or {}
     if by_name:
         out.append(("NOT READ", "set aside by name: %s" % "; ".join(
             "%d %s file(s), including %s" % (by_name[w]["count"], w, _sample_paths(by_name[w]))
             for w in ("lockfile", "minified", "generated", "installed plugin") if by_name.get(w))))
+    if not_text.get("binary_code"):
+        out.append(("NOT READ", "%d file(s) named like code hold binary data, including %s; look at what is in them"
+                    % (not_text["binary_code"]["count"], _sample_paths(not_text["binary_code"]))))
+    if not_text.get("lfs"):
+        out.append(("NOT READ", "%d file(s) are kept in Git LFS and only the pointers to them are here, including %s; fetch them (git "
+                    "lfs pull) and scan again" % (not_text["lfs"]["count"], _sample_paths(not_text["lfs"]))))
     plain = [(why, not_text[why]["count"]) for why in ("binary", "empty") if not_text.get(why)]
     if plain:
         out.append(("NOT READ", "%s not read as text" % " and ".join("%d %s file(s)" % (n, why) for why, n in plain)))
@@ -416,20 +451,20 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
         out.append(("RULES OFF", "%d rule(s) set aside by name and not run: %s%s"
                     % (len(rules), ", ".join(rules[:12]), ", …" if len(rules) > 12 else "")))
         for source, ids in sorted((ignored.get("by") or {}).items()):
-            note = "%d of them by %s" % (len(ids), safe_text(source).replace("`", "\\`"))
+            note = "%d of them by %s" % (len(ids), safe_text(source))
             if source == "--ignore-ci" and "ci_files_not_checked" in ignored:
                 note += ": %d CI file(s) read by no rule except the AI agent ones" % ignored["ci_files_not_checked"]
             out.append(("RULES OFF", note))
     if aside.get("config"):
         out.append(("CONFIG", "%s set aside %d finding(s). `--no-config` shows everything held by this config"
-                    % (safe_text(str(meta["config"])), aside["config"])))
+                    % (safe_text(meta.get("config") or "The configuration file"), aside["config"])))
     for origin, info in (aside.get("files_excluded") or {}).items():
         causes, actions = [], []
         if origin in ("--exclude", "both"):
             causes.append("`--exclude`")
             actions.append("remove the matching `--exclude`")
         if origin in ("config", "both"):
-            causes.append("`%s`" % safe_text(info["source"]).replace("`", "\\`"))
+            causes.append(code_span(info["source"]))
             actions.append("use `--no-config`")
         out.append(("NOT READ", "%d file(s) excluded by %s, including %s. To read them, %s."
                     % (info["count"], " and ".join(causes), _sample_paths(info), " and ".join(actions))))
@@ -437,14 +472,14 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
         out.append(("CAPPED", "%d finding(s) over the per-file or per-rule limit this run set; drop or raise "
                     "`--max-per-file-rule` / `--max-per-rule`" % aside["capped"]))
     for reason, info in sorted((aside.get("folders_not_read") or {}).items()):
-        paths = [safe_text(p) + "/" for p in info.get("paths") or []]
+        paths = [str(p) + "/" for p in info.get("paths") or []]
         out.append(("NOT READ", "%d %s folder(s): %s%s; scan a folder by its path to read it" % (
-            info.get("count", 0), reason, ", ".join("`%s`" % p for p in paths[:6]),
+            info.get("count", 0), reason, ", ".join(code_span(p) for p in paths[:6]),
             ", …" if info.get("count", 0) > 6 else "")))
     big = aside.get("files_too_large") or {}
     if big:
         out.append(("NOT READ", "%d file(s) over the %s-byte limit: %s%s; raise `--max-file-bytes`" % (
-            big.get("count", 0), big.get("limit_bytes"), ", ".join("`%s`" % safe_text(p) for p in (big.get("paths") or [])[:4]),
+            big.get("count", 0), big.get("limit_bytes"), ", ".join(code_span(p) for p in (big.get("paths") or [])[:4]),
             ", …" if big.get("count", 0) > 4 else "")))
     if aside.get("file_limit"):
         out.append(("NOT READ", "stopped at the %d-file limit, so later files were not read; raise `--max-files`"
@@ -466,7 +501,7 @@ def _scan_markdown_meta(result, meta: Dict[str, object], root: str,
             out.append("> ... %d more not read (every one is in the JSON report)" % (len(meta["archive_warnings"]) - 50))
     if meta.get("config"):
         out.append("")
-        out.append("_Config: `%s`_" % meta["config"])
+        out.append("_Config: %s_" % code_span(meta["config"]))
     aside = set_aside_lines(meta)
     if aside:
         out.append("")
@@ -483,7 +518,7 @@ def _scan_markdown_meta(result, meta: Dict[str, object], root: str,
         out.append("_Imported findings are not part of the Jank Score._")
     minified = meta.get("minified") or []
     if minified:
-        names = ", ".join("`%s`" % safe_text(p).replace("`", "\\`") for p in minified[:5])
+        names = ", ".join(code_span(p) for p in minified[:5])
         out.append("")
         out.append("_Minified bundles, read for secrets, hidden Unicode and agent hazards only (%d): %s%s_"
                    % (len(minified), names, ", …" if len(minified) > 5 else ""))
@@ -497,7 +532,7 @@ def _scan_markdown_meta(result, meta: Dict[str, object], root: str,
         out.append("| Rule | Title | Sites | Locations |")
         out.append("|---|---|---:|---|")
         for d in dupes[:20]:
-            locs = ", ".join("`%s:%d`" % (s["path"], s["line"]) for s in d["sites"][:6])
+            locs = ", ".join(code_span("%s:%d" % (s["path"], s["line"]), cell=True) for s in d["sites"][:6])
             if d["count"] > 6:
                 locs += ", …"
             out.append("| `%s` | %s | %d | %s |" % (d["rule"], d["title"], d["count"], locs))
@@ -565,13 +600,13 @@ def _scan_markdown_findings(findings: Sequence[Finding], max_findings: int) -> L
         for f in findings[:max_findings]:
             by_file.setdefault(f.path, []).append(f)
         for path, items in by_file.items():
-            out.append("### `%s`" % path)
+            out.append("### %s" % code_span(path))
             out.append("")
             for f in items:
-                out.append("- **[%s] %s · %s — %s** `%s:%d` · confidence %s"
-                           % (f.rule, f.severity.upper(), f.category, f.title, f.path, f.line, f.confidence))
+                out.append("- **[%s] %s · %s — %s** %s · confidence %s"
+                           % (f.rule, f.severity.upper(), f.category, f.title, code_span("%s:%d" % (f.path, f.line)), f.confidence))
                 if f.evidence:
-                    out.append("  - evidence: `%s`" % safe_text(f.evidence).replace("`", "\\`"))
+                    out.append("  - evidence: %s" % code_span(f.evidence))
                 if f.message:
                     out.append("  - why: %s" % f.message)
                 if f.fix:
@@ -595,7 +630,7 @@ def _scan_markdown_findings(findings: Sequence[Finding], max_findings: int) -> L
                 out.append("  <details><summary>where</summary>")
                 out.append("")
                 for f in fs[:max_findings]:
-                    out.append("  - `%s:%d`" % (safe_text(f.path).replace("`", "\\`"), f.line))
+                    out.append("  - %s" % code_span("%s:%d" % (f.path, f.line)))
                 if len(fs) > max_findings:
                     out.append("  - _and %d more; `--json` lists every one_" % (len(fs) - max_findings))
                 out.append("")
@@ -614,18 +649,19 @@ def scan_markdown(result, meta: Dict[str, object], max_findings: int = 300) -> s
     root = str(meta.get("root", "."))
     report = jh_score.compute(findings, result.loc)
     out: List[str] = ["# jankhunt42 scan", ""]
-    out.append("**Root:** `%s` · **Files:** %d · **LOC:** %d · **Findings:** %d · **Jank:** %d/100 (%s · %s) · policy **%s**"
-               % (root, result.files, result.loc, len(findings), report.score,
+    out.append("**Root:** %s · **Files:** %d · **LOC:** %d · **Findings:** %d · **Jank:** %d/100 (%s · %s) · policy **%s**"
+               % (code_span(root), result.files, result.loc, len(findings), report.score,
                   report.grade, report.label, report.policy))
     out.extend(_scan_markdown_meta(result, meta, root, report, findings))
     out.extend(_scan_markdown_findings(findings, max_findings))
+    text = finished_markdown(out)
     if findings:
         prompt = combined(findings)
         fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", prompt)), default=0))
-        out += ([""] if out[-1] else []) + ["## Fix with your coding agent", "",
+        text = "\n".join([text] + ([""] if out[-1] else []) + ["## Fix with your coding agent", "",
                 "Paste this into Claude Code, Cursor or Copilot (`jankhunt42 scan . --prompt` prints it alone):", "",
-                fence + "text", prompt, fence]
-    return "\n".join(out)
+                fence + "text", prompt, fence])
+    return text
 
 
 def _counts(findings: Sequence[Finding]) -> Dict[str, int]:

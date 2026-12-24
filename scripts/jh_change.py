@@ -322,7 +322,10 @@ def build(items: Sequence[Any], export: Any = None, export_trusted: bool = False
           default_branch: str = "main", repository: str = "") -> Dict[str, Any]:
     owners = codeowners(items)
     if export is not None:
-        gate, notes = from_export(export, default_branch)
+        try:
+            gate, notes = from_export(export, default_branch)
+        except (TypeError, ValueError, AttributeError, KeyError, OverflowError) as exc:
+            gate, notes = None, ["the branch rules could not be read: %s" % exc]
         source = "provider-verified" if export_trusted else "declared"
         cc = assess(gate, source if gate is not None else "unknown", owners, notes)
         cc["source"] = {"kind": "operator export" if export_trusted else "repository file", "label": export_label}

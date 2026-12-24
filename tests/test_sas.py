@@ -42,6 +42,7 @@ CASES = {
     # Codex's audits: any doubt keeps it critical
     "comment-token": ("o.installer.yaml", winget(RO, " # https://api.acme-tools.net/run?token=" + "Zq4Xw9Lr2Tb7Nm3Kc8Vf6Hj1Pd5Sg0Ya2"),
                       "critical", "credential-like"),
+    "comment": ("v.installer.yaml", winget(RO, " # the installer"), "critical", "credential-like"),
     "block-scalar": ("p.installer.yaml", "PackageIdentifier: Vendor.App\nPackageVersion: 1.0\nManifestVersion: 1.6.0\n"
                      "ManifestType: installer\nReleaseNotes: |\n  steps:\n    InstallerUrl: %s\n" % RO, "critical", "credential-like"),
     "block-at-installer-indent": ("u.installer.yaml", "PackageIdentifier: Vendor.App\nPackageVersion: 1.0\n"

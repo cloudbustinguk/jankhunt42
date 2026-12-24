@@ -11,13 +11,15 @@ import re
 import stat
 import subprocess
 import sys
+import warnings
+from array import array
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Container, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 TOOL = "jankhunt42"
-VERSION = "4.24.0"
+VERSION = "4.24.1"
 
 SEVERITIES = ("blocker", "critical", "major", "minor", "info")
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -89,6 +91,9 @@ class SourceFile:
     comments: List[str]
     loc: int
     fs_rel: str = ""                 # the name on disk, when the report shows an escaped form (rel)
+    git_line: Sequence[Tuple[int, int]] = ()     # its lines as git counts them (git_lines), when that differs
+    plain: bool = False              # the second reading (jh_layout): a line is a whole statement, and its neighbours are others
+    unread: str = ""                 # the error that kept its text from being made out: no check ran on it, which fails the gate
 
     @property
     def basename(self) -> str:
@@ -258,7 +263,7 @@ def is_mcp_config(rel: str, text: str = "") -> bool:
     posix = rel.replace(os.sep, "/")
     if any(_ends_with_path(posix, f) for f in MCP_CONFIG_FILES) or os.path.basename(posix).lower() == "mcp.json":
         return True
-    return posix.lower().endswith((".json", ".jsonc")) and '"mcpServers"' in text[:65536]
+    return posix.lower().endswith((".json", ".jsonc")) and '"mcpServers"' in text
 
 
 def detect_lang(path: str) -> str:
@@ -287,7 +292,7 @@ def detect_lang(path: str) -> str:
 def _looks_like_sandbox_policy(text: str) -> bool:
     """An OpenShell sandbox policy: schema version 1 with network_policies or
     filesystem/landlock sections at the top level."""
-    head = text[:200000]
+    head = text
     if head.lstrip().startswith("{"):
         return bool(re.search(r'"version"\s*:\s*1\b', head)
                     and re.search(r'"(?:network_policies|filesystem_policy|landlock)"\s*:', head))
@@ -302,9 +307,9 @@ def substrate_shape(text: str) -> Optional[str]:
     """An Agent Substrate manifest as `kubectl ate` reads it: an EgressPolicy
     (`rules:` of http, https or tlsPassthrough entries with hostnames) or an
     ActorTemplate (`containers:` with a Substrate-only field)."""
-    head = text[:200000]
-    if re.search(r"(?m)^rules\s*:", head) and re.search(r"(?m)^\s*hostnames\s*:", head) and \
-            re.search(r"(?m)^\s*-\s*(?:https?|tlsPassthrough|tls_passthrough)\s*:\s*$", head):
+    head = text
+    if re.search(r"(?m)^rules\s*:", head) and re.search(r"(?m)^[^\S\n]*hostnames\s*:", head) and \
+            re.search(r"(?m)^[^\S\n]*-\s*(?:https?|tlsPassthrough|tls_passthrough)\s*:\s*$", head):
         return "egress_policy"
     if re.search(r"(?m)^containers\s*:", head) and re.search(
             r"(?m)^(?:workerSelector|snapshotConfig|goldenEgressPolicy|golden_egress_policy|worker_selector)\s*:|"
@@ -398,17 +403,14 @@ def detect_kinds(rel: str, text: str, lang: str) -> Tuple[str, ...]:
 
 
 def _looks_like_k8s(text: str) -> bool:
-    head = text[:12000]
-    if not re.search(r"(?m)^\s*apiVersion\s*:", head):
-        return False
-    if not re.search(r"(?m)^\s*kind\s*:", head):
+    if not re.search(r"(?m)^[^\S\n]*[\"']?apiVersion[\"']?\s*:", text):
         return False
     return bool(re.search(
-        r"(?m)^\s*kind\s*:\s*(Pod|Deployment|StatefulSet|DaemonSet|Job|CronJob|"
+        r"(?m)^[^\S\n]*[\"']?kind[\"']?\s*:\s*[\"']?(Pod|Deployment|StatefulSet|DaemonSet|Job|CronJob|"
         r"Service|Ingress|ConfigMap|Secret|Role|ClusterRole|RoleBinding|"
         r"ClusterRoleBinding|ServiceAccount|NetworkPolicy|PersistentVolumeClaim|"
-        r"HorizontalPodAutoscaler|PodDisruptionBudget|CustomResourceDefinition)\s*$",
-        head,
+        r"HorizontalPodAutoscaler|PodDisruptionBudget|CustomResourceDefinition)[\"']?\s*(?:#.*)?$",
+        text,
     ))
 
 
@@ -494,33 +496,45 @@ def _blank(chars: List[str], start: int, end: int) -> None:
         chars[k] = " "
 
 
-_REGEX_PREV_RE = re.compile(r"(?:^|=>|[(,=:\[!&|?{;+\-*%~^]|\b(?:return|typeof|case|in|of|void|delete|throw|new|yield|await))\s*$")
+_REGEX_PREV_RE = re.compile(r"(?:^|=>|[(,=:\[!&|?{;+\-*%~^]|\b(?:return|typeof|case|in|of|void|delete|throw|new|yield|await|else|do))\s*$")
+
+
+@functools.lru_cache(maxsize=4)
+def _regex_closers(line: str) -> Sequence[int]:
+    """For each place of the line, the slash that closes a JS regex literal read from there (-1: none does). Worked out in
+    one pass from the right: reading on from every slash took time by the square of the line's length."""
+    n = len(line)
+    plain, in_class = array("i", [-1]) * (n + 2), array("i", [-1]) * (n + 2)
+    for k in range(n - 1, -1, -1):
+        c = line[k]
+        if c == "\\":
+            plain[k], in_class[k] = plain[k + 2], in_class[k + 2]
+        elif c == "[":
+            plain[k] = in_class[k] = in_class[k + 1]
+        elif c == "]":
+            plain[k] = in_class[k] = plain[k + 1]
+        else:
+            plain[k], in_class[k] = k if c == "/" else plain[k + 1], in_class[k + 1]
+    return plain
 
 
 def _regex_literal_end(line: str, i: int) -> Optional[int]:
     """The index after a JS regex literal starting at line[i] == "/", or None
     when the slash is division (after a name, a number or a closing bracket)
     or the literal does not close on this line."""
-    before = line[:i].rstrip()
-    if not _REGEX_PREV_RE.search(line[:i]) or before.endswith(("++", "--")):
-        return None                     # i++ / 2, </div>: division or a closing tag, not a regex
-    k, in_class, n = i + 1, False, len(line)
-    while k < n:
-        c = line[k]
-        if c == "\\":
-            k += 2
-            continue
-        if c == "[":
-            in_class = True
-        elif c == "]":
-            in_class = False
-        elif c == "/" and not in_class:
-            k += 1
-            while k < n and line[k].isalpha():
-                k += 1
-            return k
+    j = i
+    while j and line[j - 1].isspace():
+        j -= 1
+    before = line[max(0, j - 12):j]         # (as far back as the longest word of _REGEX_PREV_RE, and what it follows)
+    if before and (before.endswith(("++", "--")) or not _REGEX_PREV_RE.search(before)):
+        return None                         # i++ / 2, </div>: division or a closing tag, not a regex
+    k, n = _regex_closers(line)[i + 1], len(line)
+    if k < 0:
+        return None
+    k += 1
+    while k < n and line[k].isalpha():
         k += 1
-    return None
+    return k
 
 
 _PHP_OPEN = re.compile(r"<\?(?:php\b|=)", re.I)
@@ -1047,6 +1061,7 @@ def discover_files(
     seen: Dict[str, int] = {}             # resolved path -> its index in found
     overflow = [False]                    # an eligible file was left out by the file limit (explicit files count too)
     aliases: Dict[str, List[Tuple[Path, Path, bool]]] = {}   # resolved path -> each link spelling (base, git-ignored)
+    folder_links: List[Tuple[Path, Path, Path, bool]] = []   # each link to a folder of the project, and that folder
     pending_excludes: Dict[Path, str] = {}   # an overlapping target can still read the file
 
     def shown(path: Any) -> str:
@@ -1077,6 +1092,7 @@ def discover_files(
             if _quiet_is_dir(resolved):
                 if not_read is not None:             # a folder link inside the root: its target is read where it is
                     not_read.setdefault("dirs", {}).setdefault("linked folder (not followed)", []).append(shown(p))
+                folder_links.append((p, resolved, base, git_ignored))
                 return
         key = str(resolved)
         if key in seen:
@@ -1250,13 +1266,44 @@ def discover_files(
                 if not_read is not None:
                     count_path(not_read.setdefault("files_by_name", {}), why_name, shown(link))
                 continue
-            if _adds_role(link_rel, rep_rel):
+            if link_adds_role(link_rel, rep_rel):
                 if len(found) >= max_files:
                     overflow[0] = True
                     break
                 found.append(link)
                 if ignored_files is not None and link_ignored:   # read, and said to be git-ignored, in either order
                     ignored_files.add(link)
+
+    # and a file in a folder that a link names, where a tool opens that name: an agent's settings folder may be a link to any
+    # folder of the project (.claude -> config)
+    for base in {b for _, _, b, _ in folder_links}:
+        led: Dict[str, List[str]] = {}
+        ignored_links = set()
+        links = [(p, r, g) for p, r, b, g in folder_links if b == base]
+        links += [(p, Path(key), g) for key, spellings in aliases.items() for p, b, g in spellings if b == base]
+        for link, resolved, link_ignored in links:
+            link_rel, place = link.relative_to(base).as_posix(), os.path.relpath(str(resolved), str(base)).replace(os.sep, "/")
+            if not place.startswith("../"):
+                led.setdefault("" if place == "." else place, []).append(link_rel)
+                if link_ignored:
+                    ignored_links.add(link_rel)
+        have, names = set(found), LinkNames(led)
+        for key in list(seen):
+            rel = os.path.relpath(key, str(base)).replace(os.sep, "/")
+            for name in names.of(rel) if not rel.startswith("../") else ():
+                path = base / name
+                if path in have or not read_by_link_too(name, rel, ()) or matches(name, excludes) or matches(name, config_excludes) \
+                        or tree_skip_reason(name, lambda marker: (base / marker).is_file()) or skipped_file_reason(Path(name)):
+                    continue
+                if len(found) >= max_files:
+                    overflow[0] = True
+                    break
+                found.append(path)
+                if ignored_files is not None and any(name == g or name.startswith(g + "/") for g in ignored_links):
+                    ignored_files.add(path)
+        if names.cut and not_read is not None:
+            not_read.setdefault("dirs", {}).setdefault("behind more links than are followed", []).append(
+                shown((base / names.cut).parent))
 
     if not_read is not None:
         for path, origin in pending_excludes.items():
@@ -1282,7 +1329,73 @@ _PLAIN_LANGS = {"text", ""}
 RULE_FILE_GLOBS: Set[str] = set()                # every loaded rule's `files` patterns (set by jh_rules)
 
 
-def _adds_role(link_rel: str, real_rel: str) -> bool:
+MAX_LINK_NAMES = 50000                           # names tried in one run for the files that links lead to
+
+
+class LinkNames:
+    """The other names files have by links to them or to a folder they lie in, over other links too. `led`: a place -> the links
+    that lead to it ("" for the top folder). `cut` is the first file of which not every name was tried: a repository can hold
+    links in circles, and thousands to one folder. Of the links to folders only those count that a folder tools open by its
+    name comes from, itself or through others, and those in `also`."""
+
+    def __init__(self, led: Dict[str, List[str]], also: Container[str] = ()) -> None:
+        self.left, self.cut = MAX_LINK_NAMES, ""
+        leads = {link: place for place, links in led.items() for link in links}
+        within: Dict[str, List[str]] = {}
+        for link in leads:
+            at = link.rfind("/")
+            while at > 0:
+                within.setdefault(link[:at], []).append(link)
+                at = link.rfind("/", 0, at)
+            within.setdefault("", []).append(link)
+        pending = [link for link in leads if link in also or not ALLOWED_HIDDEN_DIRS.isdisjoint(link.split("/"))]
+        kept = set(pending)
+        while pending:
+            for link in within.pop(leads[pending.pop()], ()):       # a link inside a folder that a kept one leads to
+                if link not in kept:
+                    kept.add(link)
+                    pending.append(link)
+        self.led = {place: [link for link in links if link in kept] for place, links in led.items()} if kept else {}
+
+    def of(self, rel: str) -> List[str]:
+        out: Set[str] = {rel}
+        new: List[Tuple[str, Tuple[str, ...]]] = [(rel, ())]        # a name, and the links it is by: none counts twice
+        most = min(200, self.left)               # (one file does not use up what is left for the others)
+        while new and self.led:
+            found: List[Tuple[str, Tuple[str, ...]]] = []
+            for name, by in new:
+                at = len(name)
+                while at >= 0:                   # the file, each folder it lies in, and the top folder
+                    rest = name[at:] if at else "/" + name
+                    for link in self.led.get(name[:at], ()):
+                        if link in by or link + rest in out:
+                            continue
+                        if len(out) > most:
+                            self.cut = self.cut or rel
+                            self.left -= most
+                            return sorted(out - {rel})
+                        out.add(link + rest)
+                        found.append((link + rest, by + (link,)))
+                    at = name.rfind("/", 0, at) if at > 0 and "/" in name[:at] else 0 if at > 0 else -1
+            new = found
+        self.left -= len(out) - 1
+        return sorted(out - {rel})
+
+
+def read_by_link_too(name: str, rel: str, links: Container[str]) -> bool:
+    """Whether a file is read under a name that links give it as well. A link to a file is a name of its own. A link to a folder
+    makes something else only of what a tool opens in a folder of that name (.claude, .github): settings, workflows and the
+    instructions an agent reads. The programs beside them are what they were, and are read once."""
+    if name in links:
+        return link_adds_role(name, rel)
+    if ALLOWED_HIDDEN_DIRS.isdisjoint(name.split("/")[:-1]):
+        return False
+    more = _path_kinds(name) - _path_kinds(rel)
+    return bool(more & {"agent_config", "mcp_config", "ci", "github_actions", "dependabot"}) or \
+        "agent_context" in more and os.path.splitext(name)[1].lower() in (".md", ".mdc", ".mdx", ".txt", "")
+
+
+def link_adds_role(link_rel: str, real_rel: str) -> bool:
     """True when a link's own name classifies the file in a way its real name does not: a kind (where agents, CI and
     MCP clients look for it) or a language whose checks the real name would not run."""
     if _path_kinds(link_rel) - _path_kinds(real_rel):
@@ -1409,17 +1522,65 @@ def fs_bytes(shown: str) -> bytes:
     return bytes(out)
 
 
-def source_from_text(rel: str, abspath: str, text: str) -> Optional[SourceFile]:
+# What ends a line besides a line feed, to the tools that read each kind of file: a bare carriage return, and in C# and
+# YAML the next-line, line-separator and paragraph-separator characters too. A comment ends there, and what follows it
+# is live, so such a break is one here as well. The kinds not listed (shell, Dockerfile, make, Go, Rust, Ruby, Perl ...)
+# read a bare carriage return as part of the line. JavaScript also ends a line at a line or paragraph separator, but not
+# inside a string, so there only the comment ends at it (_COMMENT_ENDS). Several carriage returns before a line feed end one
+# line together with it: nothing stands between them, and git counts one.
+_BARE_CR = re.compile("(?<!\r)\r+(?![\r\n])")
+_BARE_CR_OR_SEPARATOR = re.compile("(?<!\r)\r+(?![\r\n])|[\x85\u2028\u2029]")
+_LINE_ENDS = dict.fromkeys(("python", "js", "ts", "vue", "svelte", "html", "css", "xml", "java", "kotlin", "scala",
+                            "groovy", "swift", "dart", "php", "c", "cpp", "sql", "lua", "powershell", "fsharp", "vb",
+                            "json", "ini", "env", "markdown", "text"), _BARE_CR)
+_LINE_ENDS.update(csharp=_BARE_CR_OR_SEPARATOR, yaml=_BARE_CR_OR_SEPARATOR)
+
+
+def _as_feeds(m: "re.Match[str]") -> str:
+    return "\n" * len(m.group())
+
+
+def line_ends(text: str, lang: str) -> str:
+    """The text with every line end its language knows written as a line feed (a carriage return before one stays)."""
+    ends = _LINE_ENDS.get(lang)
+    return ends.sub(_as_feeds, text) if ends is not None and ends.search(text) else text
+
+
+def git_lines(text: str, lang: str, codec: str = "utf-8") -> List[Tuple[int, int]]:
+    """The first and the last line each line of the file has as git counts lines, by the line feeds among its bytes:
+    empty when the two counts agree, as they do unless a carriage return or a separator ends a line, or the text is not
+    in UTF-8 (in UTF-16 half of another character can be the byte of a line feed)."""
+    ends = _LINE_ENDS.get(lang)
+    if codec == "utf-8" and (ends is None or not ends.search(text)):
+        return []
+    out: List[Tuple[int, int]] = []
+    at, lines = 1, text.split("\n")
+    for n, line in enumerate(lines, 1):
+        if n < len(lines):                      # those belong to the line feed after them
+            line = line.rstrip("\r")
+        for piece in ends.sub(_as_feeds, line).split("\n") if ends is not None else [line]:
+            last = at + (piece.encode(codec, "surrogatepass").count(b"\n") if codec != "utf-8" else 0)
+            out.append((at, last))
+            at = last
+        at += 1
+    return out if any(pair != (n, n) for n, pair in enumerate(out, 1)) else []
+
+
+def source_from_text(rel: str, abspath: str, text: str, codec: str = "utf-8") -> Optional[SourceFile]:
     """Build a SourceFile from text that may come from the working tree or git.
 
     Kept separate from load_source() so review mode can scan the exact tree or
     index revision that the diff describes.
     """
+    if text.startswith("\ufeff"):           # a byte-order mark is not part of the text: it hid the first line's start
+        text = text[1:]
     if not text or "\x00" in text[:8192]:
         return None
     fs_rel = rel.replace(os.sep, "/")
     rel = display_path(fs_rel)
     lang = detect_lang(rel)
+    by_git = git_lines(text, lang, codec)
+    text = line_ends(text, lang)
     kinds = detect_kinds(rel, text, lang)
     code, nocomment, comments = sanitize(text, lang)
     raw_lines = text.split("\n")
@@ -1427,13 +1588,262 @@ def source_from_text(rel: str, abspath: str, text: str) -> Optional[SourceFile]:
     return SourceFile(
         rel=rel, abspath=abspath, lang=lang, kinds=kinds, text=text,
         raw=raw_lines, code=code, nocomment=nocomment, comments=comments, loc=loc,
-        fs_rel=fs_rel if fs_rel != rel else "",
+        fs_rel=fs_rel if fs_rel != rel else "", git_line=by_git,
     )
+
+
+class XmlElement(NamedTuple):
+    name: str                           # in lower case and without a prefix, as every name here
+    attrs: Dict[str, List[str]]         # every value under a name: two that differ in case are two attributes
+    text: str                           # its own text, not that of the elements in it
+    at: int                             # where its tag begins in the file's text
+    inside: int                         # the index of the element it stands in, -1 for the outermost one
+
+
+_XML_BEFORE_RE = re.compile(r"(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.S)
+_XML_DOCTYPE_RE = re.compile(r"""<!DOCTYPE(?:[^\[\]"'<>]|"[^"]*"|'[^']*')*(?:\[(?:[^\]"'<]|"[^"]*"|'[^']*'|<!--.*?-->|<\?.*?\?>|"""
+                             r"""<(?!!--|\?))*\]\s*)?>""", re.S)
+
+
+def xml_elements(text: str) -> Tuple[List[XmlElement], Optional[Exception]]:
+    """The elements of an XML file, in the order in which they begin, and the error that ends the reading of a text that is no
+    XML (None for a file read to its end). A document type declaration is cut out first, as .NET leaves it out: no entity is
+    ever declared, so none is expanded and nothing is fetched."""
+    from xml.parsers import expat
+    before = _XML_BEFORE_RE.match(text)
+    doctype = _XML_DOCTYPE_RE.match(text, before.end() if before else 0)
+    if doctype:
+        text = text[:doctype.start()] + re.sub(r"[^\n]", " ", doctype.group()) + text[doctype.end():]
+    data = text.encode("utf-8", "replace")
+    plain = len(data) == len(text)
+    parser = expat.ParserCreate("utf-8")
+    parser.buffer_text = True
+    found: List[Tuple[str, Dict[str, List[str]], List[str], int, int]] = []
+    open_: List[int] = []
+    place = [0, 0]                      # a byte of the data, and the character of the text that it begins
+
+    def begin(name: str, attrs: Dict[str, str]) -> None:
+        at = parser.CurrentByteIndex
+        if not plain:
+            place[:] = at, place[1] + len(data[place[0]:at].decode("utf-8", "replace"))
+            at = place[1]
+        values: Dict[str, List[str]] = {}
+        for key, value in attrs.items():
+            values.setdefault(key.rpartition(":")[2].lower(), []).append(value)
+        found.append((name.rpartition(":")[2].lower(), values, [], at, open_[-1] if open_ else -1))
+        open_.append(len(found) - 1)
+
+    def declared(*_: Any) -> None:
+        raise ValueError("a document type declaration that is not read")
+
+    parser.StartElementHandler = begin
+    parser.EndElementHandler = lambda _: open_.pop()
+    parser.CharacterDataHandler = lambda piece: found[open_[-1]][2].append(piece)
+    parser.StartDoctypeDeclHandler = parser.EntityDeclHandler = declared
+    error: Optional[Exception] = None
+    try:
+        parser.Parse(data, True)
+    except (expat.ExpatError, ValueError) as exc:
+        error = exc
+    return [XmlElement(name, attrs, "".join(pieces), at, inside) for name, attrs, pieces, at, inside in found], error
 
 
 # Text in UTF-16 or UTF-32 carries NUL bytes, so its byte-order mark is read before the binary check
 _TEXT_BOMS = ((b"\xff\xfe\x00\x00", "utf-32"), (b"\x00\x00\xfe\xff", "utf-32"), (b"\xff\xfe", "utf-16"),
               (b"\xfe\xff", "utf-16"))
+
+
+_TEXT_BYTES = bytes(range(32, 127)) + b"\t\n\f\r"
+_HIGH_BYTES = bytes(range(128, 256))
+_NOT_CODE = frozenset(("text", "markdown", "css", "xml", "json", "toml", "ini", "config", "env", "yaml", "html"))
+
+
+def is_lfs_pointer(rel: str, raw: bytes) -> bool:
+    """Is this program or settings file only the pointer git keeps for a file whose text is in Git LFS? No scan sees that
+    text here. (Pictures, models and data are the usual content of LFS: no rule reads those.)"""
+    return len(raw) < 2048 and detect_lang(rel) not in ("text", "markdown", "css", "xml", "html") and bool(_LFS_RE.fullmatch(raw))
+
+
+def is_code_name(rel: str) -> bool:
+    """Does the file's name say that it is a program (or a part of one) in a language this tool knows?"""
+    return detect_lang(rel) not in _NOT_CODE
+
+
+def decode_text(raw: bytes) -> Tuple[Optional[str], str]:
+    """A file's bytes as text (None for a binary file) and the encoding they are in."""
+    for bom, codec in _TEXT_BOMS:
+        if raw.startswith(bom):
+            try:
+                return raw.decode(codec), codec + ("-le" if bom[:1] == b"\xff" else "-be")
+            except UnicodeDecodeError:
+                break
+    if b"\x00" in raw[:8192]:
+        return None, ""
+    return raw.decode("utf-8", "replace"), "utf-8"
+
+
+_CODING_RE = re.compile(rb"[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+_ONLY_COMMENT_RE = re.compile(rb"[ \t\f]*(?:#|\Z)")
+_FIRST_LINES_RE = re.compile(rb"\r\n?|\n")
+_IGNORE_RE = re.compile(r"jankhunt(?:42)?:\s*ignore(?:-file)?\s+[A-Za-z0-9_, -]+")
+# what git keeps of a file that is stored in Git LFS: its hash and its size
+_LFS_RE = re.compile(rb"version https://git-lfs\.github\.com/spec/v1\r?\n(?:ext-[^\n]{0,300}\n)*oid sha256:[0-9a-f]{64}\r?\nsize [0-9]+\r?\n?")
+# names newer versions of Python know: what a scan reads does not depend on the version it runs with
+_NEWER_NAMES = {**dict.fromkeys(("cp01140", "csibm01140", "ebcdic_us_37_euro", "ibm01140"), "cp1140"),
+                **dict.fromkeys(("cp00858", "csibm00858", "ibm00858", "pc_multilingual_850_euro"), "cp858"),
+                **dict.fromkeys(("874", "ms874", "windows_874"), "cp874"), "windows_31j": "cp932", "cseuckr": "euc_kr",
+                "iso_8859_8_i": "iso8859_8", "iso_8859_8_e": "iso8859_8"}
+# Ruby's encodings in which the second byte of a letter can be a sign of the program (a backslash, a quote): the codec that
+# shows the letters, and which bytes Ruby takes for one, whether the codec knows that letter or not
+_RUBY_LETTERS = {
+    **dict.fromkeys(("sjis", "shift_jis", "cp932", "windows-31j", "cswindows31j", "pck", "macjapanese", "macjapan", "sjis-docomo",
+                     "sjis-kddi", "sjis-softbank"), ("cp932", "[\x81-\x9f\xe0-\xfc][\x40-\x7e\x80-\xfc]")),
+    **dict.fromkeys(("big5", "cp950", "cp951", "big5-hkscs", "big5-uao"), ("big5hkscs", "[\xa1-\xfe][\x40-\x7e\xa1-\xfe]")),
+    **dict.fromkeys(("gbk", "cp936"), ("gbk", "[\x81-\xfe][\x40-\x7e\x80-\xfe]")),
+    "cp949": ("cp949", "[\x81-\xfe][\x41-\x5a\x61-\x7a\x81-\xfe]"),
+    "gb18030": ("gb18030", "[\x81-\xfe](?:[\x40-\x7e\x80-\xfe]|[0-9][\x81-\xfe][0-9])")}
+# the parts of a Ruby comment that sets something: -*- name: value; name: "value" -*-, or one name: value and nothing else
+_RUBY_MARK = b"-*-"
+_RUBY_SET_NAME_RE = re.compile(rb"""[\s'":;]*([^\s'":;]*)\s*""")
+_RUBY_SET_VALUE_RE = re.compile(rb""":\s*(?:"((?:[^"\\]|\\.)*)"?|([^";\s]*))""", re.S)
+_RUBY_SET_END_RE = re.compile(rb"[;\s]*")
+# any other comment: the first "coding" with a sign or a blank behind it
+_RUBY_CODING_RE = re.compile(rb"(?i)coding(?:[=:]\s*([-\w]*)|\s+(?:[=:](?s:.)\s*([-\w]*))?)")
+
+
+def _python_encoding(raw: bytes) -> str:
+    if b"coding" not in raw or raw.startswith(b"\xef\xbb\xbf"):
+        return ""
+    first = _FIRST_LINES_RE.split(raw, 2)[:2]
+    said = _CODING_RE.match(first[0])
+    if said is None and len(first) > 1 and _ONLY_COMMENT_RE.match(first[0]):
+        said = _CODING_RE.match(first[1])
+    return said.group(1).decode("ascii").lower().replace("-", "_") if said else ""
+
+
+def _ruby_set_encoding(comment: bytes) -> Optional[bytes]:
+    """The encoding a Ruby comment sets, None for a comment that is no list of settings."""
+    marks = comment.split(_RUBY_MARK, 2)
+    if len(comment) <= 7 or len(marks) == 2:
+        return None
+    text, said, at = marks[1] if len(marks) > 2 else comment, b"", 0
+    while at < len(text):
+        name = _RUBY_SET_NAME_RE.match(text, at)
+        value = _RUBY_SET_VALUE_RE.match(text, name.end()) if name else None
+        if name is None or name.end() == len(text):
+            break
+        at = name.end()
+        if value is not None:
+            at = value.end()
+            if name.group(1).lower() in (b"coding", b"encoding"):
+                said = value.group(1) or value.group(2) or b""
+            at = _RUBY_SET_END_RE.match(text, at).end() if len(marks) > 2 else at + len(text[at:]) - len(text[at:].lstrip())
+        if len(marks) < 3 and (value is None or at < len(text)):
+            return None
+    return said
+
+
+def _ruby_encoding(raw: bytes) -> str:
+    """Ruby looks in the first line, in the second only behind "#!", takes capitals and blanks before the sign, and drops the
+    line end Emacs adds to a name."""
+    first = raw[3 if raw.startswith(b"\xef\xbb\xbf") else 0:].split(b"\n", 2)
+    line = ((first[1] if len(first) > 1 else b"") if first[0].startswith(b"#!") else first[0]).lstrip()
+    if not line.startswith(b"#"):
+        return ""
+    said = _ruby_set_encoding(line[1:])
+    if said is None:
+        loose = _RUBY_CODING_RE.search(line, 1)
+        said = (loose.group(1) or loose.group(2) or b"") if loose else b""
+    return re.sub(r"(?<=.)-(?:unix|dos|mac)\Z", "", said.decode("latin-1").lower())
+
+
+def declared_encoding(rel: str, raw: bytes) -> str:
+    """The encoding the first lines of a Python or Ruby file declare (# coding: shift_jis), "" for none."""
+    lang = detect_lang(rel)
+    return _python_encoding(raw) if lang == "python" else _ruby_encoding(raw) if lang == "ruby" else ""
+
+
+def _ruby_text(raw: bytes, name: str) -> Optional[str]:
+    """The text of a Ruby program in the encoding it declares, None for one this Python cannot show or Ruby does not take."""
+    raw = raw[3 if raw.startswith(b"\xef\xbb\xbf") else 0:]
+    if name not in _RUBY_LETTERS:
+        text = _decoded(raw, name.replace("-", "_"))        # its letters may be shown, and no sign of the program may change
+        return text if text and text.encode("ascii", "ignore") == raw.translate(None, _HIGH_BYTES) else None
+    codec, letters = _RUBY_LETTERS[name]
+
+    def letter(m: "re.Match[str]") -> str:
+        text = m.group().encode("latin-1").decode(codec, "replace")
+        return text if len(text) == 1 and text > "\x7f" and text.isprintable() else "\ufffd"
+    return re.sub(letters + "|[\x80-\xff]", letter, raw.decode("latin-1"))
+
+
+def _decoded(raw: bytes, name: str) -> Optional[str]:
+    if name == "punycode" and len(raw) - raw.rfind(b"-") > 20000:
+        raise ValueError("more than 20,000 letters in punycode")        # the time to read it grows with their square
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return raw.decode(_NEWER_NAMES.get(name, name))
+    except (LookupError, ValueError, TypeError, AttributeError, OverflowError):
+        return None                                         # the language refuses the file, or knows an encoding this one does not
+
+
+def declared_text(rel: str, raw: bytes) -> Optional[str]:
+    """The text of a program in the encoding it declares, None when that is no other text than its bytes show in UTF-8. The
+    language reads the file by it, and the bytes can show other words: in UTF-7 and unicode_escape a call is no word at all, in
+    Shift JIS the second byte of a letter can be a backslash."""
+    name = declared_encoding(rel, raw)
+    if not name or name in ("utf_8", "utf8", "utf-8"):
+        return None
+    shown = raw.decode("utf-8", "replace")
+    if name.replace("-", "_") in ("latin_1", "latin1", "iso_8859_1", "iso8859_1") and "\ufffd" not in shown:
+        return None                                         # written in UTF-8 whatever it says: no byte of it is another sign
+    text = _ruby_text(raw, name) if detect_lang(rel) == "ruby" else _decoded(raw, name)
+    return text if text != shown else None
+
+
+def _source_as_declared(rel: str, abspath: str, raw: bytes, text: str) -> Optional[SourceFile]:
+    sf = source_from_text(rel, abspath, text)
+    if sf is None:
+        return None
+    name, lines = declared_encoding(rel, raw), raw.split(b"\n")
+    if detect_lang(rel) != "ruby" and \
+            [line.decode(_NEWER_NAMES.get(name, name), "replace").replace("\x00", " ") for line in lines] != text.split("\n"):
+        sf.git_line = [(1, len(lines))] * len(sf.raw)       # a line feed written in letters: any line of the file may hold it
+    for n, comment in enumerate(sf.comments):               # an ignore comment counts where the file's bytes show it
+        first, last = sf.git_line[n] if sf.git_line else (n + 1, n + 1)
+        said = _IGNORE_RE.search(comment)
+        if said and (first != last or said.group().encode("utf-8") not in lines[first - 1]):
+            sf.comments[n] = _IGNORE_RE.sub("", comment)
+    return sf
+
+
+def text_from_bytes(rel: str, raw: bytes) -> Tuple[Optional[str], str]:
+    """The text a file's bytes hold (None for a binary file), and the encoding they are in, "" for one the file declares."""
+    declared = declared_text(rel, raw)
+    if declared is not None:
+        return declared.replace("\x00", " "), ""
+    text, codec = decode_text(raw)
+    if text is None and is_code_name(rel):
+        # a program may hold a null byte (JavaScript and PHP take one in a comment): what reads as text is read as text
+        head = raw[:8192]
+        if len(head.translate(None, _TEXT_BYTES)) * 4 < len(head):
+            text, codec = raw.decode("utf-8", "replace"), "utf-8"
+    return text.replace("\x00", " ") if text else text, codec
+
+
+def source_from_bytes(rel: str, abspath: str, raw: bytes) -> Optional[SourceFile]:
+    """A SourceFile from a file's bytes, wherever they come from: the disk, git's index or a commit. One odd file stops no
+    scan: when an error keeps its text from being made out, that is said (SourceFile.unread)."""
+    try:
+        text, codec = text_from_bytes(rel, raw)
+        if not text:
+            return None
+        return source_from_text(rel, abspath, text, codec) if codec else _source_as_declared(rel, abspath, raw, text)
+    except Exception as exc:
+        fs_rel = rel.replace(os.sep, "/")
+        return SourceFile(display_path(fs_rel), abspath, "text", (), "", [""], [""], [""], [""], 0, fs_rel=fs_rel,
+                          unread="%s: %s" % (type(exc).__name__, safe_text(exc)))
 
 
 def load_source(path: Path, root: Path) -> Optional[SourceFile]:
@@ -1442,35 +1852,32 @@ def load_source(path: Path, root: Path) -> Optional[SourceFile]:
 
 def load_source_why(path: Path, root: Path) -> Tuple[Optional[SourceFile], Optional[str]]:
     """The file as a SourceFile, or None and why it was not read: "unreadable" (permission or another read
-    error), "binary" or "empty"."""
+    error), "binary", "binary_code" (a program's name), "empty" or "lfs" (only a pointer to it is here)."""
     try:
         raw_bytes = path.read_bytes()
     except OSError:
         return None, "unreadable"
-    text = None
-    for bom, codec in _TEXT_BOMS:
-        if raw_bytes.startswith(bom):
-            try:
-                text = raw_bytes.decode(codec)
-            except UnicodeDecodeError:
-                text = None
-            break
-    if text is None:
-        if b"\x00" in raw_bytes[:8192]:
-            return None, "binary"
-        try:
-            text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            text = raw_bytes.decode("utf-8", "replace")
-    if not text:
+    if decode_text(raw_bytes)[0] in ("", "\ufeff"):
         return None, "empty"
     rel = os.path.relpath(str(path), str(root)).replace(os.sep, "/")
-    return source_from_text(rel, str(path), text), None
+    if is_lfs_pointer(rel, raw_bytes):
+        return None, "lfs"
+    sf = source_from_bytes(rel, str(path), raw_bytes)
+    return sf, None if sf is not None else "binary_code" if is_code_name(rel) else "binary"
 
 
 # ---------------------------------------------------------------------------
 # Misc helpers
 # ---------------------------------------------------------------------------
+
+_PORT_RE = re.compile(r"0*([0-9]{1,5})")
+
+
+def port_number(text: object) -> Optional[int]:
+    """The port a text gives in digits, None when it gives none from 1 to 65535."""
+    m = _PORT_RE.fullmatch(str(text or ""))
+    return int(m.group(1)) if m and 0 < int(m.group(1)) < 65536 else None
+
 
 # wider than JH101's detection on purpose: prefixed names (AWS_SECRET_ACCESS_KEY) and quoted keys
 # ("db_password": ...) are redacted whatever the value looks like. A name has at most MAX_NAME_PARTS parts before
@@ -1533,7 +1940,7 @@ _TOKEN_RES = [
     re.compile(r"(?<![\w-])[0-9a-f]{32}-us\d{1,2}\b"),
     re.compile(r"https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+"),
     # any JWT: a service-role key is a credential, and an anon key gains nothing from being shown
-    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+"),
+    re.compile(r"\beyJ(?:[A-Za-z0-9_-]{10,2000}|(?:(?!\beyJ)[A-Za-z0-9_-]){10,})\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+"),
 ]
 # The token formats JH101 reports, as it reports them. A token is reported wherever it stands, also against another
 # letter, a digit or an underscore (fooAKIA..., xghp_..., ghp_..._old) and with a '-' as its last character, where
@@ -1567,7 +1974,7 @@ REPORTED_TOKEN_SHAPES = (
     r"\bPMAK-[a-fA-F0-9]{24}-[a-fA-F0-9]{34}\b",
     r"(?:(?<=/bot)|(?<![\w:/.-]))\d{6,12}:AA[A-Za-z0-9_-]{33}(?![\w-])",
     r"https://hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{20,}",
-    r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+    r"\beyJ(?:[A-Za-z0-9_-]{10,2000}|(?:(?!\beyJ)[A-Za-z0-9_-]){10,})\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
 )
 _REPORTED_TOKEN_RES = [re.compile(shape) for shape in REPORTED_TOKEN_SHAPES]
 # the password inside a connection string or DSN: Password=...; or Pwd=...;
@@ -1617,7 +2024,7 @@ _AUTH_HEADER_RE = re.compile(r"(?i)\bAuthorization:\s*(?:[A-Za-z][\w-]{1,20}\s+)
 # the word _AUTH_HEADER_RE takes as the scheme: a token when it reads as one (Authorization: TOKEN required)
 _AUTH_SCHEME_WORD_RE = re.compile(r"(?i)\bAuthorization:\s*([A-Za-z][\w-]{1,20})\s+(?=[\w.~+/=-]{8,}(?:[\s\"'`\\]|$))")
 # a literal Authorization value ({Authorization: "Bearer ..."}), whole; not "Bearer " + token, not a placeholder
-_AUTH_VALUE_RE = re.compile(r"(?i)\bAuthorization[\"']?\s*\]?\s*[:=,]\s*(?=[\"'](?:[A-Za-z][\w-]{1,20}\s+)?[^\s\"']{8,}[\"'])")
+_AUTH_VALUE_RE = re.compile(r"(?i)\bAuthorization[\"']?\s*(?:\]\s*)?[:=,]\s*(?=[\"'](?:[A-Za-z][\w-]{1,20}\s+)?[^\s\"']{8,}[\"'])")
 class _Found:
     """One value a finder located, read the way a pattern's match is: span(1) is where it lies."""
     __slots__ = ("_span",)
@@ -2913,13 +3320,20 @@ def redact_secrets(text: str, data: bool = False, marked: bool = True) -> str:
 
 
 def _evidence_of(sf: SourceFile, line: int, ev: Optional[str], own_line: bool) -> str:
-    """A finding's evidence with its secrets masked. When the evidence is the source line itself and the file is a
-    data file, a `value:` line is also read with the `name:` line above it (a Kubernetes container's environment)."""
+    """A finding's evidence as it is shown, with its secrets masked. When the evidence is the source line itself and the
+    file is a data file, a `value:` line is also read with the `name:` line above it (a Kubernetes container's
+    environment)."""
     data = sf.lang in DATA_LANGS
-    masked = redact_secrets(ev or "", data)
-    if data and own_line and 1 < line <= len(sf.raw):
-        masked = mask_value_under_name(masked, sf.raw[line - 2])
-    return masked
+    return _shown(ev or "", data, sf.raw[line - 2] if data and own_line and 1 < line <= len(sf.raw) else None)
+
+
+@functools.lru_cache(maxsize=16)
+def _shown(ev: str, data: bool, above: Optional[str]) -> str:
+    """(Remembered, because a minified program is one line with hundreds of findings, and each would mask all of it.)"""
+    masked = redact_secrets(ev, data)
+    if above is not None:
+        masked = mask_value_under_name(masked, above)
+    return trim(visible_text(masked), 200)
 
 
 def make_finding(
@@ -2948,8 +3362,8 @@ def make_finding(
         end_line=end_line,
         # every rule: a line can hold a secret, and in a data file an unquoted value is a literal
         # evidence a rule copied from the source line is that line: a pattern rule's
-        evidence=trim(visible_text(_evidence_of(sf, line, ev, evidence is None or (
-            0 < line <= len(sf.raw) and evidence == sf.raw[line - 1].strip()))), 200),
+        evidence=_evidence_of(sf, line, ev, evidence is None or (
+            0 < line <= len(sf.raw) and evidence == sf.raw[line - 1].strip())),
         # a message built by a check can quote the repository (a path, a host, a name): the same rule as evidence
         message=redact_secrets(message) if message else rule.message,
         fix=rule.fix,
@@ -2963,6 +3377,20 @@ def cut(text: object, limit: int) -> str:
     """Repository text shortened for a message or evidence: secrets are removed first, because a token cut short
     is no longer recognised as one and its first characters would be shown."""
     return redact_secrets(str(text))[:limit]
+
+
+MAX_NESTING = 200        # levels in a JSON file handed over with an option, or in an agent's settings
+
+
+def nested_too_deep(value: object) -> bool:
+    """Whether a JSON value goes deeper than MAX_NESTING. Python can read more levels than it can write again, and how
+    many depends on its version and on the machine's stack."""
+    level = [value]
+    for _ in range(MAX_NESTING):
+        level = [x for v in level if isinstance(v, (dict, list)) for x in (v.values() if isinstance(v, dict) else v)]
+        if not level:
+            return False
+    return any(isinstance(v, (dict, list)) for v in level)
 
 
 def _redact_tree(value: object, depth: int = 0) -> object:
@@ -3008,6 +3436,63 @@ def safe_text(text: object) -> str:
     Each unsafe character becomes U+FFFD so its presence stays visible.
     """
     return _UNSAFE_CHARS_RE.sub("\ufffd", str(text))
+
+
+def code_span(text: object, cell: bool = False) -> str:
+    """Text of the scanned folder as Markdown code. The fence is longer than any run of backticks in the text, so the
+    text cannot end it (a backslash before a backtick does not help: in code it is a character like any other). In a
+    table's cell a pipe is escaped, whatever backslashes stand before it."""
+    text = safe_text(text).replace("\n", "\ufffd")
+    if cell:
+        text = _CELL_PIPE_RE.sub(lambda m: m.group()[:-1] + ("\\|" if len(m.group()) % 2 else "\\\\|"), text)
+    fence = "`" * (max((len(run) for run in _TICKS_RE.findall(text)), default=0) + 1)
+    pad = " " if not text.strip() or text[0] in "` " or text[-1] in "` " else ""
+    return fence + pad + text + pad + fence
+
+
+_CELL_PIPE_RE = re.compile(r"\\*\|")
+_TICKS_RE = re.compile("`+")
+_MD_TOKEN_RE = re.compile(r"\\[!-/:-@\[-`{-~]|`+|<(?=[A-Za-z/!?])|\](?=[(\[:])", re.ASCII)
+_OWN_MARKDOWN = frozenset(("  <details><summary>where</summary>", "  </details>"))
+
+
+def _literal_markdown(text: str) -> str:
+    """One line of Markdown (or one cell of a table) with every tag and link outside a code span shown as text."""
+    out, at = [], 0
+    while True:
+        m = _MD_TOKEN_RE.search(text, at)
+        if m is None:
+            return "".join(out) + text[at:]
+        out.append(text[at:m.start()])
+        token, at = m.group(), m.end()
+        if token[0] == "`":
+            closing = next((c for c in _TICKS_RE.finditer(text, at) if len(c.group()) == len(token)), None)
+            if closing is None:                  # it would pair with a backtick further down
+                out.append("\\`" * len(token))
+            else:
+                out.append(text[m.start():closing.end()])
+                at = closing.end()
+        else:
+            out.append({"<": "&lt;", "]": "]\\"}.get(token, token))
+
+
+def finished_markdown(lines: Iterable[str]) -> str:
+    """The lines of a report as one Markdown text. The reports use no link and no tag of their own but the two lines
+    named above, so each one outside a code span came from the scanned folder (the name of a file, a branch or a
+    server): it is shown as text. A line break inside a line came from there too."""
+    out = []
+    for line in lines:
+        line = safe_text(line).replace("\n", "\ufffd")
+        if line in _OWN_MARKDOWN:
+            out.append(line)
+        elif line.startswith("|"):
+            out.append("".join(_literal_markdown(part) if i % 2 == 0 else part for i, part in enumerate(_CELL_END_RE.split(line))))
+        else:
+            out.append(_literal_markdown(line))
+    return "\n".join(out)
+
+
+_CELL_END_RE = re.compile(r"((?<!\\)(?:\\\\)*\|)")
 
 
 def trim(text: str, width: int = 160) -> str:

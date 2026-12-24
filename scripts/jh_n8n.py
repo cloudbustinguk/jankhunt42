@@ -704,7 +704,7 @@ def _segments(value, always=False):
     a SQL query, which the database nodes resolve themselves."""
     if not isinstance(value, str) or not (always or value.startswith('=')):
         return []
-    return [m.group(1) for m in _EXPR.finditer(value)]
+    return [m.group(1) for m in _EXPR.finditer(value, 0, value.rfind('}}') + 2)]
 
 
 def _whole(value):

@@ -134,7 +134,7 @@ def _parse_raw(path: str, contents: Optional[str] = None) -> Tuple[Optional[dict
                 return tomllib.loads(contents), None
             with open(path, "rb") as fh:
                 return tomllib.load(fh), None
-        except (OSError, tomllib.TOMLDecodeError, RecursionError) as exc:  # type: ignore[attr-defined]
+        except (OSError, ValueError, RecursionError) as exc:        # ValueError: no TOML, or no UTF-8
             return None, "could not parse %s: %s" % (path, exc)
     try:
         if contents is not None:
@@ -199,6 +199,10 @@ def load_config(path: Optional[str], contents: Optional[str] = None) -> Config:
         cfg.fail_on = _severity(raw["fail_on"], "fail_on", cfg)
     passport = raw.get("passport", {})
     if isinstance(passport, dict):
+        for key, shape, said in (("owners", list, "a list of names"), ("assets", list, "a list of tables"), ("operations", dict, "a table")):
+            if passport.get(key) is not None and not isinstance(passport[key], shape):
+                cfg.warnings.append("passport.%s: expected %s; ignored" % (key, said))
+                passport = {k: v for k, v in passport.items() if k != key}
         cfg.passport = passport
     else:
         cfg.warnings.append("passport: expected a table")
@@ -216,7 +220,8 @@ def load_config_for_root(root: str, explicit_path: Optional[str] = None,
 
 def emit_warnings(cfg: Config) -> None:
     for w in cfg.warnings:
-        print("jankhunt42: config: %s" % w, file=sys.stderr)
+        from jh_core import safe_text
+        print(safe_text("jankhunt42: config: %s" % w), file=sys.stderr)
 
 
 def apply_to_findings(cfg: Config, findings: Sequence) -> List:
