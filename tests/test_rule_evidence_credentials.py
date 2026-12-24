@@ -210,12 +210,17 @@ class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
 
     def test_a_long_line_of_urls_with_an_empty_user_that_ends_in_a_placeholder_word_is_read_in_time(self):
         """Each password holds a digit, and the line ends in a placeholder word: the word was looked for from every
-        scheme:// to the end of the line."""
-        line = 'x = "' + "redis://:abc1ef@" * 20000 + 'test"\n'
-        start = time.monotonic()
-        scan({"app.py": line}, {"JH101"})
-        took = time.monotonic() - start
-        self.assertLess(took, 5.0, "took %.1fs" % took)
+        scheme:// to the end of the line. How long a line takes is up to the machine; four times the line may take about
+        four times as long, and took sixteen times."""
+        def took(count):
+            line = 'x = "' + "redis://:abc1ef@" * count + 'test"\n'
+            start = time.process_time()
+            scan({"app.py": line}, {"JH101"})
+            return time.process_time() - start
+
+        took(100)                               # (the rules are made ready in the first scan)
+        short, long = min(took(5000) for _ in range(3)), min(took(20000) for _ in range(2))
+        self.assertLess(long, 8 * short, "took %.1fs, and a quarter of it %.1fs" % (long, short))
 
     def test_a_placeholder_word_in_an_address(self):
         """In the password it says that this is none, and an example host makes the whole address one. The name of a

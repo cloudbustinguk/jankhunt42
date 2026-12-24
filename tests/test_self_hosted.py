@@ -11,6 +11,8 @@ import tempfile
 import unittest
 
 from _util import run_cli
+import jh_checks
+from jh_core import source_from_text
 
 DEFAULT_KEY = "sk-" + "1234"
 
@@ -101,6 +103,12 @@ class LiteLLM(unittest.TestCase):
         }, "JH163")
         self.assertEqual(sorted((f["path"], f["line"]) for f in found),
                          [("compose.yaml", 4), ("k8s/litellm.yaml", 10), ("litellm/config.yaml", 2)])
+
+    def test_a_text_under_a_bar_is_the_value_of_its_key(self):
+        text = "a: >-\n  b\n  c\nd:\n  e: |\n    f\n\n      g\nh: 1\n"
+        self.assertEqual(list(jh_checks._yaml_entries(source_from_text("a.yaml", "a.yaml", text))),
+                         [(1, "a", "b c", None, None), (4, "d", "", None, None), (5, "e", "f\n\n  g\n", "d", None),
+                          (9, "h", "1", None, None)])
 
     def test_only_the_default_value_under_the_real_key(self):
         for text in ("general_settings:\n  master_key: %s.abcd\n" % DEFAULT_KEY,
