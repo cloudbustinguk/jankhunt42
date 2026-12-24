@@ -39,7 +39,7 @@ import jh_rule2
 import jh_yaml
 from jh_core import (TOOL, VERSION, run_git, display_path, tree_skip_reason, DEFAULT_SKIP_DIRS, discover_files, is_mcp_config, is_test_path, port_number, text_from_bytes,
                      code_span, finished_markdown, safe_text, sanitize, detect_lang, _is_skipped_file, git_inputs_unsafe, url_user_info_end,
-                     redact_secrets)
+                     nested_too_deep, redact_secrets)
 
 
 # ---------------------------------------------------------------------------
@@ -2610,9 +2610,20 @@ def _unknowns(g: G.Graph, ctx: Ctx) -> List[Dict[str, Any]]:
     return out
 
 
-def load_json_file(path: str) -> Dict[str, Any]:
+def load_json(path: str) -> Any:
+    """The JSON file a user hands over; one nested too deep to be written again is refused."""
     with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
+        try:
+            data = json.load(fh)
+        except RecursionError:
+            raise ValueError("nested too deep") from None
+    if nested_too_deep(data):
+        raise ValueError("nested too deep")
+    return data
+
+
+def load_json_file(path: str) -> Dict[str, Any]:
+    data = load_json(path)
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     return data

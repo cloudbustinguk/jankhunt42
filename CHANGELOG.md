@@ -52,7 +52,8 @@ with what it does not cover, is in [references/releases/4.24.1.md](references/re
 ### Fixed
 
 - One file no longer stops a scan: a carriage return on its own, a settings file that is not UTF-8, a value of a type
-  nobody expects, deep nesting and a number too large to read each ended a command with an error. A check that stops
+  nobody expects, deep nesting (brackets in YAML, an agent's settings) and a number too large to read each ended a
+  command with an error. A check that stops
   with an error on a file is now named in the report, the other checks go on, and `--fail-on` fails.
 - A file of 60 KB could hold a scan up for 25 seconds and more. The patterns behind it now take time in proportion to
   the file.
@@ -63,8 +64,10 @@ with what it does not cover, is in [references/releases/4.24.1.md](references/re
   Changed).
 - A configuration written another way is read the same: YAML with quotes, brackets or references, JSON with escapes or
   comments, TOML with inline tables, Terraform blocks on one line or with quoted keys, Dockerfile commands over several
-  lines, and `export`, spaces and quotes in `.env`. Project files (`.csproj`, NuGet, Power Platform) and agent settings
-  are read as their own tools read them, and one that cannot be read is named in the report.
+  lines, and `export`, spaces and quotes in `.env`. A text under `|` or `>` in YAML is read whole: each line was cut at
+  a `#`, so a workflow's prompt such as `Fix issue #12: ${{ github.event.comment.body }}` was not seen (`JH708`).
+  Project files (`.csproj`, NuGet, Power Platform) and agent settings are read as their own tools read them, and one
+  that cannot be read is named in the report.
 - A damaged zip no longer stops a scan, and flows or apps in a zip that were not read are named.
 - `JH428` reads the workflow of the same job, before or after `secrets: inherit`, and knows `$/` as this repository. It
   could name the workflow of the job above, and call one of the same repository foreign.
@@ -93,8 +96,8 @@ file does to code in another. The full list is in the release document.
 
 ### Measured
 
-On the 2,475 repositories of the release measurement, 4,427 findings are new, 1.5% on top of what 4.24.0 reported. They
-stand in 382 repositories, and one repository holds 1,371 of them. 51 findings are gone and 91 have another rating; every
+On the 2,475 repositories of the release measurement, 4,428 findings are new, 1.5% on top of what 4.24.0 reported. They
+stand in 383 repositories, and one repository holds 1,371 of them. 51 findings are gone and 91 have another rating; every
 one of these was read against the code. 430 more places are named and not reported. On 3,176 further repositories that no
 earlier version was measured on, 634 findings are new, 26 are gone, 8 have another rating, and 97 places are named. A
 sample from each check and file language of what is new was read against the code by frontier AI models; where too much

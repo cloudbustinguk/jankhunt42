@@ -208,6 +208,53 @@ class OddValues(unittest.TestCase):
                     found |= {(name, f.rule) for f in result.findings}
         self.assertLessEqual({(".claude/settings.json", "JH704"), (".cursor/hooks.json", "JH704"), (".vscode/tasks.json", "JH704"), (".cursor/sandbox.json", "JH709")}, found)
 
+    def test_brackets_nested_very_deep_in_yaml(self):
+        """Python can call itself about a thousand times. What is nested deeper than anyone writes stays text, and the rest of
+        the file is read."""
+        workflow = ("on: issue_comment\njobs:\n  a:\n    runs-on: x\n    env: %s\n    steps:\n      - uses: anthropics/claude-code-action@v1\n"
+                    "        with:\n          prompt: do ${{ github.event.comment.body }}\n")
+        compose = "services:\n  web:\n    command: %s\n    image: a:1\n    network_mode: host\n"
+        for opened, closed in (("[", "]"), ("{a: ", "}"), ("[{a: ", "}]")):
+            for name, text, rule in (("docker-compose.yml", compose, "JH425"), (".github/workflows/a.yml", workflow, "JH708")):
+                for levels in (70, 1500):
+                    with self.subTest(opened=opened, name=name, levels=levels):
+                        self.write(name, text % (opened * levels + "1" + closed * levels))
+                        reports = {}
+                        for command in ("scan", "map", "passport"):
+                            options = ("--min-severity", "info") if command == "scan" else ()
+                            status, out, err = self.run_(command, self.root, "--json", *options)
+                            self.assertEqual((command, status, err), (command, 0, ""))
+                            reports[command] = json.loads(out)
+                        self.assertIn((rule, name), [(f["rule"], f["path"]) for f in reports["scan"]["findings"]])
+                        self.assertFalse({"checks_failed", "files_not_parsed"} & {k for k, v in reports["scan"]["set_aside"].items() if v})
+                        self.assertEqual(reports["map"]["coverage"]["parse_failures"], [])
+                        self.assertEqual(reports["map"]["coverage"]["files_inspected"], 2)
+                        os.unlink(os.path.join(self.root, name))
+
+    def test_a_file_handed_over_that_is_nested_very_deep(self):
+        """Python 3.12 reads ten thousand levels and writes one thousand; how many 3.14 reads depends on the stack."""
+        self.assertFalse(jh_core.nested_too_deep(json.loads("[" * jh_core.MAX_NESTING + "]" * jh_core.MAX_NESTING)))
+        self.assertTrue(jh_core.nested_too_deep(json.loads('{"a": ' * 201 + "1" + "}" * 201)))
+        status, out, _ = self.run_("passport", self.root, "--json")
+        self.assertEqual(status, 0)
+        stored = json.loads(out)
+        for levels in (jh_core.MAX_NESTING + 1, 5000, 100000):
+            for opened, closed in (("[", "]"), ('{"a": ', "}")):
+                def deep(value, key):
+                    return json.dumps(dict(value, **{key: "@"})).replace('"@"', opened * levels + "1" + closed * levels)
+                given = {name: self.write("given/%s.json" % name, text) for name, text in (
+                    ("passport", deep(stored, "scan_id")), ("acceptance", deep({"schema": 1}, "policy_hash")),
+                    ("inventory", deep(INVENTORY, "x")), ("rules", deep(BRANCH_RULES, "x")))}
+                for args in (("passport", "--compare", given["passport"], "--against", given["passport"], "--json"),
+                             ("passport", self.root, "--json", "--acceptance", given["acceptance"]),
+                             ("passport", self.root, "--json", "--inventory", given["inventory"]),
+                             ("map", self.root, "--json", "--inventory", given["inventory"]),
+                             ("passport", self.root, "--json", "--branch-rules", given["rules"])):
+                    with self.subTest(levels=levels, opened=opened, args=[a for a in args if a.startswith("--")]):
+                        status, out, err = self.run_(*args)
+                        self.assertEqual((status, out), (2, ""))
+                        self.assertIn("nested too deep", err)
+
     def test_a_configuration_that_is_no_text(self):
         for data in (b"\xff\xfe\x00rules", b"[rules]\nJH103 = \xe9\n", b"\x00"):
             for name in (".jankhunt42.toml", ".jankhunt42.json"):

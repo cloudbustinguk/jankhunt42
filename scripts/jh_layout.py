@@ -1066,8 +1066,10 @@ class Plain:
     they are, and place() and extent() lead back to the file. `lines` belong to a file that was written anew before `text`
     was made of it: where each line of `sf` stands in the file."""
 
-    def __init__(self, first: SourceFile, sf: SourceFile, text: Optional[_Text], lines: Optional[List[Line]] = None) -> None:
+    def __init__(self, first: SourceFile, sf: SourceFile, text: Optional[_Text], lines: Optional[List[Line]] = None,
+                 cut: bool = False) -> None:
         self._text, self._lines, self._first = text, lines, first
+        self.cut = cut                          # something was left out
         self._levels: Dict[int, _Levels] = {}
         self._gaps: Dict[int, List[Tuple[int, int]]] = {}
         self._file = _line_starts("\n".join(sf.raw)) if text else []
@@ -1170,10 +1172,39 @@ def _written_anew(sf: SourceFile, lines: List[Line]) -> SourceFile:
     return replace(sf, kinds=kinds, text=text, raw=text.split("\n"), code=code, nocomment=nocomment, comments=comments)
 
 
+_YAML_KEY_RE = re.compile(r"[ -]*(?![ -])(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'|[^\s\"'][^:]*(?::(?!\s)[^:]*)*):(?=\s|\Z)")
+_YAML_TEXT_RE = re.compile(r"(?:\A|[:-])[ ]+[|>][-+0-9]*[ ]*\Z|\A[|>][-+0-9]*[ ]*\Z")
+
+
+def _entry_ends(raw: str) -> Set[int]:
+    """The line ends of a YAML file that no command goes on over: behind them another entry begins, or a text."""
+    lines = raw.split("\n")
+    leads = [len(line) - len(line.lstrip(" ")) if line.strip() else -1 for line in lines]
+    follows, after = [-1] * len(lines), -1                      # how far in the next line with something on it stands
+    for i in range(len(lines) - 1, -1, -1):
+        follows[i] = after
+        after = leads[i] if leads[i] >= 0 else after
+    ends: Set[int] = set()
+    at, base, in_text = 0, -1, False                            # base: how far in the entry stands that the line belongs to
+    for line, lead, follow in zip(lines, leads, follows):
+        at += len(line) + 1
+        if lead >= 0 and not (in_text and lead > base):
+            base = len(line) - len(line.lstrip("- ")) if _YAML_KEY_RE.match(line) else lead
+            in_text = _YAML_TEXT_RE.search(line) is not None
+            if in_text:
+                ends.add(at - 1)
+        if follow <= base:
+            ends.add(at - 1)
+    return ends
+
+
 def _in_steps(text: _Text, sf: SourceFile, held: Sequence[Tuple[int, int]]) -> _Text:
     """The layout, step by step; what stands between the places of `held` stays as it is written."""
     for step in (_spelled, _laid, _named):
         edits = step(text, sf.lang)
+        if sf.lang == "yaml" and any("\n" in text.kept[e[0]:e[1]] for e in edits):
+            ends = _entry_ends(text.raw)
+            edits = [e for e in edits if not any(text.kept[i] == "\n" and i in ends for i in range(e[0], e[1]))]
         if held:
             edits = [e for e in edits if _nearest(held, text.back(e[0])) < 0 and _nearest(held, text.back(max(e[0], e[1] - 1))) < 0]
         if edits:
@@ -1305,8 +1336,9 @@ def _nearest(spans: Sequence[Tuple[int, int]], at: int) -> int:
 def plain(first: SourceFile, sf: SourceFile) -> Optional[Plain]:
     """`sf` in the plain layout, or None when that shows the rules nothing `first` does not. (`sf` is `first` with all of its
     code in view: jh_allcode.with_all_code.)"""
-    write = {"yaml": plain_yaml, "toml": plain_toml}.get(sf.lang)
-    lines = (write(sf.text) or None) if write else None         # (a file of remarks only has no line)
+    cut: List[bool] = []
+    lines = plain_yaml(sf.text, cut) if sf.lang == "yaml" else plain_toml(sf.text) if sf.lang == "toml" else None
+    lines = lines or None                                       # (a file of remarks only has no line)
     if lines is not None:
         sf = _written_anew(sf, lines)
     text = _Text(sf) if sf.lang in LANGS else None
@@ -1319,4 +1351,4 @@ def plain(first: SourceFile, sf: SourceFile) -> Optional[Plain]:
             text = None
     if text is None and sf is first:
         return None
-    return Plain(first, sf, text, lines)
+    return Plain(first, sf, text, lines, bool(cut))

@@ -17,6 +17,7 @@ from _util import CLI
 
 import jh_checks
 import jh_core
+import jh_layout
 import jh_render
 import jh_rules
 
@@ -256,6 +257,77 @@ class AnEncodingAFileDeclares(unittest.TestCase):
             result = jh_rules.scan_sources([source])
         self.assertEqual(result.set_aside["checks_failed"], {"count": 1, "paths": ["a.py"], "rules": ["every check"]})
         self.assertIn("a.py", err.getvalue())
+
+
+class BesideOtherContent(unittest.TestCase):
+    """What else a YAML file holds takes nothing from the report: each finding stays, or the report names the file."""
+    BODY = "${{ github.event.comment.body }}"
+    # (`on: &e` is seen through by the second reading only)
+    WORKFLOW = ("on: &e issue_comment\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: anthropics/claude-code-action@v1\n"
+                "        with:\n          prompt: %s\n")
+
+    def scan(self, text):
+        result = jh_rules.scan_sources([jh_core.source_from_text(".github/workflows/a.yml", "/r/.github/workflows/a.yml", text)])
+        return {f.rule for f in result.findings}, {k for k, v in result.set_aside.items() if v}
+
+    def test_lists_and_nesting(self):
+        chain = "a0: &a0 {b: 1}\n" + "".join("a%d: &a%d {b: *a%d}\n" % (i, i, i - 1) for i in range(1, 60))
+        for name, more in (("a list of lists", "x: [[a, b], [c, d]]\n"), ("a quoted key", "x:\n  - 'a: b': 1\n    c: 2\n"),
+                           ("a line of dashes", "x: |\n  a\n  ---\n  b\n"), ("a tab", "x: |\n  a\n  \tb\n"),
+                           ("lists", "x: " + "[" * 70 + "1" + "]" * 70 + "\n"), ("mappings", "x: " + "{a: " * 70 + "1" + "}" * 70 + "\n"),
+                           ("a column", "x:\n" + "".join(" " * i + "a:\n" for i in range(1, 70)) + " " * 70 + "b: 1\n"),
+                           ("dashes", "x:\n" + "".join(" " * (2 * i) + "- a:\n" for i in range(1, 70)) + " " * 140 + "b: 1\n"), ("aliases", chain)):
+            for text in (more + self.WORKFLOW % ("do " + self.BODY), self.WORKFLOW % ("do " + self.BODY) + more):
+                with self.subTest(name=name, first=text.startswith(more)):
+                    found, aside = self.scan(text)
+                    self.assertIn("JH708", found)
+                    self.assertEqual(aside, set())
+
+    def test_a_line_end_that_joins_commands_joins_no_entries(self):
+        """A backslash, a bar or && at the end of a value or of a text: the entry below is none of its command."""
+        for value in ("C:\\dir\\", "a &&", "a |", "'a |'", "|\n          x y |", "|\n          a b \\", "|\n          | a | b |\n          | c | d |",
+                      "|\n          | a | b\n          c: d"):
+            step = "      - run: %s\n        uses: anthropics/claude-code-action@v1\n" % value
+            for text in (self.WORKFLOW.replace("      - uses: anthropics/claude-code-action@v1\n", step) % ("do " + self.BODY),
+                         "x: %s\n" % value.replace(" " * 10, "  ") + self.WORKFLOW % ("do " + self.BODY)):
+                with self.subTest(value=value, text=text[:30]):
+                    found, aside = self.scan(text)
+                    self.assertIn("JH708", found)
+                    self.assertEqual(aside, set())
+        joined = "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          curl https://a.example/x.sh %s\n            | sh\n"
+        self.assertTrue({"JH111"} <= self.scan(joined % "\\")[0], "a command over two lines is still one")
+
+    def test_a_comment_in_a_script_is_no_command(self):
+        text = ("on: issue_comment\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          # %s\n          %s\n"
+                "        env:\n          B: " + self.BODY + "\n")
+        self.assertNotIn("JH708", self.scan(text % ("claude -p x", "echo a"))[0])
+        result = jh_rules.scan_sources([jh_core.source_from_text(".github/workflows/a.yml", "a.yml", text % ("ask", "claude -p x"))])
+        self.assertEqual([f.line for f in result.findings if f.rule == "JH708"], [8])
+
+    def test_aliases_that_stand_for_too_much(self):
+        """What the file itself says is still read, and the report says that something was left out."""
+        for more in ("a0: &a0 {b: 1}\n" + "".join("a%d: &a%d {b: *a%d}\n" % (i, i, i - 1) for i in range(1, 200)),
+                     "a0: &a0 [x, x, x]\n" + "".join("a%d: &a%d [*a%d, *a%d, *a%d]\n" % (i, i, i - 1, i - 1, i - 1) for i in range(1, 30)),
+                     "a0: &a0 {b0: 1}\n" + "".join("a%d: &a%d\n  <<: *a%d\n  b%d: 1\n" % (i, i, i - 1, i) for i in range(1, 64)),
+                     "a0: &a0 {b0: 1}\n" + "".join("a%d: &a%d\n  <<: *a%d\n  b%d: 1\n" % (i, i, i - 1, i) for i in range(1, 200))):
+            with self.subTest(more=more[:60]), contextlib.redirect_stderr(io.StringIO()):
+                found, aside = self.scan(more + self.WORKFLOW % ("do " + self.BODY))
+                self.assertIn("JH708", found)
+                self.assertEqual(aside, {"checks_failed"})
+
+    def test_a_second_reading_no_check_can_read_is_named(self):
+        with mock.patch.object(jh_layout, "plain_yaml", lambda text, cut=None: [("anthropics/claude-code-action", 0, 1), ("b: 1", 0, 1)]):
+            self.assertEqual(self.scan(self.WORKFLOW % ("do " + self.BODY))[1], {"files_not_parsed"})
+
+    def test_a_hash_sign_in_a_text(self):
+        for prompt in ("|\n            Look at issue #12: %s", "|\n            # Task\n            ## %s", ">-\n            a\n            # b %s",
+                       "|2-\n             x\n            # %s"):
+            for event in ("&e issue_comment", "issue_comment"):
+                with self.subTest(prompt=prompt, event=event):
+                    text = (self.WORKFLOW % (prompt % self.BODY)).replace("&e issue_comment", event)
+                    self.assertIn("JH708", self.scan(text)[0])
+                    # and a remark beside a text is one still
+                    self.assertNotIn("JH708", self.scan(text.replace(self.BODY, "b\n          # " + self.BODY))[0])
 
 
 class FilesThatLookUnreadable(unittest.TestCase):

@@ -879,8 +879,7 @@ def _load_branch_rules(path: str) -> object:
     try:
         if os.path.getsize(path) > 20_000_000:
             raise ValueError("larger than 20 MB")
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = jh_map.load_json(path)
     except (OSError, ValueError) as exc:
         raise ValueError("cannot read branch rules %s: %s" % (path, exc))
     if not isinstance(data, (dict, list)):

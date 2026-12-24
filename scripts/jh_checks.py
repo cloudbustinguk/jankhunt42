@@ -3253,13 +3253,14 @@ def gh_agent_prompt(sf: SourceFile, rule: Rule) -> List[Finding]:
                 continue
             uses = str(step.get("uses") or "")
             run = str(step.get("run") or "")
-            ai = uses.split("@")[0].lower() in _AI_ACTIONS or bool(_AI_CLI_RE.search(run))
+            commands = "\n".join(line for line in run.split("\n") if not line.lstrip().startswith("#"))
+            ai = uses.split("@")[0].lower() in _AI_ACTIONS or bool(_AI_CLI_RE.search(commands))
             if not ai:
                 continue
             fed = str(step.get("with") or "") + str(step.get("env") or "") + run + job_env
             if not _GH_UNTRUSTED_ANY.search(fed):
                 continue
-            anchor = uses or run.split("\n", 1)[0]
+            anchor = uses or commands.split("\n", 1)[0]
             line_no = _line_matching(sf, re.escape(anchor[:60])) if anchor else 1
             out.append(make_finding(
                 rule, sf, line_no, severity=rule.severity if privileged else "major",

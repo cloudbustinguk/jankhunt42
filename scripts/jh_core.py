@@ -3379,6 +3379,20 @@ def cut(text: object, limit: int) -> str:
     return redact_secrets(str(text))[:limit]
 
 
+MAX_NESTING = 200        # levels in a JSON file handed over with an option, or in an agent's settings
+
+
+def nested_too_deep(value: object) -> bool:
+    """Whether a JSON value goes deeper than MAX_NESTING. Python can read more levels than it can write again, and how
+    many depends on its version and on the machine's stack."""
+    level = [value]
+    for _ in range(MAX_NESTING):
+        level = [x for v in level if isinstance(v, (dict, list)) for x in (v.values() if isinstance(v, dict) else v)]
+        if not level:
+            return False
+    return any(isinstance(v, (dict, list)) for v in level)
+
+
 def _redact_tree(value: object, depth: int = 0) -> object:
     """A finding's extra data with every string redacted, keys included (a job or server name is repository text).
     A set becomes a list; what lies deeper than six levels is kept as its masked text."""

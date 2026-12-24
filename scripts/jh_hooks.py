@@ -25,7 +25,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from jh_core import git_inputs_unsafe, link_inside, run_git, sev_at_least, skipped_dir_reason
+from jh_core import git_inputs_unsafe, link_inside, nested_too_deep, run_git, sev_at_least, skipped_dir_reason
 
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jankhunt42")
 START_BUDGET = 2500                      # characters of briefing; agents cap session context at 10,000
@@ -732,6 +732,9 @@ def install(args: Any) -> int:
             return 2
         if not isinstance(settings, dict):
             print("jankhunt42 hook install: %s does not hold a JSON object; not changed" % target, file=sys.stderr)
+            return 2
+        if nested_too_deep(settings):               # it could not be written again
+            print("jankhunt42 hook install: %s is nested too deep; not changed" % target, file=sys.stderr)
             return 2
     try:
         changed = _merge(settings, entries)

@@ -1730,6 +1730,8 @@ def _readings(sources: Sequence[SourceFile], failed: Callable[[str, str, Excepti
         except Exception as exc:                # the first reading stands, and the report names the file
             failed(sf.rel, SECOND_READING, exc)
             continue
+        if again is not None and again.cut:
+            failed(sf.rel, SECOND_READING, ValueError("its aliases stand for more text than is written out"))
         if again is not None and again.news:
             past = (dict(jh_checks.BOUND_DROPPED), {k: list(v) for k, v in jh_checks.BOUND_DROPPED_AT.items()},
                     dict(jh_checks.PARSE_FAILURES))
@@ -1737,6 +1739,8 @@ def _readings(sources: Sequence[SourceFile], failed: Callable[[str, str, Excepti
             yield again.source, again
             if sf.rel not in jh_checks.PARSE_FAILURES:      # written plainly, each check could read it
                 past[2].pop(sf.rel, None)
+            else:                                           # a check could not read it so: the report names the file
+                past[2].setdefault(sf.rel, jh_checks.PARSE_FAILURES[sf.rel])
             # what a check counts for the whole file, it has counted in the first reading
             for counts, before in zip((jh_checks.BOUND_DROPPED, jh_checks.BOUND_DROPPED_AT, jh_checks.PARSE_FAILURES), past):
                 counts.clear()

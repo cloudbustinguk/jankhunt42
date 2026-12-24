@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import bisect
 import re
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-DEPTH = 80                                      # deeper than this a part is kept as the text it is
+import jh_yaml
+
+DEPTH = jh_yaml.MAX_DEPTH - 4                   # deeper than this a part is kept as the text it is: the checks must be able to read the rest
 Line = Tuple[str, int, int]                     # the text, and where what it says begins and ends in the file
 
 
@@ -625,12 +627,24 @@ def _shown(c: str) -> str:
 _FIRST = {name: i for i, name in enumerate(("apiVersion", "kind", "name", "id", "uses"))}
 
 
+_WORD_RE = re.compile(r"\S+\Z")
+
+
+def _in_text(line: str) -> str:
+    """A line of a text as jh_yaml can read it: that takes a tab in front for a fault and `---` for the end of the document."""
+    rest = line.lstrip()
+    return "# ---" if rest.rstrip() == "---" else " " * (len(line) - len(rest)) + rest
+
+
 class _Writer:
     def __init__(self, text: str) -> None:
         self.lines: List[Line] = []
         self.open: List[int] = []
         # what a name stands for is written wherever it is used: to a limit, so that a few names cannot make millions of lines
         self.left = 3 * len(text) + 100000
+        self.seen: Set[int] = set()
+        self.again = 0                          # inside how many nodes that are written once more
+        self.cut = False                        # something was left out
 
     def key(self, node: _Node) -> str:
         if node.kind == "s" and "\n" not in node.value and node.value:
@@ -641,17 +655,30 @@ class _Writer:
     def write(self, node: _Node, indent: int, head: str, at: int, name: str = "") -> None:
         """`head` (a key with its colon, or a dash) and what belongs to it; `name` is the key, or that of the list."""
         pad = " " * indent
-        self.left -= indent + len(head) + (len(node.value) if node.kind in "so" else 0) + 8
-        if id(node) in self.open or len(self.open) > 4 * DEPTH or self.left < 0:
+        again = id(node) in self.seen
+        if again or self.again:
+            self.left -= indent + len(head) + (len(node.value) if node.kind in "so" else 0) + 8
+            if id(node) in self.open or self.left < 0:
+                self.cut = True
+                self.lines.append((pad + head, at, max(at, node.end)))
+                return
+        if len(self.open) > DEPTH:
+            self.cut = True
             self.lines.append((pad + head, at, max(at, node.end)))
             return
-        if node.kind == "s" and node.starts is None:
+        self.seen.add(id(node))
+        self.again += again
+        self.write_out(node, indent, pad, head, at, name)
+        self.again -= again
+
+    def write_out(self, node: _Node, indent: int, pad: str, head: str, at: int, name: str) -> None:
+        if node.kind == "s" and (node.starts is None or _WORD_RE.match(node.value)):        # (a word is a value, also under a |)
             self.lines.append((pad + head + " " + _spelled(node.value, node.plain, name), at, max(at, node.end)))
         elif node.kind == "s":
             text = node.value.split("\n")
             self.lines.append((pad + head + (" |2" if next((l for l in text if l), "")[:1] == " " else " |"), at, at))
             starts = node.starts or [node.at]
-            self.lines += [(pad + "  " + line if line else "", starts[min(i, len(starts) - 1)],
+            self.lines += [(pad + "  " + _in_text(line) if line else "", starts[min(i, len(starts) - 1)],
                             starts[min(i, len(starts) - 1)] + len(line)) for i, line in enumerate(text)]
         elif node.kind == "o":
             self.lines.append((pad + head + " " + " ".join(node.value.split()), at, node.end))
@@ -664,7 +691,10 @@ class _Writer:
                 self.inside(node, indent + 2, name)
                 if len(self.lines) > first:
                     text, begin, end = self.lines[first]
-                    self.lines[first] = (pad + "- " + text[indent + 2:], begin, end)
+                    if text[indent + 2:indent + 3] in "-\"'":              # jh_yaml reads a list or a quoted key only on its own line
+                        self.lines.insert(first, (pad + "-", at, at))
+                    else:
+                        self.lines[first] = (pad + "- " + text[indent + 2:], begin, end)
             else:
                 self.lines.append((pad + head, at, at))
                 self.inside(node, indent + 2, name)
@@ -693,8 +723,11 @@ class _Writer:
                 out.append((key, value))
                 continue
             for part in value.value if value.kind == "q" else [value]:
+                if part.kind != "m":            # nothing that can be merged
+                    continue
                 self.left -= 8 * len(part.value)
-                if part.kind != "m" or depth > DEPTH or self.left < 0:
+                if depth > DEPTH or self.left < 0:
+                    self.cut = True
                     continue
                 for k, v in self.merged(part.value, depth + 1):
                     if k.kind == "s" and k.value not in own:
@@ -771,14 +804,15 @@ def without_returns(read: Callable[[str], List[Line]], text: str) -> List[Line]:
             for line, a, b in read(text.replace("\r\n", "\n"))]
 
 
-def plain_yaml(text: str) -> List[Line]:
-    """The file's entries, one to a line, each with where it begins and ends in the file."""
+def plain_yaml(text: str, cut: Optional[List[bool]] = None) -> List[Line]:
+    """The file's entries, one to a line, each with where it begins and ends in the file. `cut` gets an entry when something
+    was left out: what a name stands for is written to a limit."""
     if "\f" in text:
         text = re.sub(r"(?m)^[ \t\f]*\f", lambda m: " " * len(m.group()), text)
-    return without_returns(_plain, text)
+    return without_returns(lambda t: _plain(t, cut), text)
 
 
-def _plain(text: str) -> List[Line]:
+def _plain(text: str, cut: Optional[List[bool]] = None) -> List[Line]:
     reader = _Reader(text)
     try:
         documents = reader.documents()
@@ -792,6 +826,8 @@ def _plain(text: str) -> List[Line]:
                 first = len(writer.lines)
                 writer.write(node, 0, "-", node.at)
                 writer.lines[first] = (writer.lines[first][0][2:],) + writer.lines[first][1:]
+        if writer.cut and cut is not None:
+            cut.append(True)
         return writer.lines
     except (NotYaml, RecursionError):
         return _by_line(text)

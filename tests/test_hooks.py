@@ -486,8 +486,15 @@ class Install(Base):
         Path(settings).write_text(json.dumps({"hooks": {"Stop": odd}}))
         self.assertEqual(hook(["install", self.root, "--write"]).returncode, 0)
         self.assertEqual(json.loads(Path(settings).read_text())["hooks"]["Stop"][:6], odd)
-        Path(settings).write_text('{"a": %s}' % ("[" * 100000 + "]" * 100000))
-        self.assertEqual(hook(["install", self.root, "--write"]).returncode, 2)
+        for levels in (201, 5000, 100000):           # (how many of them Python can read depends on its version and on the stack)
+            deep = '{"a": %s}' % ("[" * levels + "]" * levels)
+            Path(settings).write_text(deep)
+            with self.subTest(levels=levels):
+                proc = hook(["install", self.root, "--write"])
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("not changed", proc.stderr)
+                self.assertEqual(Path(settings).read_text(), deep)
+                self.assertEqual(os.listdir(os.path.dirname(settings)), ["settings.local.json"])
 
     def test_invalid_settings_are_refused_unchanged(self):
         claude = os.path.join(self.root, ".claude")
