@@ -4,6 +4,102 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [4.24.1] — 2026-12-24
+
+A release about what a scan or a review could miss. Code that runs could be written so that a scan did not see it, a
+change could be written so that the review gate let it pass, and a single odd file could stop a scan or hold it up.
+Earlier versions have these faults, and nothing in a report said so. There is no new rule here: a program that is
+written another way is now read as the same program, so a scan can report more than 4.24.0 did. Each change in full,
+with what it does not cover, is in [references/releases/4.24.1.md](references/releases/4.24.1.md).
+
+### Security
+
+- **Code could be hidden from a scan by the way it is written.** A call inside `${...}` or `#{...}`, or behind a string
+  that ends on a later line; a call broken over lines, or written with odd spaces, escapes or look-alike letters; a
+  function under another name (`e = eval`, `import os as o`, `cp["exec"]`); a Python or Ruby file in an encoding such as
+  UTF-7 or Shift JIS; padding at the start of a file, so that its kind was not recognised; and a harmless call in front
+  of a dangerous one on the same line. Every file is now read a second time as the language itself reads it: all of its
+  code in view, one statement to a line, names in full. The second reading only adds: findings at their own place in the
+  file, and for some checks in some languages a line in the report that names the place (see Changed).
+- **A change could pass the review gate with new dangerous code in it.** An added line that looks like the header of
+  a patch made the lines after it count as unchanged. A change that makes an existing line dangerous (a guard taken
+  away, a comment opened, an import added) was not reported. `review --commit` on a merge commit looked at nothing.
+  Files marked `-diff`, files in UTF-16 and files git was told not to look at (`update-index --assume-unchanged`,
+  `--skip-worktree`) were passed over. A file put in the place of a link was listed as deleted and not read, and so was
+  one taken out of the index that is still there (`git rm --cached`). The review now reads the version before the change
+  too, and reports what the change brings.
+- **A link could make a program, or an agent's settings, of a harmless-looking file.** With `run.py` a link to
+  `notes.txt`, a review read the text under neither name unless the work was uncommitted, and no command read an
+  agent's settings behind a linked folder (`.claude` a link to `config`). A scan and every kind of review now read
+  such a file under the name the link gives it.
+- **A real key was not reported when an ordinary word stood beside it.** `process.env`, `<`, `${` or the word
+  `example` anywhere on the line was enough, and so was `test` in a database's host or name. Such a word now counts
+  only inside the value itself. A value whose line calls it an example, or a token made up of plain words, is still not
+  a finding, but the report counts it and names its place.
+- **A review of uncommitted work read files outside the repository through a link.** A new link `x.py` to a file of
+  the person running the review could put lines of that file into the report. A link is now followed inside the
+  repository only, and one that leads outside is named.
+- **A scanned folder could put its own HTML or links into a Markdown report**, for example into a pull-request
+  comment, through the name of a file, a branch or a server, or a line of evidence. All of it is now shown as text.
+- **The end-of-turn check for coding agents could pass without having checked.** It looked only at the repository the
+  agent stood in when it stopped, took a review that could not run for a clean one, searched only the last 20 commits
+  for secrets, and missed an ignore comment added in a file marked `-diff`, in a file git was told not to look at, or
+  behind a line that starts with `++ `. It now covers the repository the session began in as well, and tells the user
+  what it could not check.
+- **A review did not say what it had not read.** A submodule or a repository inside the repository, a pointer to a file
+  in Git LFS, a changed archive and a link that leads outside the repository are now named, with the reason.
+
+### Fixed
+
+- One file no longer stops a scan: a carriage return on its own, a settings file that is not UTF-8, a value of a type
+  nobody expects, deep nesting and a number too large to read each ended a command with an error. A check that stops
+  with an error on a file is now named in the report, the other checks go on, and `--fail-on` fails.
+- A file of 60 KB could hold a scan up for 25 seconds and more. The patterns behind it now take time in proportion to
+  the file.
+- Checks that kept only their first ten findings in a file keep all of them, up to one bound for every check; what is
+  past it is counted.
+- The usual ways to import `child_process` in JavaScript are read (`JH103`): `import cp, { exec } from "child_process"`
+  was not. Java's `Runtime` kept in a variable is reported in Kotlin; in Java, Scala and Groovy it is named (see
+  Changed).
+- A configuration written another way is read the same: YAML with quotes, brackets or references, JSON with escapes or
+  comments, TOML with inline tables, Terraform blocks on one line or with quoted keys, Dockerfile commands over several
+  lines, and `export`, spaces and quotes in `.env`. Project files (`.csproj`, NuGet, Power Platform) and agent settings
+  are read as their own tools read them, and one that cannot be read is named in the report.
+- A damaged zip no longer stops a scan, and flows or apps in a zip that were not read are named.
+- `JH428` reads the workflow of the same job, before or after `secrets: inherit`, and knows `$/` as this repository. It
+  could name the workflow of the job above, and call one of the same repository foreign.
+- `JH101` no longer calls an ordinary connection string without a password in it, or the text between two strings, a
+  critical secret.
+
+### Changed
+
+- `--fail-on` fails when a check stopped with an error on a file, in `scan` and in `review`.
+- **Some of what only the second reading finds is named, not reported.** When we read a sample of the new findings
+  against the code, some checks were wrong too often there: `JH104` (SQL) in Python, C#, C++ and Dart; `JH101` (secrets)
+  in C#, Rust and PowerShell, and in Python, JavaScript and TypeScript where only a name says that the value is a secret
+  (`password: str = "..."`); and ten other checks, each in one language or a few, such as `JH103` (shell commands) in
+  Java. The report counts these places and says where they are (`NOT REPORTED`), the end-of-turn check tells the user,
+  and they do not fail a gate: look at them. What the line-by-line reading finds is reported as before.
+- `review --commit` on a merge commit reviews what the merge brings into its first parent.
+- A program in a language no code rule reads is counted and named in the report.
+- A finding that only the second reading sees is new against a baseline made with an earlier version.
+
+### Not covered
+
+The groups above that are named and not reported; a name or a value put together while the program runs, and a function
+handed on in a list, a table or an argument; a secret joined from pieces with `+`, or without quotes in YAML; an SQL
+text over several lines, unless its value stands in quotes or comes straight from a request; and what a change in one
+file does to code in another. The full list is in the release document.
+
+### Measured
+
+On the 2,475 repositories of the release measurement, 4,427 findings are new, 1.5% on top of what 4.24.0 reported. They
+stand in 382 repositories, and one repository holds 1,371 of them. 51 findings are gone and 91 have another rating; every
+one of these was read against the code. 430 more places are named and not reported. On 3,176 further repositories that no
+earlier version was measured on, 634 findings are new, 26 are gone, 8 have another rating, and 97 places are named. A
+sample from each check and file language of what is new was read against the code by frontier AI models; where too much
+of it was wrong, it is named and not reported.
+
 ## [4.24.0] — 2026-12-08
 
 One gate for other analysers' findings and for the test coverage of the lines a change adds; pinning findings on one

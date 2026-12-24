@@ -36,7 +36,7 @@ import jh_agent
 import jh_ceiling
 import jh_checks
 import jh_graph
-from jh_core import MCP_CONFIG_FILES, redact_secrets
+from jh_core import MCP_CONFIG_FILES, finished_markdown, port_number, redact_secrets
 
 SCHEMA = "jankhunt.sandbox.v1"
 OLD_SCHEMAS = ("jankhunt.detonate.v1",)           # results saved before the rename
@@ -76,7 +76,7 @@ IMPORT_SECONDS = 20       # loading a module takes a moment; one that is still b
 SETTLE_SECONDS = 2        # after a load, time for what it deferred (a timer, a thread) to run where it is seen
 # a dependency name reaches a step only as an argument, quoted, and only if it is a package name
 _NPM_NAME = re.compile(r"(?:@[A-Za-z0-9][\w.~-]{0,100}/)?[A-Za-z0-9][\w.~-]{0,213}\Z")
-_PY_REQUIREMENT = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(?:[=<>!~;@ ]|$)")
+_PY_REQUIREMENT = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?)\s*(?:\[[^\]]*\]\s*)?(?:[=<>!~;@ ]|$)")
 NODE_LOAD = ("node -e 'import(process.argv[1]).then(() => new Promise((r) => setTimeout(r, %d)), (e) => { "
              "console.error(\"jankhunt42: not loadable: \" + ((e && e.code) || e)); process.exitCode = 3 })' -- %%s"
              % (SETTLE_SECONDS * 1000))
@@ -642,7 +642,7 @@ def parse_trace(text: str, canaries: List[Dict[str, Any]], step: str) -> List[Di
             events.append({"verdict": verdict, "kind": kind, "detail": detail, "pid": pid,
                            "process": procs.get(pid, ""), "step": step})
 
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         r = _RESUMED_RE.match(raw)
         if r and r.group(2) in ("clone", "clone3", "fork", "vfork"):
             procs.setdefault(r.group(3), procs.get(r.group(1), ""))
@@ -657,7 +657,7 @@ def parse_trace(text: str, canaries: List[Dict[str, Any]], step: str) -> List[Di
                 procs.setdefault(child.group(1), procs.get(pid, ""))
             continue
         if call == "execve" and not rest.rstrip().endswith("ENOENT (No such file or directory)"):
-            argv = re.search(r"\[(.*?)\]", rest)
+            argv = re.search(r"\[(.*?)\]", rest[:rest.rfind("]") + 1])
             words = _PATH_RE.findall(argv.group(1))[:12] if argv else []
             procs[pid] = mask(" ".join(words), values)[:160]
             for cid, value in values:
@@ -869,15 +869,15 @@ def _endpoint_of(attempt: Dict[str, str]) -> Tuple[str, Optional[int]]:
     host, port = attempt["target"], None
     if attempt["kind"] == "connect":
         head, _, tail = host.rpartition(":")
-        if head and tail.isdigit():
-            host, port = head, int(tail)
+        if head and port_number(tail):
+            host, port = head, port_number(tail)
     return host.strip("[]").lower().rstrip("."), port
 
 
 def _port_of(value: Any) -> Optional[int]:
     try:
         port = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return port if 1 <= port <= 65535 else None
 
@@ -1258,4 +1258,4 @@ def render_markdown(r: Dict[str, Any]) -> str:
         out.append("- **%s** %s: %s%s%s" % (e["verdict"], e["kind"], _md(e["detail"]), who,
                                            " (%s)" % _md(e["step"]) if e["step"] else ""))
     out += ["", "## Limits", ""] + ["- %s" % x for x in r["limits"]]
-    return "\n".join(out) + "\n"
+    return finished_markdown(out) + "\n"

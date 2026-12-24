@@ -20,9 +20,11 @@ if HERE not in sys.path:
 
 from jh_core import (  # noqa: E402
     display_path,
+    finished_markdown,
     fs_bytes,
     link_inside,
     run_git,
+    safe_text,
     Finding, SEV_RANK, SEVERITIES, TOOL, VERSION, count_path, discover_files, load_source, load_source_why,
     make_finding, selected_path, sev_at_least,
 )
@@ -379,7 +381,7 @@ def set_aside(result: ScanResult, not_read: Dict[str, Any], config_suppressed: i
         out["files_not_parsed"] = not_read["files_not_parsed"]
     if not_read.get("files_by_name"):                        # lockfiles, minified libraries, generated files
         out["files_by_name"] = not_read["files_by_name"]
-    for why in ("unreadable", "binary", "empty"):               # files found but not read as text, by reason
+    for why in ("unreadable", "binary", "binary_code", "empty", "lfs"):     # files found but not read as text, by reason
         if not_read.get("files_not_read_" + why):
             out.setdefault("files_not_read", {})[why] = not_read["files_not_read_" + why]
     folders = {reason: sorted(set(p for p in paths if not (reason == "version control" and p == ".git")))
@@ -534,7 +536,7 @@ def _write_out(path: str, text: str, args: Optional[argparse.Namespace] = None) 
     link = link_inside(path, _scanned_roots(args))
     if link:
         print("jankhunt42: will not write --out %s: %s is a link inside the scanned folder, and the repository controls "
-              "it; write the report outside the folder, or remove the link" % (path, link), file=sys.stderr)
+              "it; write the report outside the folder, or remove the link" % (safe_text(path), safe_text(link)), file=sys.stderr)
         return False
     try:
         data = (text + "\n").encode("utf-8")      # encoded first: a report that cannot be written leaves the old file
@@ -556,7 +558,7 @@ def _write_out(path: str, text: str, args: Optional[argparse.Namespace] = None) 
             raise
         return True
     except (OSError, UnicodeEncodeError) as exc:
-        print("jankhunt42: cannot write --out %s: %s" % (path, exc), file=sys.stderr)
+        print(safe_text("jankhunt42: cannot write --out %s: %s" % (path, exc)), file=sys.stderr)
         return False
 
 
@@ -613,6 +615,10 @@ def _scan_gate_fails(args: argparse.Namespace, result: Any) -> bool:
     include = getattr(args, "include_explained", False)
     if any(sev_at_least(f.severity, args.fail_on) for f in result.findings if include or not f.author_says()):
         return True
+    stopped = (result.set_aside or {}).get("checks_failed")
+    if stopped:                         # a file that stops a check must not get past the gate by it
+        print("jankhunt42: --fail-on %s: %s" % (args.fail_on, jh_render.stopped_text(stopped)), file=sys.stderr)
+        return True
     explained = 0 if include else sum(1 for f in result.findings
                                       if f.author_says() and sev_at_least(f.severity, args.fail_on))
     if explained:                       # said, never silent: the gate passed without them
@@ -639,7 +645,7 @@ def cmd_review(args: argparse.Namespace) -> int:
             jh_coverage.check_paths(args.coverage_files)
         data = jh_review.run_review(args)
     except jh_review.ReviewError as exc:
-        print("jankhunt42: %s" % exc, file=sys.stderr)
+        print(safe_text("jankhunt42: %s" % exc), file=sys.stderr)
         return 2
     except jh_coverage.CoverageRefused as exc:
         print("jankhunt42: coverage: %s" % jh_core_safe(str(exc)), file=sys.stderr)
@@ -652,7 +658,7 @@ def cmd_review(args: argparse.Namespace) -> int:
             if not args.json:
                 print("review baseline written: %s" % args.save_baseline, file=sys.stderr)
         except OSError as exc:
-            print("jankhunt42: cannot write baseline: %s" % exc, file=sys.stderr)
+            print(safe_text("jankhunt42: cannot write baseline: %s" % exc), file=sys.stderr)
             return 2
     review = data["review"]
     if getattr(args, "out", None):                     # the full review, for an agent to read selectively
@@ -725,7 +731,7 @@ def cmd_score(args: argparse.Namespace) -> int:
         aside = jh_render.set_aside_lines(meta)
         if aside:
             lines += ["", "### Set aside in this run", ""] + ["- %s" % text for _, text in aside]
-        print("\n".join(lines))
+        print("\n".join([lines[0], finished_markdown(lines[1:])]))
     if args.fail_policy and report.policy == "fail":
         return 1
     return 0
@@ -858,6 +864,15 @@ def _load_doc(path: str, what: str) -> Dict[str, object]:
         raise ValueError("cannot read %s %s: %s" % (what, path, exc))
 
 
+def _compared(args: argparse.Namespace, old: Dict[str, object], new: Dict[str, object]) -> Tuple[Dict[str, object], str]:
+    """The comparison of two passports, and the text to print."""
+    try:
+        delta = jh_passport.compare(old, new)
+        return delta, json.dumps(delta, indent=2, ensure_ascii=False) if args.json else jh_passport.compare_markdown(delta)
+    except (TypeError, KeyError, AttributeError, IndexError) as exc:
+        raise ValueError("one of the two is not a whole passport (%s: %s)" % (type(exc).__name__, exc))
+
+
 def _load_branch_rules(path: str) -> object:
     """A GitHub REST export: an object (ruleset, protection, wrapper) or a list
     (rulesets, or the active rules for a branch)."""
@@ -926,13 +941,13 @@ def _cmd_passport(args: argparse.Namespace, snapshot=None) -> int:
         return 2
     if args.compare and args.against:
         try:
-            delta = jh_passport.compare(_load_doc(args.compare, "passport"), _load_doc(args.against, "passport"))
+            delta, shown = _compared(args, _load_doc(args.compare, "passport"), _load_doc(args.against, "passport"))
         except ValueError as exc:
             print("jankhunt42: passport --compare: %s" % jh_core_safe(str(exc)), file=sys.stderr)
             return 2
         if getattr(args, "out", None) and not _write_out(args.out, json.dumps(delta, indent=2, ensure_ascii=False), args):
             return 2
-        print(json.dumps(delta, indent=2, ensure_ascii=False) if args.json else jh_passport.compare_markdown(delta))
+        print(shown)
         return 0
     depth = max(1, min(jh_graph.MAX_DEPTH, args.max_depth))
     try:
@@ -1132,13 +1147,13 @@ def _cmd_passport(args: argparse.Namespace, snapshot=None) -> int:
         passport = jh_map.finalize_report(jh_passport.redact(passport))
     if args.compare:
         try:
-            delta = jh_passport.compare(_load_doc(args.compare, "passport"), passport)
+            delta, shown = _compared(args, _load_doc(args.compare, "passport"), passport)
         except ValueError as exc:
             print("jankhunt42: passport --compare: %s" % jh_core_safe(str(exc)), file=sys.stderr)
             return 2
         if getattr(args, "out", None) and not _write_out(args.out, json.dumps(delta, indent=2, ensure_ascii=False), args):
             return 2
-        print(json.dumps(delta, indent=2, ensure_ascii=False) if args.json else jh_passport.compare_markdown(delta))
+        print(shown)
         return 0
     if not _emit(args, passport, jh_passport.markdown, jh_views.passport_tty, jh_explorer.render_passport):
         return 2
@@ -1634,7 +1649,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         given = getattr(args, "paths", None) or [getattr(args, "path", None) or "."]
         unreadable = [p + ": " + why for p, why in ((p, _unreadable(p)) for p in given) if why]
         if unreadable:
-            print("jankhunt42: cannot read %s" % "; ".join(unreadable), file=sys.stderr)
+            print(safe_text("jankhunt42: cannot read %s" % "; ".join(unreadable)), file=sys.stderr)
             return 2
     problem = prepare_rules(args)
     if problem:

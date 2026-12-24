@@ -37,8 +37,8 @@ import jh_n8n
 import jh_n8n_code
 import jh_rule2
 import jh_yaml
-from jh_core import (TOOL, VERSION, run_git, display_path, tree_skip_reason, DEFAULT_SKIP_DIRS, discover_files, is_mcp_config, is_test_path,
-                     safe_text, sanitize, detect_lang, _is_skipped_file, git_inputs_unsafe, url_user_info_end,
+from jh_core import (TOOL, VERSION, run_git, display_path, tree_skip_reason, DEFAULT_SKIP_DIRS, discover_files, is_mcp_config, is_test_path, port_number, text_from_bytes,
+                     code_span, finished_markdown, safe_text, sanitize, detect_lang, _is_skipped_file, git_inputs_unsafe, url_user_info_end,
                      redact_secrets)
 
 
@@ -73,10 +73,11 @@ class Collected:
             self.skipped_paths.append(rel)
 
 
-def _decode(raw: bytes) -> Optional[str]:
-    if b"\x00" in raw[:8192]:
+def _decode(rel: str, raw: bytes) -> Optional[str]:
+    try:
+        return text_from_bytes(rel, raw)[0]
+    except (ValueError, MemoryError):
         return None
-    return raw.decode("utf-8", "replace")
 
 
 def collect_worktree(root: str, paths: Sequence[str], excludes: Sequence[str],
@@ -116,7 +117,7 @@ def collect_worktree(root: str, paths: Sequence[str], excludes: Sequence[str],
             col.skip("unreadable", rel)
             col.unread.append(rel)
             continue
-        text = _decode(raw)
+        text = _decode(rel, raw)
         if text is None:
             col.skip("binary", rel)
             continue
@@ -225,7 +226,7 @@ def collect_git(root: str, rev: str, excludes: Sequence[str], max_files: int,
         size = int(header[2])
         body = out[nl + 1: nl + 1 + size]
         pos = nl + 1 + size + 1
-        text = _decode(body)
+        text = _decode(rel, body)
         if text is None:
             col.skip("binary", rel)
             continue
@@ -320,8 +321,9 @@ class Ctx:
             attrs: Dict[str, Any] = {"engine": engine, **({"unreadable": unreadable} if unreadable else {})}
             if host:
                 attrs["host"] = host
-            if str(ep.get("port") or "").isdigit() and 0 < int(ep["port"]) < 65536:
-                attrs["port"] = int(ep["port"])
+            port = port_number(ep.get("port"))
+            if port:
+                attrs["port"] = port
             if ep.get("path"):
                 attrs["databases" if kind == "database" else "paths"] = [ep["path"]]
             label = G.endpoint_label({**ep, "path": ""}) if kind == "database" else G.endpoint_label(ep)
@@ -610,14 +612,14 @@ _OPS += [
     (re.compile(r"\.(get_secret|GetSecret|GetSecretAsync|getSecret)\s*\("), ("storage", "read")),
     (re.compile(r"\.(set_secret|SetSecret|SetSecretAsync|setSecret)\s*\("), ("storage", "write")),
     (re.compile(r"\.(begin_delete_secret|StartDeleteSecret|StartDeleteSecretAsync|beginDeleteSecret)\s*\("), ("storage", "delete")),
-    (re.compile(r"\bdbutils\.fs\.(?:ls|head)\s*\(|\.read\b.*\.(?:load|parquet|csv|json|text|orc)\s*\("), ("storage", "read")),
-    (re.compile(r"\bdbutils\.fs\.(?:put|cp|mv|mkdirs)\s*\(|\.write\b.*\.(?:save|parquet|csv|json|text|orc)\s*\("), ("storage", "write")),
+    (re.compile(r"\bdbutils\.fs\.(?:ls|head)\s*\(|\.read\b(?:(?!\.read\b).)*\.(?:load|parquet|csv|json|text|orc)\s*\("), ("storage", "read")),
+    (re.compile(r"\bdbutils\.fs\.(?:put|cp|mv|mkdirs)\s*\(|\.write\b(?:(?!\.write\b).)*\.(?:save|parquet|csv|json|text|orc)\s*\("), ("storage", "write")),
     (re.compile(r"\bdbutils\.fs\.rm\s*\("), ("storage", "delete")),
 ]
 # Spark tables: three-part names are Unity Catalog (catalog.schema.table)
 # a name segment: identifier characters and f-string {variables}
 _SEG = r"(?:[\w`]|\{[A-Za-z_]\w*\})+"
-_UC_READ_RE = re.compile(r"""\b(?:spark\.(?:read\.)?table|DeltaTable\.forName\s*\(\s*\w+\s*,)\s*\(?\s*f?["'`](%s(?:\.%s){0,2})["'`]"""
+_UC_READ_RE = re.compile(r"""\b(?:spark\.(?:read\.)?table|DeltaTable\.forName\s*\(\s*\w+\s*,)\s*(?:\(\s*)?f?["'`](%s(?:\.%s){0,2})["'`]"""
                          % (_SEG, _SEG))
 _UC_WRITE_RE = re.compile(r"""\.(?:saveAsTable|insertInto|toTable)\s*\(\s*f?["'`](%s(?:\.%s){0,2})["'`]""" % (_SEG, _SEG))
 _UC_SQL_RE = re.compile(r"""(?i)\b(FROM|JOIN|USING|INTO|UPDATE|OVERWRITE|TABLE|VIEW)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"""
@@ -1066,7 +1068,7 @@ def _op_edges(ctx: Ctx, rel: str, adapter: str, idx: int, line: str, cap: str,
 # Configuration adapters
 # ---------------------------------------------------------------------------
 
-_KV_RE = re.compile(r"""^\s*(?:export\s+)?["']?([A-Za-z_][\w.\-:]*)["']?\s*[:=]\s*(.+?)\s*,?\s*$""")
+_KV_RE = re.compile(r"""^\s*(?:export\s+)?["']?([A-Za-z_][\w.\-:]*)["']?\s*[:=]\s*(.+)$""")
 
 
 def adapt_config(ctx: Ctx, item: Item) -> None:
@@ -1077,7 +1079,7 @@ def adapt_config(ctx: Ctx, item: Item) -> None:
         m = _KV_RE.match(line)
         if not m:
             continue
-        name, value = m.group(1), m.group(2).strip().strip(",").strip("\"'")
+        name, value = m.group(1), re.sub(r"(?<=\S)\s*,\Z", "", m.group(2).strip()).strip().strip(",").strip("\"'")
         ep = G.parse_endpoint(value)
         if not ep:
             continue
@@ -1549,7 +1551,7 @@ def role_definition_capability(actions: str) -> str:
 _AZ_ROLE_GUIDS = {"8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner", "b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor",
                   "acdd72a7-3385-48ef-bd42-f606fba81ae7": "Reader",
                   "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9": "User Access Administrator"}
-_TF_ATTR_RE = re.compile(r'^\s*([A-Za-z_][\w-]*)\s*=\s*(.+?)\s*$')
+_TF_ATTR_RE = re.compile(r'^\s*([A-Za-z_][\w-]*)\s*=\s*(\S(?:.*\S)?)\s*$')
 _TF_BLOCK_RE = re.compile(r'^\s*([A-Za-z_][\w-]*)\s*\{\s*$')
 _TF_AZ_BLOCK_RE = re.compile(r'^\s*(resource|data)\s+"((?:azurerm|azuread)_\w+)"\s+"([\w-]+)"\s*\{')
 _TF_REF_RE = re.compile(r"\b(data\.)?(azurerm_\w+|azuread_\w+)\.(\w+)((?:\[\d+\])?(?:\.\w+(?:\[\d+\])?)*)")
@@ -1847,7 +1849,7 @@ def adapt_manifest(ctx: Ctx, item: Item) -> None:
                 names.append((m.group(1).lower(), idx, line))
     elif base.startswith("build.gradle"):
         for idx, line in enumerate(lines, 1):
-            m = re.search(r"""(?:implementation|api|compile|runtimeOnly)\s*\(?\s*["']([\w.\-]+):([\w.\-]+)""", line)
+            m = re.search(r"""(?:implementation|api|compile|runtimeOnly)\s*(?:\(\s*)?["']([\w.\-]+):([\w.\-]+)""", line)
             if m:
                 names.append((m.group(2).lower(), idx, line))
     else:
@@ -2026,6 +2028,10 @@ def apply_assets(g: G.Graph, assets: Sequence[Dict[str, Any]], source: str, warn
 def apply_inventory(g: G.Graph, inv: Dict[str, Any], trusted: bool, warnings: List[str], label: str) -> None:
     verification = "provider-verified" if trusted else "declared"
     source_trust = "operator-inventory" if trusted else "repository-inventory"
+    for key in ("assets", "grants"):
+        if inv.get(key) and not isinstance(inv[key], list):
+            warnings.append("%s: %s: expected a list; ignored" % (label, key))
+            inv = {k: v for k, v in inv.items() if k != key}
     apply_assets(g, inv.get("assets") or [], "operator-inventory" if trusted else "repository-declaration",
                  warnings, allow_lower=trusted)
     for grant in inv.get("grants") or []:
@@ -2066,7 +2072,7 @@ def apply_inventory(g: G.Graph, inv: Dict[str, Any], trusted: bool, warnings: Li
                 if eid and att is not None:
                     if not trusted:
                         warnings.append("attenuation ignored: only a trusted operator inventory may weight edges")
-                    elif isinstance(att, (int, float)) and not isinstance(att, bool) and 0.0 <= float(att) <= 1.0:
+                    elif isinstance(att, (int, float)) and not isinstance(att, bool) and 0 <= att <= 1:
                         g.edges[eid]["attenuation"] = float(att)
                     else:
                         warnings.append("inventory grant: attenuation must be a number in [0, 1]")
@@ -2867,7 +2873,7 @@ def markdown(report: Dict[str, Any]) -> str:
         lines.append("- **%s** %s (%s, %s%s): %s" % (d["level"], d["impact"], d["tier"], d["rule"],
                                                     ", heuristic strength %.3f" % d["strength"] if "strength" in d else "",
                                                     d["why"]))
-        lines.append("  - `%s`" % path_text(report, d["principal"], d["path"]).replace("`", "'"))
+        lines.append("  - %s" % code_span(path_text(report, d["principal"], d["path"])))
     trigger_text = jh_n8n.trigger_line(report.get('triggers'))
     if trigger_text:
         lines += ['', '## Declared triggers', '', trigger_text, jh_n8n.TRIGGER_NOTE]
@@ -2885,7 +2891,7 @@ def markdown(report: Dict[str, Any]) -> str:
                   % eg["note"], ""]
         for b in eg["boundaries"]:
             label = b["tool"] + (" [%s]" % b["profile"] if b.get("profile") else "")
-            lines.append("- %s `%s:%s`: %d allowed, %d denied%s" % (label, b["path"], b["line"], len(b["allow"]),
+            lines.append("- %s %s: %d allowed, %d denied%s" % (label, code_span("%s:%s" % (b["path"], b["line"])), len(b["allow"]),
                                                                   len(b["deny"]), "; %s" % b["note"] if b["note"] else ""))
         if eg.get("state") == "unknown":
             lines.append("- **coverage unknown**: %d reached endpoint(s) remain unassessed." % len(eg.get("unassessed", [])))
@@ -2899,7 +2905,7 @@ def markdown(report: Dict[str, Any]) -> str:
     embedded = [e for e in report['evidence'] if 'json_pointer' in e]
     if embedded:
         lines += ['', '## Embedded code receipts', '']
-        lines += ['- `%s:%d` %s, code line %d' % (e['path'].replace('`', "'"), e['line'],
+        lines += ['- %s %s, code line %d' % (code_span("%s:%d" % (e['path'], e['line'])),
                   e['json_pointer'], e['code_line']) for e in embedded[:20]]
         if len(embedded) > 20:
             lines.append('- %d more embedded receipts in JSON.' % (len(embedded) - 20))
@@ -2911,10 +2917,10 @@ def markdown(report: Dict[str, Any]) -> str:
     if report["truncation"]["truncated"]:
         lines += ["", "**Truncated:** %s. Results are partial, not clean." % "; ".join(report["truncation"]["reasons"])]
     if report.get("delta"):
-        lines += ["", delta_markdown(report["delta"], report)]
+        lines += [""] + delta_markdown(report["delta"], report).split("\n")
     lines += ["", "_Static evidence only: inferred connectivity is not verified access. "
                   "Export: `jankhunt42 map . --json` or `--html > map.html`._"]
-    return "\n".join(safe_text(l) if "\n" not in l else l for l in lines)
+    return finished_markdown(lines)
 
 
 def delta_markdown(delta: Dict[str, Any], report: Dict[str, Any]) -> str:

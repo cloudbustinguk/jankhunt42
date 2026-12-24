@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import ast
-from bisect import bisect_right
+import functools
+import math
+from bisect import bisect_left, bisect_right
 import re
 import sys
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import html
 import urllib.parse
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import jh_core
 from jh_core import (
@@ -28,6 +30,9 @@ from jh_core import (
     sev_at_least,
 )
 import jh_checks
+import jh_query
+from jh_allcode import unread_code, with_all_code
+from jh_layout import Plain, plain
 from jh_checks import CHECKS, nonsecurity_hashes
 
 
@@ -52,34 +57,49 @@ TEST = ("test",)
 # JH104: a query call built by concatenation; not `"query("` inside a string
 # (GraphQL builders) or a name like appendRawQuery(. _dynamic_sql() asks this
 # pattern for SQL or a database nearby, so a regex's exec() does not count.
-_SQL_CALL_PATTERN = (r"(?i)(?<![\"'\w])(?:execute|executemany|query|exec|raw)\s*\(\s*"
-                     r"(?:f['\"]|\$\{|(?:[^)\n\"'+,]|\"[^\"\n]*\"|'[^'\n]*')*\+)")      # in the first argument
+_SQL_WORDS = r"\b(?:select\b[^\n]{0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b"
+# where reading on for a hole can stop, because the words that begin here read on themselves: not at the select of insert into t
+# select '${a}' from u, whose hole stands between its own words
+_SQL_WORDS_NO_HOLE = r"\b(?:select\b(?:(?![$#]\{)[^\n]){0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b"
+_SQL_CALL_PATTERN = (r"(?i)(?<![\"'\w])(?:execute|executemany|query|exec|raw)\s*\((?:\s*(?:f['\"]|\$\{)|"
+                     r"(?:\s*\n)?(?:(?!(?<![\"'\w])(?:execute|executemany|query|exec|raw)\s*\()"    # (each call reads up to the next)
+                     r"(?:[^)\n\"'+,]|\"[^\"\n]*\"|'[^'\n]*'))*\+)")                      # in the first argument
 
 # JH101: a quoted literal that looks like a credential: no spaces, a letter and a digit, no test or placeholder word
-# _CRED_DENY marks a pattern as generic (an assigned or passed value): see the scan loop
-_CRED_DENY = (r"(?![^\s\"']*(?i:test|(?<![0-9a-f])e2e(?![0-9a-f])|mock|stub|fake|dummy|demo|never|secret|passw|example|"
-              r"sample|changeme|redact))")
+_DENY_WORDS = (r"(?i:test|(?<![0-9a-f])e2e(?![0-9a-f])|mock|stub|fake|dummy|demo|never|secret|passw|example|"
+               r"sample|changeme|redact))")
+_CRED_DENY = r"(?![^\s\"']*" + _DENY_WORDS
 _CRED_SHAPE = r"(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
 _CRED_VALUE = r"([\"'])" + _CRED_SHAPE + r"[^\s\"']{8,}\1"
 # the same shape for a database URL's password, its letter and digit looked for at most 256 characters ahead: that
 # pattern starts again at every scheme:// on a line, and looking to the end of the line from each one made a line of
-# them with no digit slow (redis://:abcdef@...). _CRED_DENY still reads to the end of the line, as in every generic
-# pattern (tests/test_reported_tokens.py tells the generic patterns by it)
-_DSN_SHAPE = r"(?=[^\s\"']{0,256}\d)(?=[^\s\"']{0,256}[A-Za-z])" + _CRED_DENY
-# with an empty user name (redis://:pass@host) the placeholder word too is looked for at most 256 characters ahead:
-# reading to the end of the line from every scheme:// made a line of them that ends in a placeholder word slow
-# (redis://:abc1ef@... test). The form with a user name keeps _CRED_DENY as written, and is still slow on such a line
-_DSN_SHAPE_NEAR = r"(?=[^\s\"']{0,256}\d)(?=[^\s\"']{0,256}[A-Za-z])" + \
-    _CRED_DENY.replace(r"(?![^\s\"']*", r"(?![^\s\"']{0,256}", 1)
-assert _DSN_SHAPE_NEAR.count("{0,256}") == 3
+# them with no digit slow (redis://:abcdef@...). The words are looked for in the password only: a host or a database
+# with "test" or "example" in its name says nothing about the password in front of it
+_DSN_DENY = r"(?![^@/\s\"']{0,256}" + _DENY_WORDS
+_DSN_SHAPE = r"(?=[^\s\"']{0,256}\d)(?=[^\s\"']{0,256}[A-Za-z])" + _DSN_DENY
+_GO_DSN_DENY = r"(?![^@\s\"'`]*" + _DENY_WORDS
+_GO_DSN_SHAPE = r"(?=[^\s\"']{0,1000}\d)(?=[^\s\"']{0,1000}[A-Za-z])" + _GO_DSN_DENY
 # a bearer token: test doubles send short readable ones (session-1, tok_not_real_x), real ones are long and random
 _TOKEN_SHAPE = r"(?=(?:[^\s\"'\d]*\d){2})(?=[^\s\"']*[A-Za-z])" + _CRED_DENY
+
+
+def _generic_value(pattern: str) -> bool:
+    """Does this pattern of JH101 report an assigned or passed value, rather than a provider-shaped token or a key?"""
+    return any(mark in pattern for mark in ("[:=]", _CRED_DENY, _DSN_DENY, _GO_DSN_DENY))
+
+
 # a name that ends in a credential word, camelCase or PascalCase; the suffix is case-sensitive, so bypass, tokenCount
 # and PasswordResetPath are not names of secrets. A bare ...Key is a cache, partition or storage key; a key named
 # for what it unlocks or signs (AdminKey, masterKey, JwtSigningKey, webhookHmacKey, LicenseKey) is a secret.
 _CAMEL_SECRET_NAME = (r"\b_*(?:[A-Za-z][A-Za-z0-9]*?[a-z0-9])?(?:Password|Passwd|Pwd|Pass|Secret|Token|ApiKey|AccessKey|"
                       r"SecretKey|(?:[Aa]dmin|[Mm]aster|[Pp]rivate|[Ss]igning|[Ee]ncryption|[Hh]mac|HMAC|[Ww]ebhook|"
                       r"[Ss]ubscription|[Ll]icen[cs]e|[Jj]wt|JWT)Key)")
+
+# a shell by its name or its path, and what can stand in front of it: sudo -E, sudo -u app, env A=b, A=b, exec, nohup
+_SHELL = r"(?:/(?:[\w.-]{1,40}/){1,6})?(?:ba|z|k|da)?sh"
+_INTO = r"&?\s*(?:[({]\s*)?"                      # curl ... |& sh, | (sh)
+_RUN_BY = (r"(?:[A-Za-z_]\w{0,40}=\S{0,100}\s+){0,4}(?:(?:/(?:[\w.-]{1,40}/){1,6})?(?:sudo|doas|env|exec|command|nohup|time|nice)\s+"
+           r"(?:-[ugnh]\s+[\w.-]{1,40}\s+|--?[A-Za-z][\w-]{0,30}(?:=\S{0,60})?\s+|[A-Za-z_]\w{0,40}=\S{0,100}\s+){0,6}){0,3}")
 
 RULES: List[Rule] = [
     # ------------------------------------------------------------------ security
@@ -124,9 +144,10 @@ RULES: List[Rule] = [
           r"https://hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{20,}",
           r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----",
           # a database connection string (appsettings.json, web.config, a DSN in code) with its password inline
-          r"(?i)\b(?:server|host|data\s+source)\s*=[^\"'\n]*?\b(?:password|pwd)\s*[:=]\s*['\"]?[^;\"'\s${%<]{6,}",
+          r"(?i)\b(?:server|host|data\s+source)\s*=(?:(?!\b(?:server|host|data\s+source)\s*=)[^\"'\n])*?"
+          r"\b(?:password|pwd)\s*[:=]\s*['\"]?[^;\"'\s${%<]{6,}",
           # a JWT whose payload grants a privileged role (a Supabase service-role key)
-          r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+          r"\beyJ(?:[A-Za-z0-9_-]{10,2000}|(?:(?!\beyJ)[A-Za-z0-9_-]){10,})\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
           # not an upper-case prefix ending in a colon ({token: "NAMESPACE:"}, Azure DevOps security tokens): no secret
           r"(?i)\b(?:api[_-]?key|apikey|secret(?:[_-]?key)?|token|passwd|password|access[_-]?key)\b\s*[:=]\s*(['\"])"
           r"(?!(?-i:[A-Z][A-Z0-9_]*):\1)(?:(?!\1)[^\n]){8,}\1",
@@ -157,7 +178,7 @@ RULES: List[Rule] = [
           r"[\"'][\w-]*(?:secret|token|api-?key)[\w-]*[\"']\s*,\s*" + _CRED_VALUE,
           # a literal Authorization header: {Authorization: "Bearer ..."}, headers["Authorization"] = "Bearer ...",
           # .Add("Authorization", "Basic ..."), and the header written out in one string ("Authorization: Bearer ...")
-          r"(?i)\bAuthorization[\"']?\s*\]?\s*[:=,]\s*([\"'])(?:(?:Bearer|Token)\s+" + _TOKEN_SHAPE +
+          r"(?i)\bAuthorization[\"']?\s*(?:\]\s*)?[:=,]\s*([\"'])(?:(?:Bearer|Token)\s+" + _TOKEN_SHAPE +
           r"[\w.~+/=-]{12,}|Basic\s+" + _CRED_DENY + r"[A-Za-z0-9+/]{12,}={0,2})\1",
           r"(?i)\bAuthorization:\s*(?:(?:Bearer|Token)\s+" + _TOKEN_SHAPE + r"[\w.~+/=-]{12,}|Basic\s+" + _CRED_DENY +
           r"[A-Za-z0-9+/]{12,}={0,2})(?![^\s\"'\\])",
@@ -167,7 +188,8 @@ RULES: List[Rule] = [
           r"(?i)\bSet\s*\(\s*\w*(?:api_?key|secret|token|passw(?:or)?d|pwd|access_?key)\w*\s*,\s*" + _CRED_VALUE,
           r"(?i)\bSet\s*\(\s*\w*(?:api_?key|secret|token|passw(?:or)?d|pwd|access_?key)\w*\s*,\s*([\"'])(?:Bearer|Basic)\s+" +
           _TOKEN_SHAPE + r"[\w.~+/=-]{12,}\1",
-          r"\b\w*(?:Password|Passwd|Pwd|PASSWORD)\w*(?:\.(?:Text|Value)\s*(?:<>|!=|==|=)|\s*(?:<>|!=|==))\s*" + _CRED_VALUE,
+          r"\b\w*(?:Password|Passwd|Pwd|PASSWORD)(?:(?!Password|Passwd|Pwd|PASSWORD)\w)*"
+          r"(?:\.(?:Text|Value)\s*(?:<>|!=|==|=)|\s*(?:<>|!=|==))\s*" + _CRED_VALUE,
           r"(?i)[\"'](?:client_?secret|api_?key|access_?token|passw(?:or)?d|secret)[\"']\s*,\s*" + _CRED_VALUE,
           r"(?i)[\"']Bearer ?[\"']\s*(?:&|\+|,)\s*([\"'])" + _TOKEN_SHAPE + r"[\w.~+/=-]{12,}\1",
           # a credential in a URL's query string: an Azure SAS signature, a key, a token or a password
@@ -180,13 +202,13 @@ RULES: List[Rule] = [
           r"\b(?:AccountKey|SharedAccessKey)\s*=\s*(?!Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/"
           r"KBHBeksoGMGw==)[A-Za-z0-9+/]{30,}={0,2}",
           # a password inside a DSN: Go's user:pass@tcp(host:3306)/db, or a database URL scheme://user:pass@host
-          r"[\"'`][\w.%+-]{1,64}:" + _CRED_SHAPE + r"[^\s\"'`]{6,}?@(?:tcp|unix)\(",
+          r"[\"'`][\w.%+-]{1,64}:" + _GO_DSN_SHAPE + r"[^\s\"'`]{6,}?@(?:tcp|unix)\(",
           # (the user name may be empty: redis://:pass@host)
           r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://"
-          r"(?:[^:@/\s\"']+:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r"|:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE_NEAR + r")"
+          r"(?:[^:@/\s\"']+:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r"|:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r")"
           r"[^@/\s\"']{6,}@",
       ),
-      ignore=r"(?i)(example|placeholder|changeme|change_me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|<[^>]+>|\$\{|%\(|process\.env|os\.environ|getenv|env\[|secret_key_base|notasecret)"),
+      ignore=r"(?i)(example|placeholder|changeme|change_me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|<[^<>]+>|\$\{|%\(|process\.env|os\.environ|getenv|env\[|secret_key_base|notasecret)"),
     R("JH102", "Dynamic code execution", "major", "security",
       "eval/exec-style APIs turn data into code and are a classic remote-code-execution sink.",
       "Replace with a parser, dispatch table, or serialization format; never evaluate untrusted input.",
@@ -228,7 +250,7 @@ RULES: List[Rule] = [
           r"(?:#\{|\$\{|\1\s*(?:\+|\.format\s*\(|%\s*[\w(\[{]))",
           # ${...} or #{...} after SQL text, also on a later line of a
           # template literal or heredoc whose opening quote is lines above
-          r"(?i)\b(?:select\b[^\n]{0,200}\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b[^\n]*(?:\$\{|#\{)",
+          r"(?i)" + _SQL_WORDS + r"(?:(?!" + _SQL_WORDS_NO_HOLE + r")[^\n])*(?:\$\{|#\{)",
           # an f-string that interpolates into SQL-shaped text (its own quote ends it; '{name}' inside an f"..." is
           # quoted SQL text, the commonest injection shape)
           r"(?i)\bf([\"'])(?=(?:(?!\1)[^\n])*\{)(?:(?!\1)[^\n])*?\b(?:select\b(?:(?!\1)[^\n]){0,200}\bfrom|"
@@ -248,11 +270,13 @@ RULES: List[Rule] = [
           r"\binsecure\s*[:=]\s*true\b",
           r"\bssl\._create_unverified_context\b",
           r"\bInsecureSkipVerify\s*:\s*true\b",
-          r"\bcurl\b[^\n]*(?:\s-k\b|\s--insecure\b)",
+          r"\bcurl\b(?:(?!\bcurl\b)[^\n])*(?:\s-k\b|\s--insecure\b)",
           r"\bverify_mode\s*=\s*(?:ssl\.)?CERT_NONE\b",
           r"\bcheck_hostname\s*=\s*False\b",
           r"\bcert_reqs\s*=\s*ssl\.CERT_NONE\b",       # the code view blanks strings: "CERT_NONE" is not seen
-          r"\bServerCertificate(?:Custom)?ValidationCallback\s*\+?=\s*[^;\n]*=>\s*true\b",
+          r"\bServerCertificate(?:Custom)?ValidationCallback\s*\+?=(?:\s*\n)?[^;\n]*=>\s*true\b",
+          r"\bServerCertificate(?:Custom)?ValidationCallback\s{0,4}\+?=\s{0,4}(?:[^;\n{]{0,200}=>|delegate\s{0,4}(?:\([^()\n]{0,200}\))?)"
+          r"\s{0,4}\{\s{0,4}return\s{1,4}true\s{0,4};\s{0,4}\}",
           r"\bDangerousAcceptAnyServerCertificateValidator\b",
           # Rust: reqwest and native-tls builders, openssl, and a rustls verifier of the program's own (minor)
           r"\bdanger_accept_invalid_(?:certs|hostnames)\s{0,4}\(\s{0,4}true\s{0,4}\)(?#L:rust)",
@@ -272,8 +296,8 @@ RULES: List[Rule] = [
       patterns=(
           r"hashlib\.(?:md5|sha1)\s*\(",
           r"MessageDigest\.getInstance\s*\(\s*['\"](?:MD5|SHA-?1)",
-          r"createHash\s*\(\s*['\"](?:md5|sha1)['\"]",
-          r"\b(?:DES|RC4|ECB)\b[^\n]*(?:Cipher|encrypt|decrypt|mode)",
+          r"createHash\s*\(\s*['\"](?i:md5|sha-?1)['\"]",
+          r"\b(?:DES|RC4|ECB)\b(?:(?!\b(?:DES|RC4|ECB)\b)[^\n])*(?:Cipher|encrypt|decrypt|mode)",
           r"crypto\.createCipher\s*\(",
           r"\bcreateCipheriv\s{0,4}\(\s{0,4}['\"](?:des(?:-[\w-]{1,20})?|rc4[\w-]{0,10}|[\w-]{1,30}-ecb)['\"](?#L:js,ts,vue,svelte)",
           # Rust: the md5, md-5, sha1 and sha-1 crates, openssl and ring's legacy SHA-1; DES, RC4 and ECB ciphers
@@ -296,7 +320,7 @@ RULES: List[Rule] = [
       "Force debug off outside local development and gate it behind an explicit environment check.",
       # Python only: JavaScript and TypeScript have no one debug-mode switch, and these are Python's spellings
       confidence="high", langs=PY,
-      patterns=(r"\bDEBUG\s*=\s*True\b", r"\bdebug\s*=\s*True\b", r"\bapp\.run\([^)]*debug\s*=\s*True")),
+      patterns=(r"\bDEBUG\s*=\s*True\b", r"\bdebug\s*=\s*True\b", r"\bapp\.run\((?:(?!\bapp\.run\()[^)])*debug\s*=\s*True")),
     R("JH109", "Permissive CORS", "major", "security",
       "A wildcard origin (especially with credentials) lets arbitrary sites call this API as the user.",
       "Allowlist exact origins and do not combine wildcard origins with credentials.",
@@ -333,7 +357,14 @@ RULES: List[Rule] = [
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
       confidence="high", target="nocomment", langs=SCRIPT + ("yaml", "docker", "json"),
-      patterns=(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b",)),
+      patterns=(
+          # curl ... | sh, sudo -E bash, env sh or /bin/sh
+          r"\b(?:curl|wget)\b(?:(?!\b(?:curl|wget)\b)[^\n|])*\|(?!\|)" + _INTO + _RUN_BY + _SHELL + r"\b",
+          # through a filter or two: curl ... | tr -d "\r" | sh
+          r"\b(?:curl|wget)\b(?:[^\n|;&]|&(?!&)){1,500}(?:\|(?!\|)(?:[^\n|;&]|&(?!&)){1,200}){1,3}\|(?!\|)" + _INTO + _RUN_BY + _SHELL + r"\b",
+          # bash <(curl ...), source <(curl ...), sh -c "$(curl ...)", eval "$(curl ...)"
+          r"(?<![\w./-])(?:(?:" + _SHELL + r"\s+(?:-\S{1,40}\s+){0,4}|(?:source|\.)\s+)<\(|"
+          r"(?:" + _SHELL + r"\s+(?:-\S{1,40}\s+){0,4}(?:-\w{0,8}c\s|<<<)|eval\s)\s*[\"']?(?:\$\(|`))\s*" + _RUN_BY + r"(?:curl|wget)\b[^\n)`]{0,500}")),
     R("JH112", "Insecure RNG for secrets", "minor", "security",
       "random/Math.random are predictable and must not generate tokens, salts, keys, or nonces.",
       "Use the platform CSPRNG: secrets/os.urandom, crypto.randomBytes, crypto.getRandomValues.",
@@ -401,7 +432,7 @@ RULES: List[Rule] = [
       "Privileged containers have host-level capabilities and weaken isolation.",
       "Drop capabilities, use a non-root user, and grant only the specific capability required.",
       confidence="high", target="nocomment", langs=SCRIPT + DOCKER + ("yaml",),
-      patterns=(r"\bdocker\s+run\b[^\n]*--privileged\b", r"--cap-add(?:=|\s+)SYS_ADMIN\b", r"--pid(?:=|\s+)host\b",
+      patterns=(r"\bdocker\s+run\b(?:(?!\bdocker\s+run\b)[^\n])*--privileged\b", r"--cap-add(?:=|\s+)SYS_ADMIN\b", r"--pid(?:=|\s+)host\b",
                 # the argument-list form: subprocess.run(["docker", "run", "--privileged", image])
                 r"['\"](?:docker|podman|nerdctl)['\"]\s{0,4},\s{0,4}['\"](?:run|create)['\"][^\n]{0,300}?['\"]--privileged['\"]")),
     R("JH124", "document.write sink", "major", "security",
@@ -434,7 +465,7 @@ RULES: List[Rule] = [
       "List the exact hostnames the service serves.",
       # read with string contents kept ('*' is a string), and reported only where ALLOWED_HOSTS itself is code
       confidence="high", target="nocomment", langs=PY,
-      patterns=(r"\bALLOWED_HOSTS\s{0,4}(?::\s{0,4}[\w\[\]]{1,40}\s{0,4})?=\s{0,4}[\[(][^\])\n]{0,400}['\"]\*['\"]",)),
+      patterns=(r"\bALLOWED_HOSTS\s{0,4}(?::\s{0,4}[\w\[\]., ]{1,60}\s{0,4})?=\s{0,4}[\[(][^\])\n]{0,400}['\"]\*['\"]",)),
     R("JH131", "Hidden Unicode characters", "major", "security",
       "Invisible or bidirectional characters make text read differently from how it is parsed or what a model receives.",
       "Delete the characters (or escape them explicitly), and require review of any change that adds them.",
@@ -658,7 +689,7 @@ RULES: List[Rule] = [
       "ADD with a URL downloads and extracts remote content without integrity verification.",
       "Use COPY for local files; download with checksum/signature verification when remote content is required.",
       confidence="high", target="nocomment", kinds=DOCKER,
-      patterns=(r"^\s*ADD\s+https?://",)),
+      patterns=(r"(?i)^\s*ADD\s+(?:--(?!checksum=\S)\S+\s+){0,8}[\"'\[\s]{0,4}https?://",)),
     R("JH403", "Dockerfile runs as root", "minor", "security",
       "The final image has no USER directive, so the process runs as root by default.",
       "Create/use an unprivileged user and set USER in the final stage.",
@@ -671,37 +702,36 @@ RULES: List[Rule] = [
       "privileged: true gives the container host-level access.",
       "Remove privileged, drop capabilities, and mount only the required devices.",
       confidence="high", target="nocomment", kinds=COMPOSE,
-      patterns=(r"(?i)^\s*privileged\s*:\s*true\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}privileged\s*:\s*true\b",)),
     R("JH406", "Privileged Kubernetes workload", "critical", "security",
       "A privileged pod can escape most container isolation.",
       "Set privileged: false, drop ALL capabilities, and use a non-root security context.",
       confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*privileged\s*:\s*true\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}privileged\s*:\s*true\b",)),
     R("JH407", "Kubernetes host namespace", "major", "security",
       "hostNetwork/hostPID/hostIPC share the node's namespaces and weaken isolation.",
       "Use the pod network/namespace; if host access is required, document and narrowly scope it.",
       confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*(?:hostNetwork|hostPID|hostIPC)\s*:\s*true\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}(?:hostNetwork|hostPID|hostIPC)\s*:\s*true\b",)),
     R("JH408", "Privilege escalation allowed", "major", "security",
       "allowPrivilegeEscalation: true lets the process gain more privileges than its parent.",
       "Set allowPrivilegeEscalation: false and runAsNonRoot: true.",
       confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*allowPrivilegeEscalation\s*:\s*true\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}allowPrivilegeEscalation\s*:\s*true\b",)),
     R("JH409", "Kubernetes container runs as root", "major", "security",
       "runAsUser: 0 explicitly runs the container as root.",
       "Use an unprivileged UID and set runAsNonRoot: true.",
       confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*runAsUser\s*:\s*0\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}runAsUser\s*:\s*0\b",)),
     R("JH410", "seccomp unconfined", "major", "security",
       "seccompProfile: Unconfined disables syscall filtering.",
       "Use RuntimeDefault or a restrictive custom seccomp profile.",
-      confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*seccompProfile\s*:\s*Unconfined\b",)),
+      confidence="high", kinds=K8S, check="seccomp_unconfined"),
     R("JH411", "hostPath volume", "major", "security",
       "hostPath mounts node files into the pod and is a common container-escape primitive.",
       "Use a managed volume/PVC; if hostPath is unavoidable, read-only and a narrow path.",
       confidence="high", target="nocomment", kinds=K8S,
-      patterns=(r"(?i)^\s*hostPath\s*:",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}hostPath\s*:",)),
     R("JH412", "Kubernetes image on latest", "info", "supply-chain",
       "The latest tag is mutable, so the running image can change without a manifest change.",
       "Pin an immutable tag or digest and update explicitly.",
@@ -719,7 +749,7 @@ RULES: List[Rule] = [
       "continue-on-error/allow_failure lets a failing job report success.",
       "Remove it or narrow it to an explicitly non-blocking job with an owner.",
       confidence="high", target="nocomment", kinds=CI,
-      patterns=(r"(?i)^\s*(?:continue-on-error|allow_failure)\s*:\s*true\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}(?:continue-on-error|allow_failure)\s*:\s*true\b",)),
     R("JH417", "CI action not pinned to SHA", "minor", "supply-chain",
       "A tag or branch can be moved; a compromised action then runs with your CI credentials.",
       "Pin third-party actions to a full commit SHA and update deliberately.",
@@ -741,12 +771,12 @@ RULES: List[Rule] = [
       "A remote include executes CI configuration from a URL outside the repository.",
       "Pin the include to a specific project/ref/commit or vendor the file.",
       confidence="high", target="nocomment", kinds=GL,
-      patterns=(r"(?i)^\s*-\s*remote\s*:\s*https?://",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}remote\s*:\s*['\"]?https?://",)),
     R("JH422", "GitLab image on latest", "info", "supply-chain",
       "The latest tag is mutable and can change the build without a commit.",
       "Pin an immutable image tag or digest.",
       confidence="high", target="nocomment", kinds=GL,
-      patterns=(r"(?i)^\s*image\s*:\s*['\"]?[^\s'\"]+:latest\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}image\s*:\s*['\"]?[^\s'\"]+:latest\b",)),
     R("JH423", "Lockfile missing", "info", "supply-chain",
       "A JavaScript manifest without a lockfile can resolve different dependency trees on every install.",
       "Commit the lockfile and use npm ci / pnpm install --frozen-lockfile / yarn --immutable.",
@@ -759,7 +789,7 @@ RULES: List[Rule] = [
       "network_mode: host removes network isolation for the container.",
       "Use a user-defined network and expose only the required ports.",
       confidence="high", target="nocomment", kinds=COMPOSE,
-      patterns=(r"(?i)^\s*network_mode\s*:\s*host\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}network_mode\s*:\s*host\b",)),
     R("JH426", "npm install in CI", "info", "ci",
       "npm install can rewrite the lockfile and is not reproducible; npm ci is.",
       "Use npm ci (or pnpm install --frozen-lockfile / yarn --immutable).",
@@ -782,7 +812,7 @@ RULES: List[Rule] = [
       "insecure-external-code-execution: allow lets dependency manifests run code during Dependabot updates, with access to its registry credentials.",
       "Remove the setting; vendor or pre-build whatever the manifest needs instead.",
       confidence="high", target="nocomment", kinds=("dependabot",),
-      patterns=(r"(?i)^\s*insecure-external-code-execution\s*:\s*['\"]?allow\b",)),
+      patterns=(r"(?i)^\s*(?:-\s+){0,4}insecure-external-code-execution\s*:\s*['\"]?allow\b",)),
     R("JH432", "Any pushed branch runs a privileged workflow", "major", "security",
       "A workflow runs on a push to any branch with secrets or a write-scoped token, so code on an unreviewed branch (an AI agent's, or a contributor's) runs with that power before anyone approves it.",
       "Run branch builds on pull_request with permissions: contents: read and no secrets; keep secrets and write tokens for the default branch or a protected environment.",
@@ -855,7 +885,7 @@ RULES: List[Rule] = [
       confidence="high", target="code", kinds=TEST + ("test",),
       patterns=(r"(?<![\w$])(?:describe|it|test|context|suite|specify|fixture|scenario|feature|module|QUnit|tap|t|bench)"
                 r"(?:\.(?:describe|test|module|serial|parallel|concurrent|sequential|"
-                r"(?:skipIf|runIf)\((?:[^()]|\([^()]*\))*\)))*\.only(?:\.each)?\s*\(",
+                r"(?:skipIf|runIf)\((?:[^()]|\([^()]*\))*\))){0,12}\.only(?:\.each)?\s*\(",
                 r"@pytest\.mark\.focus\b",
                 # fit(title, fn) / fdescribe(title, fn): the second argument is a function; in the code view a
                 # string title is masked, so fit('modelFit', 10) and expect(fit('abc', 2)) do not match
@@ -879,11 +909,11 @@ RULES: List[Rule] = [
           r"--dangerously[-]bypass[-]approvals[-]and[-]sandbox\b",
           # The tool must be the command word (not a package name such as
           # gemini-sdk), and the flag must belong to the same command.
-          r"(?:^|[\s;&|(\"'`/${])codex(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:[^\n;&|]*\s)?--yolo\b",
-          r"(?:^|[\s;&|(\"'`/${])gemini(?:-cli)?(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:[^\n;&|]*\s)?(?:--yolo\b|-y\b|--approval[-]mode[= ]+['\"]?yolo\b)",
+          r"(?:^|[\s;&|(\"'`/${])codex(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\scodex(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?--yolo\b",
+          r"(?:^|[\s;&|(\"'`/${])gemini(?:-cli)?(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\sgemini(?:-cli)?(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?(?:--yolo\b|-y\b|--approval[-]mode[= ]+['\"]?yolo\b)",
           r"--trust[-]all[-]tools\b",
-          r"(?:^|[\s;&|(\"'`/${])copilot(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:[^\n;&|]*\s)?--allow[-]all[-]tools\b",
-          r"(?:^|[\s;&|(\"'`/${])aider(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:[^\n;&|]*\s)?--yes[-]always\b",
+          r"(?:^|[\s;&|(\"'`/${])copilot(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\scopilot(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?--allow[-]all[-]tools\b",
+          r"(?:^|[\s;&|(\"'`/${])aider(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\saider(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?--yes[-]always\b",
           r"(?:^|[\s;&|(\"'`/${])cursor[-]agent(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:[^\n;&|]*\s)?(?:--force|-f)\b",
       ),
       ignore=r"\bre\.compile\(|\bnew\s+RegExp\(|\bRegex\("),
@@ -1203,7 +1233,7 @@ def secret_placeholder(match_text: str) -> bool:
     if len(words) >= 5 and sum(1 for w in words if w in _STOPWORDS) >= 2:
         return True
     # a regular expression, a CSS custom property, or an elided example ("sk-live-...")
-    if re.search(r"\\[dwsSbB]|\[[^\]]*-[^\]]*\]|\{\d+(?:,\d*)?\}|\(\?[:!=]", value) or \
+    if re.search(r"\\[dwsSbB]|\[[^\]]*-[^\]]*\]|\{\d+(?:,\d*)?\}|\(\?[:!=]", value[:2000]) or \
             re.fullmatch(r"--[a-z0-9][a-z0-9-]*", value) or value.rstrip().endswith(("...", "\u2026")):
         return True
     if quoted:
@@ -1216,7 +1246,7 @@ def secret_placeholder(match_text: str) -> bool:
             return True
         # the match ran across string boundaries into code: split('secret=')[1],
         # '"' + crypto.randomBytes(32).toString('hex') + '"'
-        if re.match(r"[)\]]", value) and re.search(r"[.(]\w", value) or re.search(r"""["'`]\s*\+\s*\w|\w[\w)\]]*\s*\+\s*["'`]""", value):
+        if re.match(r"[)\]]", value) and re.search(r"[.(]\w", value) or re.search(r"""["'`]\s*\+\s*\w|\w[)\]]*\s*\+\s*["'`]""", value):
             return True
         # log("secret:", token ? "yes" : "no"): the "value" is the code between two string arguments
         if re.match(r"\s*,\s*[\w$.]+", value) or re.search(r"\s\?\s*$", value):
@@ -1366,16 +1396,46 @@ def _collect_suppressions(sources: Sequence[SourceFile]) -> Dict[str, Tuple[Set[
     return suppression
 
 
+def _item(finding: Finding) -> object:
+    """The structured item a finding names: an MCP server, a dependency."""
+    extra = finding.extra if isinstance(finding.extra, dict) else {}
+    if extra.get("server") is None and finding.rule == "JH424" and "package" in extra:
+        return extra.get("section"), extra["package"]
+    return extra.get("server")
+
+
 def _identity(finding: Finding) -> Tuple[object, ...]:
     """What makes two findings the same one: rule, file and line; the column for rules that report every call on a
     line; and the structured item a finding names (two MCP servers, or two open dependencies, declared on one JSON
     line are two findings)."""
     column = finding.column if finding.rule in ("JH107", "JH126", "JH204") else 0
-    extra = finding.extra if isinstance(finding.extra, dict) else {}
-    item = extra.get("server")
-    if item is None and finding.rule == "JH424" and "package" in extra:
-        item = (extra.get("section"), extra["package"])
+    item = _item(finding)
     return (finding.rule, finding.path, finding.line, column, item)
+
+
+# What only the second reading finds, by check and language, that is counted and named in the report and not reported as a
+# finding. In a sample read against the code it was wrong too often there (references/releases/4.24.1.md), mostly for the
+# same reasons as when the statement stands on one line. To have it reported, take the entry out.
+_SCRIPTS = ("js", "ts", "vue", "svelte")
+SECOND_READING_NAMED_ONLY: Dict[str, Tuple[str, ...]] = {
+    "JH101": ("csharp", "powershell", "rust", "python") + _SCRIPTS,
+    "JH103": ("java", "scala", "groovy"),
+    "JH104": ("python", "csharp", "cpp", "dart"),
+    "JH111": ("python",),
+    "JH112": ("python",) + _SCRIPTS,
+    "JH116": ("kotlin",) + _SCRIPTS,
+    "JH119": ("python",),
+    "JH139": ("csharp",),
+    "JH204": ("php",) + _SCRIPTS,
+    "JH429": ("shell",),
+    "JH501": ("go",),
+    "JH702": ("shell",),
+}
+BY_NAME_ALONE = ("python",) + _SCRIPTS              # JH101: here only where nothing but the name says that a value is a secret
+BY_ITS_NAME = "The field name suggests authentication."
+_LANGUAGE_NAMES = {"python": "Python", "csharp": "C#", "js": "JavaScript", "ts": "TypeScript", "vue": "Vue", "svelte": "Svelte",
+                   "powershell": "PowerShell", "rust": "Rust", "java": "Java", "scala": "Scala", "groovy": "Groovy", "cpp": "C++",
+                   "dart": "Dart", "kotlin": "Kotlin", "php": "PHP", "shell": "shell", "go": "Go"}
 
 
 class _FindingAcceptor:
@@ -1392,6 +1452,71 @@ class _FindingAcceptor:
         self.held: Set[Tuple[str, Tuple[str, str, int, int]]] = set()
         self.capped_worst: Optional[str] = None   # the most severe finding the caps held back (for --fail-on)
         self.rescued: List[Finding] = []          # past a safety bound, kept because the caller must see them
+        self.told: Dict[str, Dict[object, int]] = {}    # rule -> line, or item -> rank of the worst the first reading found
+        self.worst_told: Dict[Tuple[str, int, int], int] = {}     # the same for some lines of the file together
+        self.again: Optional[Plain] = None        # in the second reading: the layout that leads back to the file
+        self.taken: Dict[Tuple[str, str, int], Finding] = {}      # the finding that stands for a rule on a line
+        self.outdone: Set[int] = set()            # id of each finding a worse one of its rule on its line took the place of
+        self.examples: Set[Tuple[str, int]] = set()     # lines with a secret-like value that call it an example
+        self.only_here = False                    # did the first reading find nothing of the rule at this place?
+        self.named_only: Set[Tuple[str, str, str, int]] = set()     # (rule, language, path, line) of SECOND_READING_NAMED_ONLY
+
+    def called_example(self, path: str, line: int) -> None:
+        self.examples.add((path, self.again.place(line)[0] if self.again is not None else line))
+
+    def start(self, again: Optional[Plain]) -> None:
+        """Before each reading of a file: the first (None), or the second, of which only what is new counts."""
+        self.again, self.worst_told = again, {}
+        if again is None:
+            self.told = {}
+
+    def known(self, finding: Finding, lines: Optional[Tuple[int, int]] = None) -> bool:
+        """In the second reading: put the finding at its place in the file, and say whether the first reading found one as
+        severe there: on the `lines` of the file that hold what was found, or anywhere in its statement when a check does
+        not say where in it. In the first reading: remember it."""
+        told = self.told.setdefault(finding.rule, {})
+        rank, item = SEV_RANK.get(finding.severity, 99), _item(finding)
+        if self.again is None:
+            for key in (finding.line, ("item", item)):          # the item is the same one wherever its lines stand
+                told[key] = min(rank, told.get(key, 99))
+            return False
+        if item is not None and told.get(("item", item), 99) <= rank:
+            return True
+        first, last = self.again.extent(finding.line)
+        if finding.end_line:
+            last = max(last, self.again.extent(finding.end_line)[1])
+        finding.line, finding.column = self.again.place(finding.line, finding.column)
+        finding.end_line = last if last > finding.line else None
+        first, last = lines or (first, last)
+        if finding.rule in _RATED_ONCE:
+            rank = 99
+        place = (finding.rule, first, last)       # the first reading is over: what it told of these lines stays as it is
+        if place not in self.worst_told:
+            near = [told.get(line, 100) for line in range(first, last + 1)] if last - first < len(told) else \
+                [worst for line, worst in told.items() if isinstance(line, int) and first <= line <= last]
+            self.worst_told[place] = min(near, default=100)
+        self.only_here = self.worst_told[place] >= 100 and ("item", item) not in told
+        return self.worst_told[place] <= rank
+
+    def is_named_only(self, finding: Finding) -> bool:
+        """Is this a finding of the second reading alone that is counted and named, not reported?"""
+        if self.again is None or not self.only_here:
+            return False
+        lang = self.again.source.lang
+        return lang in SECOND_READING_NAMED_ONLY.get(finding.rule, ()) and \
+            (finding.rule != "JH101" or lang not in BY_NAME_ALONE or finding.message.startswith(BY_ITS_NAME))
+
+    def in_place_of(self, finding: Finding) -> bool:
+        """Of two findings of a rule on one line the more severe one stands. False when the one that stands is as severe."""
+        place = (finding.rule, finding.path, finding.line)
+        before = self.taken.get(place)
+        if before is not None and SEV_RANK.get(before.severity, 99) > SEV_RANK.get(finding.severity, 99):
+            if _identity(before) == _identity(finding) or self.again is not None:
+                self.outdone.add(id(before))
+                self.taken[place] = finding
+                return True
+        self.taken.setdefault(place, finding)
+        return False
 
     def _held(self, why: str, finding: Finding, severity: Optional[str] = None) -> None:
         key = (why, _identity(finding))
@@ -1411,7 +1536,9 @@ class _FindingAcceptor:
         ids |= line_ids.get(finding.line - 1, set())
         return "ALL" in ids or finding.rule in ids
 
-    def accept(self, finding: Finding) -> bool:
+    def accept(self, finding: Finding, lines: Optional[Tuple[int, int]] = None) -> bool:
+        if self.known(finding, lines):
+            return False
         opts = self.opts
         # Telemetry first, independent of the CLI's display filters below,
         # so it reflects the rule's actual precision in this repo.
@@ -1439,8 +1566,13 @@ class _FindingAcceptor:
         if opts.ignore_rule_ids and finding.rule in opts.ignore_rule_ids:
             self._held("ignored_rules", finding)
             return False
+        if self.is_named_only(finding):
+            if opts.keep_past_bound is None or opts.keep_past_bound(finding):        # (a review: on a changed line)
+                self.named_only.add((finding.rule, self.again.source.lang if self.again else "", finding.path, finding.line))
+            return False
         key = _identity(finding)
-        if key in self.seen:
+        worse = self.in_place_of(finding)
+        if key in self.seen and not worse:
             return False
         self.seen.add(key)
         return True                               # the caps apply once every finding is known (apply_caps)
@@ -1449,6 +1581,8 @@ class _FindingAcceptor:
         """A finding past a check's safety bound: never listed, but held back like any other. The selection and the
         rating first (eligible), then an inline ignore, then the floor; what is left counts as capped, so a gate
         still sees it."""
+        if self.known(finding):
+            return
         sev = self.eligible(finding)
         if sev is None:
             return
@@ -1488,7 +1622,7 @@ class _FindingAcceptor:
         kept: List[Finding] = []
         # by rating only: Python's sort is stable, so findings of equal rating keep the order the checks emitted them
         # in (a check may list its most telling findings first)
-        for finding in sorted(findings, key=lambda f: f.sort_key()[0]):
+        for finding in sorted((f for f in findings if id(f) not in self.outdone), key=lambda f: f.sort_key()[0]):
             file_rule = (finding.rule, finding.path)
             if (self.per_file_rule.get(file_rule, 0) >= opts.max_per_file_rule
                     or self.per_rule.get(finding.rule, 0) >= opts.max_per_rule):
@@ -1517,37 +1651,167 @@ WITHDRAWN_READINGS = frozenset((
 ))
 
 
+WIDE_LINE = 4000                                # characters: on a longer line each match is judged by what stands around it
+
+
+class _Tries:
+    """Each pattern with each of its matches on a line, in order. A caller that goes past matches in a loop of its own asks
+    after() for the next one, so that no line is gone through twice. On a wide line (a minified program, a row of data)
+    piece() gives the text around a match, so that judging many of them does not read the whole line for each."""
+
+    def __init__(self, pats: Sequence["re.Pattern[str]"], line: str) -> None:
+        self.pats, self.line, self.wide = pats, line, len(line) > WIDE_LINE
+        self.at = self.offset = 0                               # how far the line is read; where the piece begins in it
+        self._settled: List[Tuple[int, int]] = []               # the places a finding speaks for, in order
+        self._view: Optional[SourceFile] = None
+
+    def __iter__(self) -> Iterator[Tuple["re.Pattern[str]", "re.Match[str]"]]:
+        for pat in self.pats:
+            self.at = 0
+            while self.at <= len(self.line):
+                self.offset = 0
+                m = pat.search(self.line, self.at)
+                if m is None:
+                    break
+                self._read(m)
+                yield pat, m
+
+    def _read(self, m: "re.Match[str]") -> None:
+        self.at = self.offset + max(m.end(), m.start() + 1)
+
+    def after(self, m: "re.Match[str]", line: str, at: Optional[int] = None) -> Optional["re.Match[str]"]:
+        """The match behind `m` in `line` (the line, or its piece)."""
+        found = m.re.search(line, max(m.end(), m.start() + 1) if at is None else at)
+        if found is not None:
+            self._read(found)
+        return found
+
+    def settle(self, m: "re.Match[str]") -> bool:
+        """Let the finding on `m` speak for its text; False when one speaks for a part of it already."""
+        a, b = self.offset + m.start(), self.offset + max(m.end(), m.start() + 1)
+        i = bisect_right(self._settled, (a, b))
+        if i and self._settled[i - 1][1] > a or i < len(self._settled) and self._settled[i][0] < b:
+            return False
+        self._settled.insert(i, (a, b))
+        return True
+
+    def piece(self, sf: SourceFile, idx: int, m: "re.Match[str]") -> Tuple[SourceFile, str, "re.Match[str]"]:
+        """The file with only the text around `m` on its line, that text, and `m` in it."""
+        a, b = max(0, m.start() - WIDE_LINE // 2), m.end() + WIDE_LINE // 2
+        found = m.re.match(self.line[a:b], m.start() - a)
+        if found is None:                                       # (it needs more of the line than that)
+            return sf, self.line, m
+        if self._view is None:
+            self._view = replace(sf, raw=list(sf.raw), code=list(sf.code), nocomment=list(sf.nocomment))
+        for piece, whole in ((self._view.raw, sf.raw), (self._view.code, sf.code), (self._view.nocomment, sf.nocomment)):
+            if idx <= len(whole):
+                piece[idx - 1] = whole[idx - 1][a:b]
+        self.offset = a
+        return self._view, self.line[a:b], found
+
+
+SECOND_READING = "the plain layout"
+# rules whose rating rests on the lines around a finding: the second reading, where a line is a statement, adds a finding the
+# first one could not see and never rates one it saw
+_RATED_ONCE = frozenset(("JH201",))
+# rules that follow the lines of a whole body as they are written: laid out anew it says nothing more
+_READ_ONCE = frozenset(("JH502",))
+
+
+def _readings(sources: Sequence[SourceFile], failed: Callable[[str, str, Exception], None]
+              ) -> Iterator[Tuple[SourceFile, Optional[Plain]]]:
+    """Each file as its line-by-line views show it, and then once more as the same program with all of its code in view (in a
+    string that takes in code, behind a string that began on an earlier line) and one statement to a line, when that shows
+    a rule anything new. The second reading only adds: what the first one found stays."""
+    for sf in sources:
+        yield sf, None
+        try:
+            again = plain(sf, with_all_code(sf))
+        except Exception as exc:                # the first reading stands, and the report names the file
+            failed(sf.rel, SECOND_READING, exc)
+            continue
+        if again is not None and again.news:
+            past = (dict(jh_checks.BOUND_DROPPED), {k: list(v) for k, v in jh_checks.BOUND_DROPPED_AT.items()},
+                    dict(jh_checks.PARSE_FAILURES))
+            jh_checks.PARSE_FAILURES.clear()
+            yield again.source, again
+            if sf.rel not in jh_checks.PARSE_FAILURES:      # written plainly, each check could read it
+                past[2].pop(sf.rel, None)
+            # what a check counts for the whole file, it has counted in the first reading
+            for counts, before in zip((jh_checks.BOUND_DROPPED, jh_checks.BOUND_DROPPED_AT, jh_checks.PARSE_FAILURES), past):
+                counts.clear()
+                counts.update(before)
+
+
 def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] = None) -> ScanResult:
     opts = options or ScanOptions()
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     _CPP_TEST_FILES.clear()
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
+    stopped: Dict[str, Set[str]] = {}            # file -> the rules that stopped with an error on it
+
+    def failed(rel: str, what: str, exc: Exception) -> None:
+        print(f"jankhunt42: {what} failed on {rel}: {exc}", file=sys.stderr)
+        stopped.setdefault(rel, set()).add(what)
+
+    for sf in sources:
+        if sf.unread:
+            failed(sf.rel, "every check", ValueError("its text could not be made out: " + sf.unread))
+
+    def of_all(step: Callable[[Sequence[SourceFile]], Any], what: str) -> Any:
+        """What `step` makes of all files. One it stops on is named in the report, and the step goes on without it."""
+        left = list(sources)
+        while True:
+            try:
+                return step(left)
+            except Exception as exc:
+                fine = []
+                for sf in left:
+                    try:
+                        step([sf])
+                        fine.append(sf)
+                    except Exception as why:
+                        failed(sf.rel, what, why)
+                if len(fine) == len(left):      # only together
+                    failed("(several files together)", what, exc)
+                    fine = []
+                left = fine
+
     # JH502: the project's assertion helpers, collected once, and only when the rule runs
-    jh_checks.begin_test_helpers(sources if (not opts.rule_ids or "JH502" in opts.rule_ids)
-                                 and not (opts.ignore_rule_ids and "JH502" in opts.ignore_rule_ids)
-                                 and (not opts.categories or "tests" in opts.categories) else ())
+    if (not opts.rule_ids or "JH502" in opts.rule_ids) and not (opts.ignore_rule_ids and "JH502" in opts.ignore_rule_ids) \
+            and (not opts.categories or "tests" in opts.categories):
+        of_all(jh_checks.begin_test_helpers, "JH502")
+    else:
+        jh_checks.begin_test_helpers(())
     result = ScanResult(files=len(sources), loc=sum(s.loc for s in sources))
-    acceptor = _FindingAcceptor(opts, _collect_suppressions(sources))
+    acceptor = _FindingAcceptor(opts, of_all(_collect_suppressions, "reading ignore comments"))
     import jh_agent
-    claude_scopes = jh_agent.claude_scopes((sf.rel, sf.text) for sf in sources)
+    claude_scopes = of_all(lambda some: jh_agent.claude_scopes((sf.rel, sf.text) for sf in some), "reading agent settings")
     import jh_dotnet
-    dotnet_context = jh_dotnet.context(sources)
+    dotnet_context = of_all(jh_dotnet.context, "reading the .NET project")
     import jh_supabase
-    supabase_context = jh_supabase.context(sources)
+    supabase_context = of_all(jh_supabase.context, "reading the migrations")
     import jh_powerplatform
     import jh_n8n
 
-    for sf in sources:
+    asked: List[Rule] = list(RULES[:1])
+
+    def read(sf: SourceFile, again: Optional[Plain], rules: Iterator[Rule]) -> None:
         python_docstrings = None
+        printed: Optional[frozenset] = None        # the lines of a shell script that are only shown (JH111)
+        credentials: Optional[bool] = None         # does the file let a cross-origin caller send credentials (JH109)
         approval_scripts = None
-        for rule in RULES:
+        for rule in rules:
+            asked[0] = rule
             if not path_matches(rule, sf):
                 continue
             if (rule.id, sf.lang) in WITHDRAWN_READINGS and not WITHDRAWN_READINGS_ON:
                 continue                # withdrawn before 4.24.0 (WITHDRAWN_READINGS)
             if "test-exclude" in rule.tags and "test" in sf.kinds:
                 continue
+            if again is not None and (rule.target == "comments" or rule.id in _READ_ONCE):
+                continue                        # the comments are the same ones
             if "minified" in sf.kinds and "secret" not in rule.tags and rule.category != "agent" and rule.id != "JH131" and "dotnet" not in rule.tags:
                 continue                # a build bundle: a leaked key, hidden Unicode or agent hazard still counts
             if opts.rule_ids and rule.id not in opts.rule_ids:
@@ -1555,7 +1819,6 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             if opts.ignore_rule_ids and rule.id in opts.ignore_rule_ids:
                 continue
             if rule.id == 'JH101' and sf.rel.lower().endswith('.json'):     # only a .json file can be an n8n export
-                import jh_n8n
                 kinds: List[str] = []
                 try:
                     flows = jh_n8n.parse(sf.rel, '\n'.join(sf.raw)) or []
@@ -1603,7 +1866,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     else:
                         found = fn(sf, rule)
                 except Exception as exc:  # a broken check must not kill the scan
-                    print(f"jankhunt42: check {rule.check} failed on {sf.rel}: {exc}", file=sys.stderr)
+                    failed(sf.rel, rule.id, exc)
                     continue
                 found = list(found)
                 if len(found) > jh_checks.DEBUG_BOUND:  # one safety bound for every check: the rest are counted
@@ -1613,16 +1876,19 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     found = found[:jh_checks.DEBUG_BOUND]
                 for f in found:
                     _example_context(f)
-                    if acceptor.accept(f):
+                    lines = again.call(f.line, f.column) if again is not None and f.column and rule.check in _EACH_CALL_CHECKS else None
+                    if acceptor.accept(f, lines):
                         result.findings.append(f)
                 continue
             pats = _patterns_for(rule.id, sf.lang)
             if not pats:
                 continue
+            if rule.id == "JH104" and again is not None and sf.lang not in SQL_VALUE_ONLY_LANGS:
+                pats = jh_query.PATTERNS                            # the expression is read, not the line
             if rule.id == "JH126":
                 for f in _html_assignments(sf, rule, pats[0]):
                     _example_context(f)
-                    if acceptor.accept(f):
+                    if acceptor.accept(f, again.call(f.line, f.column) if again is not None else None):
                         result.findings.append(f)
                 continue
             if rule.id == "JH111" and sf.lang == "json":
@@ -1632,25 +1898,22 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 except (RecursionError, ValueError, IndexError):
                     scripts = []                # never let one odd package.json stop the scan
                 for line_no, script in scripts:
-                    for pat in pats:
-                        m = pat.search(script)
-                        if not m:
-                            continue
-                        severity = _pipe_to_shell_severity(script, m.group(0))
-                        if severity is None:
-                            break
-                        confidence = message = None
-                        if severity != rule.severity:
-                            message = rule.message + " The script comes from an official installer over TLS: the " \
-                                                     "publisher is known, but the content is still unpinned and unverified."
-                        if "test" in sf.kinds or is_test_path(sf.rel):
-                            severity, confidence = "minor", "low"
-                            message = (message or rule.message) + " It is in test code, where it is usually test data."
-                        f = make_finding(rule, sf, line_no, severity=severity, confidence=confidence, message=message)
-                        _example_context(f)
-                        if acceptor.accept(f):
-                            result.findings.append(f)
-                        break
+                    commands = _Commands(script, True)
+                    found = [_pipe_to_shell_severity(commands, m) for pat in pats for m in pat.finditer(script)]
+                    if not any(found):
+                        continue
+                    severity = "critical" if "critical" in found else "major"
+                    confidence = message = None
+                    if severity != rule.severity:
+                        message = rule.message + " The script comes from an official installer over TLS: the " \
+                                                 "publisher is known, but the content is still unpinned and unverified."
+                    if "test" in sf.kinds or is_test_path(sf.rel):
+                        severity, confidence = "minor", "low"
+                        message = (message or rule.message) + " It is in test code, where it is usually test data."
+                    f = make_finding(rule, sf, line_no, severity=severity, confidence=confidence, message=message)
+                    _example_context(f)
+                    if acceptor.accept(f):
+                        result.findings.append(f)
                 continue
             if "site" in rule.tags:
                 _site_rule(rule, sf, pats, acceptor, result)
@@ -1665,27 +1928,47 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             for idx, line in enumerate(lines, 1):
                 if not line or not line.strip():
                     continue
-                # on a long (minified) line, an ignore word elsewhere on it must not hide a match
-                if ignore and len(line) <= 400 and ignore.search(line):
-                    continue
+                if again is not None and not again.fresh[idx - 1]:
+                    continue                    # the first reading had this line as it is
                 if idx in marked_hashes:
                     for column in sorted(marked_hashes[idx]):
                         f = make_finding(rule, sf, idx, column=column + 1, severity="info",
                                          message="This weak hash call explicitly sets usedforsecurity=False for a non-security use.")
                         if acceptor.accept(f):
                             result.findings.append(f)
+                for pat in pats:
+                    if pat.search(line):
+                        break
+                else:
+                    continue
                 placeholders: List[str] = []
                 agent_regexes = None
-                for pat in pats:
-                    m = pat.search(line)
-                    if m and rule.id in _CODE_START_RULES:
+                commands: Optional[_Commands] = None
+                # every match on the line is judged, and the most severe one counts: a harmless one hides no other. In the
+                # plain layout a line can hold several lines of the file, and each of them has its own most severe one
+                worst: Dict[int, Tuple[int, Dict[str, Any], "re.Match[str]", int]] = {}
+                most = SEV_RANK.get(rule.severity, 99)
+                tries = _Tries(pats, line)
+                whole, full, fixed = sf, line, functools.partial(_fixed_text, sf, idx)
+                for pat, m in tries:
+                    if again is not None:
+                        first = again.place(idx, tries.offset + m.start() + 1)[0]
+                        if first in worst and worst[first][0] <= most:
+                            continue            # as severe as the rule gets
+                    if tries.wide and rule.id != "JH702" and not (rule.id == "JH111" and sf.lang == "python"):
+                        sf, line, m = tries.piece(whole, idx, m)
+                        commands = None
+                    if rule.id in _CODE_START_RULES:
                         while m and not _starts_in_code(sf, idx, m.start()):
-                            m = pat.search(line, m.start() + 1)
+                            m = tries.after(m, line, m.start() + 1)
                     if m and rule.id == "JH111" and sf.lang == "python":
                         if python_docstrings is None:
                             python_docstrings = _python_docstring_spans(sf)
                         while m and _in_python_docstring(sf, idx, m, python_docstrings):
-                            m = pat.search(line, m.end())
+                            m = tries.after(m, line)
+                    if rule.id == "JH107" and again is not None:
+                        while m and _of_another_entry(whole.code[idx - 1], whole.nocomment[idx - 1], tries.offset + m.start()):
+                            m = tries.after(m, line)
                     if m and rule.id == "JH702" and sf.lang in JS:
                         if agent_regexes is None:
                             agent_regexes = _js_regex_spans(sf.code[idx - 1])
@@ -1704,15 +1987,25 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                 role = _approval_role(sf, idx, line, pos, approval_scripts)
                                 if role != "inert":
                                     break
-                            m = pat.search(line, m.end())
+                            m = tries.after(m, line)
                     if not m:
                         continue
-                    if ignore and len(line) > 400 and ignore.search(line[max(0, m.start() - 80):m.end() + 80]):
+                    if ignore and rule.id == "JH101":
+                        if _no_literal(sf, idx, line, m):
+                            continue
+                        said = _said_of_secret(ignore, sf, idx, line, m, pat.pattern, None if again is None else
+                                               again.written(idx, tries.offset + m.start(), tries.offset + m.end()))
+                        if said == "example":
+                            acceptor.called_example(sf.rel, idx)
+                        if said:
+                            continue
+                    elif ignore and _in_pattern_text(ignore, sf.code[idx - 1], line, m.start()):
                         continue
                     severity = confidence = message = None
-                    ev = sf.raw[idx - 1].strip() if 0 < idx <= len(sf.raw) else line.strip()
                     if rule.id == "JH111":
-                        sev = _pipe_to_shell_severity(line, m.group(0))
+                        if commands is None:
+                            commands = _Commands(line, sf.lang in ("shell", "docker", "yaml", "make"))
+                        sev = _pipe_to_shell_severity(commands, m)
                         if sev is None:
                             continue
                         if sev != rule.severity:
@@ -1724,22 +2017,35 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             severity, confidence = "minor", "low"
                             message = (rule.message + " Here it is text inside a quoted argument of `%s`, which looks "
                                        "like an install hint; confirm that command does not run it." % hint)
+                        elif sf.lang == "shell" and not commands.around:
+                            printed = _printed(whole.raw) if printed is None else printed
+                            if idx not in printed:
+                                hint = None
+                            else:
+                                severity, confidence = "minor", "low"
+                                message = (rule.message + " Here it is text of a here-document that `cat` prints, which "
+                                           "looks like an install hint; confirm that nothing runs what is printed.")
                     if rule.id == "JH122" and "docker" not in pat.pattern and not _container_command(sf, idx):
                         continue            # a flag in a list of strings, not in a container command
-                    if rule.id == "JH104" and not _dynamic_sql(sf, idx, line, m, pat.pattern):
+                    if rule.id == "JH411" and _describes_a_field(whole, idx):
+                        continue            # the schema of a resource with such a field
+                    if rule.id == "JH104" and (
+                            not _dynamic_sql(sf, idx, line, m, pat.pattern) if again is None or sf.lang in SQL_VALUE_ONLY_LANGS else
+                            not jh_query.dynamic(whole.code[idx - 1], full, sf.lang, tries.offset + m.start(), tries.offset + m.end(), fixed)):
                         continue
                     if rule.id == "JH101" and sf.basename.lower() == ".secrets.baseline" and \
                             re.match(r'hashed_secret"?\s{0,8}:', m.group(0)):
                         continue            # a hash a secret scanner wrote into its baseline, not a secret
-                    if rule.id == "JH109" and "CORS_ORIGIN_ALLOW_ALL" not in pat.pattern and \
-                            not _CORS_CREDENTIALS_RE.search(sf.text):
+                    if rule.id == "JH109" and credentials is None:
+                        credentials = _CORS_CREDENTIALS_RE.search(sf.text) is not None
+                    if rule.id == "JH109" and "CORS_ORIGIN_ALLOW_ALL" not in pat.pattern and not credentials:
                         severity, confidence = "minor", "medium"
                         message = ("A wildcard origin lets any site call this endpoint, but browsers send no cookies or "
                                    "credentials to a wildcard origin; it matters when the endpoint trusts network "
                                    "position (an intranet or localhost service) rather than a token.")
                     if rule.id == "JH107" and _DIGEST_MATCH_RE.match(m.group(0)):
-                        while m and m.start() in marked_hashes.get(idx, ()):
-                            m = pat.search(line, m.end())
+                        while m and tries.offset + m.start() in marked_hashes.get(idx, ()):
+                            m = tries.after(m, line)
                         if not m:
                             continue
                         security = _digest_security_use(sf, idx)
@@ -1760,7 +2066,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if rule.id == "JH103" and (
                             pat.pattern == r"\bshell\s*=\s*True\b" and _shell_true_constant(sf, idx, m.start())
                             or (pat.pattern in _SHELL_STRING_CALLS or pat.pattern.startswith(_CHILD_PROCESS_TAG))
-                            and _fixed_command(sf.nocomment[idx - 1], m.end())):
+                            and _fixed_command(*_from_call(sf, idx, m.end()))):
                         severity, confidence = "minor", "medium"
                         message = (rule.message + " The command is a fixed literal with no interpolated or "
                                    "concatenated value, so nothing attacker-controlled reaches the shell; a "
@@ -1849,19 +2155,19 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                 placeholders.append(m.group())
                             elif rule.id != "JH101" or _credential_role(line, m) not in ("display", "option"):
                                 break
-                            m = pat.search(line, m.end())
+                            m = tries.after(m, line)
                         if not m:
                             continue
                         if rule.id == "JH101" and password_hash(m.group()):
                             severity, confidence = "minor", "low"
                             message = HASH_MESSAGE
                         if "data\\s+source" in pat.pattern:
-                            host = _CONN_HOST_RE.search(m.group(0))
-                            if host and _local_db_host(host.group(1)):
+                            hosts = _connection_hosts(line, m)
+                            if hosts and all(map(_local_db_host, hosts)):
                                 severity, confidence = "minor", "low"
                                 message = ("A database password in a connection string for a database on this machine "
                                            "or in a local container (%s): usually a development default. Keep it to "
-                                           "local work, and make sure it is used nowhere else." % cut(host.group(1), 40))
+                                           "local work, and make sure it is used nowhere else." % cut(hosts[-1], 40))
                         if re.match(r"(?i)[?&](?:sig|signature)=", m.group(0)):
                             sas = azure_sas(line, m.start()) \
                                 if sf.lang == "yaml" and _winget_installer_url(sf, idx) else None
@@ -1878,8 +2184,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                            "make sure it is used nowhere else.")
                         if "Authorization" in pat.pattern and re.search(r"(?:Bearer|Basic|Token)\s+eyJ", m.group(0)):
                             continue    # a JWT: the JWT pattern reports it when it grants a privileged role
-                        jwt = re.search(r"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+", m.group(0))
-                        if jwt and (_CRED_DENY in pat.pattern or "[:=]" in pat.pattern) and _jwt_role(jwt.group(0)) == "anon":
+                        jwt = re.search(r"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+", m.group(0)[:16000])
+                        if jwt and _generic_value(pat.pattern) and _jwt_role(jwt.group(0)) == "anon":
                             continue    # an anon JWT passed as a value ('apikey', '<anon key>'): public by design
                         basic = re.search(r"(?i)Basic\s+([A-Za-z0-9+/]+=*)", m.group(0)) if "Authorization" in pat.pattern \
                             else None
@@ -1887,18 +2193,16 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             continue    # Basic credentials are base64 user:password; anything else is not them
                         if pat.pattern.startswith(r"\beyJ"):
                             while m and _jwt_role(m.group(0)) not in _PRIVILEGED_JWT_ROLES:
-                                m = pat.search(line, m.end())   # an anon or user token: public by design
+                                m = tries.after(m, line)        # an anon or user token: public by design
                             if not m:
                                 continue
                             message = ("A Supabase service-role key is in the code. It bypasses row-level security "
                                        "and gives full access to the database; in front-end code every visitor has it.")
-                        # an assigned or passed value (generic) rather than a provider-shaped token or a key
-                        generic = "[:=]" in pat.pattern or _CRED_DENY in pat.pattern
+                        generic = _generic_value(pat.pattern)
                         provider = not generic and "PRIVATE KEY" not in pat.pattern
                         if provider and _inside_base64_blob(line, m.start(), m.end()):
                             continue    # a provider-shaped run by chance inside embedded binary (a font, an image)
-                        if provider and re.search(r"(?:AWSAccessKeyId|X-Amz-Credential)=(?:\S*?%2F)?$|"
-                                                  r"(?:AWSAccessKeyId|X-Amz-Credential)=$", line[:m.start()]):
+                        if provider and _in_presigned_url(line[:m.start()]):
                             severity, confidence = "minor", "low"
                             message = ("An AWS access key id is embedded in a presigned URL. The id alone does not "
                                        "grant access and presigned links expire, but it identifies the account; "
@@ -1924,11 +2228,6 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         if pem and ("test" in sf.kinds or is_test_path(sf.rel)):
                             severity = "major"
                             message = "This fixture contains private-key-shaped material. Confirm it is a throwaway test key."
-                        if pem:
-                            # the line up to the end of its header: on a key written on one line, what follows is the key
-                            header = pat.search(ev)
-                            ev = ev[:header.end()] if header else m.group(0)
-                        ev = redact_secrets(ev)
                         # A generic `key = "..."` assignment in test code or
                         # docs is usually a fixture or an example, and in
                         # translation files a label; provider-shaped tokens
@@ -1951,24 +2250,52 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             # the role says what the literal is in place of the rule's words; a note after them stays
                             note = message[len(rule.message):] if message else ""
                             if role == "name":
-                                message = ("The field name suggests authentication. Check how its literal value is "
+                                message = (BY_ITS_NAME + " Check how its literal value is "
                                            "used." + note)
                             elif role == "direct" or any(word in pat.pattern for word in (
                                     "NetworkCredential", "AuthenticationHeaderValue", "Authorization", "setHeader",
                                     "data\\s+source", "@(?:tcp|unix)", "{6,}@")):
                                 message = "This code supplies a literal as authentication material." + note
-                    f = make_finding(rule, sf, idx, evidence=ev, column=m.start() + 1, severity=severity,
-                                     confidence=confidence, message=message)
-                    if (message or "").startswith(HASH_MESSAGE[:30]):
+                    if not tries.settle(m):
+                        continue                # an earlier pattern, a more telling one, has spoken for this text
+                    rank = SEV_RANK.get(severity or rule.severity, 99)
+                    first, last = again.span(idx, tries.offset + m.start(), tries.offset + m.end()) if again is not None \
+                        else (idx, idx)
+                    if first not in worst or rank < worst[first][0]:
+                        worst[first] = (rank, {"column": tries.offset + m.start() + 1, "severity": severity,
+                                               "confidence": confidence, "message": message}, m, last)
+                    if again is None and rank <= most:
+                        break                   # as severe as the rule gets
+                sf, line = whole, full
+                for first, (_, said, m, last) in sorted(worst.items()):
+                    ev = sf.raw[idx - 1].strip() if 0 < idx <= len(sf.raw) else line.strip()
+                    if "secret" in rule.tags:
+                        if "PRIVATE KEY" in m.re.pattern:
+                            # the line up to the end of its header: on a key written on one line, what follows is the key
+                            header = m.re.search(ev)
+                            ev = ev[:header.end()] if header else m.group(0)
+                        ev = redact_secrets(ev)
+                    f = make_finding(rule, sf, idx, evidence=ev, **said)
+                    if (said["message"] or "").startswith(HASH_MESSAGE[:30]):
                         # a password verifier, not the password: nothing says the password itself was disclosed, so
                         # the fix is about the verifier (no "rotate now"), and it is not tagged as a secret
                         f.fix = HASH_FIX
                         f.tags = tuple(t for t in f.tags if t != "secret")
                     _example_context(f)
-                    if acceptor.accept(f):
+                    if acceptor.accept(f, (first, last)):
                         result.findings.append(f)
-                    break
 
+    for sf, again in _readings(sources, failed):
+        acceptor.start(again)
+        rules = iter(RULES)
+        while True:
+            try:
+                read(sf, again, rules)
+                break
+            except Exception as exc:            # one odd file stops one rule, not the scan: the next rule goes on
+                failed(sf.rel, asked[0].id, exc)
+
+    acceptor.start(None)
     for f in opts.imported or ():
         if acceptor.accept(f):
             result.findings.append(f)
@@ -1991,8 +2318,30 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     jh_checks.BOUND_DROPPED.clear()
     jh_checks.BOUND_DROPPED_AT.clear()
     if jh_checks.PARSE_FAILURES:                 # every command that scans (scan, review, passport) reports them
-        failed = sorted(jh_checks.PARSE_FAILURES)
-        acceptor.set_aside["files_not_parsed"] = {"count": len(failed), "paths": failed[:20]}
+        unparsed = sorted(jh_checks.PARSE_FAILURES)
+        acceptor.set_aside["files_not_parsed"] = {"count": len(unparsed), "paths": unparsed[:20]}
+    called = sorted(acceptor.examples - {(f.path, f.line) for f in result.findings if f.rule == "JH101"})
+    if called:
+        acceptor.set_aside["secrets_called_examples"] = {"count": len(called), "paths": ["%s:%d" % place for place in called[:20]]}
+    reported = {(f.rule, f.path, f.line) for f in result.findings}
+    named = sorted((path, line, rule, lang) for rule, lang, path, line in acceptor.named_only if (rule, path, line) not in reported)
+    if named:
+        checks: Dict[str, int] = {}
+        for _, _, rid, lang in named:
+            check = "%s in %s" % (rid, _LANGUAGE_NAMES.get(lang, lang))
+            checks[check] = checks.get(check, 0) + 1
+        acceptor.set_aside["second_reading_not_reported"] = {
+            "count": len(named), "checks": checks, "paths": ["%s:%d" % (path, line) for path, line, _, _ in named][:20]}
+    if stopped:
+        acceptor.set_aside["checks_failed"] = {"count": len(stopped), "paths": sorted(stopped)[:20],
+                                               "rules": sorted({what for rules_ in stopped.values() for what in rules_})}
+    unread = [(name, sf.rel) for sf in sources for name in (unread_code(sf),) if name]
+    if unread:                                   # code in a language no code rule reads: a quiet report says so
+        by_language: Dict[str, int] = {}
+        for name, _ in unread:
+            by_language[name] = by_language.get(name, 0) + 1
+        acceptor.set_aside["files_not_checked_as_code"] = {"count": len(unread), "languages": by_language,
+                                                           "paths": [rel for _, rel in unread][:20]}
     result.capped_worst = acceptor.capped_worst
     result.fired_by_rule = acceptor.fired_by_rule
     result.suppressed_by_rule = acceptor.suppressed_by_rule
@@ -2092,6 +2441,13 @@ def _loopback_address(host: str) -> bool:
         return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         return False
+
+
+def _connection_hosts(line: str, m: "re.Match[str]") -> List[str]:
+    """Every host the connection string of this match names: one of them can be another name for the server, and the last counts."""
+    begin = max(line.rfind('"', 0, m.start()), line.rfind("'", 0, m.start())) + 1
+    end = min((at for at in (line.find('"', m.end()), line.find("'", m.end())) if at >= 0), default=len(line))
+    return [host.group(1) for host in _CONN_HOST_RE.finditer(line, begin, end)]
 
 
 def _local_db_host(host: str) -> bool:
@@ -2219,16 +2575,18 @@ def _winget_installer_url(sf: SourceFile, line_no: int) -> bool:
     top = {key: value for _, indent, dash, key, value in rows if indent == 0 and not dash and key}
     if not all(top.get(k) for k in _WINGET_KEYS) or top.get("ManifestType", "").strip("'\"") != "installer":
         return False
-    parent = ""
+    parent, items = "", 0
     for n, indent, dash, key, value in rows:
         if indent == 0 and not dash:
-            parent = key
+            parent, items = key, -1
+        elif items < 0:
+            items = indent                        # how far in the entries of this list stand: at its key, or further in
         if n == line_no:
             if key != "InstallerUrl" or not value:
                 return False
             if indent == 0 and not dash:
                 return True                       # a top-level InstallerUrl applies to every installer
-            return parent == "Installers" and ((indent == 0 and dash) or (indent == 2 and not dash))
+            return parent == "Installers" and indent == (items if dash else items + 2)
     return False
 
 
@@ -2320,28 +2678,88 @@ def _example_context(f: Finding) -> None:
         f.message = f.message + " It is in a deliberately vulnerable example."
 
 
-def _pipe_to_shell_severity(line: str, match: str) -> Optional[str]:
+_PRINTS_RE = re.compile(r"\s*(?:-\s+)?(?:(?:run|script)\s*:\s*)?(?:[@-]\s*)?"
+                        r"(?:echo|printf|print|puts|console\.log|log|info|warn|say)\b(?!\s*=)")
+_PIPED_ON_RE = re.compile(r"""["']\s*\|\s*""" + _RUN_BY + _SHELL + r"\b")
+# an installer's own address says nothing when the connection is not checked or goes elsewhere
+_UNCHECKED_RE = re.compile(r"(?<!\S)(?:-[A-Za-z]*k[A-Za-z]*(?!\S)|-x\b|--(?:insecure|proxy|preproxy|resolve|connect-to|no-check-certificate|"
+                           r"socks\w*)\b)")
+
+
+class _Commands:
+    """The commands on one line, read as a shell reads it: which one a place belongs to, and whether it is text in quotes."""
+
+    def __init__(self, line: str, shell: bool) -> None:
+        self.line, self.shell = line, shell
+        self.at = self.begin = 0
+        self.quote = ""
+        self.around: List[Tuple[int, str, str]] = []        # the command around a $( ), and what ends it
+
+    def go(self, at: int) -> None:
+        line = self.line
+        if at < self.at:
+            self.__init__(line, self.shell)                 # type: ignore[misc]
+        i = self.at
+        while i < at:
+            c = line[i]
+            if self.quote == "'":
+                if c == "'":
+                    self.quote = ""
+            elif c == "\\":
+                i += 1
+            elif c == "`" and self.shell:
+                if self.around and self.around[-1][2] == "`":
+                    self.begin, self.quote, _ = self.around.pop()
+                else:
+                    self.around.append((self.begin, self.quote, "`"))
+                    self.begin, self.quote = i + 1, ""
+            elif self.shell and c in "$<" and line.startswith("(", i + 1) and (c == "$" or not self.quote):
+                self.around.append((self.begin, self.quote, ")"))
+                self.begin, self.quote = i + 2, ""
+                i += 1
+            elif self.quote:
+                if c == self.quote:
+                    self.quote = ""
+            elif c in "\"'`":
+                self.quote = c
+            elif c == ")" and self.around and self.around[-1][2] == ")":
+                self.begin, self.quote, _ = self.around.pop()
+            elif c in ";&|" or c in "({" and not line[self.begin:i].strip():
+                self.begin = i + 1
+            i += 1
+        self.at = i
+
+    def printed(self, at: int, end: int) -> bool:
+        """Is the text at `at` only shown: in quotes, as what echo, print or a logger is given, and not passed on to a shell?"""
+        self.go(at)
+        return (bool(self.quote) or not self.shell) and _PRINTS_RE.match(self.line, self.begin) is not None \
+            and _PIPED_ON_RE.search(self.line, end) is None
+
+
+def _pipe_to_shell_severity(commands: _Commands, m: "re.Match[str]") -> Optional[str]:
     """None when the curl|sh text is printed, not run; major for an official
     vendor installer over https; otherwise the rule's critical."""
-    printed = re.match(r"""^\s*(?:-\s+)?(?:echo|printf|print|puts|console\.log|log|info|warn|say)\b""", line) or \
-        re.search(r"""(?:echo|printf)\s+["'][^"']*$""", line[:line.find(match)] if match in line else "")
-    # echo "curl ... | sh" | sh pipes the printed text into a shell: that runs it
-    if printed and not re.search(r"""["']\s*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b""", line[line.find(match) + len(match):]
-                                 if match in line else ""):
+    if commands.printed(m.start(), m.end()):
         return None
-    between = re.sub(r"^\W*(?:curl|wget)\b|\|.*$", "", match)
-    if not re.search(r"[-$/:]|http", between):
+    # the command from its curl or wget on: the word may stand in an address of it too, and the match begins at the last one
+    first = re.compile(r"\b(?:curl|wget)\b").search(commands.line, commands.begin, m.start())
+    match = commands.line[first.start() if first else m.start():m.end()]
+    if not re.search(r"[-$/:]|http", re.sub(r"^\W*(?:curl|wget)\b|\|.*$", "", match)):
         return None                     # no URL, variable, flag or path: a description of the pattern
-    url = re.search(r"https?://[^\s\"'|)]+", match)
-    if url and url.group(0).startswith("https://"):
-        target = url.group(0)[len("https://"):]
-        if any(target == h or target.startswith(h + "/") or target.startswith(h) and h.endswith("/")
-               for h in _OFFICIAL_INSTALLERS):
-            return "major"
+    urls = re.findall(r"(?i)https?://[^\s\"'|)]+", match)
+    if urls and all(_official_installer(url) for url in urls) and not _UNCHECKED_RE.search(match):
+        return "major"
     return "critical"
 
 
-_WEB_FRAMEWORK_RE = re.compile(r"^\s*(?:from|import)\s+(?:flask\w*|quart|django|fastapi|starlette|sanic|litestar|"
+def _official_installer(url: str) -> bool:
+    target = url[len("https://"):]
+    if not url.startswith("https://") or ".." in target or "%" in target:
+        return False
+    return any(target == h or target.startswith(h + "/") or target.startswith(h) and h.endswith("/") for h in _OFFICIAL_INSTALLERS)
+
+
+_WEB_FRAMEWORK_RE = re.compile(r"^[^\S\n]*(?:from|import)\s+(?:flask\w*|quart|django|fastapi|starlette|sanic|litestar|"
                                r"aiohttp|tornado|bottle|werkzeug|uvicorn|dash)\b", re.M)
 
 
@@ -2412,8 +2830,8 @@ def _names_security_use(text: str) -> bool:
 def _digest_security_use(sf: SourceFile, idx: int) -> bool:
     """JH107: a weak digest on line idx names a security use in its statement, in the three lines above or the line
     below, or in the name of the function it is in. Read in the code view, so a comment or text in a string does not
-    count."""
-    near = sf.code[max(0, idx - 4):min(len(sf.code), idx + 1)]
+    count. In the plain layout the line is the whole statement."""
+    near = sf.code[idx - 1:idx] if sf.plain else sf.code[max(0, idx - 4):min(len(sf.code), idx + 1)]
     if _names_security_use("\n".join(near)):
         return True
     indent = len(sf.code[idx - 1]) - len(sf.code[idx - 1].lstrip())
@@ -2432,7 +2850,7 @@ def _digest_security_use(sf: SourceFile, idx: int) -> bool:
 # JH107 digests that guard nothing: the hashing trick int(<digest>, 16) % n reduces a digest to a bucket
 # number, and git's object hash sha1(b"blob %d\0" ...) is content addressing. Matched exactly, so a plain
 # sha1(user_data) still fires; skipped only when the statement names no security use (an MD5 OTP stays).
-_HASHING_TRICK_RE = re.compile(r"int\s*\(.*?,\s*16\s*\)\s*%\s*\S")
+_HASHING_TRICK_RE = re.compile(r"int\s*\((?:(?!int\s*\().)*?,\s*16\s*\)\s*%\s*\S")
 _GIT_BLOB_HASH_RE = re.compile(r"hashlib\.(?:md5|sha1)\s*\(\s*b[\"']blob %d(?:\\0|\\x00)[\"']")
 
 
@@ -2475,6 +2893,19 @@ def _sanitized_earlier(sf: SourceFile, idx: int, rest: str) -> bool:
                 _SANITIZER_RE.match(rhs, re.match(r"\s*(?:await\s+)?(?:(?:React\.)?useMemo\s*\(\s*\(\s*\)\s*=>\s*)?", rhs).end()))
 
 
+_CIPHER_WORD_RE = re.compile(r"\b(?:DES|RC4|ECB)\b(?=(?:(?!\b(?:DES|RC4|ECB)\b)[^\n])*(?:Cipher|encrypt|decrypt|mode))")
+_OF_A_CIPHER_RE = re.compile(r"Cipher|encrypt|decrypt|mode")
+
+
+def _of_another_entry(code: str, kept: str, at: int) -> bool:
+    """In a whole statement on one line: do the cipher's name at `at` and the word that makes it one stand in two entries of a
+    table? One entry ends between them."""
+    if not _CIPHER_WORD_RE.match(kept, at):
+        return False
+    word = _OF_A_CIPHER_RE.search(kept, at)
+    return word is not None and "}" in code[at:word.start()]
+
+
 def _container_command(sf: SourceFile, idx: int) -> bool:
     """The line is part of a container command (docker/podman/nerdctl run or
     create, docker compose run, also continued with backslashes) or of
@@ -2485,6 +2916,32 @@ def _container_command(sf: SourceFile, idx: int) -> bool:
         text = sf.nocomment[k] + " " + text
     return bool(re.search(r"\b(?:docker|podman|nerdctl)(?:\s+compose|-compose)?\s+(?:[\w-]+\s+)?(?:run|create)\b", text)
                 or re.match(r"""\s*["']?(?:options|runArgs)["']?\s*:""", sf.nocomment[idx - 1]))
+
+
+def _describes_a_field(sf: SourceFile, idx: int) -> bool:
+    """Does the block below `hostPath:` hold `properties:` and no `path:`? A volume without a path is refused by the
+    cluster, so this is a schema that says what the field looks like."""
+    def lead(text: str) -> int:
+        return len(text) - len(text.lstrip())
+
+    depth, inner, schema = lead(re.sub(r"^\s*(?:-\s+)+", lambda m: " " * len(m.group()), sf.nocomment[idx - 1])), -1, False
+    for line in sf.nocomment[idx:idx + 200]:
+        if not line.strip():
+            continue
+        if lead(line) <= depth:
+            break
+        inner = lead(line) if inner < 0 else inner
+        key = re.match(r"\s*(?:\"([^\"]*)\"|'([^']*)'|([\w$.-]+))\s*:", line)
+        if lead(line) < inner or lead(line) == inner and key is None and not line.lstrip().startswith("- "):
+            return False                                    # written in a way this does not read
+        if lead(line) == inner and key is not None:
+            name = key.group(1) or key.group(2) or key.group(3)
+            if name == "path" or "\\" in name:
+                return False
+            schema = schema or name == "properties"
+    else:
+        return False                                        # too long to have seen all of it
+    return schema
 
 
 # commands that print or report their argument; anything else may run it (retry, trap, alias, ansible -a)
@@ -2498,7 +2955,7 @@ def _python_docstring_spans(sf: SourceFile) -> List[Tuple[int, int, int, int]]:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")       # compiler warnings must not echo unredacted source
             tree = ast.parse(sf.text)
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []                       # malformed or unsupported Python keeps its leads
     spans = []
     for node in ast.walk(tree):
@@ -2521,6 +2978,48 @@ def _in_python_docstring(sf: SourceFile, idx: int, match: "re.Match[str]",
     end = len(line[:match.end()].encode("utf-8"))
     i = bisect_right(spans, (idx, start, sys.maxsize, sys.maxsize)) - 1
     return i >= 0 and (idx, end) <= spans[i][2:]
+
+
+_DOCUMENT_RE = re.compile(r"<<(-?)\s*(?:(['\"])([\w.-]+)\2|\\?([A-Za-z_][\w.-]*))")
+_TO_TERMINAL = r"(?:1?>\s*(?:&2|/dev/(?:stderr|tty))\s*)?"
+_CAT_RE = re.compile(r"(?:^|[;&|{]|(?<![$<>])\(|\b(?:then|do|else)\s)\s*cat\s*" + _TO_TERMINAL + r"\Z")
+_CAT_ENDS_RE = re.compile(r"\s*" + _TO_TERMINAL + r"(?:[;})]\s*|\|\|\s*(?:true|:)\s*)*\Z")
+_FUNCTION_NAME_RE = re.compile(r"(?m)^[^\S\n]*(?:function\s+([\w-]+)|([\w-]+)\s*\(\s*\))")
+_LED_AWAY_RE = re.compile(r"(?m)\balias\s+cat=|\bexec\s+(?:1?>{1,2}(?!\s*&2)|>\()|^[^\S\n]*(?:[})]|done|fi|esac)\s*(?:1?>{1,2}(?!\s*(?:&2|/dev/))|\|)")
+_KEPT_OUTPUT_RE = re.compile(r"(?:[$<>]\(|`)\s*([\w-]+)|(?m:^|[;&|({])[^\S\n]*([\w-]+)[^\n|;&<>#]*(?<![\d&<>])1?>{1,2}(?!\s*(?:&|/dev/|>))")
+_INTO_SHELL_RE = re.compile(r"(?m)([^\n|;&]*)\|\s*" + _RUN_BY + _SHELL + r"\b")
+
+
+def _printed(lines: List[str]) -> frozenset:
+    """The lines of a shell script that are the text of a here-document which `cat` prints and nothing else reads."""
+    text = "\n".join(lines)
+    functions = {a or b for a, b in _FUNCTION_NAME_RE.findall(text)}
+    if "cat" in functions or _LED_AWAY_RE.search(text):
+        return frozenset()
+    run = set()                                 # what is piped into a shell, or caught in $( )
+    for m in _INTO_SHELL_RE.finditer(text):
+        words = m.group(1).split()
+        if words and (words[-1].endswith(("}", ")")) or words[0] in ("done", "fi", "esac")):
+            return frozenset()
+        run |= {w.lstrip("({") for w in words}
+    run |= {w for pair in _KEPT_OUTPUT_RE.findall(text) for w in pair if w}
+    shown, i, inside = set(), 0, ""
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        name = _FUNCTION_NAME_RE.match(line)
+        inside = (name.group(1) or name.group(2)) if name else "" if line.startswith("}") else inside
+        m = None if line.lstrip().startswith("#") else _DOCUMENT_RE.search(line)
+        if m is None or line[m.start() - 1:m.start()] == "<":
+            continue
+        label = m.group(3) or m.group(4)
+        end = next((k for k in range(i, min(len(lines), i + 2000)) if (lines[k].lstrip("\t") if m.group(1) else lines[k]).rstrip("\r") == label), None)
+        if end is None:
+            continue
+        if _CAT_RE.search(line[:m.start()]) and _CAT_ENDS_RE.match(line[m.end():]) and inside not in run:
+            shown.update(range(i + 1, end + 1))
+        i = end + 1
+    return frozenset(shown)
 
 
 def _quoted_hint(sf: SourceFile, line: str, m: "re.Match[str]") -> Optional[str]:
@@ -2559,38 +3058,91 @@ _JSON_PAIR_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"\s*:\s*"((?:[^"\\\n]|\\.)*)"')
 
 _AGENT_WORD = re.compile(r"(?:.*/)?(?:claude|codex|gemini(?:-cli)?|copilot|cursor-agent|aider|q)(?:\.exe|\.cmd)?(?:@[\w.-]+)?$")
 _COMMAND_FIELDS = {"command", "cmd", "run", "postCreateCommand", "initializeCommand", "postStartCommand"}
-_LAUNCH_CALL = re.compile(r"\b(?:launch|run|spawn|execFile|exec|system|Popen)\s*\(\s*\[?\s*$")
+_LAUNCH_CALL = re.compile(r"\b(?:launch|run|spawn|execFile|exec|system|Popen)\s*\(\s*(?:\[\s*)?$")
 _DISPLAY_CALL = re.compile(r"\b(?:print|println|log|error|warn|toContain|includes|assertNotIn|assertEquals)\s*\(\s*$")
+
+
+_SHELL_PIECE = r"""[^\s;&|'"\\]+|\\.|"(?:\\.|[^"\\])*"|'[^']*'"""
+_SHELL_TOKEN_RE = re.compile(r"""(?:%s)+|[;&|]+|['"]""" % _SHELL_PIECE)
+
+
+@functools.lru_cache(maxsize=8)
+def _shell_tokens(command: str, begin: int) -> Tuple[List["re.Match[str]"], List[int], List[int]]:
+    """The words and separators of a command from `begin` on, where each starts, and which separator came last by each."""
+    tokens, last, seps = list(_SHELL_TOKEN_RE.finditer(command, begin)), -1, []
+    for k, token in enumerate(tokens):
+        last = k if token[0][0] in ";&|" else last
+        seps.append(last)
+    return tokens, [t.start() for t in tokens], seps
+
+
+def _shell_words(command: str, pos: int) -> List[str]:
+    """The words of the command that `pos` stands in, up to there: all, or the first and the last ones of a long command.
+    A quote still open at `pos` is a word, and what stands in it is read as words too. The line is gone through once,
+    however many places in it are asked for."""
+    words: List[str] = []
+    begin = 0
+    while True:
+        tokens, starts, seps = _shell_tokens(command, begin)
+        k = bisect_left(starts, pos) - 1
+        if k < 0:
+            return words
+        first = seps[k] + 1
+        if first:
+            words = []                            # a separator ends the command before it
+        if first > k:
+            return words
+        words += [t[0] for t in (tokens[first:k] if k - first < 12 else tokens[first:first + 6] + tokens[k - 6:k])]
+        token = tokens[k]
+        if token.end() <= pos:
+            return words + [token[0]]
+        inner = next(p for p in re.compile(_SHELL_PIECE).finditer(command, token.start()) if p.end() > pos)
+        cut = command[token.start():inner.start() if inner[0][0] in "\"'\\" else pos]
+        words += [cut] if cut else []
+        if inner[0][0] not in "\"'" or inner.start() >= pos:
+            return words
+        words.append(inner[0][0])
+        begin = inner.start() + 1
+
+
+@functools.lru_cache(maxsize=8)
+def _first_substitution(command: str) -> float:
+    """Where the first $(...) or `...` of a command has begun."""
+    return min([at + len(mark) for mark in ("$(", "`") for at in (command.find(mark),) if at >= 0], default=math.inf)
 
 
 def _shell_option_role(command: str, pos: int) -> str:
     """Inspect shell words up to this option. Quoted separators stay inside their word."""
-    prefix = command[:pos]
-    words = []
-    for token in re.finditer(r"""(?:[^\s;&|'"\\]+|\\.|"(?:\\.|[^"\\])*"|'[^']*')+|[;&|]+|['"]""", prefix):
-        word = token[0]
-        if word[0] in ";&|":
-            words.clear()
-        else:
-            words.append(word)
+    words = _shell_words(command, pos)
     if words and words[-1] in ("'", '"'):
         words.pop()  # opening quote around the flag
-    if words and words[0] in ("echo", "printf") and "$(" not in prefix and "`" not in prefix:
+    if words and words[0] in ("echo", "printf") and _first_substitution(command) > pos:
         return "inert"
     if words and words[0] in ("exec", "then", "else", "npx"):
         words = words[1:]
     if words and _AGENT_WORD.fullmatch(words[0].strip("\"'")):
         # A flag embedded in prose, or consumed as the value of a prompt option, is ambiguous.
-        if words[-1] not in ("-p", "--prompt") and re.search(r"""(?:^|\s)['"]?$""", prefix):
+        if words[-1] not in ("-p", "--prompt") and re.search(r"""(?:^|\s)['"]?$""", command[max(0, pos - 2):pos]):
             return "invocation"
     return "unresolved"
+
+
+_PLAIN_LIT_RE = re.compile(_PLAIN_LIT)
+
+
+@functools.lru_cache(maxsize=4)
+def _parts_of(pat: "re.Pattern[str]", line: str, group: int) -> Tuple[List["re.Match[str]"], List[int]]:
+    """Every match of a pattern on a line and where each one's group begins: asked for once for each flag on it."""
+    found = list(pat.finditer(line))
+    return found, [m.start(group) for m in found]
 
 
 def _approval_role(sf: SourceFile, idx: int, line: str, pos: int, scripts: Dict[Tuple[int, int], str]) -> str:
     if is_locale_text(sf):
         return "inert"
     if sf.lang == "json":
-        for pair in _JSON_PAIR_RE.finditer(line):
+        pairs, starts = _parts_of(_JSON_PAIR_RE, line, 2)
+        for pair in pairs[max(0, bisect_right(starts, pos) - 1):][:1]:
             if pair.start(2) <= pos < pair.end(2):
                 if (idx, pair.start(2)) in scripts:
                     return _shell_option_role(pair[2], pos - pair.start(2))
@@ -2600,7 +3152,7 @@ def _approval_role(sf: SourceFile, idx: int, line: str, pos: int, scripts: Dict[
                     return _shell_option_role(pair[2], pos - pair.start(2))
                 return "unresolved"
     elif sf.lang in ("shell", "powershell", "make", "docker"):
-        if re.search(r"""(?:==?|!=)\s*['"]?$""", line[:pos]):
+        if re.search(r"""(?:==?|!=)\s*['"]?$""", line[max(0, pos - 200):pos]):
             return "inert"
         return _shell_option_role(line, pos)
     elif sf.lang == "yaml":
@@ -2612,16 +3164,17 @@ def _approval_role(sf: SourceFile, idx: int, line: str, pos: int, scripts: Dict[
 
     # A flag may share a line with a second expression. Bind its literal to the
     # surrounding operator or call, never to an earlier assertion or print call.
-    for literal in re.finditer(_PLAIN_LIT, line):
+    literals, starts = _parts_of(_PLAIN_LIT_RE, line, 0)
+    for literal in literals[max(0, bisect_right(starts, pos) - 1):][:1]:
         if not literal.start() < pos < literal.end():
             continue
-        before = line[:literal.start()]
+        before = line[max(0, literal.start() - 2000):literal.start()]
         if (_DISPLAY_CALL.search(before)
                 or re.search(r"(?:[!=]==?)\s*$", before)):
             return "inert"
         if _LAUNCH_CALL.search(before):
             return _shell_option_role(literal[0][1:-1], pos - literal.start() - 1)
-        argv = re.search(r"""\b(?:spawn|execFile|run|Popen)\s*\(\s*\[?\s*["']([^"']+)["']\s*,\s*\[?\s*$""", before)
+        argv = re.search(r"""\b(?:spawn|execFile|run|Popen)\s*\(\s*(?:\[\s*)?["']([^"']+)["']\s*,\s*(?:\[\s*)?$""", before)
         if argv and _AGENT_WORD.fullmatch(argv[1]) and literal.start() + 1 == pos:
             return "invocation"
         if re.match(r"\s+(?:not\s+)?in\b", line[literal.end():]) and re.search(r"\bassert\s*$", before):
@@ -2918,7 +3471,7 @@ def _dynamic_sql(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", patter
         ticks = [k for k, ch in enumerate(text) if ch == "`" and (k == 0 or text[k - 1] != "\\")]
         if len(ticks) % 2 == 1 and _SQL_TAG_RE.search(text[:ticks[-1]]):
             return False
-    exprs = re.findall(r"\$\{([^}]*)\}|#\{([^}]*)\}", raw)
+    exprs = re.findall(r"\$\{([^}]*)\}|#\{([^}]*)\}", raw[:raw.rfind("}") + 1])
     names = [a or b for a, b in exprs]
     if not names and re.search(r"(?i)\bf[\"']", raw):
         names = re.findall(r"(?<!\{)\{([^{}]*)\}(?!\})", raw)
@@ -3126,18 +3679,50 @@ def _fixed_operand(sf: SourceFile, idx: int, operand: str) -> bool:
     return seen
 
 
+def _fixed_text(sf: SourceFile, idx: int, value: str) -> bool:
+    """Is what line `idx` puts into a text fixed: a literal, a choice of literals, a CONSTANT, or a name set to one above?"""
+    value = value.strip()
+    while value.startswith("(") and value.endswith(")") and _balanced(value[1:-1]):
+        value = value[1:-1].strip()
+    return _fixed_value(value) or _constant_derived(value) or _fixed_operand(sf, idx, value)
+
+
+def _balanced(text: str) -> bool:
+    depth = 0
+    for c in re.sub(_PLAIN_LIT, "''", text):
+        depth += (c == "(") - (c == ")")
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _in_presigned_url(before: str) -> bool:
+    """The text before an access key id says that it is a parameter of a presigned URL."""
+    word = "" if before[-1:].isspace() else (before.split() or [""])[-1]
+    return word.endswith(("AWSAccessKeyId=", "X-Amz-Credential=")) or \
+        (word.endswith("%2F") and ("AWSAccessKeyId=" in word or "X-Amz-Credential=" in word))
+
+
+@functools.lru_cache(maxsize=4)
+def _imports_web_framework(text: str) -> bool:
+    return _WEB_FRAMEWORK_RE.search(text) is not None
+
+
 def _web_debug(sf: SourceFile, idx: int, col: int) -> bool:
     """debug=True in a file that imports a web framework, or as an argument
     of a .run(...) call still open from up to five lines before (an app
     imported from a local module)."""
-    if _WEB_FRAMEWORK_RE.search(sf.text):
+    if _imports_web_framework(sf.text):
         return True
     before = "\n".join(sf.code[max(0, idx - 6):idx - 1] + [sf.code[idx - 1][:col]])
-    calls = list(re.finditer(r"\.run(?:_server)?\s*\(", before))
-    if not calls:
-        return False
+    at, call = len(before), None
+    while call is None:                                 # the last .run( before it
+        at = before.rfind(".run", 0, at)
+        if at < 0:
+            return False
+        call = re.compile(r"\.run(?:_server)?\s*\(").match(before, at)
     depth = 1
-    for ch in before[calls[-1].end():]:
+    for ch in before[call.end():]:
         depth += (ch == "(") - (ch == ")")
         if depth == 0:
             return False
@@ -3264,6 +3849,167 @@ def _patterns_for(rule_id: str, lang: str) -> List["re.Pattern[str]"]:
     return _PATTERNS_BY_LANG[key]
 
 
+_EXAMPLE_WORD_RE = re.compile(r"(?i)example|placeholder|change_?me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|"
+                              r"secret_key_base|notasecret")
+_ADDRESS_PASSWORD_RE = re.compile(r":([^:@/\s]*)@(?:(?:tcp|unix)\()?\Z")
+_BEHIND_SIGN_RE = re.compile(r"[=:]\s*[\"']?([^=:\s\"']+)[\"']?\Z")
+_QUOTED_RE = re.compile(r"([\"'`])([^\"'`\n]*)\1")
+# a value that is made of the words for one, and what a page binds or publishes
+_NAME_AS_VALUE_RE = re.compile(r"(?i)api[_-]?key|token|passw|secret|signature|credential|invalid")
+_PUBLISHED_RE = re.compile(r"(?i)publickeytoken|data-cf-beacon")
+_EXPRESSION_RE = re.compile(r"@[(A-Za-z_]|[A-Za-z_][\w.]*\(.*\)\Z")            # <Tree Token="Parse(call.arguments)" Key="@(a.Key)">
+# what is no secret by its form: a value to fill in or to look up, [password] or {Binding Value}; the name of a text to translate,
+# _e('Password', 'my-plugin'); and what an editor calls a kind of word, token: "keyword.operator", beside its other settings
+_IN_BRACKETS_RE = re.compile(r"\[[^\[\]]*\]\Z|\([^()]*\)\Z|\{[^{}]*\}\Z|<[^<>]*>\Z")
+_TRANSLATED_RE = re.compile(r"\b(?:_[_enx]|esc_(?:html|attr)_[_ex])\(\s{0,4}\Z")
+_KIND_OF_WORD_RE = re.compile(r"[A-Za-z]+(?:[-.](?:[A-Za-z]+|\$\d))*(?:[ ,>]+[A-Za-z]+(?:[-.][A-Za-z]+)*)*\Z")
+_EDITOR_RE = re.compile(r"\b(?:regex|foreground|fontStyle|defaultToken|tokenPostfix|bracketMatching)[\"']?\s?:")
+_WORDS_AT_END_RE = re.compile(r"(?:[-_][a-z]{2,20}){2,8}\Z")
+_SAME_SIGNS_RE = re.compile(r"(\w)\1{3,}")
+_ACCOUNT_RE = re.compile(r"(?i)\b(?:password|pwd)\s*[:=]\s*")
+_AFTER_A_STRING_RE = re.compile(r"\s*[,;+)\]}]")
+# languages in which a bare word is a name and a string is blank in the code view
+_NAMES_ARE_CODE = frozenset(("python", "js", "ts", "vue", "svelte", "csharp", "java", "kotlin", "scala", "groovy", "go", "rust", "swift",
+                             "dart", "ruby", "php", "c", "cpp", "vb", "fsharp"))
+
+
+def _last_quoted(text: str) -> Optional["re.Match[str]"]:
+    """What is quoted last in `text`, if no word stands behind it."""
+    end = len(text)
+    while end and not (text[end - 1].isalnum() or text[end - 1] == "_"):
+        end -= 1
+    return _QUOTED_RE.search(text, max(0, *(text.rfind(quote, 0, end) for quote in "\"'`")))
+
+
+def _secret_value(text: str) -> str:
+    """The value in a match of JH101: what is quoted last, a password in an address, or what stands behind the last sign."""
+    quoted = _last_quoted(text)
+    if quoted:
+        return quoted.group(2)
+    for value_re in (_ADDRESS_PASSWORD_RE, _BEHIND_SIGN_RE):
+        found = value_re.search(text)
+        if found:
+            return found.group(1)
+    return text
+
+
+def _no_literal(sf: SourceFile, idx: int, line: str, m: "re.Match[str]") -> bool:
+    """Is a match of JH101 code around names, with no literal in it? connect(host=cfg.host, password=cfg.password), whose
+    arguments read like a connection string; or what stands between two strings, "Password:" }, new Text { Value = "Save"."""
+    if sf.lang not in _NAMES_ARE_CODE:
+        return False
+    if "data\\s+source" in m.re.pattern:
+        sign = _ACCOUNT_RE.search(m.group())
+        return (sign is not None and "," in m.group()[:sign.start()] and ";" not in m.group()
+                and line[m.start() + sign.end()] not in "\"'"
+                and _starts_in_code(sf, idx, m.start()) and _starts_in_code(sf, idx, m.start() + sign.end()))
+    found = _last_quoted(m.group())
+    if found is None or not sf.plain and not _AFTER_A_STRING_RE.match(found.group(2)):
+        return False
+    at = m.start() + found.start(2)
+    return _starts_in_code(sf, idx, at + len(found.group(2)) - len(found.group(2).lstrip()))
+
+
+_NAME_COMMA_RE = re.compile(r"""(["'])[^"'\n]{1,80}\1\s*,""")        # "secret", "value": only its place tells that these two are a pair
+
+
+def _of_a_list(sf: SourceFile, idx: int, at: int) -> bool:
+    """Does the text at `at` stand in a list where no name of a pair can: ["root", "secret", "admin123"]?"""
+    depth = commas = 0
+    for c in reversed(sf.code[idx - 1][max(0, at - 2000):at]):
+        if c in ")]}":
+            depth += 1
+        elif c in "([{":
+            if not depth:
+                return c != "(" and commas % 2 == 1
+            depth -= 1
+        elif c == "," and not depth:
+            commas += 1
+    return False
+
+
+def _no_secret(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", value: str) -> bool:
+    """Is a match of JH101 no secret by its form? Asked only of what one line of the file does not show by itself."""
+    return (_IN_BRACKETS_RE.match(value) is not None
+            or _KIND_OF_WORD_RE.match(value) is not None and _EDITOR_RE.search(line, max(0, m.start() - 2000), m.end() + 2000) is not None
+            or m.group()[:1] in "\"'" and _TRANSLATED_RE.search(line, max(0, m.start() - 24), m.start()) is not None
+            or _NAME_COMMA_RE.match(m.group()) is not None and _of_a_list(sf, idx, m.start()))
+
+
+def _made_up(token: str) -> bool:
+    """Is a token of a provider's shape made of words (sk-ant-oat01-user-token) or of signs over and over (ghp_AAAABBBBCCCC)?"""
+    return _WORDS_AT_END_RE.search(token) is not None or len(_SAME_SIGNS_RE.findall(token)) > 2
+
+
+def _said_of_secret(ignore: "re.Pattern[str]", sf: SourceFile, idx: int, line: str, m: "re.Match[str]", pattern: str,
+                    written: Optional[str] = None) -> str:
+    """What the ignore words say of a match of JH101. "placeholder": its value holds one, and is no secret. "example": only
+    the line around it does (`written`: in the file, when `line` is a line of the plain layout); that is not reported, and
+    the report counts it. "" otherwise: an environment read, a template or a tag beside a value says nothing about it
+    (process.env.KEY || "the key itself"), nor does the placeholder in another value."""
+    near = line if len(line) <= 400 else line[max(0, m.start() - 80):m.end() + 80]
+    said = ignore.search(near) is not None
+    if not said and written is None:
+        return ""
+    value = _secret_value(m.group())
+    if ignore.search(value) or _no_secret(sf, idx, line, m, value):
+        return "placeholder"
+    if not _generic_value(pattern) and "PRIVATE KEY" not in pattern and _made_up(m.group()):
+        return "example"
+    if not said:
+        return ""
+    if written is not None and len(written) <= 400:
+        near = written
+    for other in m.re.finditer(near):
+        if other.group() != m.group() and ignore.search(_secret_value(other.group())):
+            near = near.replace(other.group(), " ")
+    if _EXAMPLE_WORD_RE.search(near):
+        return "example"
+    if ("passw" in pattern or "token" in pattern) and "data\\s+source" not in pattern:         # known by its name only
+        if _NAME_AS_VALUE_RE.search(value) or line[m.start() - 1:m.start()] in (":", "@") and "<" in line \
+                or _PUBLISHED_RE.search(line, max(0, m.start() - 60), m.end()) or "<" in line and _EXPRESSION_RE.match(value):
+            return "placeholder"
+    return ""
+
+
+@functools.lru_cache(maxsize=4)
+def _pattern_texts(ignore: "re.Pattern[str]", code: str, line: str) -> Tuple[List[int], List[float]]:
+    """Where the text of each regular expression on a line begins, and how far any that began by then reaches."""
+    found = list(ignore.finditer(line))
+    ends: Dict[int, float] = {}
+    begun = [i.end() for i in found if i.group().endswith("(")]
+    opened: List[int] = []                         # the parentheses open here: -1, or the place where such a text began
+    at = 0
+    for m in re.finditer(r"[()]", code):
+        while at < len(begun) and begun[at] <= m.start():
+            opened.append(begun[at])
+            at += 1
+        if m.group() == "(":
+            opened.append(-1)
+            continue
+        while opened:                             # one that is closed here closes every text that began right inside it
+            start = opened.pop()
+            if start < 0:
+                break
+            ends[start] = m.start()
+    reach: List[float] = []
+    for i in found:
+        end = ends.get(i.end(), math.inf) if i.group().endswith("(") else line.find(i.group()[-1], i.end())
+        reach.append(max(end if end >= 0 else math.inf, reach[-1] if reach else -1))
+    return [i.start() for i in found], reach
+
+
+def _in_pattern_text(ignore: "re.Pattern[str]", code: str, line: str, at: int) -> bool:
+    """Does the match at `at` stand in the text of a regular expression: in re.compile("..."), or in a raw string that
+    begins the line? One that stands beside it on the line does not."""
+    starts, reach = _pattern_texts(ignore, code, line)
+    k = bisect_right(starts, at)
+    return k > 0 and reach[k - 1] >= at
+
+
+# checks that report each call, at the place of the call
+_EACH_CALL_CHECKS = {"dynamic_exec", "tls_verify_disabled", "unsafe_deserialization", "insecure_rng", "unsafe_extract",
+                     "subprocess_timeout"}
 # rules whose patterns read strings (the nocomment view) but must start in code: a call, never text inside a string
 _CODE_START_RULES = {"JH107", "JH130"}
 
@@ -3288,12 +4034,13 @@ def _python_xml_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
     is not one of these modules, so its parsers are not matched."""
     if "xml" not in sf.text:
         return []
-    out: List[str] = []
-    head = sf.text[:200000]
+    modules: Dict[str, Set[str]] = {}                    # what the file calls each kind of module
+    functions: Set[str] = set()
+    head = sf.text
     for m in re.finditer(r"^\s{0,40}import\s{1,4}([\w.]{1,80})\s{1,4}as\s{1,4}(\w{1,40})\s{0,4}$", head, re.M):
         kind = _XML_MODULES.get(m.group(1))
         if kind:
-            out.append(r"(?<![\w.])%s\.%s\s{0,4}\(" % (re.escape(m.group(2)), _XML_CALLS[kind]))
+            modules.setdefault(kind, set()).add(m.group(2))
     for m in re.finditer(r"^\s{0,40}from\s{1,4}([\w.]{1,80})\s{1,4}import\s{1,4}\(?([^()\n]{1,300})\)?\s{0,4}$", head, re.M):
         for item in m.group(2).split(","):
             part = re.match(r"\s*(\w{1,40})(?:\s{1,4}as\s{1,4}(\w{1,40}))?\s*$", item)
@@ -3302,17 +4049,20 @@ def _python_xml_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
             name, alias = part.group(1), part.group(2) or part.group(1)
             kind = _XML_MODULES.get(m.group(1) + "." + name)
             if kind:                                    # a module: from lxml import etree
-                out.append(r"(?<![\w.])%s\.%s\s{0,4}\(" % (re.escape(alias), _XML_CALLS[kind]))
+                modules.setdefault(kind, set()).add(alias)
             elif _XML_MODULES.get(m.group(1)) and re.fullmatch(_XML_CALLS[_XML_MODULES[m.group(1)]], name):
-                out.append(r"(?<![\w.])%s\s{0,4}\(" % re.escape(alias))      # a function: from ... import fromstring
-    return [re.compile(p) for p in out[:20]]
+                functions.add(alias)                    # a function: from ... import fromstring
+    out = [r"(?<![\w.])(?:%s)\.%s\s{0,4}\(" % ("|".join(sorted(names)), _XML_CALLS[kind]) for kind, names in sorted(modules.items())]
+    if functions:
+        out.append(r"(?<![\w.])(?:%s)\s{0,4}\(" % "|".join(sorted(functions)))
+    return [re.compile(p) for p in out]
 
 
 _CHILD_PROCESS_TAG = "(?#child_process)"
 _CHILD_PROCESS_IMPORT_RE = re.compile(
-    r"""(?:\b(?:const|let|var)\s{0,4}\{([^{}]{0,300})\}\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\)|"""
-    r"""\bimport\s{0,4}\{([^{}]{0,300})\}\s{0,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
-    r"""\bimport\s{0,4}\*\s{0,4}as\s{1,4}([\w$]{1,40})\s{1,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
+    r"""(?:\b(?:const|let|var)\s{0,4}\{([^{}]*)\}\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\)|"""
+    r"""\bimport\s{0,4}\{([^{}]*)\}\s{0,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
+    r"""\bimport\s{0,4}(?:\*\s{0,4}as\s{1,4})?([\w$]{1,40})\s{1,4}from\s{0,4}['"](?:node:)?child_process['"]|"""
     r"""\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}require\s{0,4}\(\s{0,4}['"](?:node:)?child_process['"]\s{0,4}\))""")
 
 
@@ -3323,8 +4073,8 @@ def _child_process_exec_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
     if "child_process" not in sf.text:
         return []
     names: Set[str] = set()
-    spaces: Set[str] = set()
-    for m in _CHILD_PROCESS_IMPORT_RE.finditer(sf.text[:200000]):
+    spaces: Set[str] = {"child_process"}
+    for m in _CHILD_PROCESS_IMPORT_RE.finditer(sf.text):
         listed = m.group(1) or m.group(2)
         if listed:
             for item in listed.split(","):
@@ -3333,10 +4083,12 @@ def _child_process_exec_patterns(sf: SourceFile) -> List["re.Pattern[str]"]:
                     names.add(part.group(2) or part.group(1))
         elif m.group(3) or m.group(4):
             spaces.add(m.group(3) or m.group(4))
-    for name in list(names):
-        for p in re.finditer(r"\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}(?:util\.)?promisify\s{0,4}\(\s{0,4}%s\s{0,4}\)"
-                             % re.escape(name), sf.text[:200000]):
-            names.add(p.group(1))
+    # const run = cp.exec, promisify(exec), util.promisify(cp.exec), require("child_process").exec
+    held = r"(?:(?:%s)\.(?:exec|execSync)%s)" % ("|".join(map(re.escape, sorted(spaces))),
+                                               "".join("|" + re.escape(name) for name in sorted(names)))
+    held = r"\b(?:const|let|var)\s{1,4}([\w$]{1,40})\s{0,4}=\s{0,4}(?:(?:[\w$]{1,20}\.)?promisify\s{0,4}\(\s{0,4}%s\s{0,4}\)|%s(?=\s*(?:[;,\n]|$)))" \
+        % (held, held)
+    names.update(p.group(1) for p in re.finditer(held, sf.text))
     out = []
     if names:
         out.append(re.compile(_CHILD_PROCESS_TAG + r"(?<![\w$.])(?:%s)\s{0,4}\(" % "|".join(map(re.escape, sorted(names)))))
@@ -3492,6 +4244,12 @@ _SHELL_STRING_CALLS = {r"\bos\.(?:system|popen)\s*\(", r"\bchild_process\.(?:exe
 _FIXED_COMMAND_RE = re.compile(r"""\s*[rRbBuU]{0,2}(?P<lit>(?P<q>['"])(?:(?!(?P=q))[^\\\n]|\\.)*(?P=q)|`[^`$\\\n]*`)\s*[,)]""")
 
 
+def _from_call(sf: SourceFile, idx: int, at: int) -> Tuple[str, int]:
+    """The text a call's arguments are in, and where they begin in it: exec( and its text on the next line are one call."""
+    line = sf.nocomment[idx - 1]
+    return (line, at) if line[at:].strip() else (" ".join(sf.nocomment[idx:idx + 4]), 0)
+
+
 def _fixed_command(text: str, start: int) -> bool:
     """The call's first argument is one fixed string literal ("git rev-parse HEAD"): nothing is interpolated
     or concatenated. An f-string, a template with ${...}, Ruby's #{...}, % or .format(), + or a variable is not."""
@@ -3616,20 +4374,20 @@ def _constant_html(sf: SourceFile, idx: int, col: int) -> bool:
             if "`" in n:
                 tail = n.split("`", 1)[1]
                 text = "\n".join(body)[:-len(tail) - 1] if tail else "\n".join(body)[:-1]
-                if re.search(r"\$\{(?![A-Z][A-Z0-9_]*\})", text) or not re.match(r"\s*\)?\s*;?\s*$", tail):
+                if re.search(r"\$\{(?![A-Z][A-Z0-9_]*\})", text) or not re.match(r"\s*(?:\)\s*)?(?:;\s*)?$", tail):
                     return False
                 k = idx + len(body) - 1             # index of the line after the closing backtick
                 nxt = next((x for x in sf.nocomment[k:k + 3] if x.strip()), "")
                 return tail.strip().endswith(";") or not re.match(r"\s*(?:[-+*/%?:.,|&]|concat\b)", nxt)
         return False
-    if re.match(r"\s*%s\s*\)?\s*;?\s*$" % lit, rest):
+    if re.match(r"\s*%s\s*(?:\)\s*)?(?:;\s*)?$" % lit, rest):
         # unless the statement goes on: `= '<div>'` then `+ message` on the next line
         nxt = next((n for n in sf.nocomment[idx:idx + 3] if n.strip()), "")
         return line.rstrip().endswith(";") or not re.match(r"\s*(?:[-+*/%?:.,|&]|concat\b)", nxt)
     # dangerouslySetInnerHTML={{ __html: "..." }}, read from this attribute on
     window = " ".join([line[col:]] + sf.nocomment[idx:idx + 3])
     m = re.match(r"\s*=\s*\{\{\s*__html\s*:\s*", window)
-    return bool(m and re.match(r"%s\s*,?\s*\}" % lit, window[m.end():]))
+    return bool(m and re.match(r"%s\s*(?:,\s*)?\}" % lit, window[m.end():]))
 
 
 _CONST_NAME = r"[A-Z][A-Z0-9_]{2,}(?![\w.(\[])"
@@ -3642,12 +4400,12 @@ def _constant_name_html(sf: SourceFile, idx: int, col: int) -> bool:
     rest = line[col:]
     nxt = next((n for n in sf.nocomment[idx:idx + 3] if n.strip()), "")
     goes_on = not line.rstrip().endswith(";") and re.match(r"\s*(?:[-+*/%?:.,|&]|concat\b)", nxt)
-    if re.match(r"\s*=?\s*(?:%s|[^;?\n]{1,80}\?\s*%s\s*:\s*%s)\s*\)?\s*;?\s*$" % (_CONST_NAME, _CONST_NAME, _CONST_NAME),
+    if re.match(r"\s*(?:=\s*)?(?:%s|[^;?\n]{1,80}\?\s*%s\s*:\s*%s)\s*(?:\)\s*)?(?:;\s*)?$" % (_CONST_NAME, _CONST_NAME, _CONST_NAME),
                 rest):
         return not goes_on
     window = " ".join([rest] + sf.nocomment[idx:idx + 3])
     m = re.match(r"\s*=\s*\{\{\s*__html\s*:\s*", window)
-    return bool(m and re.match(r"%s\s*,?\s*\}" % _CONST_NAME, window[m.end():]))
+    return bool(m and re.match(r"%s\s*(?:,\s*)?\}" % _CONST_NAME, window[m.end():]))
 
 
 _PLACEHOLDER_NAME_RE = re.compile(r"\s*\w*(?:placeholders?|qmarks|marks|bind_list|in_clause)\w*\s*|"

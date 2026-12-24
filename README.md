@@ -15,7 +15,7 @@ AI app builders and coding agents let anyone turn an idea into running software 
 
 Either way there are no packages, no service, no telemetry, and no network access unless you ask for it (`sandbox --fetch`).
 
-**Version:** 4.24.0 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only
+**Version:** 4.24.1 · **License:** MIT · **Runtime:** Python 3.9+ · stdlib only
 
 ## Three questions
 
@@ -146,7 +146,10 @@ jankhunt42 hook install --agent claude-code --write   # agent hooks: an end-of-t
   after three rounds; either way you see a warning with what is still open, and it is not raised again that session.
   A clean change prints nothing to the agent. It reviews everything since the
   session began, committed or not, checks each commit for secrets (one removed later stays in the history), and
-  treats ignore comments or jankhunt42 config changes the agent added as problems, not fixes. At session start, `hook start` briefs
+  treats ignore comments or jankhunt42 config changes the agent added as problems, not fixes. It covers the repository
+  the session began in and the one the agent is in when it stops. What it could not review (a submodule, a file in Git
+  LFS, an archive, a review that did not run) it tells you; commits on a branch the agent has left, and files git
+  ignores, it does not see. At session start, `hook start` briefs
   it on what the repository reaches (credential names, data stores, outside hosts, AI services), what not to widen,
   and the most frequent problems from the last saved scan, in under 2,500 characters; names from the repository are filtered and marked as
   data. `hook install` prints the entries for Claude Code, Codex or OpenCode; `--write` adds them to

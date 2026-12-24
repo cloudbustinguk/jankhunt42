@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _util import CLI, ROOT, run_cli
 
@@ -29,6 +30,9 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="jh-hooks-")
         self.addCleanup(shutil.rmtree, self.root, True)
+        cache = mock.patch.dict(os.environ, XDG_CACHE_HOME=os.path.join(self.root, "cache"))      # never the user's own
+        cache.start()
+        self.addCleanup(cache.stop)
 
     def repo(self):
         r = os.path.join(self.root, "repo")
@@ -113,6 +117,7 @@ class StopHook(Base):
 
     def test_a_clean_change_or_one_below_the_threshold_lets_the_agent_stop_silently(self):
         r = self.repo()
+        hook(["start"], {"cwd": r})
         Path(r, "ok.py").write_text("x = 1\n")
         self.assertEqual(json.loads(hook(["stop"], {"cwd": r}).stdout), {})
         Path(r, "dbg.py").write_text("breakpoint()\n")             # minor; the default threshold is major
@@ -196,11 +201,7 @@ class StartHook(Base):
         self.assertIn("JH101 x1 Hardcoded secret b.py:7", out)
 
 
-@unittest.skipUnless(GIT, "git unavailable")
-class CommitsInTheSession(Base):
-    """An agent that commits before it stops is reviewed all the same: the start hook records where the session
-    began, and the stop hook reviews everything committed since then as well as what is not committed yet."""
-
+class Session(Base):
     def setUp(self):
         super().setUp()
         self.r = self.repo()
@@ -213,9 +214,15 @@ class CommitsInTheSession(Base):
     def start(self, session="s1", source="startup"):
         hook(["start"], {"cwd": self.r, "session_id": session, "source": source}, env=self.env)
 
-    def stop(self, session="s1"):
-        proc = hook(["stop"], {"cwd": self.r, "session_id": session}, env=self.env)
+    def stop(self, session="s1", cwd=""):
+        proc = hook(["stop"], {"cwd": cwd or self.r, "session_id": session}, env=self.env)
         return json.loads(proc.stdout), proc.stderr
+
+
+@unittest.skipUnless(GIT, "git unavailable")
+class CommitsInTheSession(Session):
+    """An agent that commits before it stops is reviewed all the same: the start hook records where the session
+    began, and the stop hook reviews everything committed since then as well as what is not committed yet."""
 
     def test_a_secret_committed_during_the_session_blocks(self):
         self.start()
@@ -244,10 +251,10 @@ class CommitsInTheSession(Base):
         Path(self.r, "k.py").write_text(SECRET)
         self.git("add", "-A"); self.git("commit", "-qm", "agent commits")
         decision, err = self.stop(session="unknown")
-        self.assertEqual(decision, {})
+        self.assertNotIn("decision", decision)
+        self.assertIn("only what is not committed was reviewed", decision["systemMessage"])      # the user, once
         self.assertIn("no session start recorded", err)
-
-
+        self.assertEqual(self.stop(session="unknown")[0], {})
 
     def test_an_ignore_comment_added_this_session_is_not_a_fix(self):
         Path(self.r, "app.py").write_text("x = 1\n")
@@ -285,6 +292,171 @@ class CommitsInTheSession(Base):
         self.assertEqual(self.stop()[0], {})
 
 
+@unittest.skipUnless(GIT, "git unavailable")
+class NothingPassesInSilence(Session):
+    """4.24.1: what the end-of-turn check cannot see, or does not read, is said: to the agent when it can do something about it,
+    else to the user."""
+
+    def blocked(self, wanted, **event):
+        decision, err = self.stop(**event)
+        self.assertEqual(decision.get("decision"), "block", (decision, err))
+        self.assertIn(wanted, decision["reason"])
+
+    def told(self, wanted, **event):
+        decision, err = self.stop(**event)
+        self.assertNotIn("decision", decision)
+        self.assertIn(wanted, decision.get("systemMessage", ""), err)
+        self.assertNotIn(wanted, self.stop(**event)[0].get("systemMessage", ""))          # once a session
+
+    def test_the_repository_the_session_began_in_is_checked_wherever_the_agent_is_at_the_end(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        inside, beside = os.path.join(self.r, "inside"), os.path.join(self.root, "beside")
+        for other in (inside, beside):
+            subprocess.run(["git", "init", "-q", other], check=True)
+            self.blocked("k.py:1", cwd=other)
+        self.blocked("k.py:1", cwd=self.root)                                             # in no repository at all
+        Path(inside, "s.py").write_text(SECRET)
+        self.blocked("inside/s.py:1", cwd=inside)                                         # and the one it is in as well
+
+    def test_commits_without_a_common_history_are_checked(self):
+        self.start()
+        self.git("checkout", "-q", "--orphan", "anew")
+        Path(self.r, "k.py").write_text(SECRET)
+        self.git("add", "-A"); self.git("commit", "-qm", "all anew")
+        self.blocked("k.py:1")
+
+    def test_the_first_commits_of_a_repository_are_checked(self):
+        self.r = os.path.join(self.root, "new")
+        subprocess.run(["git", "init", "-q", self.r], check=True)
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        self.git("add", "-A"); self.git("commit", "-qm", "first")
+        Path(self.r, "k.py").write_text("x = 1\n")
+        self.git("add", "-A"); self.git("commit", "-qm", "second")
+        self.blocked("stays in the history")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_check_that_cannot_run_is_no_clean_check(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        os.makedirs(os.path.join(self.r, "d"))
+        os.mkfifo(os.path.join(self.r, "d", ".gitignore"))                                # git would wait for it for ever
+        self.blocked("could not check all of what you changed")
+
+    def test_a_repository_whose_history_or_folder_is_gone_is_told(self):
+        self.start()
+        shutil.rmtree(os.path.join(self.r, ".git"))
+        self.told("the git repository this session began in is gone")
+        subprocess.run(["git", "init", "-q", self.r], check=True)
+        self.git("add", "-A"); self.git("commit", "-qm", "made anew")
+        self.blocked("could not check all of what you changed")
+
+    def test_every_commit_of_a_session_is_checked_for_secrets(self):
+        self.start()
+        for text in [SECRET] + ["x = %d\n" % n for n in range(24)]:                       # 4.24.0 looked at the last twenty
+            Path(self.r, "k.py").write_text(text)
+            self.git("add", "-A"); self.git("commit", "-qm", "one more")
+        self.blocked("stays in the history")
+
+    def test_a_finding_the_agent_explained_hides_no_secret_in_the_history(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        self.git("add", "-A"); self.git("commit", "-qm", "with")
+        Path(self.r, "k.py").write_text("import os\nos.system(cmd)\n")
+        self.git("add", "-A"); self.git("commit", "-qm", "without, but with a finding")
+        self.blocked("stays in the history")
+
+    def test_every_way_to_silence_is_told_not_the_first_twenty(self):
+        self.start()
+        for n in range(10, 35):
+            Path(self.r, "a%d.py" % n).write_text("# jankhunt42: ignore JH999 %d\n" % n)
+        Path(self.r, "z.py").write_text("breakpoint()  # jankhunt42: ignore JH204\n")
+        self.blocked("... and 14 more")
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        self.assertTrue(any(text.startswith("z.py:1") for text in jh_hooks._self_exemptions(self.r, "")))
+
+    def test_an_ignore_comment_counts_in_the_commit_and_in_every_encoding(self):
+        line = "breakpoint()  # jankhunt42: ignore JH204\n"
+        Path(self.r, "u.py").write_bytes("x = 1\n".encode("utf-16"))
+        self.git("add", "-A"); self.git("commit", "-qm", "before")
+        self.start()
+        Path(self.r, "u.py").write_bytes(("x = 1\n" + line).encode("utf-16"))
+        self.blocked("u.py:2: breakpoint")
+        Path(self.r, "u.py").write_bytes("x = 1\n".encode("utf-16"))
+        Path(self.r, "c.py").write_text(line)
+        self.git("add", "-A"); self.git("commit", "-qm", "hidden in the commit")
+        Path(self.r, "c.py").write_text("x = 1\n")                                        # gone from the folder, not from HEAD
+        self.blocked("c.py:1: breakpoint")
+
+    def test_what_the_review_does_not_read_is_named_to_the_user(self):
+        self.start()
+        inside = os.path.join(self.r, "inside")
+        subprocess.run(["git", "init", "-q", inside], check=True)
+        Path(inside, "n.py").write_text(SECRET)
+        self.told("inside (a git repository of its own")
+        Path(self.r, "p.py").write_text("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize 23\n" % ("a1" * 32))
+        self.told("p.py (kept in Git LFS")
+        Path(self.r, "b.py").write_text(SECRET + "x = 1\n" * 300000)
+        self.told("b.py (larger than max-file-bytes)")
+        os.makedirs(os.path.join(self.r, "vendor", "lib"))
+        Path(self.r, "vendor", "lib", "n.py").write_text(SECRET)
+        self.told("vendor/ (dependencies, 1 file)")
+        Path(self.r, "app.min.js").write_text("eval(location.hash)\n")
+        self.told("app.min.js (named like a generated file)")
+        os.symlink(os.path.join(self.root, "elsewhere.py"), os.path.join(self.r, "l.py"))
+        self.told("l.py (a link to a place outside the repository")
+
+    def test_what_the_review_names_instead_of_reporting_it_is_told(self):
+        self.start()
+        query = "def f(cur, name):\n    cur.execute(\"\"\"\n        SELECT id FROM pets\n        WHERE name = '%s'\n    \"\"\" % name)\n"
+        Path(self.r, "q.py").write_text(query)
+        self.told("1 place not reported (seen only when a whole statement is read at once): q.py:3")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "two")
+        self.assertEqual(self.stop()[0], {})                                    # committed: told already
+        Path(self.r, "k.js").write_text("const token = '%s'; // an example\n" % ("k3Jx9QpLw2" + "mZ7Rt"))
+        self.told("1 place not reported (like a secret, on a line that calls it an example): k.js:1")
+
+    def test_a_submodule_with_changes_is_named(self):
+        lib = os.path.join(self.root, "lib")
+        subprocess.run(["git", "init", "-q", lib], check=True)
+        git = ["git", "-C", lib, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib")
+        self.git("commit", "-qm", "a submodule")
+        self.start()
+        self.assertEqual(self.stop()[0], {})
+        Path(self.r, "lib", "n.py").write_text(SECRET)
+        self.told("lib (a git repository of its own")
+
+    def test_odd_input_and_odd_state_stop_no_check(self):
+        self.start()
+        Path(self.r, "k.py").write_text(SECRET)
+        for event in ({"cwd": 5}, {"cwd": [self.r], "session_id": ["s1"]}, {"session_id": {}, "stop_hook_active": "x"},
+                      '{"cwd": %s}' % ("[" * 100000 + "]" * 100000), "[1]", "no JSON", {"last_assistant_message": "x" * 1100000}):
+            env = dict(os.environ, XDG_CACHE_HOME=tempfile.mkdtemp(dir=self.root))
+            proc = subprocess.run([sys.executable, "-I", "-B", CLI, "hook", "stop"], capture_output=True, text=True, cwd=self.r,
+                                  input=event if isinstance(event, str) else json.dumps(event), env=env)
+            self.assertEqual((proc.returncode, json.loads(proc.stdout).get("decision")), (0, "block"), (str(event)[:60], proc.stderr))
+        self.stop()
+        for name, _, files in os.walk(os.path.join(self.root, "cache")):
+            for file in files:
+                for bad in ('{"rounds": "x", "accepted": 5, "last": [1], "told": {}, "clean": [[]], "start": 5, "top": []}', "[", "[]"):
+                    Path(name, file).write_text(bad)
+                    self.assertEqual(self.stop()[0].get("decision"), "block", (file, bad))
+
+    def test_an_error_in_the_check_is_told(self):
+        import argparse
+        import contextlib
+        import io
+        out = io.StringIO()
+        with mock.patch.object(jh_hooks, "_read_event", side_effect=RuntimeError("a fault")), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(jh_hooks.stop(argparse.Namespace(path=self.r, format="claude", fail_on="major", rounds=3)), 0)
+        self.assertIn("stopped with an error", json.loads(out.getvalue())["systemMessage"])
+
+
 class Install(Base):
     def test_print_mode_shows_both_hooks_and_writes_nothing(self):
         proc = hook(["install", self.root])
@@ -306,6 +478,16 @@ class Install(Base):
         self.assertEqual(len(local["hooks"]["Stop"]), 1)
         self.assertEqual(len(local["hooks"]["SessionStart"]), 1)
         self.assertEqual(committed.read_text(), '{"permissions": {"allow": []}}\n')
+
+    def test_other_entries_of_any_shape_are_kept(self):
+        settings = os.path.join(self.root, ".claude", "settings.local.json")
+        os.makedirs(os.path.dirname(settings))
+        odd = [5, {"hooks": 5}, {"hooks": [5, {"command": 5}]}, None, "x", {"matcher": 1}]
+        Path(settings).write_text(json.dumps({"hooks": {"Stop": odd}}))
+        self.assertEqual(hook(["install", self.root, "--write"]).returncode, 0)
+        self.assertEqual(json.loads(Path(settings).read_text())["hooks"]["Stop"][:6], odd)
+        Path(settings).write_text('{"a": %s}' % ("[" * 100000 + "]" * 100000))
+        self.assertEqual(hook(["install", self.root, "--write"]).returncode, 2)
 
     def test_invalid_settings_are_refused_unchanged(self):
         claude = os.path.join(self.root, ".claude")
