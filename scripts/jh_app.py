@@ -47,6 +47,7 @@ except ImportError:                     # no POSIX file locks: one process per A
 
 import jh_core
 from jh_core import SEV_RANK, SEVERITIES, VERSION, run_git, sev_at_least
+from jh_render import stopped_text
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CLI = os.path.join(HERE, "jankhunt42")
@@ -968,6 +969,9 @@ def gate_verdict(data: Dict[str, Any], options: Dict[str, Any],
     capped = (_mapping(review.get("summary")).get("capped_worst") or _mapping(review.get("set_aside")).get("capped_worst"))
     if isinstance(capped, str) and capped in SEV_RANK and sev_at_least(capped, fail_on):
         reasons.append("findings held back by the review's limits include one at %s" % capped)
+    stopped = _mapping(_mapping(review.get("set_aside")).get("checks_failed"))
+    if stopped:                              # as review --fail-on: a change that stops a check must not pass by it
+        reasons.append(stopped_text(stopped))
     gate = _mapping(review.get("gate"))
     if gate.get("coverage_result") == "fail":
         text = _mapping(_mapping(review.get("coverage")).get("gate")).get("text")
@@ -1097,6 +1101,11 @@ ASIDE_WORDS = {
     "files_not_read": "Files not read as text (unreadable, binary or empty)",
     "files_too_large": "Files over the size limit",
     "withdrawn": "Withdrawn readings (switched off for noise), counted only",
+    "checks_failed": "Files that a check did not read in full (the gate fails on these)",
+    "files_read_in_brief": "Files read with narrower limits (the gate passes on these)",
+    "files_partly_unreadable": "Files with lines that are no code of their language",
+    "files_not_checked_as_code": "Files in a language that no rule reads as code",
+    "secrets_called_examples": "Values with a token's shape that are made up of plain words or repeated signs",
 }
 _NOT_COUNTS = ("limit_bytes", "floor", "source")
 

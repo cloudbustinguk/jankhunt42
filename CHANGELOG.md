@@ -62,6 +62,10 @@ semantic versioning.
 
 ### Fixed
 
+- The GitHub App's gate passes no longer when a check stopped on a changed file, or when such a file could not be read in
+  full. `review --fail-on` already failed on both; the App looked at the findings only.
+- `review --judge` says when no line of the change was quoted for a level it shows.
+- `--min-new-coverage` with a minimum that is met exactly (161 of 250 lines for 64.4) passes.
 - `scan`, `review` and `rules`: `--rule` with an id no rule has, and `--category` with a name no rule has, are
   refused (exit 2, `--rule: no such rule: ...`, `--category: no such category: ...`). Before, the run listed
   nothing and exited 0, which reads as a clean result for rules that never ran; `--category Security` did the same

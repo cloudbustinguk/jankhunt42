@@ -473,7 +473,12 @@ def result_words(sig: str, entry: Dict[str, Any], runs: int) -> str:
     if r in ("none", "no"):
         said = "the model found nothing to flag" if r == "none" else "the model did not ask for one"
         return "%s (%d of %d runs agree)" % (said, runs, runs)
-    return "%s (%d of %d runs agree)" % (r, runs, runs)
+    said = "%s (%d of %d runs agree)" % (r, runs, runs)
+    if not entry.get("lines"):               # the level stands, but nothing in the change was shown for it
+        dropped = int(entry.get("quotes_dropped") or 0)
+        said += "; " + ("no line of the change was quoted for it" if not dropped else
+                        "none of the lines quoted for it was found in the change")
+    return said
 
 
 # the characters that can start a link, an image, emphasis, a table cell or code inside a line (each line of the

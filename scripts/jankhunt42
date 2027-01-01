@@ -1496,7 +1496,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="ask a model for jank (judged), risk, intent drift and human review required; needs the "
                              "anthropic package and its credentials; never part of the gate")
     judged.add_argument("--judge-model", metavar="MODEL", default=None,
-                        help="model id (default: claude-opus-5-5)")
+                        help="model id (default: claude-opus-5-6)")
     judged.add_argument("--judge-effort", choices=("low", "medium", "high", "xhigh", "max"), default=None,
                         help="how hard the model works on each run (default: high)")
     judged.add_argument("--judge-runs", type=_positive_int, default=None, metavar="N",
