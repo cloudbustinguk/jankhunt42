@@ -1,0 +1,719 @@
+Ways for a name to travel through a program in JavaScript, from NAME to USE(...), which calls the function of that name.
+tests/test_ways.py writes a dangerous name and a harmless one for NAME. (not followed): nothing is found this way.
+
+--- let
+let n = NAME; USE(n)
+
+--- unpack
+const [a, n] = [1, NAME]; USE(n)
+
+--- unpack rest
+const [a, ...n] = [1, NAME]; USE(n[0])
+
+--- unpack default
+const [n = NAME] = []; USE(n)
+
+--- object unpack
+const {n} = {n: NAME}; USE(n)
+
+--- object rename
+const {a: n} = {a: NAME}; USE(n)
+
+--- object default
+const {n = NAME} = {}; USE(n)
+
+--- object rest
+const {a, ...r} = {a: 1, n: NAME}; USE(r.n)
+
+--- deep unpack
+const {a: [{n}]} = {a: [{n: NAME}]}; USE(n)
+
+--- computed unpack
+const k = 'n'; const {[k]: m} = {n: NAME}; USE(m)
+
+--- swap
+let a = NAME, n = ''; [a, n] = [n, a]; USE(n)
+
+--- assign unpack
+let n; ({n} = {n: NAME}); USE(n)
+
+--- chain
+let a, n; a = n = NAME; USE(n)
+
+--- ??=
+let n; n ??= NAME; USE(n)
+
+--- ||=
+let n = ''; n ||= NAME; USE(n)
+
+--- &&=
+let n = 1; n &&= NAME; USE(n)
+
+--- comma
+USE((0, NAME))
+
+--- ternary
+USE(x ? NAME : 'a')
+
+--- or
+USE(undefined || NAME)
+
+--- ??
+USE(null ?? NAME)
+
+--- and
+USE(1 && NAME)
+
+--- template
+USE(`${'ev'}al`)
+
+--- tag
+const t = (s, ...a) => s[0] + a[0]; USE(t`ev${'al'}`)
+
+--- raw
+USE(String.raw`eval`)
+
+--- argument
+function f(n) { USE(n) } f(NAME)
+
+--- default
+function f(n = NAME) { USE(n) } f()
+
+--- rest
+function f(...n) { USE(n[0]) } f(NAME)
+
+--- arguments
+function f() { USE(arguments[0]) } f(NAME)
+
+--- spread
+function f(a, n) { USE(n) } f(...[1, NAME])
+
+--- object argument
+function f({n}) { USE(n) } f({n: NAME})
+
+--- object argument default
+function f({n = NAME} = {}) { USE(n) } f()
+
+--- arrow
+(n => USE(n))(NAME)
+
+--- iife
+(function (n) { USE(n) })(NAME)
+
+--- call
+function f(n) { USE(n) } f.call(null, NAME)
+
+--- apply
+function f(n) { USE(n) } f.apply(null, [NAME])
+
+--- bind
+function f(n) { USE(n) } f.bind(null, NAME)()
+
+--- this
+function f() { USE(this.n) } f.call({n: NAME})
+
+--- return
+function f() { return NAME } USE(f())
+
+--- closure
+const f = n => () => USE(n); f(NAME)()
+
+--- new
+function A() { this.n = NAME } USE(new A().n)
+
+--- new return
+function A() { return {n: NAME} } USE(new A().n)
+
+--- new.target
+class A { constructor() { USE(new.target.n) } } A.n = NAME; new A()
+
+--- for of
+for (const n of [NAME]) USE(n)
+
+--- for in
+for (const n in {eval: 1}) USE(n)
+
+--- for unpack
+for (const [k, n] of Object.entries({a: NAME})) USE(n)
+
+--- for let
+for (let n = NAME, i = 0; i < 1; i++) USE(n)
+
+--- forEach
+[NAME].forEach(n => USE(n))
+
+--- map
+[NAME].map(n => USE(n))
+
+--- reduce
+USE(['ev', 'al'].reduce((a, b) => a + b))
+
+--- filter
+USE([NAME].filter(a => a)[0])
+
+--- find
+USE([NAME].find(a => a))
+
+--- flatMap
+USE([[NAME]].flatMap(a => a)[0])
+
+--- some
+[NAME].some(n => USE(n))
+
+--- every
+[NAME].every(n => USE(n))
+
+--- entries (hidden)
+for (const [i, n] of [NAME].entries()) USE(n)
+
+--- values
+for (const n of [NAME].values()) USE(n)
+
+--- keys
+USE(Object.keys({eval: 1})[0])
+
+--- at
+USE([NAME].at(-1))
+
+--- pop
+USE([NAME].pop())
+
+--- concat
+USE([].concat([NAME])[0])
+
+--- Array.from
+USE(Array.from([NAME])[0])
+
+--- Array.from map
+USE(Array.from([1], () => NAME)[0])
+
+--- Array.of
+USE(Array.of(NAME)[0])
+
+--- from length
+USE(Array.from({length: 1}, () => NAME)[0])
+
+--- splice
+USE([NAME].splice(0, 1)[0])
+
+--- with
+USE(['a'].with(0, NAME)[0])
+
+--- findLast
+USE([NAME].findLast(a => a))
+
+--- groupBy (hidden)
+USE(Object.keys(Object.groupBy([1], () => NAME))[0])
+
+--- new Array (hidden)
+USE(new Array(NAME)[0])
+
+--- length field
+const a = []; a[0] = NAME; USE(a[0])
+
+--- array field
+const a = []; a.n = NAME; USE(a.n)
+
+--- yield (hidden)
+function* g() { yield NAME } for (const n of g()) USE(n)
+
+--- next (hidden)
+function* g() { yield NAME } USE(g().next().value)
+
+--- send
+function* g() { const n = yield; USE(n) } const c = g(); c.next(); c.next(NAME)
+
+--- yield*
+function* g() { yield* [NAME] } USE([...g()][0])
+
+--- generator return (hidden)
+function* g() { return NAME } USE(g().next().value)
+
+--- iterator (hidden)
+const o = {*[Symbol.iterator]() { yield NAME }}; USE([...o][0])
+
+--- iterator next (hidden)
+const o = {[Symbol.iterator]() { return {next: () => ({value: NAME, done: false})} }}; const [n] = o; USE(n)
+
+--- await
+async function f() { return NAME } async function h() { USE(await f()) }
+
+--- then (hidden)
+Promise.resolve(NAME).then(n => USE(n))
+
+--- async then
+async function f() { return NAME } f().then(n => USE(n))
+
+--- new Promise (hidden)
+new Promise(r => r(NAME)).then(n => USE(n))
+
+--- then then (hidden)
+Promise.resolve(1).then(() => NAME).then(n => USE(n))
+
+--- all (hidden)
+Promise.all([NAME]).then(([n]) => USE(n))
+
+--- race (hidden)
+Promise.race([NAME]).then(n => USE(n))
+
+--- allSettled (hidden)
+Promise.allSettled([NAME]).then(r => USE(r[0].value))
+
+--- any (hidden)
+Promise.any([NAME]).then(n => USE(n))
+
+--- for await
+async function h() { for await (const n of [NAME]) USE(n) }
+
+--- await all (hidden)
+async function h() { const [n] = await Promise.all([NAME]); USE(n) }
+
+--- withResolvers
+const {promise, resolve} = Promise.withResolvers(); promise.then(n => USE(n)); resolve(NAME)
+
+--- reject (hidden)
+Promise.reject(NAME).catch(n => USE(n))
+
+--- async throw
+async function f() { throw NAME } f().catch(n => USE(n))
+
+--- await throw
+async function h() { try { await Promise.reject(NAME) } catch (n) { USE(n) } }
+
+--- finally
+Promise.resolve(NAME).finally(() => {}).then(n => USE(n))
+
+--- throw
+try { throw NAME } catch (n) { USE(n) }
+
+--- throw error (hidden)
+try { throw new Error(NAME) } catch (e) { USE(e.message) }
+
+--- throw in f
+function f() { throw NAME } try { f() } catch (n) { USE(n) }
+
+--- throw object
+try { throw {n: NAME} } catch ({n}) { USE(n) }
+
+--- throw own (hidden)
+class E extends Error { constructor(n) { super(n) } } try { throw new E(NAME) } catch (e) { USE(e.message) }
+
+--- throw field (hidden)
+class E extends Error { constructor(n) { super(); this.n = n } } try { throw new E(NAME) } catch (e) { USE(e.n) }
+
+--- error name (hidden)
+const e = new Error('x'); e.name = NAME; try { throw e } catch (q) { USE(q.name) }
+
+--- cause (hidden)
+try { throw new Error('a', {cause: NAME}) } catch (e) { USE(e.cause) }
+
+--- finally return
+function f() { try { return 'a' } finally { return NAME } } USE(f())
+
+--- class field
+class A { n = NAME } USE(new A().n)
+
+--- static
+class A { static n = NAME } USE(A.n)
+
+--- static block
+class A { static { this.n = NAME } } USE(A.n)
+
+--- private
+class A { #n = NAME; f() { USE(this.#n) } }
+
+--- getter
+class A { get n() { return NAME } } USE(new A().n)
+
+--- static getter
+class A { static get n() { return NAME } } USE(A.n)
+
+--- setter
+class A { set n(v) { this.m = v } } const a = new A(); a.n = NAME; USE(a.m)
+
+--- method
+class A { n() { return NAME } } USE(new A().n())
+
+--- inherit
+class A { n() { return NAME } } class B extends A { m() { USE(super.n()) } }
+
+--- inherit field
+class A { constructor() { this.n = NAME } } class B extends A {} USE(new B().n)
+
+--- constructor name
+class eval_ {} USE(eval_.name.slice(0, 4))
+
+--- own name
+class eval_ {} USE(new eval_().constructor.name.slice(0, 4))
+
+--- prototype
+function A() {} A.prototype.n = NAME; USE(new A().n)
+
+--- computed key
+const o = {['n']: NAME}; USE(o.n)
+
+--- object getter
+const o = {get n() { return NAME }}; USE(o.n)
+
+--- object method
+const o = {n() { return NAME }}; USE(o.n())
+
+--- shorthand
+const n = NAME; const o = {n}; USE(o.n)
+
+--- spread object
+USE({...{n: NAME}}.n)
+
+--- own this
+const o = {n: NAME, f() { USE(this.n) }}; o.f()
+
+--- toString
+const o = {toString() { return NAME }}; USE(o)
+
+--- toString +
+const o = {toString: () => NAME}; USE('' + o)
+
+--- valueOf
+const o = {valueOf: () => NAME}; USE(o + '')
+
+--- toPrimitive (hidden)
+const o = {[Symbol.toPrimitive]: () => NAME}; USE(`${o}`)
+
+--- toJSON (hidden)
+USE(JSON.parse(JSON.stringify({toJSON: () => NAME})))
+
+--- assign
+USE(Object.assign({}, {n: NAME}).n)
+
+--- create
+USE(Object.create({n: NAME}).n)
+
+--- create props (hidden)
+USE(Object.create(null, {n: {value: NAME}}).n)
+
+--- setPrototypeOf (hidden)
+const o = {}; Object.setPrototypeOf(o, {n: NAME}); USE(o.n)
+
+--- __proto__
+USE({__proto__: {n: NAME}}.n)
+
+--- freeze
+USE(Object.freeze({n: NAME}).n)
+
+--- fromEntries
+USE(Object.fromEntries([['n', NAME]]).n)
+
+--- defineProperty
+const o = {}; Object.defineProperty(o, 'n', {value: NAME}); USE(o.n)
+
+--- defineProperties (hidden)
+const o = {}; Object.defineProperties(o, {n: {value: NAME}}); USE(o.n)
+
+--- defineProperty get
+const o = {}; Object.defineProperty(o, 'n', {get: () => NAME}); USE(o.n)
+
+--- descriptor (hidden)
+USE(Object.getOwnPropertyDescriptor({n: NAME}, 'n').value)
+
+--- Object.values
+USE(Object.values({n: NAME})[0])
+
+--- __defineGetter__ (hidden)
+const o = {}; o.__defineGetter__('n', () => NAME); USE(o.n)
+
+--- Reflect.get
+USE(Reflect.get({n: NAME}, 'n'))
+
+--- Reflect.set
+const o = {}; Reflect.set(o, 'n', NAME); USE(o.n)
+
+--- Reflect.construct
+class A { constructor(n) { this.n = n } } USE(Reflect.construct(A, [NAME]).n)
+
+--- Proxy get (hidden)
+USE(new Proxy({}, {get: () => NAME}).x)
+
+--- Proxy target (hidden)
+USE(new Proxy({n: NAME}, {}).n)
+
+--- Proxy get key
+const p = new Proxy({}, {get: (t, k) => k}); USE(p.eval)
+
+--- structuredClone
+USE(structuredClone({n: NAME}).n)
+
+--- Map
+USE(new Map([['n', NAME]]).get('n'))
+
+--- Map set
+const m = new Map(); m.set('n', NAME); USE(m.get('n'))
+
+--- Map each (hidden)
+new Map([['n', NAME]]).forEach(n => USE(n))
+
+--- Map of (hidden)
+for (const [k, n] of new Map([['n', NAME]])) USE(n)
+
+--- Map keys
+USE([...new Map([[NAME, 1]]).keys()][0])
+
+--- Set
+USE([...new Set([NAME])][0])
+
+--- Set add (hidden)
+const s = new Set(); s.add(NAME); for (const n of s) USE(n)
+
+--- Set values
+USE(new Set([NAME]).values().next().value)
+
+--- WeakMap
+const k = {}; const w = new WeakMap(); w.set(k, NAME); USE(w.get(k))
+
+--- WeakMap ctor
+const k = {}; USE(new WeakMap([[k, NAME]]).get(k))
+
+--- WeakRef (hidden)
+USE(new WeakRef({n: NAME}).deref().n)
+
+--- window
+window.n = NAME; USE(window.n)
+
+--- window name
+window.n = NAME; USE(n)
+
+--- globalThis
+globalThis.n = NAME; USE(n)
+
+--- undeclared
+n = NAME; USE(n)
+
+--- var on window
+var n = NAME; USE(window.n)
+
+--- document.title
+document.title = NAME; USE(document.title)
+
+--- localStorage
+localStorage.setItem('n', NAME); USE(localStorage.getItem('n'))
+
+--- localStorage field
+localStorage.n = NAME; USE(localStorage.n)
+
+--- dataset
+const d = document.createElement('p'); d.dataset.n = NAME; USE(d.dataset.n)
+
+--- textContent
+const d = document.createElement('p'); d.textContent = NAME; USE(d.textContent)
+
+--- setAttribute
+const d = document.createElement('p'); d.setAttribute('n', NAME); USE(d.getAttribute('n'))
+
+--- innerText
+document.body.innerText = NAME; USE(document.body.innerText)
+
+--- location.hash
+location.hash = NAME; USE(location.hash.slice(1))
+
+--- window.name
+window.name = NAME; USE(name)
+
+--- history
+history.pushState(NAME, ''); USE(history.state)
+
+--- process.env
+process.env.N = NAME; USE(process.env.N)
+
+--- module.exports
+module.exports.n = NAME; USE(module.exports.n)
+
+--- exports
+exports.n = NAME; USE(exports.n)
+
+--- cookie
+document.cookie = 'n=' + NAME; USE(document.cookie.split('=')[1])
+
+--- setTimeout
+setTimeout(n => USE(n), 0, NAME)
+
+--- setTimeout of
+setTimeout(() => USE(n), 0); var n = NAME
+
+--- queueMicrotask
+let n = NAME; queueMicrotask(() => USE(n))
+
+--- event
+const e = new EventEmitter(); e.on('a', n => USE(n)); e.emit('a', NAME)
+
+--- dispatch (hidden)
+document.addEventListener('a', e => USE(e.detail)); document.dispatchEvent(new CustomEvent('a', {detail: NAME}))
+
+--- postMessage
+onmessage = e => USE(e.data); postMessage(NAME)
+
+--- MessageChannel (hidden)
+const c = new MessageChannel(); c.port1.onmessage = e => USE(e.data); c.port2.postMessage(NAME)
+
+--- BroadcastChannel
+const c = new BroadcastChannel('a'); c.onmessage = e => USE(e.data); c.postMessage(NAME)
+
+--- AbortSignal (hidden)
+USE(AbortSignal.abort(NAME).reason)
+
+--- AsyncLocalStorage
+const a = new AsyncLocalStorage(); a.run(NAME, () => USE(a.getStore()))
+
+--- util.format (hidden)
+const util = require('util'); USE(util.format('%s', NAME))
+
+--- path.basename
+const path = require('path'); USE(path.basename('/a/eval'))
+
+--- path.join
+const path = require('path'); USE(path.join('eval'))
+
+--- querystring
+const q = require('querystring'); USE(q.parse('n=eval').n)
+
+--- URLSearchParams
+USE(new URLSearchParams('n=eval').get('n'))
+
+--- URL
+USE(new URL('http://a/eval').pathname.slice(1))
+
+--- URL hash
+USE(new URL('http://a/#eval').hash.slice(1))
+
+--- FormData (hidden)
+const f = new FormData(); f.append('n', NAME); USE(f.get('n'))
+
+--- Headers (hidden)
+const h = new Headers({n: NAME}); USE(h.get('n'))
+
+--- Blob (hidden)
+new Blob([NAME]).text().then(n => USE(n))
+
+--- Response (hidden)
+new Response(NAME).text().then(n => USE(n))
+
+--- TextEncoder (hidden)
+USE(new TextDecoder().decode(new TextEncoder().encode(NAME)))
+
+--- Intl
+USE(NAME.normalize())
+
+--- Date (hidden)
+USE(new Option(NAME).text)
+
+--- Buffer
+USE(Buffer.from('ZXZhbA==', 'base64').toString())
+
+--- Buffer.concat
+USE(Buffer.concat([Buffer.from('ev'), Buffer.from('al')]).toString())
+
+--- DataView
+USE(String.fromCharCode(...new Uint8Array([101, 118, 97, 108])))
+
+--- regex exec
+USE(/x(.*)/.exec('xeval')[1])
+
+--- regex match
+USE('xeval'.match(/x(.*)/)[1])
+
+--- regex groups
+USE('xeval'.match(/x(?<n>.*)/).groups.n)
+
+--- matchAll
+USE([...'1eval'.matchAll(/[a-z]+/g)][0][0])
+
+--- replace fn
+'eval'.replace(/.+/, n => USE(n))
+
+--- replace
+USE('exval'.replace('x', ''))
+
+--- RegExp.$1
+/x(.*)/.test('xeval'); USE(RegExp.$1)
+
+--- source
+USE(/eval/.source)
+
+--- new RegExp (hidden)
+USE(new RegExp(NAME).source)
+
+--- split
+USE('a,eval'.split(',')[1])
+
+--- lastMatch
+/eval/.test('eval'); USE(RegExp.lastMatch)
+
+--- description
+USE(Symbol(NAME).description)
+
+--- keyFor (hidden)
+USE(Symbol.keyFor(Symbol.for(NAME)))
+
+--- function name
+function eval_() {} USE(eval_.name.slice(0, 4))
+
+--- function text
+function f() { /*eval*/ } USE(f.toString().slice(17, 21))
+
+--- JSON
+USE(JSON.parse('["eval"]')[0])
+
+--- JSON reviver
+JSON.parse('"eval"', (k, n) => USE(n))
+
+--- stringify (hidden)
+USE(JSON.stringify(NAME).slice(1, -1))
+
+--- stringify replacer (hidden)
+JSON.stringify({a: NAME}, (k, n) => { typeof n === 'string' && USE(n); return n })
+
+--- label
+a: { var n = NAME; break a } USE(n)
+
+--- switch
+let n; switch (1) { case 1: n = NAME } USE(n)
+
+--- do
+let n; do { n = NAME } while (0); USE(n)
+
+--- import
+import('./a').then(() => USE(n)); var n = NAME
+
+--- optional
+USE({n: NAME}?.n)
+
+--- optional call
+USE((() => NAME)?.())
+
+--- with stmt
+with ({n: NAME}) { USE(n) }
+
+--- in for in
+for (const i in [NAME]) USE([NAME][i])
+
+--- toLowerCase
+USE('EVAL'.toLowerCase())
+
+--- sort
+USE([NAME, 'zz'].sort()[0])
+
+--- join
+USE(['ev', 'al'].join(''))
+
+--- currying
+const f = a => b => USE(a + b); f('ev')('al')
+
+--- recursion
+const f = (n, i) => i ? f(n, i - 1) : USE(n); f(NAME, 2)
+
+--- memo
+const c = {}; const f = k => c[k] ??= NAME; USE(f('a'))
+
+--- default export
+export default NAME; const n = NAME; USE(n)
+
+--- enum
+var E; (function (E) { E['A'] = 'eval' })(E || (E = {})); USE(E.A)

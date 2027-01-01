@@ -91,6 +91,22 @@ class StopHook(Base):
         self.assertEqual(other["decision"], "block")
         self.assertIn("app.py", other["reason"])
 
+    def test_a_file_that_was_not_read_in_full_is_raised_once_while_it_stays_as_it_is(self):
+        r, made_here = self.repo(), "#!/bin/bash\n`echo a | base64`\n"
+        Path(r, "run.sh").write_text(made_here)
+        first, answered = self.stops(r, "s1", False, True)             # blocked; the agent says what it runs, changes nothing
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("run.sh could not be read in full: something is put together in it", first["reason"])
+        self.assertNotIn("review summary", first["reason"])
+        self.assertNotIn("decision", answered)
+        Path(r, "other.py").write_text("x = 1\n")                      # another file changes: accepted is accepted
+        self.assertNotIn("decision", self.stops(r, "s1", False)[0])
+        Path(r, "run.sh").write_text(made_here + "true\n")             # that file changes: what it runs can be another thing now
+        self.assertEqual(self.stops(r, "s1", False)[0]["decision"], "block")
+        Path(r, "app.py").write_text(SECRET)                            # beside a finding, both are told
+        both = self.stops(r, "s2", False)[0]["reason"]
+        self.assertTrue("JH101" in both and "run.sh could not be read in full" in both, both)
+
     def test_an_accepted_problem_that_comes_back_is_raised_again(self):
         r = self.repo()
         Path(r, "app.py").write_text(SECRET)
@@ -409,14 +425,11 @@ class NothingPassesInSilence(Session):
 
     def test_what_the_review_names_instead_of_reporting_it_is_told(self):
         self.start()
-        query = "def f(cur, name):\n    cur.execute(\"\"\"\n        SELECT id FROM pets\n        WHERE name = '%s'\n    \"\"\" % name)\n"
-        Path(self.r, "q.py").write_text(query)
-        self.told("1 place not reported (seen only when a whole statement is read at once): q.py:3")
+        Path(self.r, "k.js").write_text("const id = process.env.ID || '%s';\n" % ("sk-ant-oat01" + "-user-token-here"))
+        self.told("1 place not reported (shaped like a token, made up of plain words): k.js:1")
         self.git("add", "-A")
         self.git("commit", "-qm", "two")
         self.assertEqual(self.stop()[0], {})                                    # committed: told already
-        Path(self.r, "k.js").write_text("const token = '%s'; // an example\n" % ("k3Jx9QpLw2" + "mZ7Rt"))
-        self.told("1 place not reported (like a secret, on a line that calls it an example): k.js:1")
 
     def test_a_submodule_with_changes_is_named(self):
         lib = os.path.join(self.root, "lib")

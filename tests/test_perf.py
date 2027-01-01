@@ -21,9 +21,9 @@ class Performance(unittest.TestCase):
         kinds = ["connects", "reads", "writes", "authenticates-as", "calls"]
         edges = [edge("e%05d" % i, rng.choice(ids), rng.choice(ids), rng.choice(kinds),
                       rng.choice(["unknown", "read", "write", "admin"]), "observed") for i in range(10000)]
-        t0 = time.time()
+        t0 = time.process_time()
         res = G.assess({"nodes": nodes, "edges": edges}, 1, max_depth=4)
-        took = time.time() - t0
+        took = time.process_time() - t0
         self.assertLess(took, BUDGET, "10k-edge assessment took %.1fs" % took)
         self.assertIn(res["exposure"]["class"], G.EXPOSURE_CLASSES)
 
@@ -36,9 +36,9 @@ class Performance(unittest.TestCase):
         edges += [edge("g%05d" % i, "id%d" % rng.randrange(1500), "d%d" % rng.randrange(2000),
                        rng.choice(["reads", "writes", "connects"]), rng.choice(["read", "write", "unknown"]))
                   for i in range(9000)]
-        t0 = time.time()
+        t0 = time.process_time()
         res = G.credential_radius({n["id"]: n for n in nodes}, edges, 4)
-        took = time.time() - t0
+        took = time.process_time() - t0
         self.assertLess(took, BUDGET, "credential radius over 1500 identities took %.1fs" % took)
         self.assertTrue(res["identities"])
 

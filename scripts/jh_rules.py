@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
+import itertools
 import math
 from bisect import bisect_left, bisect_right
 import re
@@ -12,7 +14,7 @@ import warnings
 from dataclasses import dataclass, field, replace
 import html
 import urllib.parse
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, Sequence, Set, Tuple
 
 import jh_core
 from jh_core import (
@@ -30,9 +32,13 @@ from jh_core import (
     sev_at_least,
 )
 import jh_checks
+import jh_needs
 import jh_query
 from jh_allcode import unread_code, with_all_code
-from jh_layout import Plain, plain
+from jh_layout import Plain, Quoted, plain
+from jh_looks import commands_in, finds, inside_a_blob, is_inert
+from jh_looks import AGENT_WORD, behind_sign, FEEDS_A_SHELL, IS_SET_RE, LETS_AN_AGENT, OPTION_RE, PRINTS_RE, RUN_BY as _RUN_BY, SHELL as _SHELL, TAKES_PATTERN_RE, \
+    option_role, telling
 from jh_checks import CHECKS, nonsecurity_hashes
 
 
@@ -96,10 +102,6 @@ _CAMEL_SECRET_NAME = (r"\b_*(?:[A-Za-z][A-Za-z0-9]*?[a-z0-9])?(?:Password|Passwd
                       r"[Ss]ubscription|[Ll]icen[cs]e|[Jj]wt|JWT)Key)")
 
 # a shell by its name or its path, and what can stand in front of it: sudo -E, sudo -u app, env A=b, A=b, exec, nohup
-_SHELL = r"(?:/(?:[\w.-]{1,40}/){1,6})?(?:ba|z|k|da)?sh"
-_INTO = r"&?\s*(?:[({]\s*)?"                      # curl ... |& sh, | (sh)
-_RUN_BY = (r"(?:[A-Za-z_]\w{0,40}=\S{0,100}\s+){0,4}(?:(?:/(?:[\w.-]{1,40}/){1,6})?(?:sudo|doas|env|exec|command|nohup|time|nice)\s+"
-           r"(?:-[ugnh]\s+[\w.-]{1,40}\s+|--?[A-Za-z][\w-]{0,30}(?:=\S{0,60})?\s+|[A-Za-z_]\w{0,40}=\S{0,100}\s+){0,6}){0,3}")
 
 RULES: List[Rule] = [
     # ------------------------------------------------------------------ security
@@ -208,7 +210,7 @@ RULES: List[Rule] = [
           r"(?:[^:@/\s\"']+:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r"|:(?=[^@/\s\"']{6,}@)" + _DSN_SHAPE + r")"
           r"[^@/\s\"']{6,}@",
       ),
-      ignore=r"(?i)(example|placeholder|changeme|change_me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|<[^<>]+>|\$\{|%\(|process\.env|os\.environ|getenv|env\[|secret_key_base|notasecret)"),
+      ignore=r"(?i)(example|placeholder|changeme|change_me|your[_-]|(?-i:xxx+|XXX+)|dummy|fake|sample|redacted|synthetic|<[^<>]+>|\$\{|%\(|process\.env|os\.environ|getenv|env\[|secret_key_base|notasecret)"),
     R("JH102", "Dynamic code execution", "major", "security",
       "eval/exec-style APIs turn data into code and are a classic remote-code-execution sink.",
       "Replace with a parser, dispatch table, or serialization format; never evaluate untrusted input.",
@@ -357,14 +359,7 @@ RULES: List[Rule] = [
       "curl/wget piped to a shell executes whatever the remote server returns, with no integrity check.",
       "Download, verify a checksum/signature, inspect, then execute; pin the version and URL.",
       confidence="high", target="nocomment", langs=SCRIPT + ("yaml", "docker", "json"),
-      patterns=(
-          # curl ... | sh, sudo -E bash, env sh or /bin/sh
-          r"\b(?:curl|wget)\b(?:(?!\b(?:curl|wget)\b)[^\n|])*\|(?!\|)" + _INTO + _RUN_BY + _SHELL + r"\b",
-          # through a filter or two: curl ... | tr -d "\r" | sh
-          r"\b(?:curl|wget)\b(?:[^\n|;&]|&(?!&)){1,500}(?:\|(?!\|)(?:[^\n|;&]|&(?!&)){1,200}){1,3}\|(?!\|)" + _INTO + _RUN_BY + _SHELL + r"\b",
-          # bash <(curl ...), source <(curl ...), sh -c "$(curl ...)", eval "$(curl ...)"
-          r"(?<![\w./-])(?:(?:" + _SHELL + r"\s+(?:-\S{1,40}\s+){0,4}|(?:source|\.)\s+)<\(|"
-          r"(?:" + _SHELL + r"\s+(?:-\S{1,40}\s+){0,4}(?:-\w{0,8}c\s|<<<)|eval\s)\s*[\"']?(?:\$\(|`))\s*" + _RUN_BY + r"(?:curl|wget)\b[^\n)`]{0,500}")),
+      patterns=FEEDS_A_SHELL),
     R("JH112", "Insecure RNG for secrets", "minor", "security",
       "random/Math.random are predictable and must not generate tokens, salts, keys, or nonces.",
       "Use the platform CSPRNG: secrets/os.urandom, crypto.randomBytes, crypto.getRandomValues.",
@@ -903,19 +898,7 @@ RULES: List[Rule] = [
       "An AI coding agent is started with human approval disabled: any prompt injection in what it reads becomes command execution with this environment's credentials.",
       "Keep approvals on; if automation needs autonomy, run the agent in a sandbox with no secrets, an egress allowlist, and a least-privilege token.",
       confidence="high", target="nocomment", langs=SCRIPT + JS + ("yaml", "docker", "make", "json", "toml"),
-      patterns=(
-          r"--dangerously[-]skip[-]permissions\b",
-          r"--permission[-]mode[= ]+['\"]?bypassPermissions\b",
-          r"--dangerously[-]bypass[-]approvals[-]and[-]sandbox\b",
-          # The tool must be the command word (not a package name such as
-          # gemini-sdk), and the flag must belong to the same command.
-          r"(?:^|[\s;&|(\"'`/${])codex(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\scodex(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?--yolo\b",
-          r"(?:^|[\s;&|(\"'`/${])gemini(?:-cli)?(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\sgemini(?:-cli)?(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?(?:--yolo\b|-y\b|--approval[-]mode[= ]+['\"]?yolo\b)",
-          r"--trust[-]all[-]tools\b",
-          r"(?:^|[\s;&|(\"'`/${])copilot(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\scopilot(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?--allow[-]all[-]tools\b",
-          r"(?:^|[\s;&|(\"'`/${])aider(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:(?:(?!\saider(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s)[^\n;&|])*\s)?--yes[-]always\b",
-          r"(?:^|[\s;&|(\"'`/${])cursor[-]agent(?:\.exe|\.cmd)?\}?(?:@[\w.\-]+)?\s(?:[^\n;&|]*\s)?(?:--force|-f)\b",
-      ),
+      patterns=LETS_AN_AGENT,
       ignore=r"\bre\.compile\(|\bnew\s+RegExp\(|\bRegex\("),
     R("JH703", "Agent approvals disabled in workspace config", "critical", "agent",
       "A committed workspace setting lets an AI agent act without asking, for everyone who opens the repository; prompt injection then needs no click.",
@@ -1211,6 +1194,8 @@ def secret_placeholder(match_text: str) -> bool:
     quoted = _SECRET_QUOTED_RE.search(match_text)
     pair = None if quoted else _SECRET_ARG_PAIR_RE.match(match_text)
     value = quoted.group(2) if quoted else (pair.group(2) if pair else match_text)
+    if _KEY_SIGNS_RE.match(value) and _key_with_excuse(value):
+        return False                    # a key with a word, a bracket or three dots put to it is the key
     if _SECRET_REF_RE.search(value) or _SECRET_RUN_RE.search(value):
         return True
     # a command that fetches the secret: "!" then a path or a known secret-fetching program and its argument
@@ -1413,31 +1398,6 @@ def _identity(finding: Finding) -> Tuple[object, ...]:
     return (finding.rule, finding.path, finding.line, column, item)
 
 
-# What only the second reading finds, by check and language, that is counted and named in the report and not reported as a
-# finding. In a sample read against the code it was wrong too often there (references/releases/4.24.1.md), mostly for the
-# same reasons as when the statement stands on one line. To have it reported, take the entry out.
-_SCRIPTS = ("js", "ts", "vue", "svelte")
-SECOND_READING_NAMED_ONLY: Dict[str, Tuple[str, ...]] = {
-    "JH101": ("csharp", "powershell", "rust", "python") + _SCRIPTS,
-    "JH103": ("java", "scala", "groovy"),
-    "JH104": ("python", "csharp", "cpp", "dart"),
-    "JH111": ("python",),
-    "JH112": ("python",) + _SCRIPTS,
-    "JH116": ("kotlin",) + _SCRIPTS,
-    "JH119": ("python",),
-    "JH139": ("csharp",),
-    "JH204": ("php",) + _SCRIPTS,
-    "JH429": ("shell",),
-    "JH501": ("go",),
-    "JH702": ("shell",),
-}
-BY_NAME_ALONE = ("python",) + _SCRIPTS              # JH101: here only where nothing but the name says that a value is a secret
-BY_ITS_NAME = "The field name suggests authentication."
-_LANGUAGE_NAMES = {"python": "Python", "csharp": "C#", "js": "JavaScript", "ts": "TypeScript", "vue": "Vue", "svelte": "Svelte",
-                   "powershell": "PowerShell", "rust": "Rust", "java": "Java", "scala": "Scala", "groovy": "Groovy", "cpp": "C++",
-                   "dart": "Dart", "kotlin": "Kotlin", "php": "PHP", "shell": "shell", "go": "Go"}
-
-
 class _FindingAcceptor:
     def __init__(self, opts: ScanOptions,
                  suppression: Dict[str, Tuple[Set[str], Dict[int, Set[str]]]]) -> None:
@@ -1458,8 +1418,6 @@ class _FindingAcceptor:
         self.taken: Dict[Tuple[str, str, int], Finding] = {}      # the finding that stands for a rule on a line
         self.outdone: Set[int] = set()            # id of each finding a worse one of its rule on its line took the place of
         self.examples: Set[Tuple[str, int]] = set()     # lines with a secret-like value that call it an example
-        self.only_here = False                    # did the first reading find nothing of the rule at this place?
-        self.named_only: Set[Tuple[str, str, str, int]] = set()     # (rule, language, path, line) of SECOND_READING_NAMED_ONLY
 
     def called_example(self, path: str, line: int) -> None:
         self.examples.add((path, self.again.place(line)[0] if self.again is not None else line))
@@ -1470,7 +1428,7 @@ class _FindingAcceptor:
         if again is None:
             self.told = {}
 
-    def known(self, finding: Finding, lines: Optional[Tuple[int, int]] = None) -> bool:
+    def known(self, finding: Finding, lines: Optional[Tuple[int, int]] = None, own: int = 0) -> bool:
         """In the second reading: put the finding at its place in the file, and say whether the first reading found one as
         severe there: on the `lines` of the file that hold what was found, or anywhere in its statement when a check does
         not say where in it. In the first reading: remember it."""
@@ -1486,6 +1444,8 @@ class _FindingAcceptor:
         if finding.end_line:
             last = max(last, self.again.extent(finding.end_line)[1])
         finding.line, finding.column = self.again.place(finding.line, finding.column)
+        if own:                                   # (a line of a text over several, that tells of nothing in plain words)
+            finding.line, finding.column = own, 1
         finding.end_line = last if last > finding.line else None
         first, last = lines or (first, last)
         if finding.rule in _RATED_ONCE:
@@ -1495,16 +1455,7 @@ class _FindingAcceptor:
             near = [told.get(line, 100) for line in range(first, last + 1)] if last - first < len(told) else \
                 [worst for line, worst in told.items() if isinstance(line, int) and first <= line <= last]
             self.worst_told[place] = min(near, default=100)
-        self.only_here = self.worst_told[place] >= 100 and ("item", item) not in told
         return self.worst_told[place] <= rank
-
-    def is_named_only(self, finding: Finding) -> bool:
-        """Is this a finding of the second reading alone that is counted and named, not reported?"""
-        if self.again is None or not self.only_here:
-            return False
-        lang = self.again.source.lang
-        return lang in SECOND_READING_NAMED_ONLY.get(finding.rule, ()) and \
-            (finding.rule != "JH101" or lang not in BY_NAME_ALONE or finding.message.startswith(BY_ITS_NAME))
 
     def in_place_of(self, finding: Finding) -> bool:
         """Of two findings of a rule on one line the more severe one stands. False when the one that stands is as severe."""
@@ -1536,8 +1487,8 @@ class _FindingAcceptor:
         ids |= line_ids.get(finding.line - 1, set())
         return "ALL" in ids or finding.rule in ids
 
-    def accept(self, finding: Finding, lines: Optional[Tuple[int, int]] = None) -> bool:
-        if self.known(finding, lines):
+    def accept(self, finding: Finding, lines: Optional[Tuple[int, int]] = None, own: int = 0) -> bool:
+        if self.known(finding, lines, own):
             return False
         opts = self.opts
         # Telemetry first, independent of the CLI's display filters below,
@@ -1565,10 +1516,6 @@ class _FindingAcceptor:
             return False
         if opts.ignore_rule_ids and finding.rule in opts.ignore_rule_ids:
             self._held("ignored_rules", finding)
-            return False
-        if self.is_named_only(finding):
-            if opts.keep_past_bound is None or opts.keep_past_bound(finding):        # (a review: on a changed line)
-                self.named_only.add((finding.rule, self.again.source.lang if self.again else "", finding.path, finding.line))
             return False
         key = _identity(finding)
         worse = self.in_place_of(finding)
@@ -1659,22 +1606,27 @@ class _Tries:
     after() for the next one, so that no line is gone through twice. On a wide line (a minified program, a row of data)
     piece() gives the text around a match, so that judging many of them does not read the whole line for each."""
 
-    def __init__(self, pats: Sequence["re.Pattern[str]"], line: str) -> None:
+    def __init__(self, pats: Sequence["re.Pattern[str]"], line: str, other: Optional[str] = None) -> None:
         self.pats, self.line, self.wide = pats, line, len(line) > WIDE_LINE
+        self.other = other                                      # the same line in other words, sign for sign, to go over next
         self.at = self.offset = 0                               # how far the line is read; where the piece begins in it
         self._settled: List[Tuple[int, int]] = []               # the places a finding speaks for, in order
         self._view: Optional[SourceFile] = None
 
     def __iter__(self) -> Iterator[Tuple["re.Pattern[str]", "re.Match[str]"]]:
-        for pat in self.pats:
-            self.at = 0
-            while self.at <= len(self.line):
-                self.offset = 0
-                m = pat.search(self.line, self.at)
-                if m is None:
-                    break
-                self._read(m)
-                yield pat, m
+        for line in (self.line, self.other):
+            if line is None:
+                continue
+            self.line = line
+            for pat in self.pats:
+                self.at = 0
+                while self.at <= len(self.line):
+                    self.offset = 0
+                    m = pat.search(self.line, self.at)
+                    if m is None:
+                        break
+                    self._read(m)
+                    yield pat, m
 
     def _read(self, m: "re.Match[str]") -> None:
         self.at = self.offset + max(m.end(), m.start() + 1)
@@ -1710,7 +1662,43 @@ class _Tries:
         return self._view, self.line[a:b], found
 
 
+_SCHEME_RE = re.compile(r"(?i)(?:bearer|basic|token)\s+")
+
+
+def _value_in(said: str) -> str:
+    """The key in what a pattern has found: password = "abc", "Bearer abc" """
+    value = said.rstrip("\"'`\\ \t")
+    value = value[max(value.rfind(mark) for mark in "\"'`") + 1:]
+    return _SCHEME_RE.sub("", value, count=1).strip()
+
+
+def _is_reported(said: str, rank: int, keys: Dict[str, int], written: Optional[Callable[[str], bool]]) -> bool:
+    """Is the key in this match reported already, as severely, where it is written? password: ACCOUNT["password"] says once
+    more what stands at the top of the file. The first reading takes note of its keys; the second one asks, and tells of a
+    key it is the first to see at one place. `written`: does the file itself say this there? Then it is one more place where the key
+    stands, and told of like the others. None in the first reading, which sees nothing else"""
+    value = _value_in(said)
+    if written is not None and any(rated <= rank and key in value and not telling(value.replace(key, " ")) for key, rated in keys.items()) and not written(value):
+        return True
+    if len(value) >= 8:
+        keys[value] = min(rank, keys.get(value, rank))
+    return False
+
+
+# the rules whose finding is a command: a file can write it down once, and use it many times
+_OF_COMMANDS = frozenset(("JH111", "JH702"))
+# where a text goes through functions and names, and each place that it comes by would tell of the command in it
+_PASSES_ON = frozenset(("python", "js", "ts", "vue", "svelte", "ruby", "php"))
 SECOND_READING = "the plain layout"
+
+
+def _same_command(said: str) -> str:
+    """How two places are seen to tell of one command: blanks do not count, nor does a part that nobody knows"""
+    return " ".join(said.replace("${unknown}", "").split())
+
+
+class NotFollowed(ValueError):
+    """There is more in a file than the second reading went through, or something is run there and nobody can say what it is"""
 # rules whose rating rests on the lines around a finding: the second reading, where a line is a statement, adds a finding the
 # first one could not see and never rates one it saw
 _RATED_ONCE = frozenset(("JH201",))
@@ -1718,20 +1706,92 @@ _RATED_ONCE = frozenset(("JH201",))
 _READ_ONCE = frozenset(("JH502",))
 
 
-def _readings(sources: Sequence[SourceFile], failed: Callable[[str, str, Exception], None]
+_UNIX_ENDS_ONLY = frozenset(("yaml", "make", "js", "ts", "vue", "svelte"))          # whoever reads these files hands on lines that end as in Unix
+_BOTH_ENDS = frozenset(("shell", "docker", "php", "ruby", "toml"))                  # and of these the bytes are what runs, as they are
+
+
+def _with_unix_ends(sf: SourceFile) -> SourceFile:
+    """The same file after a checkout, or a tool, has turned the line ends of DOS into those of Unix. (Each line keeps its number.)"""
+    return _with_text(sf, sf.text.replace("\r\n", "\n"))
+
+
+def _with_text(sf: SourceFile, text: str) -> SourceFile:
+    """The same file with another text, line by line"""
+    code, nocomment, comments = jh_core.sanitize(text, sf.lang)
+    return replace(sf, text=text, raw=text.split("\n"), code=code, nocomment=nocomment, comments=comments)
+
+
+# a $ and a quote behind it, in a text of a YAML or a TOML file that can still have its own signs for them
+_ANSI_RE = re.compile(r"(?:\$|\\(?:x|u00|U000000)24)(?:\\[ \t]*\r?\n\s*)*(?:'|\\(?:x|u00|U000000)27)")
+
+
+def _as_they_run(sf: SourceFile) -> Tuple[Tuple[SourceFile, bool], ...]:
+    """The file as whoever runs it reads it. A shell takes a carriage return for a letter like any other, so that a script with the line ends of
+    DOS comes to other values as its bytes are than after they are turned into those of Unix: both are read. A workflow, a makefile and a page's
+    script reach a shell with the line ends of Unix alone. And where dash ends a text sooner than bash does, both are read. (The bool: that is
+    still to be done, as soon as the texts of the file are written out.)"""
+    ways = (sf,) if "\r\n" not in sf.text or sf.lang not in _UNIX_ENDS_ONLY and sf.lang not in _BOTH_ENDS else \
+        (_with_unix_ends(sf),) if sf.lang in _UNIX_ENDS_ONLY else (sf, _with_unix_ends(sf))
+    if sf.lang in ("yaml", "toml") and _ANSI_RE.search(sf.text) is not None:
+        return tuple((one, by_sh) for one in ways for by_sh in (False, True))
+    also: List[SourceFile] = []
+    if "$'" in sf.text and sf.lang in ("shell", "docker", "make"):
+        from jh_shell import as_dash_reads
+        also = [_with_text(one, said) for one in ways for said in [as_dash_reads(one.text, one.lang, one.rel)] if said != one.text]
+    return tuple((one, False) for one in (*ways, *also))
+
+
+_KEPT: Optional[Dict[Tuple[str, bool, str], Tuple[SourceFile, Optional[Plain]]]] = None     # the second readings, inside readings_kept()
+_KEPT_SIGNS = [0]
+_MOST_KEPT = 40_000_000                         # signs of the files whose reading is kept: from there on a file is read again
+
+
+@contextlib.contextmanager
+def readings_kept() -> Iterator[None]:
+    """The same files are scanned several times in here, with other rules or other settings: each of them is followed once, and not again for each scan"""
+    global _KEPT
+    before, signs, _KEPT, _KEPT_SIGNS[0] = _KEPT, _KEPT_SIGNS[0], {}, 0
+    try:
+        yield
+    finally:
+        _KEPT, _KEPT_SIGNS[0] = before, signs
+
+
+def _read_again(one: SourceFile, by_sh: bool) -> Optional[Plain]:
+    """The second reading of a file. It depends on the file alone, and nobody changes it"""
+    key = one.rel, by_sh, one.text
+    kept = _KEPT.get(key) if _KEPT is not None else None
+    if kept is not None and kept[0] == one:
+        return kept[1]
+    again = plain(one, with_all_code(one), by_sh)
+    if _KEPT is not None and _KEPT_SIGNS[0] + len(one.text) <= _MOST_KEPT:
+        _KEPT_SIGNS[0] += len(one.text)
+        _KEPT[key] = one, again
+    return again
+
+
+def _readings(sources: Sequence[SourceFile], failed: Callable[[str, str, Exception], None], noted: Dict[str, List[str]]
               ) -> Iterator[Tuple[SourceFile, Optional[Plain]]]:
     """Each file as its line-by-line views show it, and then once more as the same program with all of its code in view (in a
     string that takes in code, behind a string that began on an earlier line) and one statement to a line, when that shows
-    a rule anything new. The second reading only adds: what the first one found stays."""
-    for sf in sources:
-        yield sf, None
+    a rule anything new. The second reading only adds: what the first one found stays. `noted`: the files of which the report
+    says something, by what it says."""
+    cut_short: Set[str] = set()                 # (a file that is read both ways is told of once)
+    for sf, one, by_sh in ((sf, *way) for sf in sources for way in ((None, False), *_as_they_run(sf))):
+        if one is None:
+            yield sf, None
+            continue
         try:
-            again = plain(sf, with_all_code(sf))
+            again = _read_again(one, by_sh)
         except Exception as exc:                # the first reading stands, and the report names the file
             failed(sf.rel, SECOND_READING, exc)
             continue
-        if again is not None and again.cut:
-            failed(sf.rel, SECOND_READING, ValueError("its aliases stand for more text than is written out"))
+        for note in again.notes if again is not None else ():
+            if sf.rel not in noted.setdefault(note, []):
+                noted[note].append(sf.rel)
+        if again is not None and again.cut and sf.rel not in cut_short:
+            cut_short.add(sf.rel)
+            failed(sf.rel, SECOND_READING, NotFollowed("something is put together in it and then run, or there is more in it than was followed"))
         if again is not None and again.news:
             past = (dict(jh_checks.BOUND_DROPPED), {k: list(v) for k, v in jh_checks.BOUND_DROPPED_AT.items()},
                     dict(jh_checks.PARSE_FAILURES))
@@ -1752,11 +1812,14 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     _compile_rules()
     jh_checks.PARSE_FAILURES.clear()             # supported files a structured check could not parse, this run only
     _CPP_TEST_FILES.clear()
+    _WINGET_URL_LINES.clear()
     jh_checks.begin_owner_reading(opts.own_organisations)     # JH417: whose a CI reference is, read again each scan
     stopped: Dict[str, Set[str]] = {}            # file -> the rules that stopped with an error on it
+    in_part: Set[str] = set()                    # the files on which nothing did, and that were not followed to their end
 
     def failed(rel: str, what: str, exc: Exception) -> None:
-        print(f"jankhunt42: {what} failed on {rel}: {exc}", file=sys.stderr)
+        print(f"jankhunt42: {rel} was not read in full: {exc}" if isinstance(exc, NotFollowed) else f"jankhunt42: {what} failed on {rel}: {exc}", file=sys.stderr)
+        (in_part.add if isinstance(exc, NotFollowed) and rel not in stopped else in_part.discard)(rel)
         stopped.setdefault(rel, set()).add(what)
 
     for sf in sources:
@@ -1800,10 +1863,16 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     import jh_n8n
 
     asked: List[Rule] = list(RULES[:1])
+    keys: Dict[str, int] = {}                    # what the first reading of a file found to be a key, and its rating
+    lines_told: Dict[str, Set[int]] = {}         # rule -> the lines where that reading found something
+    own_lines: Dict[Tuple[str, int, str], int] = {}                # rule, first line of a text, what is found in it -> the line that it is told of on
+    commands_told: Dict[Tuple[str, str], int] = {}                 # rule and command -> how severe it was where it is written
+    comes_by: Dict[Tuple[str, str], List[Tuple[bool, Finding, Tuple[int, int], int]]] = {}  # the places a command that is put together comes by
 
     def read(sf: SourceFile, again: Optional[Plain], rules: Iterator[Rule]) -> None:
         python_docstrings = None
-        printed: Optional[frozenset] = None        # the lines of a shell script that are only shown (JH111)
+        printed: Optional[FrozenSet[int]] = None   # the lines of a shell script that are only shown (JH111)
+        across: Optional[Quoted] = None            # and its texts that go over several lines
         credentials: Optional[bool] = None         # does the file let a cross-origin caller send credentials (JH109)
         approval_scripts = None
         for rule in rules:
@@ -1929,6 +1998,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
             lines = getattr(sf, rule.target)
             ignore = _IGNORES.get(rule.id)
             marked_hashes = nonsecurity_hashes(sf) if rule.id == "JH107" else {}
+            near = jh_needs.held(lines).those(pats)     # those that can find something in this file at all
+            if not near and not marked_hashes and rule.id != "JH101":
+                continue
             for idx, line in enumerate(lines, 1):
                 if not line or not line.strip():
                     continue
@@ -1940,24 +2012,26 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                          message="This weak hash call explicitly sets usedforsecurity=False for a non-security use.")
                         if acceptor.accept(f):
                             result.findings.append(f)
-                for pat in pats:
+                other = _unexcused(line) if rule.id == "JH101" else None
+                for pat in near:
                     if pat.search(line):
                         break
                 else:
-                    continue
+                    if other is None or not any(pat.search(other) for pat in pats):
+                        continue
                 placeholders: List[str] = []
                 agent_regexes = None
                 commands: Optional[_Commands] = None
                 # every match on the line is judged, and the most severe one counts: a harmless one hides no other. In the
                 # plain layout a line can hold several lines of the file, and each of them has its own most severe one
-                worst: Dict[int, Tuple[int, Dict[str, Any], "re.Match[str]", int]] = {}
+                worst: Dict[Tuple[int, int], Tuple[int, Dict[str, Any], "re.Match[str]", int]] = {}
                 most = SEV_RANK.get(rule.severity, 99)
-                tries = _Tries(pats, line)
+                tries = _Tries(pats, line, other)
                 whole, full, fixed = sf, line, functools.partial(_fixed_text, sf, idx)
                 for pat, m in tries:
                     if again is not None:
                         first = again.place(idx, tries.offset + m.start() + 1)[0]
-                        if first in worst and worst[first][0] <= most:
+                        if (first, 0) in worst and worst[first, 0][0] <= most and (first not in lines_told.get(rule.id, ()) or len(worst) > 8):
                             continue            # as severe as the rule gets
                     if tries.wide and rule.id != "JH702" and not (rule.id == "JH111" and sf.lang == "python"):
                         sf, line, m = tries.piece(whole, idx, m)
@@ -1985,7 +2059,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                 except (RecursionError, ValueError, IndexError):
                                     approval_scripts.clear()
                         while m:
-                            option = re.search(r"(?<![\w-])--?[a-z][\w-]*", m.group())
+                            option = OPTION_RE.search(m.group())
                             pos = m.start() + option.start() if option else m.start()
                             if not (agent_regexes and _in_regex_spans(agent_regexes, pos)):
                                 role = _approval_role(sf, idx, line, pos, approval_scripts)
@@ -1997,9 +2071,8 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if ignore and rule.id == "JH101":
                         if _no_literal(sf, idx, line, m):
                             continue
-                        said = _said_of_secret(ignore, sf, idx, line, m, pat.pattern, None if again is None else
-                                               again.written(idx, tries.offset + m.start(), tries.offset + m.end()))
-                        if said == "example":
+                        said = _said_of_secret(ignore, sf, idx, line, m, pat.pattern, again is not None)
+                        if said == "made up":
                             acceptor.called_example(sf.rel, idx)
                         if said:
                             continue
@@ -2009,20 +2082,27 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     if rule.id == "JH111":
                         if commands is None:
                             commands = _Commands(line, sf.lang in ("shell", "docker", "yaml", "make"))
-                        sev = _pipe_to_shell_severity(commands, m)
+                        sev, hint = _told_of_pipe(sf, commands, m)
+                        if (sev is None or hint) and commands.shell:        # (is it? a text of the lines before may end on this one)
+                            across = Quoted(whole) if across is None else across
+                            for as_read in across.cut(idx, tries.offset, line, m.start()):
+                                also = _told_of_pipe(sf, _Commands(as_read, True), m)
+                                if also[0] is not None and (sev is None or also[1] is None):
+                                    sev, hint = also
                         if sev is None:
                             continue
                         if sev != rule.severity:
                             severity = sev
                             message = rule.message + " The script comes from an official installer over TLS: the " \
                                                      "publisher is known, but the content is still unpinned and unverified."
-                        hint = _quoted_hint(sf, line, m)
                         if hint:
                             severity, confidence = "minor", "low"
                             message = (rule.message + " Here it is text inside a quoted argument of `%s`, which looks "
                                        "like an install hint; confirm that command does not run it." % hint)
                         elif sf.lang == "shell" and not commands.around:
-                            printed = _printed(whole.raw) if printed is None else printed
+                            if printed is None:
+                                across = Quoted(whole) if across is None else across
+                                printed = _printed(whole.raw) & across.rows()
                             if idx not in printed:
                                 hint = None
                             else:
@@ -2193,8 +2273,9 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             continue    # an anon JWT passed as a value ('apikey', '<anon key>'): public by design
                         basic = re.search(r"(?i)Basic\s+([A-Za-z0-9+/]+=*)", m.group(0)) if "Authorization" in pat.pattern \
                             else None
-                        if basic and not _basic_credentials(basic.group(1)):
-                            continue    # Basic credentials are base64 user:password; anything else is not them
+                        password = _basic_credentials(basic.group(1)) if basic else None
+                        if basic and (not password or _FILL_IN_RE.match(password) and secret_placeholder('password = "%s"' % password)):
+                            continue    # Basic credentials are base64 user:password; anything else is not them, and your_password is a blank to fill in
                         if pat.pattern.startswith(r"\beyJ"):
                             while m and _jwt_role(m.group(0)) not in _PRIVILEGED_JWT_ROLES:
                                 m = tries.after(m, line)        # an anon or user token: public by design
@@ -2204,7 +2285,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                                        "and gives full access to the database; in front-end code every visitor has it.")
                         generic = _generic_value(pat.pattern)
                         provider = not generic and "PRIVATE KEY" not in pat.pattern
-                        if provider and _inside_base64_blob(line, m.start(), m.end()):
+                        if provider and inside_a_blob(line, m.start(), m.end()):
                             continue    # a provider-shaped run by chance inside embedded binary (a font, an image)
                         if provider and _in_presigned_url(line[:m.start()]):
                             severity, confidence = "minor", "low"
@@ -2254,7 +2335,7 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                             # the role says what the literal is in place of the rule's words; a note after them stays
                             note = message[len(rule.message):] if message else ""
                             if role == "name":
-                                message = (BY_ITS_NAME + " Check how its literal value is "
+                                message = ("The field name suggests authentication. Check how its literal value is "
                                            "used." + note)
                             elif role == "direct" or any(word in pat.pattern for word in (
                                     "NetworkCredential", "AuthenticationHeaderValue", "Authorization", "setHeader",
@@ -2265,13 +2346,35 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                     rank = SEV_RANK.get(severity or rule.severity, 99)
                     first, last = again.span(idx, tries.offset + m.start(), tries.offset + m.end()) if again is not None \
                         else (idx, idx)
-                    if first not in worst or rank < worst[first][0]:
-                        worst[first] = (rank, {"column": tries.offset + m.start() + 1, "severity": severity,
+                    if rule.id == "JH101" and _is_reported(m.group(), rank, keys, functools.partial(again.holds, first, last) if again is not None else None):
+                        continue
+                    if rule.id == "JH101" and again is not None:
+                        message = (message or rule.message) + again.says_where(first, last, _value_in(m.group()))
+                    if rule.id in _OF_COMMANDS and sf.lang in _PASSES_ON:
+                        command = rule.id, _same_command(m.group())
+                        if again is None:
+                            commands_told[command] = min(rank, commands_told.get(command, rank))
+                        elif commands_told.get(command, 100) <= rank and not again.holds(first, last, m.group().strip()) and not again.made_here(first, last):
+                            continue            # it is reported where it is written, and this is one more place that it comes by
+                    if again is None:
+                        lines_told.setdefault(rule.id, set()).add(first)
+                    elif rule.id in _OF_COMMANDS and first in again.repeats and lines_told.get(rule.id, set()) & again.repeats[first]:
+                        continue                # X="curl ... | sh" is reported, and this is where X is used
+                    its_own = 0                 # its own line, where the first line of a text says something else in plain words: f('''curl a | sh, curl b | sh''')
+                    if again is not None and (rule.id == "JH101" or rule.id in _OF_COMMANDS) and first in lines_told.get(rule.id, ()) and again.reach(idx)[1] > first:
+                        begin, end = again.reach(idx)
+                        item = m.group().strip() if rule.id in _OF_COMMANDS else _value_in(m.group())
+                        spot = rule.id, first, _same_command(item)
+                        if item and spot not in own_lines and not again.says_once(begin, end, item, line):
+                            own_lines[spot] = again.most_like(begin, end, item, lines_told[rule.id] | set(own_lines.values())) or 0
+                        its_own = own_lines.get(spot, 0)
+                    if (first, its_own) not in worst or rank < worst[first, its_own][0]:
+                        worst[first, its_own] = (rank, {"column": tries.offset + m.start() + 1, "severity": severity,
                                                "confidence": confidence, "message": message}, m, last)
                     if again is None and rank <= most:
                         break                   # as severe as the rule gets
                 sf, line = whole, full
-                for first, (_, said, m, last) in sorted(worst.items()):
+                for (first, its_own), (_, said, m, last) in sorted(worst.items(), key=lambda one: one[0]):
                     ev = sf.raw[idx - 1].strip() if 0 < idx <= len(sf.raw) else line.strip()
                     if "secret" in rule.tags:
                         if "PRIVATE KEY" in m.re.pattern:
@@ -2286,11 +2389,20 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                         f.fix = HASH_FIX
                         f.tags = tuple(t for t in f.tags if t != "secret")
                     _example_context(f)
-                    if acceptor.accept(f, (first, last)):
+                    if again is not None and rule.id in _OF_COMMANDS and sf.lang in _PASSES_ON:
+                        command = rule.id, _same_command(m.group())
+                        comes_by.setdefault(command, []).append((again.made_here(first, last), f, (its_own, its_own) if its_own else (first, last), its_own))
+                    elif acceptor.accept(f, (its_own, its_own) if its_own else (first, last), its_own):
                         result.findings.append(f)
 
-    for sf, again in _readings(sources, failed):
+    noted: Dict[str, List[str]] = {}
+    for sf, again in _readings(sources, failed, noted):
         acceptor.start(again)
+        if again is None:
+            keys.clear()
+            lines_told.clear()
+            own_lines.clear()
+            commands_told.clear()
         rules = iter(RULES)
         while True:
             try:
@@ -2298,6 +2410,14 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
                 break
             except Exception as exc:            # one odd file stops one rule, not the scan: the next rule goes on
                 failed(sf.rel, asked[0].id, exc)
+        for places in comes_by.values():        # it is told of wherever it is put together, and else at the first place that it goes through
+            some = any(place[0] for place in places)
+            for made, f, lines, own in places:
+                if (made or not some) and acceptor.accept(f, lines, own):
+                    result.findings.append(f)
+                    if not some:
+                        break
+        comes_by.clear()
 
     acceptor.start(None)
     for f in opts.imported or ():
@@ -2324,21 +2444,17 @@ def scan_sources(sources: Sequence[SourceFile], options: Optional[ScanOptions] =
     if jh_checks.PARSE_FAILURES:                 # every command that scans (scan, review, passport) reports them
         unparsed = sorted(jh_checks.PARSE_FAILURES)
         acceptor.set_aside["files_not_parsed"] = {"count": len(unparsed), "paths": unparsed[:20]}
+    for note, bucket in (("brief", "files_read_in_brief"), ("strange", "files_partly_unreadable")):
+        if noted.get(note):
+            acceptor.set_aside[bucket] = {"count": len(noted[note]), "paths": sorted(noted[note])[:20]}
     called = sorted(acceptor.examples - {(f.path, f.line) for f in result.findings if f.rule == "JH101"})
     if called:
         acceptor.set_aside["secrets_called_examples"] = {"count": len(called), "paths": ["%s:%d" % place for place in called[:20]]}
-    reported = {(f.rule, f.path, f.line) for f in result.findings}
-    named = sorted((path, line, rule, lang) for rule, lang, path, line in acceptor.named_only if (rule, path, line) not in reported)
-    if named:
-        checks: Dict[str, int] = {}
-        for _, _, rid, lang in named:
-            check = "%s in %s" % (rid, _LANGUAGE_NAMES.get(lang, lang))
-            checks[check] = checks.get(check, 0) + 1
-        acceptor.set_aside["second_reading_not_reported"] = {
-            "count": len(named), "checks": checks, "paths": ["%s:%d" % (path, line) for path, line, _, _ in named][:20]}
     if stopped:
-        acceptor.set_aside["checks_failed"] = {"count": len(stopped), "paths": sorted(stopped)[:20],
+        acceptor.set_aside["checks_failed"] = {"count": len(stopped), "paths": sorted(stopped, key=lambda rel: (rel in in_part, rel))[:20],
                                                "rules": sorted({what for rules_ in stopped.values() for what in rules_})}
+        if in_part:                              # (they fail a gate as well, and it is no error)
+            acceptor.set_aside["checks_failed"]["not_read_in_full"] = {"count": len(in_part), "paths": sorted(in_part)[:20]}
     unread = [(name, sf.rel) for sf in sources for name in (unread_code(sf),) if name]
     if unread:                                   # code in a language no code rule reads: a quiet report says so
         by_language: Dict[str, int] = {}
@@ -2463,16 +2579,19 @@ def _local_db_host(host: str) -> bool:
     return "." not in h and ":" not in h and not h.replace("_", "").replace("-", "").isdigit()
 
 
-def _basic_credentials(value: str) -> bool:
-    """Whether a Basic header value decodes to user:password with a password of a credential's length."""
+_FILL_IN_RE = re.compile(r"(?i)your[_ -]|<|\$?\{")            # your_password, <password>, ${PASS}: what a reader is to put there
+
+
+def _basic_credentials(value: str) -> Optional[str]:
+    """The password of a Basic header value that decodes to user:password, when it has a credential's length."""
     import base64
     import binascii
     try:
         text = base64.b64decode(value + "=" * (-len(value) % 4), validate=True).decode("utf-8")
     except (binascii.Error, ValueError):
-        return False
+        return None
     user, sep, password = text.partition(":")
-    return bool(sep) and len(password) >= 6 and password.isprintable()
+    return password if sep and len(password) >= 6 and password.isprintable() else None
 
 
 def _jwt_role(token: str) -> Optional[str]:
@@ -2526,7 +2645,9 @@ _SAS_SERVICES = {"b": "Blob", "f": "Files", "q": "Queue", "t": "Table"}
 # be extended or sit next to another secret, so a SAS link stays critical there.
 _WINGET_KEYS = ("PackageIdentifier", "PackageVersion", "ManifestVersion")
 # one complete entry per line: "Key: value", "Key:", "- Key: value", "- Key:" or "- value", with an optional comment
-_PLAIN_LINE = re.compile(r"^( *)(- )?(?:([A-Za-z][A-Za-z0-9]*):(?: +(.*?))?|(?<=- )(.+?))(?: +#.*)?$")
+# (a comment begins at the first blank of its row, or right behind the blank of a "- ": looked for at every blank, a line with a long row of blanks took four times
+# as long for twice the blanks. The blanks behind a key are all of them)
+_PLAIN_LINE = re.compile(r"^( *)(- )?(?:([A-Za-z][A-Za-z0-9]*):(?: +(?! )(.*?))?|(?<=- )(.+?))(?:(?:(?<! )|(?<=-  )) +#.*)?$")
 _PLAIN_START = re.compile(r"""[^\s\-?:,\[\]{}#&*!|>'"%@`]""")
 
 
@@ -2569,29 +2690,39 @@ def _plain_yaml(raw: Sequence[str]) -> Optional[List[Tuple[int, int, bool, str, 
     return rows
 
 
+_WINGET_URL_LINES: Dict[int, Tuple[SourceFile, FrozenSet[int]]] = {}       # this scan's answers by file, cleared by each scan
+
+
 def _winget_installer_url(sf: SourceFile, line_no: int) -> bool:
     """True when line_no is the InstallerUrl value of a plain WinGet installer manifest: every line one complete entry,
     the required top-level keys, ManifestType installer, and the line at the top level or directly inside an item of
     the top-level Installers list."""
+    known = _WINGET_URL_LINES.get(id(sf))
+    if known is None or known[0] is not sf:       # (once for a file: every signature in it asks, and each time the whole file was read again)
+        known = _WINGET_URL_LINES[id(sf)] = (sf, _winget_installer_urls(sf))
+    return line_no in known[1]
+
+
+def _winget_installer_urls(sf: SourceFile) -> FrozenSet[int]:
+    """The lines of a plain WinGet installer manifest that are an InstallerUrl value"""
     rows = _plain_yaml(sf.raw)
     if rows is None:
-        return False
+        return frozenset()
     top = {key: value for _, indent, dash, key, value in rows if indent == 0 and not dash and key}
     if not all(top.get(k) for k in _WINGET_KEYS) or top.get("ManifestType", "").strip("'\"") != "installer":
-        return False
+        return frozenset()
+    found: Set[int] = set()
     parent, items = "", 0
     for n, indent, dash, key, value in rows:
         if indent == 0 and not dash:
             parent, items = key, -1
         elif items < 0:
             items = indent                        # how far in the entries of this list stand: at its key, or further in
-        if n == line_no:
-            if key != "InstallerUrl" or not value:
-                return False
-            if indent == 0 and not dash:
-                return True                       # a top-level InstallerUrl applies to every installer
-            return parent == "Installers" and indent == (items if dash else items + 2)
-    return False
+        if key != "InstallerUrl" or not value:
+            continue
+        if indent == 0 and not dash or parent == "Installers" and indent == (items if dash else items + 2):
+            found.add(n)                          # (a top-level InstallerUrl applies to every installer)
+    return frozenset(found)
 
 
 _AZURE_STORAGE_HOST = re.compile(r"(?i)^[a-z0-9]{3,24}\.(?:blob|file|dfs|queue|table)\.core\."
@@ -2682,41 +2813,60 @@ def _example_context(f: Finding) -> None:
         f.message = f.message + " It is in a deliberately vulnerable example."
 
 
-_PRINTS_RE = re.compile(r"\s*(?:-\s+)?(?:(?:run|script)\s*:\s*)?(?:[@-]\s*)?"
-                        r"(?:echo|printf|print|puts|console\.log|log|info|warn|say)\b(?!\s*=)")
 _PIPED_ON_RE = re.compile(r"""["']\s*\|\s*""" + _RUN_BY + _SHELL + r"\b")
 # an installer's own address says nothing when the connection is not checked or goes elsewhere
 _UNCHECKED_RE = re.compile(r"(?<!\S)(?:-[A-Za-z]*k[A-Za-z]*(?!\S)|-x\b|--(?:insecure|proxy|preproxy|resolve|connect-to|no-check-certificate|"
                            r"socks\w*)\b)")
 
 
-class _Commands:
-    """The commands on one line, read as a shell reads it: which one a place belongs to, and whether it is text in quotes."""
+_READ_OTHERWISE_RE = re.compile(r"\$(?:['{]|\(\()")                                 # what ends at another place for dash or busybox than for bash
+_AFTER_IT = {"": "dash", "dash": "ash", "ash": "book"}                                  # by whom a line is read then
 
-    def __init__(self, line: str, shell: bool) -> None:
-        self.line, self.shell = line, shell
+
+class _Commands:
+    """The commands on one line, read as a shell reads it: which one a place belongs to, and whether it is text in quotes. `by_sh`: as dash, or ash, reads $'...',
+    ${ ... } and $(( ... )), which end at other places for them than for bash; or as a bash that keeps to the standard ("book")"""
+
+    def __init__(self, line: str, shell: bool, by_sh: str = "") -> None:
+        self.line, self.shell, self.by_sh = line, shell, by_sh
         self.at = self.begin = 0
         self.quote = ""
-        self.around: List[Tuple[int, str, str]] = []        # the command around a $( ), and what ends it
+        self.around: List[Tuple[int, str, str]] = []        # the command around a $( ), a ${ } or a $(( )), its quote, and what ends this one
+        self.other = _Commands(line, True, _AFTER_IT[by_sh]) if shell and _READ_OTHERWISE_RE.search(line) and (
+            by_sh in ("", "dash") or by_sh == "ash" and "${" in line and "'" in line) else None
 
     def go(self, at: int) -> None:
         line = self.line
         if at < self.at:
-            self.__init__(line, self.shell)                 # type: ignore[misc]
+            self.__init__(line, self.shell, self.by_sh)     # type: ignore[misc]
         i = self.at
         while i < at:
-            c = line[i]
-            if self.quote == "'":
+            c, ends = line[i], self.around[-1][2] if self.around else ""
+            if c == "`" and self.shell and any(one[2] == "`" for one in self.around):              # (whatever is open in it ends with it)
+                while ends:
+                    self.begin, self.quote, ends = self.around.pop()
+                    ends = "" if ends == "`" else ends
+            elif self.quote in ("'", "$'"):
                 if c == "'":
                     self.quote = ""
+                elif c == "\\" and (self.quote == "$'" or line[i + 1:i + 2] == "`" and any(one[2] == "`" for one in self.around)):
+                    i += 1
             elif c == "\\":
                 i += 1
             elif c == "`" and self.shell:
-                if self.around and self.around[-1][2] == "`":
-                    self.begin, self.quote, _ = self.around.pop()
-                else:
-                    self.around.append((self.begin, self.quote, "`"))
-                    self.begin, self.quote = i + 1, ""
+                self.around.append((self.begin, self.quote, "`"))
+                self.begin, self.quote = i + 1, ""
+            elif c == "$" and self.shell and line.startswith("{", i + 1):
+                behind, letter = i + 2, self.by_sh == "book" and self.is_quoted() and TAKES_PATTERN_RE.match(line, i + 1) is None
+                if self.by_sh in ("dash", "ash"):
+                    behind, letter, _ = behind_sign(line, i + 1, len(line), self.by_sh, self.quote != "" or ends == "}'")
+                self.around.append((self.begin, self.quote, "}'" if letter else "}"))
+                self.quote = ""
+                i = behind - 1
+            elif c == "$" and self.by_sh in ("dash", "ash") and line.startswith("((", i + 1):
+                self.around.append((self.begin, self.quote, "))"))
+                self.quote = ""
+                i += 2
             elif self.shell and c in "$<" and line.startswith("(", i + 1) and (c == "$" or not self.quote):
                 self.around.append((self.begin, self.quote, ")"))
                 self.begin, self.quote = i + 2, ""
@@ -2724,20 +2874,46 @@ class _Commands:
             elif self.quote:
                 if c == self.quote:
                     self.quote = ""
+            elif ends in ("))", "("):                       # (in a sum a quote is a letter to dash, and so is a ) alone)
+                if c == "(":
+                    self.around.append((self.begin, "", "("))
+                elif c == ")" and (ends == "(" or line.startswith("))", i)):
+                    i += ends == "))"
+                    self.quote = self.around.pop()[1]
+            elif ends[:1] == "}" and (c == "}" or c == "'" and ends == "}'"):
+                if c == "}":
+                    self.quote = self.around.pop()[1]
+            elif c == "$" and self.shell and self.by_sh != "dash" and ends != "}'" and line.startswith("'", i + 1):
+                self.quote = "$'"
+                i += 1
             elif c in "\"'`":
                 self.quote = c
-            elif c == ")" and self.around and self.around[-1][2] == ")":
+            elif c == ")" and ends == ")":
                 self.begin, self.quote, _ = self.around.pop()
-            elif c in ";&|" or c in "({" and not line[self.begin:i].strip():
+            elif ends[:1] != "}" and (c in ";&|" or c in "({" and not line[self.begin:i].strip()):
                 self.begin = i + 1
             i += 1
         self.at = i
 
+    def is_quoted(self) -> bool:
+        """Is what comes next text in quotes?"""
+        quoted = self.quote
+        for _, quote, ends in reversed(self.around):
+            if quoted or ends in (")", "`"):
+                break
+            quoted = quote                                  # "${a:-b}": b stands in quotes too
+        return bool(quoted)
+
+    def in_quotes(self, at: int) -> bool:
+        """Is it text in quotes, to every shell?"""
+        self.go(at)
+        return self.is_quoted() and (self.other is None or self.other.in_quotes(at))
+
     def printed(self, at: int, end: int) -> bool:
         """Is the text at `at` only shown: in quotes, as what echo, print or a logger is given, and not passed on to a shell?"""
         self.go(at)
-        return (bool(self.quote) or not self.shell) and _PRINTS_RE.match(self.line, self.begin) is not None \
-            and _PIPED_ON_RE.search(self.line, end) is None
+        return (not self.shell or self.in_quotes(at)) and PRINTS_RE.match(self.line, self.begin) is not None \
+            and _PIPED_ON_RE.search(self.line, end) is None and (self.other is None or self.other.printed(at, end))
 
 
 def _pipe_to_shell_severity(commands: _Commands, m: "re.Match[str]") -> Optional[str]:
@@ -2754,6 +2930,43 @@ def _pipe_to_shell_severity(commands: _Commands, m: "re.Match[str]") -> Optional
     if urls and all(_official_installer(url) for url in urls) and not _UNCHECKED_RE.search(match):
         return "major"
     return "critical"
+
+
+_A_SCRIPT = SourceFile("a.sh", "a.sh", "shell", (), "", [], [], [], [], 0)
+_LOADS_RE = re.compile(r"\b(?:curl|wget)\b")
+
+
+def _told_of_pipe(sf: SourceFile, commands: _Commands, m: "re.Match[str]") -> Tuple[Optional[str], Optional[str]]:
+    """How severe the curl|sh is, None where it is only printed; and the command that is given it as a text, where one is"""
+    severity = _pipe_to_shell_severity(commands, m)
+    return severity, _quoted_hint(sf, commands.line, m) if severity is not None and commands.in_quotes(m.start()) else None
+
+
+def only_shown(line: str, at: int, end: int, commands: Optional[_Commands] = None) -> bool:
+    """To a rule that is given this line of a script alone: is the command that stands there a text that is shown, and nothing that runs?"""
+    if finds(_LOADS_RE, line[at:end]):
+        severity, hint = _told_of_pipe(_A_SCRIPT, commands or _Commands(line, True), re.compile(r"(?s:.*)").match(line, at, end))  # type: ignore[arg-type]
+        return severity is None or hint is not None
+    return is_inert(line[at:end], line, at)
+
+
+def how_many_run(line: str) -> int:
+    """How many commands of a line are no text that is shown, to a rule that is given it alone"""
+    commands = _Commands(line, True)
+    return sum(not only_shown(line, a, b, commands) for a, b, _ in commands_in(line))
+
+
+def leaves_open(line: str) -> bool:
+    """Would a rule take what is written behind this line for a text in quotes?"""
+    commands: Optional[_Commands] = _Commands(line, True) if "'" in line or '"' in line else None
+    if commands is None:
+        return False
+    while commands is not None:
+        commands.go(len(line))
+        if not commands.is_quoted():
+            return False
+        commands = commands.other
+    return True
 
 
 def _official_installer(url: str) -> bool:
@@ -2990,8 +3203,30 @@ _CAT_RE = re.compile(r"(?:^|[;&|{]|(?<![$<>])\(|\b(?:then|do|else)\s)\s*cat\s*" 
 _CAT_ENDS_RE = re.compile(r"\s*" + _TO_TERMINAL + r"(?:[;})]\s*|\|\|\s*(?:true|:)\s*)*\Z")
 _FUNCTION_NAME_RE = re.compile(r"(?m)^[^\S\n]*(?:function\s+([\w-]+)|([\w-]+)\s*\(\s*\))")
 _LED_AWAY_RE = re.compile(r"(?m)\balias\s+cat=|\bexec\s+(?:1?>{1,2}(?!\s*&2)|>\()|^[^\S\n]*(?:[})]|done|fi|esac)\s*(?:1?>{1,2}(?!\s*(?:&2|/dev/))|\|)")
-_KEPT_OUTPUT_RE = re.compile(r"(?:[$<>]\(|`)\s*([\w-]+)|(?m:^|[;&|({])[^\S\n]*([\w-]+)[^\n|;&<>#]*(?<![\d&<>])1?>{1,2}(?!\s*(?:&|/dev/|>))")
-_INTO_SHELL_RE = re.compile(r"(?m)([^\n|;&]*)\|\s*" + _RUN_BY + _SHELL + r"\b")
+_CAUGHT_RE = re.compile(r"(?:[$<>]\(|`)\s*([\w-]+)")
+_PIECE_RE = re.compile(r"[^\n|;&<>#]+")
+_WRITES_RE = re.compile(r">{1,2}(?!\s*(?:&|/dev/|>))")
+_FIRST_WORD_RE = re.compile(r"(?:\A|[({])[^\S\n]*([\w-]+)")
+_NOT_ITS_OUTPUT_RE = re.compile(r"(?<![\w-])(?:\d*[02-9]|\d+1)\Z")      # 2> writes what went wrong, not what it prints
+_INTO_SHELL_RE = re.compile(r"\|\s*" + _RUN_BY + _SHELL + r"\b")
+
+
+def _kept_output(text: str) -> Set[str]:
+    """The commands whose output goes into $( ) or into a file. (One pass: a pattern for all of it reads a long line again from each letter.)"""
+    out = set(_CAUGHT_RE.findall(text))
+    for piece in _PIECE_RE.finditer(text):
+        if _WRITES_RE.match(text, piece.end()) and not _NOT_ITS_OUTPUT_RE.search(piece.group()):
+            own = piece.start() == 0 or text[piece.start() - 1] in "\n|;&"
+            out.update(m.group(1) for m in _FIRST_WORD_RE.finditer(piece.group()) if own or m.group()[0] in "({")
+    return out
+
+
+def _into_shell(text: str) -> Iterator[str]:
+    """What stands in front of each `| sh`, from the last operator on."""
+    end = 0
+    for m in _INTO_SHELL_RE.finditer(text):
+        yield text[max(end, *(text.rfind(c, end, m.start()) + 1 for c in "\n|;&")):m.start()]
+        end = m.end()
 
 
 def _printed(lines: List[str]) -> frozenset:
@@ -3001,12 +3236,12 @@ def _printed(lines: List[str]) -> frozenset:
     if "cat" in functions or _LED_AWAY_RE.search(text):
         return frozenset()
     run = set()                                 # what is piped into a shell, or caught in $( )
-    for m in _INTO_SHELL_RE.finditer(text):
-        words = m.group(1).split()
+    for before in _into_shell(text):
+        words = before.split()
         if words and (words[-1].endswith(("}", ")")) or words[0] in ("done", "fi", "esac")):
             return frozenset()
         run |= {w.lstrip("({") for w in words}
-    run |= {w for pair in _KEPT_OUTPUT_RE.findall(text) for w in pair if w}
+    run |= _kept_output(text)
     shown, i, inside = set(), 0, ""
     while i < len(lines):
         line = lines[i]
@@ -3060,75 +3295,9 @@ _DESCRIPTIVE_KEY_RE = re.compile(r"(?i)^(?:description|desc|summary|title|subtit
 _JSON_PAIR_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"\s*:\s*"((?:[^"\\\n]|\\.)*)"')
 
 
-_AGENT_WORD = re.compile(r"(?:.*/)?(?:claude|codex|gemini(?:-cli)?|copilot|cursor-agent|aider|q)(?:\.exe|\.cmd)?(?:@[\w.-]+)?$")
 _COMMAND_FIELDS = {"command", "cmd", "run", "postCreateCommand", "initializeCommand", "postStartCommand"}
 _LAUNCH_CALL = re.compile(r"\b(?:launch|run|spawn|execFile|exec|system|Popen)\s*\(\s*(?:\[\s*)?$")
 _DISPLAY_CALL = re.compile(r"\b(?:print|println|log|error|warn|toContain|includes|assertNotIn|assertEquals)\s*\(\s*$")
-
-
-_SHELL_PIECE = r"""[^\s;&|'"\\]+|\\.|"(?:\\.|[^"\\])*"|'[^']*'"""
-_SHELL_TOKEN_RE = re.compile(r"""(?:%s)+|[;&|]+|['"]""" % _SHELL_PIECE)
-
-
-@functools.lru_cache(maxsize=8)
-def _shell_tokens(command: str, begin: int) -> Tuple[List["re.Match[str]"], List[int], List[int]]:
-    """The words and separators of a command from `begin` on, where each starts, and which separator came last by each."""
-    tokens, last, seps = list(_SHELL_TOKEN_RE.finditer(command, begin)), -1, []
-    for k, token in enumerate(tokens):
-        last = k if token[0][0] in ";&|" else last
-        seps.append(last)
-    return tokens, [t.start() for t in tokens], seps
-
-
-def _shell_words(command: str, pos: int) -> List[str]:
-    """The words of the command that `pos` stands in, up to there: all, or the first and the last ones of a long command.
-    A quote still open at `pos` is a word, and what stands in it is read as words too. The line is gone through once,
-    however many places in it are asked for."""
-    words: List[str] = []
-    begin = 0
-    while True:
-        tokens, starts, seps = _shell_tokens(command, begin)
-        k = bisect_left(starts, pos) - 1
-        if k < 0:
-            return words
-        first = seps[k] + 1
-        if first:
-            words = []                            # a separator ends the command before it
-        if first > k:
-            return words
-        words += [t[0] for t in (tokens[first:k] if k - first < 12 else tokens[first:first + 6] + tokens[k - 6:k])]
-        token = tokens[k]
-        if token.end() <= pos:
-            return words + [token[0]]
-        inner = next(p for p in re.compile(_SHELL_PIECE).finditer(command, token.start()) if p.end() > pos)
-        cut = command[token.start():inner.start() if inner[0][0] in "\"'\\" else pos]
-        words += [cut] if cut else []
-        if inner[0][0] not in "\"'" or inner.start() >= pos:
-            return words
-        words.append(inner[0][0])
-        begin = inner.start() + 1
-
-
-@functools.lru_cache(maxsize=8)
-def _first_substitution(command: str) -> float:
-    """Where the first $(...) or `...` of a command has begun."""
-    return min([at + len(mark) for mark in ("$(", "`") for at in (command.find(mark),) if at >= 0], default=math.inf)
-
-
-def _shell_option_role(command: str, pos: int) -> str:
-    """Inspect shell words up to this option. Quoted separators stay inside their word."""
-    words = _shell_words(command, pos)
-    if words and words[-1] in ("'", '"'):
-        words.pop()  # opening quote around the flag
-    if words and words[0] in ("echo", "printf") and _first_substitution(command) > pos:
-        return "inert"
-    if words and words[0] in ("exec", "then", "else", "npx"):
-        words = words[1:]
-    if words and _AGENT_WORD.fullmatch(words[0].strip("\"'")):
-        # A flag embedded in prose, or consumed as the value of a prompt option, is ambiguous.
-        if words[-1] not in ("-p", "--prompt") and re.search(r"""(?:^|\s)['"]?$""", command[max(0, pos - 2):pos]):
-            return "invocation"
-    return "unresolved"
 
 
 _PLAIN_LIT_RE = re.compile(_PLAIN_LIT)
@@ -3149,22 +3318,22 @@ def _approval_role(sf: SourceFile, idx: int, line: str, pos: int, scripts: Dict[
         for pair in pairs[max(0, bisect_right(starts, pos) - 1):][:1]:
             if pair.start(2) <= pos < pair.end(2):
                 if (idx, pair.start(2)) in scripts:
-                    return _shell_option_role(pair[2], pos - pair.start(2))
+                    return option_role(pair[2], pos - pair.start(2))
                 if _DESCRIPTIVE_KEY_RE.match(pair[1]) or pair[1] in ("evidence", "matched_text"):
                     return "inert"
                 if pair[1] in _COMMAND_FIELDS:
-                    return _shell_option_role(pair[2], pos - pair.start(2))
+                    return option_role(pair[2], pos - pair.start(2))
                 return "unresolved"
     elif sf.lang in ("shell", "powershell", "make", "docker"):
-        if re.search(r"""(?:==?|!=)\s*['"]?$""", line[max(0, pos - 200):pos]):
+        if IS_SET_RE.search(line[max(0, pos - 200):pos]):
             return "inert"
-        return _shell_option_role(line, pos)
+        return option_role(line, pos)
     elif sf.lang == "yaml":
         field = re.match(r"""\s*(?:-\s*)?(?:run|command):\s*['"]?""", line)
         if field:
-            return _shell_option_role(line[field.end():], pos - field.end())
+            return option_role(line[field.end():], pos - field.end())
         if sf.rel.startswith(".github/workflows/"):
-            return _shell_option_role(line, pos)
+            return option_role(line, pos)
 
     # A flag may share a line with a second expression. Bind its literal to the
     # surrounding operator or call, never to an earlier assertion or print call.
@@ -3177,9 +3346,9 @@ def _approval_role(sf: SourceFile, idx: int, line: str, pos: int, scripts: Dict[
                 or re.search(r"(?:[!=]==?)\s*$", before)):
             return "inert"
         if _LAUNCH_CALL.search(before):
-            return _shell_option_role(literal[0][1:-1], pos - literal.start() - 1)
+            return option_role(literal[0][1:-1], pos - literal.start() - 1)
         argv = re.search(r"""\b(?:spawn|execFile|run|Popen)\s*\(\s*(?:\[\s*)?["']([^"']+)["']\s*,\s*(?:\[\s*)?$""", before)
-        if argv and _AGENT_WORD.fullmatch(argv[1]) and literal.start() + 1 == pos:
+        if argv and AGENT_WORD.fullmatch(argv[1]) and literal.start() + 1 == pos:
             return "invocation"
         if re.match(r"\s+(?:not\s+)?in\b", line[literal.end():]) and re.search(r"\bassert\s*$", before):
             return "inert"
@@ -3688,7 +3857,13 @@ def _fixed_text(sf: SourceFile, idx: int, value: str) -> bool:
     value = value.strip()
     while value.startswith("(") and value.endswith(")") and _balanced(value[1:-1]):
         value = value[1:-1].strip()
-    return _fixed_value(value) or _constant_derived(value) or _fixed_operand(sf, idx, value)
+    if _fixed_value(value) or _constant_derived(value):
+        return True
+    if sf.worked_out and _SQL_NAME_RE.match(value):         # (a name whose value only this reading knows: in the file it is not fixed)
+        word = re.compile(r"(?<![\w.$])\$?%s(?![\w$])" % re.escape(value))
+        if any(j in sf.worked_out and word.search(sf.nocomment[j]) for j in range(max(0, idx - 1 - SQL_RESOLVE_LINES), idx - 1)):
+            return False
+    return _fixed_operand(sf, idx, value)
 
 
 def _balanced(text: str) -> bool:
@@ -3853,14 +4028,72 @@ def _patterns_for(rule_id: str, lang: str) -> List["re.Pattern[str]"]:
     return _PATTERNS_BY_LANG[key]
 
 
-_EXAMPLE_WORD_RE = re.compile(r"(?i)example|placeholder|change_?me|your[_-]|xxx+|dummy|fake|sample|redacted|synthetic|"
+_EXAMPLE_WORD_RE = re.compile(r"(?i)example|placeholder|change_?me|your[_-]|(?-i:xxx+|XXX+)|dummy|fake|sample|redacted|synthetic|"
                               r"secret_key_base|notasecret")
+# the words that keep a value from being reported when they stand in it. A key with such a word put into it is still the key
+# (the program takes the word out again), so what counts is what is left of the value without them
+_EXCUSE_RE = re.compile(r"(?i)" + _EXAMPLE_WORD_RE.pattern[4:] + r"|test|mock|stub|demo|never|secret|passw(?:or)?d?|redact|(?<![0-9a-f])e2e(?![0-9a-f])|"
+                        r"token|credential|invalid|signature|api[_-]?key")
+_EXCUSED_RE = re.compile(r"[\w+/=.~-]{16,%d}" % 512)
+_KEY_SIGNS_RE = re.compile(r"[\w+/=.~<>()\[\] \u2026-]{12,512}\Z")            # no address, no reference, no pattern and no code
+_KEY_PIECE_RE = re.compile(r"[A-Za-z0-9+/]{12,}")
+_KEY_BY_GROUPS_RE = re.compile(r"(?i)(?<![0-9a-f])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-f])")
+_WORD_PIECE_RE = re.compile(r"[A-Z]?[a-z]{4,}|[A-Z]{5,}|\d{5,}|(\w)\1{3,}")
+
+
+def _is_key(text: str) -> bool:
+    """Is there a run of signs in the text that no word explains: letters and digits as they are drawn, not Welcome2024 and not a1b2c3d4?"""
+    for m in itertools.chain(_KEY_PIECE_RE.finditer(text), _KEY_BY_GROUPS_RE.finditer(text)):
+        left = _WORD_PIECE_RE.sub("", m.group())
+        letters = [c for c in left.lower() if c.isalpha()]
+        digits = sum(c.isdigit() for c in left)
+        steps = sum(ord(b) - ord(a) in (0, 1) for a, b in zip(letters, letters[1:]))
+        if len(left) >= 12 and digits > 1 and len(letters) > 1 and len(set(left)) > 6 and steps * 2 < len(letters):
+            return True
+    return False
+
+
+def _without_excuses(value: str) -> Tuple[str, List[int]]:
+    """The value without the words that would excuse it, and the place of each sign that is left. Taking a word out can put
+    another one together (exaexamplemple), so this goes on until there is none."""
+    left, places = value, list(range(len(value)))
+    for _ in range(len(value)):
+        found = _EXCUSE_RE.search(left)
+        if found is None:
+            break
+        left, places = left[:found.start()] + left[found.end():], places[:found.start()] + places[found.end():]
+    return left, places
+
+
+def _key_with_excuse(value: str) -> bool:
+    """Is a value that holds a word for an example, or signs over and over, a key all the same without them?"""
+    left = _without_excuses(value)[0]
+    return _is_key(_WORDS_AT_END_RE.sub("", _SAME_SIGNS_RE.sub("", left)))
+
+
+def _unexcused(line: str) -> Optional[str]:
+    """The line with the excuses inside its keys written over, sign for sign: k3Jx9QpLw2mZ7Rt-example is read as the key it is.
+    None when there are none. (It is read as well as the line, not in its place: in Password=k3Jx9QpLw2mZ7Rt the word is the name.)"""
+    if _EXCUSE_RE.search(line) is None:
+        return None
+
+    def one(m: "re.Match[str]") -> str:
+        value = m.group()
+        left, places = _without_excuses(value)
+        if len(left) == len(value) or not _is_key(left):
+            return value
+        held = set(places)
+        return "".join(c if i in held else "kq"[i % 2] for i, c in enumerate(value))
+    other = _EXCUSED_RE.sub(one, line)
+    return other if other != line else None
+
+
 _ADDRESS_PASSWORD_RE = re.compile(r":([^:@/\s]*)@(?:(?:tcp|unix)\()?\Z")
 _BEHIND_SIGN_RE = re.compile(r"[=:]\s*[\"']?([^=:\s\"']+)[\"']?\Z")
 _QUOTED_RE = re.compile(r"([\"'`])([^\"'`\n]*)\1")
 # a value that is made of the words for one, and what a page binds or publishes
 _NAME_AS_VALUE_RE = re.compile(r"(?i)api[_-]?key|token|passw|secret|signature|credential|invalid")
-_PUBLISHED_RE = re.compile(r"(?i)publickeytoken|data-cf-beacon")
+_PUBLISHED_RE = re.compile(r"""(?i)(?:\bpublickeytoken|\bdata-cf-beacon\s?=[\s"'{]{0,9}(?:&quot;)?token(?:&quot;)?)[\s"'=:]{1,9}(?:&quot;)?\Z""")
 _EXPRESSION_RE = re.compile(r"@[(A-Za-z_]|[A-Za-z_][\w.]*\(.*\)\Z")            # <Tree Token="Parse(call.arguments)" Key="@(a.Key)">
 # what is no secret by its form: a value to fill in or to look up, [password] or {Binding Value}; the name of a text to translate,
 # _e('Password', 'my-plugin'); and what an editor calls a kind of word, token: "keyword.operator", beside its other settings
@@ -3940,38 +4173,45 @@ def _no_secret(sf: SourceFile, idx: int, line: str, m: "re.Match[str]", value: s
             or _NAME_COMMA_RE.match(m.group()) is not None and _of_a_list(sf, idx, m.start()))
 
 
+def _comes_again(token: str) -> bool:
+    """ghp_a1B2c3a1B2c3a1B2c3 ...: is each of the last signs, twelve or more, the one that stands so many places before it? No key is drawn
+    like that. (A key with such signs behind it is one.)"""
+    token = token[:512].strip("\"'`")
+    for step in range(1, min(len(token) // 2, 16) + 1):
+        at = len(token) - 1
+        while at >= step and token[at] == token[at - step]:
+            at -= 1
+        if len(token) - 1 - at >= 12:
+            return not _key_with_excuse(token[:at + 1 - step])
+    return False
+
+
 def _made_up(token: str) -> bool:
     """Is a token of a provider's shape made of words (sk-ant-oat01-user-token) or of signs over and over (ghp_AAAABBBBCCCC)?"""
-    return _WORDS_AT_END_RE.search(token) is not None or len(_SAME_SIGNS_RE.findall(token)) > 2
+    return (_WORDS_AT_END_RE.search(token) is not None or len(_SAME_SIGNS_RE.findall(token)) > 2) and not _key_with_excuse(token) or _comes_again(token)
 
 
 def _said_of_secret(ignore: "re.Pattern[str]", sf: SourceFile, idx: int, line: str, m: "re.Match[str]", pattern: str,
-                    written: Optional[str] = None) -> str:
-    """What the ignore words say of a match of JH101. "placeholder": its value holds one, and is no secret. "example": only
-    the line around it does (`written`: in the file, when `line` is a line of the plain layout); that is not reported, and
-    the report counts it. "" otherwise: an environment read, a template or a tag beside a value says nothing about it
-    (process.env.KEY || "the key itself"), nor does the placeholder in another value."""
+                    again: bool = False) -> str:
+    """What the ignore words say of a match of JH101. "placeholder": its value holds one, and is no key without it.
+    "made up": a token made of plain words, which the report counts. "" otherwise: what stands beside a value says nothing
+    about it. Not an environment read (process.env.KEY || "the key itself"), not the placeholder in another value, and not
+    a remark that calls it an example."""
+    if not _generic_value(pattern) and "PRIVATE KEY" not in pattern and _comes_again(m.group()):
+        return "made up"
     near = line if len(line) <= 400 else line[max(0, m.start() - 80):m.end() + 80]
     said = ignore.search(near) is not None
-    if not said and written is None:
+    if not said and not again:
         return ""
     value = _secret_value(m.group())
-    if ignore.search(value) or _no_secret(sf, idx, line, m, value):
+    if (ignore.search(value) or _no_secret(sf, idx, line, m, value)) and not _key_with_excuse(value):
         return "placeholder"
     if not _generic_value(pattern) and "PRIVATE KEY" not in pattern and _made_up(m.group()):
-        return "example"
-    if not said:
-        return ""
-    if written is not None and len(written) <= 400:
-        near = written
-    for other in m.re.finditer(near):
-        if other.group() != m.group() and ignore.search(_secret_value(other.group())):
-            near = near.replace(other.group(), " ")
-    if _EXAMPLE_WORD_RE.search(near):
-        return "example"
-    if ("passw" in pattern or "token" in pattern) and "data\\s+source" not in pattern:         # known by its name only
-        if _NAME_AS_VALUE_RE.search(value) or line[m.start() - 1:m.start()] in (":", "@") and "<" in line \
-                or _PUBLISHED_RE.search(line, max(0, m.start() - 60), m.end()) or "<" in line and _EXPRESSION_RE.match(value):
+        return "made up"
+    if said and ("passw" in pattern or "token" in pattern) and "data\\s+source" not in pattern:         # known by its name only
+        at = m.start() + m.group().rfind(value)
+        if _NAME_AS_VALUE_RE.search(value) and not _key_with_excuse(value) or line[m.start() - 1:m.start()] in (":", "@") and "<" in line \
+                or _PUBLISHED_RE.search(line, max(0, at - 80), at) or "<" in line and _EXPRESSION_RE.match(value):
             return "placeholder"
     return ""
 
@@ -4414,17 +4654,6 @@ def _constant_name_html(sf: SourceFile, idx: int, col: int) -> bool:
 
 _PLACEHOLDER_NAME_RE = re.compile(r"\s*\w*(?:placeholders?|qmarks|marks|bind_list|in_clause)\w*\s*|"
                                   r"\s*[\"']\s*,\s*[\"']\.join\(\s*\[?\s*[\"'](?:\?|%s)[\"'].*\)\s*", re.IGNORECASE)
-
-
-def _inside_base64_blob(line: str, start: int, end: int) -> bool:
-    """The match is part of, and not the start of, a base64 run of 200+ characters: encoded binary data, where any
-    four-letter prefix turns up by chance. A key on its own is never 200 characters long."""
-    a, b = start, end
-    while a > 0 and (line[a - 1].isalnum() or line[a - 1] in "+/="):
-        a -= 1
-    while b < len(line) and (line[b].isalnum() or line[b] in "+/="):
-        b += 1
-    return b - a >= 200 and start > a
 
 
 def _inside_prose_string(line: str, col: int) -> bool:

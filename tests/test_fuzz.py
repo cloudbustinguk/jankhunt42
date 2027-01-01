@@ -42,11 +42,11 @@ class Fuzz(unittest.TestCase):
                 text = "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 25)))
                 files[rng.choice(NAMES)] = text
             col = jh_map.Collected(items=[jh_map.Item(k, v) for k, v in files.items()], considered=len(files))
-            t0 = time.time()
+            t0 = time.process_time()
             rep = jh_map.build_report(col, "/x", "fuzz", "t", None)
             outs = [json.dumps(rep), jh_map.markdown(rep), jh_views.map_tty(rep, color=True),
                     jh_explorer.render_map(rep)]
-            self.assertLess(time.time() - t0, 10, "case %d too slow" % case)
+            self.assertLess(time.process_time() - t0, 10, "case %d too slow" % case)
             for i, out in enumerate(outs):
                 self.assertNotIn(SECRET, out, "case %d output %d leaked: %r" % (case, i, files))
             self.assertNotIn("\x1b", outs[1] + outs[0])

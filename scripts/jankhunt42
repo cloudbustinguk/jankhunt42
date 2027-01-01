@@ -32,7 +32,7 @@ import jh_rules  # noqa: E402
 import jh_ruleset  # noqa: E402
 import jh_import  # noqa: E402
 import jh_coverage  # noqa: E402
-from jh_rules import RULES, ScanOptions, ScanResult, scan_sources, rule_by_id  # noqa: E402
+from jh_rules import RULES, ScanOptions, ScanResult, readings_kept, scan_sources, rule_by_id  # noqa: E402
 import jh_fence  # noqa: E402
 import jh_ceiling  # noqa: E402
 import jh_render  # noqa: E402
@@ -920,6 +920,7 @@ def cmd_passport(args: argparse.Namespace) -> int:
     return _cmd_passport(args)
 
 
+@readings_kept()                    # (three scans of the same files)
 def _cmd_passport(args: argparse.Namespace, snapshot=None) -> int:
     if not _one_format(args, ("json", "html", "md")):
         return 2
