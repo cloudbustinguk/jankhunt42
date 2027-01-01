@@ -7,6 +7,8 @@ name: flow-programs
 # same programs. The job fails when a run contradicts a claim, and names the program that shows it.
 # A second job takes the programs the tests hold, undoes what makes a text in them fixed, and sees whether the reading
 # notices (tests/flow_attacks.py).
+# A third one weakens every place where the reading refuses a text its proof and counts those whose loss no test would
+# see. It fails when a function of the engine has more of them than tests/fixtures/flow-places.json says.
 
 on:
   push:
@@ -55,4 +57,24 @@ jobs:
           rc=0
           python tests/flow_attacks.py --programs 40000 --random 300 --jobs "$(nproc)" --commit "$GITHUB_SHA" > attacks.txt || rc=$?
           { echo "## Proofs undone, against the value-flow reading"; echo '```'; cat attacks.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+  flow-places:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.14"
+      - name: Every place where a text is refused its proof
+        shell: bash
+        run: |
+          rc=0
+          python tests/flow_places.py --jobs "$(nproc)" > places.txt || rc=$?
+          { echo "## Places where a text is refused its proof"; echo '```'; cat places.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$rc"
