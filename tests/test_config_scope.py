@@ -2,6 +2,7 @@
 inline ignore comments, the severity floor, rules set aside by name and skipped folders hold back is reported; a
 scan with and without git reads the same folders; --ignore-ci sets aside exactly the CI-only rules by name.
 Invented projects only."""
+import hashlib
 import json
 import os
 import shutil
@@ -181,7 +182,7 @@ class SetAside(unittest.TestCase):
             shutil.rmtree(empty)
 
     def test_installed_plugin_code_is_listed_and_its_settings_are_read(self):
-        write(self.tmp, {".obsidian/plugins/chat/data.json": '{"anthropicApiKey": "sk-ant-api03-%s"}\n' % ("Zq7" * 30),
+        write(self.tmp, {".obsidian/plugins/chat/data.json": '{"anthropicApiKey": "sk-ant-api03-%s"}\n' % hashlib.sha512(b"invented").hexdigest()[:90],
                          ".obsidian/plugins/chat/main.js": 'var a = {enabled: ":not(:disabled)"};\n'})
         doc, _ = scan(self.tmp)
         paths = {f["path"] for f in doc["findings"]}

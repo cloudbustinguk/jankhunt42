@@ -245,9 +245,20 @@ SECTION_HEAD = {
 SECTION_LINES = 12
 
 
-def _gated(report: str, fail_on: str, section: str, fallback: str, prefix: str = "") -> List[Problem]:
-    """The findings that failed the review's gate (new, at or above --fail-on, not unverified: the review's own
-    test), each with an identity that survives the code moving: rule, path and the redacted evidence."""
+def _content_id(path: str) -> str:
+    try:
+        if not os.path.isfile(path):
+            return "gone"
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()[:24]
+    except OSError:
+        return "gone"
+
+
+def _gated(report: str, fail_on: str, section: str, fallback: str, prefix: str = "", root: str = "") -> List[Problem]:
+    """What failed the review's gate. The findings (new, at or above --fail-on, not unverified: the review's own test), each
+    with an identity that survives the code moving: rule, path and the redacted evidence. And the files that were not read in
+    full, each the same one for as long as nobody changes it."""
     data = _load(report)
     found: List[Problem] = []
     for f in data.get("findings") or []:
@@ -260,6 +271,16 @@ def _gated(report: str, fail_on: str, section: str, fallback: str, prefix: str =
         found.append((section, "f:" + ident, "  %s %s %s:%s %s" % (
             _label(f.get("severity"), 10), _label(f.get("rule"), 12), _label(path, 100), f.get("line") or "?",
             _label(f.get("title"), 80))))
+    stopped = ((data.get("review") or {}).get("set_aside") or {}).get("checks_failed") or {}
+    in_part = (stopped.get("not_read_in_full") or {}).get("paths") or ()
+    paths = [str(path) for path in stopped.get("paths") or ()]
+    for path in paths:
+        why = ("something is put together in it and then run, and what that is could not be worked out. Write that part plainly, or "
+               "tell the user what it runs" if path in in_part else "a check stopped with an error on it")
+        found.append((section, "c:%s:%s" % (prefix + path, _content_id(os.path.join(root, path))),
+                      "  %s could not be read in full: %s" % (_label(prefix + path, 100), why)))
+    if stopped.get("count", 0) > len(paths):
+        found.append((section, "c:%d" % stopped["count"], "  %d more files could not be read in full" % (stopped["count"] - len(paths))))
     if not found:                                 # the report could not be read: keep the review's own summary
         found.append((section, "s:" + hashlib.sha256(fallback.encode("utf-8", "replace")).hexdigest()[:24], fallback))
     return found
@@ -335,8 +356,7 @@ def _named_only(report: str, prefix: str) -> List[Tuple[str, str]]:
     """What a review counted and named instead of reporting it: (identity, text), told again when it is in other files."""
     aside = _load(report)["review"].get("set_aside") or {}
     said = []
-    for key, what in (("second_reading_not_reported", "seen only when a whole statement is read at once"),
-                      ("secrets_called_examples", "like a secret, on a line that calls it an example")):
+    for key, what in (("secrets_called_examples", "shaped like a token, made up of plain words"),):
         held = aside.get(key) or {}
         paths = [prefix + str(p) for p in held.get("paths") or ()]
         if paths:
@@ -388,7 +408,7 @@ def _check(root: str, prefix: str, started: Optional[str], args: Any, clean: Set
         except (OSError, subprocess.SubprocessError) as exc:
             return found.unchecked(what, str(exc))
         if done.returncode == 1:
-            found.problems.extend(_gated(out, args.fail_on, section, done.stdout.strip(), prefix))
+            found.problems.extend(_gated(out, args.fail_on, section, done.stdout.strip(), prefix, root))
             found.reports.append(out)
         elif done.returncode != 0:                # a named pipe git would wait for, a history that is gone, git itself
             return found.unchecked(what, (done.stderr.strip().splitlines() or ["no reason given"])[-1])

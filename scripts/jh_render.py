@@ -358,11 +358,25 @@ def import_lines(meta: Dict[str, object], path_width: Optional[int] = None) -> L
     return [_no_control(text) for text in jh_import.lines(summaries, path_width)] if isinstance(summaries, list) else []
 
 
+def stopped_texts(stopped: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """Files that were not read in full, and files on which a check stopped with an error, and what therefore did not run on them. A gate fails on
+    both. (label, sentence)"""
+    out: List[Tuple[str, str]] = []
+    in_part = stopped.get("not_read_in_full") or {"count": 0}
+    if in_part["count"]:
+        out.append(("NOT READ IN FULL", "%d file(s) could not be followed to their end, including %s: something is put together there and then run, and what "
+                    "it is could not be worked out, or there is more to follow than a scan goes through. What was found up to there is reported. Look at "
+                    "what they run; `--exclude` leaves a file out, and the report says so" % (in_part["count"], _sample_paths(in_part))))
+    errors = stopped["count"] - in_part["count"]                    # (their paths come first)
+    if errors:
+        rules = [safe_text(r) for r in stopped["rules"]]
+        out.append(("NOT CHECKED", "%d file(s) made a check stop with an error, including %s; what did not run on them: %s; look at the file, and report "
+                    "the error" % (errors, _sample_paths({"count": errors, "paths": stopped["paths"][:errors]}), ", ".join(rules[:12]) + (", …" if len(rules) > 12 else ""))))
+    return out
+
+
 def stopped_text(stopped: Dict[str, Any]) -> str:
-    """Files on which a check stopped with an error, and what therefore did not run on them. A gate fails on these."""
-    rules = [safe_text(r) for r in stopped["rules"]]
-    return "%d file(s) made a check stop with an error, including %s; what did not run on them: %s" % (
-        stopped["count"], _sample_paths(stopped), ", ".join(rules[:12]) + (", …" if len(rules) > 12 else ""))
+    return "; ".join(text for _, text in stopped_texts(stopped))
 
 
 def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
@@ -399,19 +413,21 @@ def set_aside_lines(meta: Dict[str, object]) -> List[Tuple[str, str]]:
                     "including %s; fix the syntax and scan again" % (unparsed["count"], _sample_paths(unparsed))))
     stopped = aside.get("checks_failed") or {}
     if stopped:
-        out.append(("NOT CHECKED", stopped_text(stopped) + "; look at the file, and report the error"))
+        out += stopped_texts(stopped)
+    partly = aside.get("files_partly_unreadable") or {}
+    if partly:
+        out.append(("NOT PARSED", "%d file(s) have lines that are no code of their language as far as it can be read here, including %s: names "
+                    "and texts put together in such lines were not worked out" % (partly["count"], _sample_paths(partly))))
+    brief = aside.get("files_read_in_brief") or {}
+    if brief:
+        out.append(("READ IN BRIEF", "%d file(s) were not followed to the end, including %s: they hold too much that is put together while it "
+                    "runs, or texts with commands in them that could not be worked out; code hidden in them on purpose may not be shown"
+                    % (brief["count"], _sample_paths(brief))))
     called = aside.get("secrets_called_examples") or {}
     if called:
-        out.append(("NOT REPORTED", "%d value(s) that look like a secret stand on a line that calls them an example (example, sample, "
-                    "fake and the like) or are made up of plain words, including %s; that was not checked, so look at them"
+        out.append(("NOT REPORTED", "%d value(s) have the shape of a provider's token and are made up of plain words or of one sign over and "
+                    "over, including %s; nothing else was checked, so look at them"
                     % (called["count"], _sample_paths(called))))
-    second = aside.get("second_reading_not_reported") or {}
-    if second:
-        checks = sorted((second.get("checks") or {}).items(), key=lambda x: (-x[1], x[0]))
-        out.append(("NOT REPORTED", "%d place(s) that a check finds only when it reads a whole statement at once, where such findings "
-                    "were wrong too often to report them (%s), including %s; look at them"
-                    % (second["count"], ", ".join("%s ×%d" % (safe_text(k), n) for k, n in checks[:8])
-                       + (", …" if len(checks) > 8 else ""), _sample_paths(second))))
     unchecked = aside.get("files_not_checked_as_code") or {}
     if unchecked:
         names = sorted((unchecked.get("languages") or {}).items(), key=lambda x: (-x[1], x[0]))

@@ -200,13 +200,13 @@ class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
     def test_a_long_line_of_urls_is_read_in_time(self):
         for piece in ("redis://:abcdef@", "redis://a:abcdef@", "redis://:"):
             line = 'x = "' + piece * 20000 + '"\n'
-            start = time.monotonic()
+            start = time.process_time()
             scan({"app.py": line}, {"JH101"})
-            took = time.monotonic() - start
+            took = time.process_time() - start
             self.assertLess(took, 5.0, "%r took %.1fs" % (piece, took))
-        start = time.monotonic()
+        start = time.process_time()
         jh_agent.url_password("postgres://a:" * 100000, anchored=False)
-        self.assertLess(time.monotonic() - start, 5.0)
+        self.assertLess(time.process_time() - start, 5.0)
 
     def test_a_long_line_of_urls_with_an_empty_user_that_ends_in_a_placeholder_word_is_read_in_time(self):
         """Each password holds a digit, and the line ends in a placeholder word: the word was looked for from every
@@ -223,12 +223,12 @@ class UrlPasswordWithAnEmptyUserOrAnAtSign(unittest.TestCase):
         self.assertLess(long, 8 * short, "took %.1fs, and a quarter of it %.1fs" % (long, short))
 
     def test_a_placeholder_word_in_an_address(self):
-        """In the password it says that this is none, and an example host makes the whole address one. The name of a
-        database or of any other host says nothing about the password in front of it."""
-        for url in ("redis://:abc1test@cache.internal:6379/0", "redis://:Kd8Lw3mQz9Ys@cache.example.com:6379/0",
-                    "redis://app:abc1test@cache.internal:6379/0", "redis://app:Kd8Lw3mQz9Ys@cache.example.com:6379/0"):
+        """In the password it says that this is none. The name of a database or of a host says nothing about the password in
+        front of it, and an example host is no exception (4.24.2)."""
+        for url in ("redis://:abc1test@cache.internal:6379/0", "redis://app:abc1test@cache.internal:6379/0"):
             self.assertEqual(scan({"app/redis_url.py": 'url = "%s"\n' % url}, {"JH101"}), [], url)
-        for url in ("redis://:Kd8Lw3mQz9Ys@cache.internal:6379/test", "redis://app:Kd8Lw3mQz9Ys@cache.internal:6379/latest",
+        for url in ("redis://:Kd8Lw3mQz9Ys@cache.example.com:6379/0", "redis://app:Kd8Lw3mQz9Ys@cache.example.com:6379/0",
+                    "redis://:Kd8Lw3mQz9Ys@cache.internal:6379/test", "redis://app:Kd8Lw3mQz9Ys@cache.internal:6379/latest",
                     "postgresql://app:Kd8Lw3mQz9Ys@testdb.internal/app"):
             self.assertEqual([f.severity for f in scan({"app/redis_url.py": 'url = "%s"\n' % url}, {"JH101"})], ["critical"], url)
 

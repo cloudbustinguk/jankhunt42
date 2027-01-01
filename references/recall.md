@@ -37,16 +37,16 @@ reported too. A dash: the rule has no such form in that language, or does not re
 | rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C | C++ | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `JH101` | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 4/5 | 3/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 | 4/5 | 61/70 |
-| `JH102` | 5/5 | 4/5 | 2/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 16/24 |
+| `JH102` | 5/5 | 4/5 | 3/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 17/24 |
 | `JH103` | 5/5 | 2/5 | 3/5 | 4/5 (2 safe) | 5/5 (2 safe) | 3/5 | 0/5 | 0/5 | 1/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 | 23/70 |
-| `JH104` | 4/5 | 5/5 | 2/5 (1 safe) | 2/5 | 1/5 | 3/5 | 1/5 | 0/5 | 2/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 25/70 |
+| `JH104` | 5/5 | 5/5 | 2/5 (1 safe) | 2/5 | 1/5 | 3/5 | 1/5 | 0/5 | 2/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 26/70 |
 | `JH105` | 5/5 | 4/5 | 4/5 | 0/5 | 0/5 | 4/5 | 4/5 | 0/5 | 0/5 | 5/5 | 0/5 | 0/5 | 0/5 | 0/5 | 26/70 |
 | `JH106` | 4/5 | 2/4 | 1/4 | 3/5 | 2/5 | 2/5 | – | 4/5 (1 safe) | 2/5 | – | – | – | – | – | 20/38 |
 | `JH107` | 3/5 | 5/5 | 3/5 | 2/5 | 2/5 | 5/5 | 0/5 | 0/5 | 0/5 | 4/5 | 0/5 | 0/5 | 0/5 | 0/5 | 24/70 |
 | `JH115` | 2/5 | 3/5 | 3/5 | 0/5 | 0/5 | 2/5 | 0/5 | 0/4 | 0/5 | 3/5 | 0/5 | 0/5 | 0/3 | 0/5 | 13/67 |
-| all | 32/40 | 30/39 | 23/39 | 16/35 | 15/35 | 23/35 | 9/30 | 10/38 | 12/40 | 16/30 | 6/30 | 6/30 | 4/28 | 6/30 | 208/479 |
+| all | 33/40 | 30/39 | 24/39 | 16/35 | 15/35 | 23/35 | 9/30 | 10/38 | 12/40 | 16/30 | 6/30 | 6/30 | 4/28 | 6/30 | 210/479 |
 
-Flawed files reported: 208 of 479. Safe files reported anyway: 6 of 194.
+Flawed files reported: 210 of 479. Safe files reported anyway: 6 of 194.
 <!-- end of recall table -->
 
 ## What it shows
@@ -79,8 +79,8 @@ Flawed files reported: 208 of 479. Safe files reported anyway: 6 of 194.
   forms). A cell's number moves by 20 points with one file.
 - **Reported is not right.** A flawed file counts as reported whatever line the finding is on. Precision is
   measured apart.
-- **Hosts.** The `JH101` files use hosts under `corp.internal`: a URL on a documentation domain such as
-  `example.com` is taken as an example by design and not reported.
+- **Hosts.** The `JH101` files use hosts under `corp.internal`: up to 4.24.1 a URL on a documentation domain such
+  as `example.com` was taken as an example and not reported. Since 4.24.2 the host excuses nothing.
 - **Library versions.** A few flawed files are only flawed in older versions of their library (SnakeYAML before
   2.0, Psych before 4, PyJWT 1, js-yaml 3, bson before 5).
 - **Two TypeScript files** were moved out of a `build` folder, which a scan leaves out as build output.

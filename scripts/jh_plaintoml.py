@@ -15,7 +15,7 @@ line where it stands in the file. A line it cannot read is kept as it is."""
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from jh_plainyaml import Line, without_returns
 
@@ -161,7 +161,8 @@ def _rows(value: str) -> Tuple[List[str], str]:
     if "'''" not in value and not value.endswith("'") and not _CONTROL_RE.search(value.replace("\n", "")):
         return (value + "'''").split("\n"), "'''"
     rows = [_text(row)[1:-1] if '"' not in row and "\\" not in row else _text(row + "'")[1:-2] for row in value.split("\n")]
-    return rows[:-1] + [rows[-1] + '"""'], '"""'
+    last = rows[-1][:-2] + "\\u0022" if rows[-1].endswith('\\"') else rows[-1]           # (so that nobody has to look for where the mark begins)
+    return rows[:-1] + [last + '"""'], '"""'
 
 
 def _shown(value: Any) -> str:

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from _util import CLI, run_cli
+import jh_core
 
 BARE = "try:\n    value = 1\nexcept:\n    raise\n"
 
@@ -638,6 +639,10 @@ class SecondPassBatch1(unittest.TestCase):
                                           "<?php // note ?><b>x</b><?php var_dump(2); ?>\n"})
         doc = scan(str(root), "--no-config", "--rule", "JH204")
         self.assertEqual([(f["line"], f["column"]) for f in doc["findings"]], [(1, 28), (2, 31)])
+        # and in the text as it stands, whatever the second reading makes of it
+        for text in ("<?php # title ?>Draft<?php var_dump($shade); ?>\n", "<?php // note ?><b>x</b><?php var_dump(2); ?>\n"):
+            code = jh_core.source_from_text("card.php", "card.php", text).code[0]
+            self.assertEqual((code.find("var_dump"), "title" in code or "note" in code), (text.find("var_dump"), False))
 
     @unittest.skipUnless(__import__("shutil").which("git"), "git unavailable")
     def test_a_git_ignored_cap_applies_before_the_limits_and_the_gate(self):

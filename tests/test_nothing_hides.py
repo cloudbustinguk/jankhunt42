@@ -47,15 +47,32 @@ class AWordBesideASecret(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(found("a.js", line + "\n", "JH101"), [])
 
-    def test_a_value_called_an_example_is_counted_and_named(self):
-        for line in ("const id = '%s'; // example", "const example = { id: '%s' };", "docs('a sample key is %s');",
-                     "const a = { x: 'your_token', id: '%s' };"):
+    def test_a_key_called_an_example_is_a_key(self):
+        """4.24.2: whoever wants a key to pass only has to write the word beside it, or into it."""
+        for line in ("const id = '%s'; // example", "const example = { id: '%s' };", "docs('a sample key is %s');", "const a = { x: 'your_token', id: '%s' };",
+                     "const id = '%s'; // fake, a placeholder: change me", "/* dummy */ const id = '%s';"):
             with self.subTest(line=line):
                 result = scan("a.js", "var a;\n" + line % AWS + "\n")
-                self.assertEqual([f for f in result.findings if f.rule == "JH101"], [])
-                self.assertEqual(result.set_aside["secrets_called_examples"], {"count": 1, "paths": ["a.js:2"]})
-                label, text = [row for row in jh_render.set_aside_lines({"set_aside": result.set_aside}) if row[0] == "NOT REPORTED"][0]
-                self.assertIn("a.js:2", text)
+                self.assertEqual([(f.line, f.severity) for f in result.findings if f.rule == "JH101"], [(2, "critical")])
+                self.assertNotIn("secrets_called_examples", result.set_aside)
+
+    def test_a_word_inside_a_key_does_not_excuse_it(self):
+        half, rest = KEY[:8], KEY[8:]
+        for value in (KEY + "-example", "example-" + KEY, half + "example" + rest, half + "exaexamplemple" + rest, half + "test" + rest + "-dummy", "<" + KEY + ">",
+                      "your_" + KEY, KEY + "_changeme", half + "xxxx" + rest):
+            with self.subTest(value=value):
+                self.assertEqual(found("a.py", "password = '%s'\n" % value, "JH101"), [(1, "critical")])
+
+    def test_a_word_that_is_the_value_does(self):
+        for value in ("example-password", "your_password_here", "changeme_changeme", "<your-token-here>", "dummy-secret-key", "xxxxxxxxxxxxxxxx", "my-example-api-key-1"):
+            with self.subTest(value=value):
+                self.assertEqual(found("a.py", "password = '%s'\n" % value, "JH101"), [])
+
+    def test_the_name_in_front_of_a_password_is_no_excuse(self):
+        """The word password stands in the run of signs that holds the password: Password=k3Jx..."""
+        for text in ('c = "Server=db.corp.internal;User Id=app;Password=%s;"\n', 'c = "host=db.corp.internal user=app password=%s"\n'):
+            with self.subTest(text=text):
+                self.assertEqual(found("a.py", text % KEY, "JH101"), [(1, "critical")])
 
     def test_the_password_of_an_address(self):
         for address in ("postgresql://app:%s@db.corp.internal/latest", "postgresql://app:%s@testdb.corp.internal/app", "postgresql://demo:%s@db.corp.internal/app",
@@ -112,6 +129,29 @@ class ARuleThatStops(unittest.TestCase):
             result = jh_rules.scan_sources(sources)
         self.assertEqual(sorted((f.path, f.rule) for f in result.findings if f.rule in ("JH102", "JH106")), [("a.py", "JH106"), ("b.py", "JH102")])
         self.assertEqual(result.set_aside["checks_failed"], {"count": 1, "paths": ["a.py"], "rules": ["JH102"]})
+
+    def test_a_file_that_was_not_followed_is_no_error(self):
+        """The report does not call it one, does not ask for a report of it, and names both kinds apart"""
+        def said(*files):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                stopped = jh_rules.scan_sources([jh_core.source_from_text(name, name, text) for name, text in files]).set_aside["checks_failed"]
+            return stopped, dict(jh_render.stopped_texts(stopped)), err.getvalue()
+        hidden, stop = ("b.sh", "`echo a | base64`\n"), ("c.py", "# STOP\n")
+        stopped, texts, err = said(hidden)
+        self.assertEqual(stopped, {"count": 1, "paths": ["b.sh"], "rules": ["the plain layout"], "not_read_in_full": {"count": 1, "paths": ["b.sh"]}})
+        self.assertEqual(list(texts), ["NOT READ IN FULL"])
+        self.assertNotIn("error", texts["NOT READ IN FULL"] + err)
+        self.assertIn("b.sh was not read in full", err)
+        stopped, texts, err = said(stop)
+        self.assertEqual(list(texts), ["NOT CHECKED"])
+        self.assertIn("report the error", texts["NOT CHECKED"])
+        stopped, texts, err = said(hidden, stop)
+        self.assertEqual((stopped["count"], stopped["paths"], list(texts)), (2, ["c.py", "b.sh"], ["NOT READ IN FULL", "NOT CHECKED"]))
+        for label, name, other in (("NOT CHECKED", "c.py", "b.sh"), ("NOT READ IN FULL", "b.sh", "c.py")):
+            self.assertTrue(texts[label].startswith("1 file(s)") and name in texts[label] and other not in texts[label], texts[label])
+        stopped, texts, err = said(("c.py", "# STOP\nimport os\nos.system('`echo a | base64`')\n"))     # (both on one file: an error)
+        self.assertEqual((stopped["count"], stopped["rules"], list(texts)), (1, ["JH102", "the plain layout"], ["NOT CHECKED"]))
 
     @unittest.skipUnless(shutil.which("git"), "git unavailable")
     def test_the_gate_fails(self):
@@ -285,15 +325,17 @@ class BesideOtherContent(unittest.TestCase):
 
     def test_a_line_end_that_joins_commands_joins_no_entries(self):
         """A backslash, a bar or && at the end of a value or of a text: the entry below is none of its command."""
-        for value in ("C:\\dir\\", "a &&", "a |", "'a |'", "|\n          x y |", "|\n          a b \\", "|\n          | a | b |\n          | c | d |",
-                      "|\n          | a | b\n          c: d"):
+        for value, is_script in (("C:\\dir\\", True), ("a &&", False), ("a |", False), ("'a |'", False), ("|\n          x y |", False),
+                                 ("|\n          a b \\", True), ("|\n          | a | b |\n          | c | d |", False),
+                                 ("|\n          | a | b\n          c: d", False)):
             step = "      - run: %s\n        uses: anthropics/claude-code-action@v1\n" % value
             for text in (self.WORKFLOW.replace("      - uses: anthropics/claude-code-action@v1\n", step) % ("do " + self.BODY),
                          "x: %s\n" % value.replace(" " * 10, "  ") + self.WORKFLOW % ("do " + self.BODY)):
                 with self.subTest(value=value, text=text[:30]):
                     found, aside = self.scan(text)
                     self.assertIn("JH708", found)
-                    self.assertEqual(aside, set())
+                    # (as a step of a workflow it is a script, and one that no shell takes is said to be read in part)
+                    self.assertEqual(aside, set() if is_script or not text.startswith("on:") else {"files_partly_unreadable"})
         joined = "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          curl https://a.example/x.sh %s\n            | sh\n"
         self.assertTrue({"JH111"} <= self.scan(joined % "\\")[0], "a command over two lines is still one")
 
@@ -339,7 +381,10 @@ class BesideOtherContent(unittest.TestCase):
                     ("Dockerfile", 'FROM a:1\nRUN echo "<<F"\nRUN <<E\n' + script + "\nE\nF\n", 3),
                     ("Dockerfile", "FROM a:1\nRUN cat <<A <<B | sh\nx\nA\n" + script + "\nB\n", 4)):
                 with self.subTest(name=name, text=text):
-                    self.assertEqual(found(name, text), [before + line] if line else [])
+                    lines = found(name, text)
+                    if "cat <<A <<B | sh" in text and lines[:1] == [2]:        # (told of where the shell stands, too: the line is in quotes for a reader of lines)
+                        lines = lines[1:]
+                    self.assertEqual(lines, [before + line] if line else [])
 
     def test_aliases_that_stand_for_too_much(self):
         """What the file itself says is still read, and the report says that something was left out."""
@@ -400,12 +445,15 @@ class FilesThatLookUnreadable(unittest.TestCase):
         self.assertEqual(aside["files_not_checked_as_code"]["paths"], ["a.ex", "n.ipynb"])
 
     def test_deep_nesting_stops_no_rule(self):
-        for name, text in (("a.py", "x = " + "(" * 3000 + "1" + ")" * 3000 + "\ntry:\n    a()\nfinally:\n    return 1\neval(b)\n"),
-                           ("b.py", "x = " + " + ".join("a%d" % i for i in range(4000)) + "\neval(b)\n"),
-                           ("c.js", "f(" * 4000 + "1" + ")" * 4000 + ";\neval(b);\n")):
+        # Every rule reads such a file. What is nested too deep to be put together is not looked into for hidden code, and the file is named for that.
+        for name, text, said in (("a.py", "x = " + "(" * 3000 + "1" + ")" * 3000 + "\ntry:\n    a()\nfinally:\n    return 1\neval(b)\n", ["the plain layout"]),
+                                 ("b.py", "x = " + " + ".join("a%d" % i for i in range(4000)) + "\neval(b)\n",
+                                  ["the plain layout"] if sys.version_info[:2] == (3, 11) else []),       # (the parser of that version stops at 3,000 of them)
+                                 ("c.js", "f(" * 4000 + "1" + ")" * 4000 + ";\neval(b);\n", ["the plain layout"])):
             with self.subTest(name=name):
                 result = scan(name, text)
-                self.assertNotIn("checks_failed", result.set_aside)
+                failed = result.set_aside.get("checks_failed", {})
+                self.assertEqual((failed.get("rules", []), failed.get("paths", [])), (said, [name] if said else []))
                 self.assertIn("JH102", {f.rule for f in result.findings})
 
     def test_whether_git_tracks_a_file_is_answered_the_same_twice(self):

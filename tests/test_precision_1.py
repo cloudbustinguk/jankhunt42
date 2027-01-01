@@ -283,7 +283,7 @@ class SecretsBaseline(unittest.TestCase):
 
     def test_the_same_line_elsewhere_and_a_real_token_in_the_baseline_are_reported(self):
         self.assertEqual(len(found({"config/scanner.json": self.TEXT % self.LINE}, "JH101")), 1)
-        token = "ghp" + "_" + "a1B2" * 10
+        token = "ghp" + "_" + "a9Zk7Qw2Lx4Vb8Nm1Rt6Yc3Hd5Jf0PgSuEiOaTr"
         self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "note": "%s",\n' % token)}, "JH101")), 1)
         self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "hashed_secret": "%s",\n' % token)}, "JH101")), 1)
 
@@ -378,9 +378,9 @@ class DynamicSql(unittest.TestCase):
         for line in ('    cur.execute("SELECT * FROM " + ' + " + ".join(["a"] * 4000) + ")\n",
                      '    cur.execute(f"SELECT * FROM {' + "x" * 50000 + '}")\n',
                      '    t = "' + "'" * 30000 + '"\n    cur.execute("SELECT * FROM " + t)\n'):
-            start = time.monotonic()
+            start = time.process_time()
             self.lines("def f(cur):\n" + line)
-            self.assertLess(time.monotonic() - start, 2.0)
+            self.assertLess(time.process_time() - start, 2.0)
 
 
 class AssertingHelpers(unittest.TestCase):

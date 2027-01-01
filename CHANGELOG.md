@@ -4,6 +4,93 @@ All notable changes to jankhunt42 are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [4.24.2] — 2027-01-01
+
+### Before you update
+
+- **A build that passed can fail on code that nobody changed**, once more. What 4.24.1 only named under `NOT REPORTED`
+  is a finding now, and so is a key on a line that says "example". In our measurement of 5,651 repositories, 192 of
+  the 4,136 that passed `--fail-on critical` with 4.24.1 fail now, 86 of them only because a file could not be read in
+  full.
+- Some of these findings will be wrong: made-up keys in tests, sample data and documentation, decoy pages, and
+  computed values in minified libraries that look like a token. An ignore comment or a baseline accepts one, and the
+  report counts it.
+- A file with something in it that could not be followed to its end is named as not read in full, and `--fail-on`
+  fails on it. Look at what it runs; `--exclude` leaves it out. In our measurement that was so for 334 files in 186 of
+  the 5,651 repositories.
+- A baseline saved by an earlier version does not hold the new findings. Run a scan by hand first, read what is new, and
+  then save the baseline again.
+- **A scan takes longer**: in our measurement about one and a half times as long for a typical repository, about twice
+  as long over all of them together, and more than seven times as long for a few with large scripts or
+  JavaScript bundles.
+
+### What this release is about
+
+4.24.1 read a program that is written another way as the same program. Two ways past it were left: a name put together
+while the program runs, and the places it named and did not report. This release closes both. There is no new rule.
+
+### Security
+
+- **What is hidden behind several steps is found.** `"ev" + "al"`, a list that is turned round and joined, base64,
+  character codes, a table, an argument, a template, a function that gives back the dangerous one: each was a way past a
+  scan, and so was one inside the other. The scan now works out what a name, a key or a command can be, however many
+  steps it is put together in, for Python, JavaScript and TypeScript, the scripts of Vue and Svelte, PHP, Ruby, and
+  shell scripts wherever they stand (workflows, Dockerfiles, makefiles, and commands inside a program). What is reported
+  when it is written plainly is then reported when it is hidden. A dangerous function that is fetched under a hidden name and
+  goes on where the scan cannot follow is reported where it is fetched.
+- **What only the second reading finds fails a build.** 4.24.1 named such places for some checks in some languages and let
+  the build pass, because too many of them were wrong. That list told anyone how to write code that passes. It is gone.
+- **The word "example" beside a key excuses nothing.** A comment, a host or a name with `example`, `test` or `dummy` on the
+  same line was enough to keep a real password out of the report. Now such a word counts only as a part of the value
+  itself, and only when no key is left without it.
+
+### Fixed
+
+- One key is reported once: a password that stands at the top of a file and is used further down by its name is a
+  finding where it is written, and not again at each use.
+- One command is reported once: where it is put together, and not again in each function that it goes through.
+- When a key reaches a password field from somewhere else in the file, the message says on which line its value stands.
+- A shell script with a very long word in front of `curl ... | sh` took minutes to scan, and a Ruby file with a long row
+  of slashes took seconds. Both take time in proportion to the file.
+- Two small files could hold a scan up for ever: a TypeScript file with a type written as a long row of brackets, such as
+  `(a) (a) (a) ...`, and a .NET project or settings file whose document type holds a row of some thirty remarks. A scan
+  reads both in less than a second.
+- A command in `$( ... )` that goes over several lines inside a printed here-document was rated like a text that is only
+  printed. A shell runs it, and it is rated so now.
+- A `#` behind an escaped blank is a letter to a shell. The rest of such a line was read as a remark.
+- Where one line of a longer text, such as a script handed to a shell, told of a command or a key, another one that is put
+  together further down in the same text was not told of. Each has a finding of its own now.
+- With Python 3.12 or newer, a scan showed the parser's own warnings about odd escapes in the scanned code on the screen.
+
+### Changed
+
+- `set_aside.second_reading_not_reported` is gone from the scan JSON: there is nothing left to name there.
+- `set_aside.secrets_called_examples` counts only values that have the shape of a provider's token and are made up of
+  plain words, or of a few signs that come again and again to the end (`a1b2a1b2a1b2`). Before, that held for a single
+  sign only, and such a token was a finding. A real key with such signs behind it stays one.
+- An `Authorization: Basic` header is no longer a finding when the password in it, decoded, is a blank to fill in, such as
+  `your_password`, `<password>` or `${PASSWORD}`. Written plainly, such a blank was none before.
+- A file with more steps to follow than a scan goes through, or with something in it that is put together, run, and could
+  not be worked out, is named as not read in full, with what was found so far, and `--fail-on` fails. The report no longer
+  calls that an error of the scan (`set_aside.checks_failed.not_read_in_full`).
+
+### Not covered
+
+What is only known when the program runs: a reply, a file, a setting, an argument, a key that depends on them. In languages
+other than those above nothing that is put together is followed, not even two texts side by side. What a script reads from
+another file of the repository: each file is read by itself. PowerShell and JavaScript steps inside a workflow are read line
+by line only. Strings in Perl that go over a line end: the notes for 4.24.1 said that these are followed, and they are not. A
+short password that is made up of plain words with one of the words `example`, `test` or `dummy` among them. And what is
+not reported when it is written plainly is not reported when it is hidden. What could not be followed to its end is
+named in the report. The full list is in [references/releases/4.24.2.md](references/releases/4.24.2.md).
+
+### Measured
+
+On 5,651 repositories, against 4.24.1: 3,992 findings are new, in 760 of them, 3,156 of these keys and passwords, and a good part
+of those are made-up keys in tests and documentation; 18 are gone, each one read. 192 of the 4,136 repositories that passed
+`--fail-on critical` fail now, 86 of them only because a file could not be read in full. The tables are in
+[references/releases/4.24.2.md](references/releases/4.24.2.md).
+
 ## [4.24.1] — 2026-12-24
 
 ### Before you update

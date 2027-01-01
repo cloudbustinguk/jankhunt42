@@ -249,6 +249,25 @@ class WhatAChangeBrings(InARepository):
         self.commit(**{"a.js": "eval(x);\n"})
         self.assertEqual(self.review("--commit", "HEAD"), ([("JH102", "a.js", 1)], "fail"))
 
+    def test_what_the_baseline_holds_is_not_called_new(self):
+        self.commit(**{"a.js": "var a = 1;\n"})
+        self.commit(**{"a.js": "var a = 1;\neval(x);\n"})
+        folder = tempfile.mkdtemp(prefix="jh-held-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        held = os.path.join(folder, "held.json")
+        self.assertEqual(run_cli("review", self.root, "--base", "HEAD~1", "--save-baseline", held, "--summary").returncode, 0)
+
+        def said(base):
+            proc = run_cli("review", self.root, "--base", base, "--baseline", held, "--fail-on", "minor", "--summary")
+            return proc.returncode, [line for line in proc.stdout.splitlines() if line.startswith(("new findings", "in the baseline")) or ".js:" in line]
+        kept = "in the baseline already: 1, not counted by --fail-on"
+        self.assertEqual(said("HEAD~1"), (0, ["new findings: 0", kept]))
+        self.commit(**{"b.js": "eval(y);\n"})
+        code, lines = said("HEAD~2")
+        self.assertEqual((code, lines[1]), (1, kept))
+        self.assertRegex(lines[0], r"^new findings: 1 \(\w+ 1\)$")
+        self.assertTrue(len(lines) == 3 and "b.js:1" in lines[2], lines)
+
 
 class WhatAnAgentAddsToSilenceTheScan(InARepository):
     """The end-of-turn check names every ignore comment and every change of the settings, in whatever file it stands."""

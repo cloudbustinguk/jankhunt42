@@ -237,7 +237,9 @@ _GRANT = re.compile(r"(?is)^(grant|revoke)\s+(?:grant\s+option\s+for\s+)?(.+?)\s
 _GRANT_ALL = re.compile(r"(?is)^(grant|revoke)\s+(?:grant\s+option\s+for\s+)?(.+?)\s+on\s+all\s+tables\s+in\s+schema\s+"
                         r"(%s(?:\s*,\s*%s)*)\s+(?:to|from)\s+(.+?)\s*(?:with\s+grant\s+option|cascade|restrict)?\s*$"
                         % (_IDENT, _IDENT))
-_DEFAULTS = re.compile(r"(?is)^alter\s+default\s+privileges\b(.*?)\b(grant|revoke)\b.*?\bon\s+tables\s+(?:to|from)\s+"
+# (the first "grant" or "revoke" is the one: what does not follow the first follows none of the later ones, and asking each of them again took four times as long for
+# twice the text)
+_DEFAULTS = re.compile(r"(?is)^alter\s+default\s+privileges\b((?:(?!\b(?:grant|revoke)\b).)*)\b(grant|revoke)\b.*?\bon\s+tables\s+(?:to|from)\s+"
                        r"(.+?)\s*(?:with\s+grant\s+option|cascade|restrict)?\s*$")
 _POLICY = re.compile(r"(?is)^(create|alter)\s+policy\s+(%s)\s+on\s+(%s)(.*)$" % (_IDENT, _QNAME))
 _DROP_POLICY = re.compile(r"(?is)^drop\s+policy\s+(?:if\s+exists\s+)?(%s)\s+on\s+(%s)" % (_IDENT, _QNAME))

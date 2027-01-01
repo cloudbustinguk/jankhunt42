@@ -14,7 +14,6 @@ import sysconfig
 import time
 import tokenize
 import unittest
-from unittest import mock
 
 import _util  # noqa: F401  (puts scripts/ on the path)
 import jh_allcode
@@ -88,7 +87,7 @@ BLANK = {
     'php': ("<p>Don't danger(x)</p>\n<?php $a = 'x\n danger(x)'; ?>\n<p>won't</p>\n", '<?php\n$a = "{$b[\'c\']} danger(x)";\n',
         "<?php\n$a = <<<'E'\ndon't {${danger(x)}}\nE;\n$b = 'danger(x)';\n", "<?php $a = '${danger(x)}';\n",),
     'ruby': ("a = <<~EOT\n  don't #{b}\nEOT\nb = 'danger(x)'\n", 'a = "\ndanger(x)\n" if false\n', "a = b =~ /'/\nc = 'danger(x)'\n",
-        "a = b ?'danger(x)':'c'\n", 'a = %q(danger(x))\n', "a = '\\#{danger(x)}'\n",),
+        "a = @b ?'danger(x)':'c'\n", 'a = %q(danger(x))\n', "a = '\\#{danger(x)}'\n",),
     'shell': ("cat <<EOF\ndon't\nEOF\na='danger(x)'\n", 'echo "\ndanger(x)\n"\n', "a=${b#*\\'}\nc='danger(x)'\n", "a='$(danger(x))'\n",),
     'java': ('class A { String a = """\n  danger(x)\n  """; }\n', 'class A { // danger(x);\n}\n',),
     'kotlin': ('val a = """\ndanger(x)\n"""\n', '/* danger(x) */\n',),
@@ -140,7 +139,6 @@ class NoCallIsHidden(unittest.TestCase):
                 with self.subTest(lang=lang, text=text):
                     self.assertFalse(visible(text, lang))
 
-    @mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)          # what is found; test_named_only.py: what is reported
     def test_the_rules_read_all_the_code(self):
         for name, text, rule in EACH_RULE:
             with self.subTest(rule=rule, text=text):

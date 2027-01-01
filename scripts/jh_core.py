@@ -16,10 +16,10 @@ from array import array
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Callable, Container, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Container, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 TOOL = "jankhunt42"
-VERSION = "4.24.1"
+VERSION = "4.24.2"
 
 SEVERITIES = ("blocker", "critical", "major", "minor", "info")
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -93,7 +93,10 @@ class SourceFile:
     fs_rel: str = ""                 # the name on disk, when the report shows an escaped form (rel)
     git_line: Sequence[Tuple[int, int]] = ()     # its lines as git counts them (git_lines), when that differs
     plain: bool = False              # the second reading (jh_layout): a line is a whole statement, and its neighbours are others
+    worked_out: FrozenSet[int] = frozenset()     # its lines (from 0) with a text that is not written there: what it comes to is
     unread: str = ""                 # the error that kept its text from being made out: no check ran on it, which fails the gate
+    odd: Tuple[bytes, ...] = ()      # the bytes behind each \ufffd of a PHP or Ruby file: these languages count them one by one
+    in_texts: Tuple[Tuple[int, str], ...] = ()   # lines (from 0) of a text in a script that look like a remark, as they are written: for the reader that knows whose text it is
 
     @property
     def basename(self) -> str:
@@ -1601,7 +1604,8 @@ class XmlElement(NamedTuple):
 
 
 _XML_BEFORE_RE = re.compile(r"(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.S)
-_XML_DOCTYPE_RE = re.compile(r"""<!DOCTYPE(?:[^\[\]"'<>]|"[^"]*"|'[^']*')*(?:\[(?:[^\]"'<]|"[^"]*"|'[^']*'|<!--.*?-->|<\?.*?\?>|"""
+# (a remark in it ends at the first --> and not at a later one: with a choice, a row of remarks had twice as many ways for each more)
+_XML_DOCTYPE_RE = re.compile(r"""<!DOCTYPE(?:[^\[\]"'<>]|"[^"]*"|'[^']*')*(?:\[(?:[^\]"'<]|"[^"]*"|'[^']*'|<!--[^-]*(?:-(?!->)[^-]*)*-->|<\?[^?]*(?:\?(?!>)[^?]*)*\?>|"""
                              r"""<(?!!--|\?))*\]\s*)?>""", re.S)
 
 
@@ -1818,11 +1822,24 @@ def _source_as_declared(rel: str, abspath: str, raw: bytes, text: str) -> Option
     return sf
 
 
+def _read_by_a_shell(rel: str, raw: bytes) -> bool:
+    """Is this a script that a shell reads: by its name, or by its first line? (Read as the shell reads it: without the null bytes.)"""
+    if detect_lang(rel) == "shell":
+        return True
+    from jh_allcode import written_in
+    return written_in(rel, raw[:1024].replace(b"\x00", b"").decode("utf-8", "replace")) == "shell"
+
+
 def text_from_bytes(rel: str, raw: bytes) -> Tuple[Optional[str], str]:
     """The text a file's bytes hold (None for a binary file), and the encoding they are in, "" for one the file declares."""
     declared = declared_text(rel, raw)
     if declared is not None:
         return declared.replace("\x00", " "), ""
+    if b"\x00" in raw and not raw.startswith(tuple(bom for bom, _ in _TEXT_BOMS)) and _read_by_a_shell(rel, raw):
+        raw = raw.replace(b"\x00", b"")             # a shell leaves out every null byte of its script: what it runs is the text without them
+        head = raw[:8192]
+        if len(head.translate(None, _TEXT_BYTES)) * 4 >= len(head):
+            return None, ""                         # (and what is left is no text)
     text, codec = decode_text(raw)
     if text is None and is_code_name(rel):
         # a program may hold a null byte (JavaScript and PHP take one in a comment): what reads as text is read as text
@@ -1839,7 +1856,11 @@ def source_from_bytes(rel: str, abspath: str, raw: bytes) -> Optional[SourceFile
         text, codec = text_from_bytes(rel, raw)
         if not text:
             return None
-        return source_from_text(rel, abspath, text, codec) if codec else _source_as_declared(rel, abspath, raw, text)
+        sf = source_from_text(rel, abspath, text, codec) if codec else _source_as_declared(rel, abspath, raw, text)
+        if sf is not None and codec.startswith("utf-8") and sf.lang in ("php", "ruby") and "\ufffd" in text:
+            from jh_texts import odd_bytes
+            sf.odd = odd_bytes(raw, text)
+        return sf
     except Exception as exc:
         fs_rel = rel.replace(os.sep, "/")
         return SourceFile(display_path(fs_rel), abspath, "text", (), "", [""], [""], [""], [""], 0, fs_rel=fs_rel,

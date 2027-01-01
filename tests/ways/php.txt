@@ -1,0 +1,581 @@
+Ways for a name to travel through a program in PHP, from NAME to USE(...), which calls the function of that name.
+tests/test_ways.py writes a dangerous name and a harmless one for NAME. (not followed): nothing is found this way.
+
+--- let
+$n = NAME; USE($n);
+
+--- unpack (hidden)
+USE(unpack('a*', NAME)[1]);
+
+--- list
+list($a, $n) = [1, NAME]; USE($n);
+
+--- unpack key
+['k' => $n] = ['k' => NAME]; USE($n);
+
+--- unpack nested
+[$a, [$b, $n]] = [1, [2, NAME]]; USE($n);
+
+--- chain
+$a = $n = NAME; USE($n);
+
+--- ??=
+$n ??= NAME; USE($n);
+
+--- ternary
+USE($x ? NAME : 'a');
+
+--- ?:
+USE(null ?: NAME);
+
+--- ??
+USE(null ?? NAME);
+
+--- match
+$n = match(1) { 1 => NAME }; USE($n);
+
+--- interpolation
+$a = 'unserial'; USE("{$a}ize");
+
+--- heredoc
+$n = <<<A
+unserialize
+A;
+USE($n);
+
+--- $$
+$k = 'n'; $$k = NAME; USE($n);
+
+--- $$ read
+$n = NAME; $k = 'n'; USE($$k);
+
+--- ${}
+${'n'} = NAME; USE($n);
+
+--- compact
+$n = NAME; $a = compact('n'); USE($a['n']);
+
+--- extract
+extract(['n' => NAME]); USE($n);
+
+--- parse_str
+parse_str('n=unserialize', $a); USE($a['n']);
+
+--- GLOBALS
+$GLOBALS['n'] = NAME; USE($n);
+
+--- GLOBALS read
+$n = NAME; USE($GLOBALS['n']);
+
+--- global
+$n = NAME; function f() { global $n; USE($n); }
+
+--- static
+function f() { static $n = NAME; USE($n); }
+
+--- const
+const M = NAME; USE(M);
+
+--- define
+define('M', NAME); USE(M);
+
+--- constant
+define('M', NAME); USE(constant('M'));
+
+--- reference
+$a = &$n; $a = NAME; USE($n);
+
+--- reference item
+$l = ['a']; $r = &$l[0]; $r = NAME; USE($l[0]);
+
+--- reference field (hidden)
+$o = new stdClass; $r = &$o->n; $r = NAME; USE($o->n);
+
+--- argument
+function f($n) { USE($n); } f(NAME);
+
+--- default
+function f($n = NAME) { USE($n); } f();
+
+--- rest
+function f(...$n) { USE($n[0]); } f(NAME);
+
+--- named
+function f($a = 1, $n = 2) { USE($n); } f(n: NAME);
+
+--- spread
+function f($a, $n) { USE($n); } f(...[1, NAME]);
+
+--- func_get_args
+function f() { USE(func_get_args()[0]); } f(NAME);
+
+--- func_get_arg
+function f() { USE(func_get_arg(0)); } f(NAME);
+
+--- return
+function f() { return NAME; } USE(f());
+
+--- by reference
+function f(&$n) { $n = NAME; } f($n); USE($n);
+
+--- closure use
+$n = NAME; $f = function () use ($n) { USE($n); }; $f();
+
+--- arrow
+$n = NAME; $f = fn() => USE($n); $f();
+
+--- arrow arg
+(fn($n) => USE($n))(NAME);
+
+--- use ref
+$n = ''; $f = function () use (&$n) { $n = NAME; }; $f(); USE($n);
+
+--- call_user_func
+function f($n) { USE($n); } call_user_func('f', NAME);
+
+--- call_user_func_array
+function f($n) { USE($n); } call_user_func_array('f', [NAME]);
+
+--- first class
+function f($n) { USE($n); } $g = f(...); $g(NAME);
+
+--- Closure::fromCallable
+function f($n) { USE($n); } Closure::fromCallable('f')(NAME);
+
+--- variable function
+function f($n) { USE($n); } $g = 'f'; $g(NAME);
+
+--- foreach
+foreach ([NAME] as $n) USE($n);
+
+--- foreach key
+foreach (['unserialize' => 1] as $n => $v) USE($n);
+
+--- foreach list
+foreach ([[1, NAME]] as [$a, $n]) USE($n);
+
+--- array_map
+array_map(function ($n) { USE($n); }, [NAME]);
+
+--- array_map value
+USE(array_map(fn($a) => NAME, [1])[0]);
+
+--- array_walk
+$l = [NAME]; array_walk($l, function ($n) { USE($n); });
+
+--- array_reduce
+USE(array_reduce(['unserial', 'ize'], fn($a, $b) => $a . $b));
+
+--- array_filter
+USE(array_filter([NAME])[0]);
+
+--- usort
+usort($l, function ($a, $b) { USE(NAME); });
+
+--- array_pop
+$l = [NAME]; USE(array_pop($l));
+
+--- array_shift
+$l = [NAME]; USE(array_shift($l));
+
+--- array_merge
+USE(array_merge([1], [NAME])[1]);
+
+--- array_combine
+USE(array_combine(['n'], [NAME])['n']);
+
+--- array_flip
+USE(array_flip([NAME => 1])[1]);
+
+--- array_keys
+USE(array_keys([NAME => 1])[0]);
+
+--- array_values
+USE(array_values(['n' => NAME])[0]);
+
+--- array_search
+USE(array_search(1, ['unserialize' => 1]));
+
+--- array_key_first
+USE(array_key_first(['unserialize' => 1]));
+
+--- array_column
+USE(array_column([['n' => NAME]], 'n')[0]);
+
+--- array_slice
+USE(array_slice([1, NAME], 1)[0]);
+
+--- array_fill
+USE(array_fill(0, 1, NAME)[0]);
+
+--- array_pad
+USE(array_pad([], 1, NAME)[0]);
+
+--- current
+$l = [NAME]; USE(current($l));
+
+--- reset
+$l = [NAME]; USE(reset($l));
+
+--- end
+$l = [NAME]; USE(end($l));
+
+--- next
+$l = [1, NAME]; USE(next($l));
+
+--- min
+USE(min([NAME]));
+
+--- array_rand
+USE(array_rand(['unserialize' => 1]));
+
+--- range
+USE(implode('', array_map('chr', [117, 110, 115, 101, 114, 105, 97, 108, 105, 122, 101])));
+
+--- append []
+$l[] = NAME; USE($l[0]);
+
+--- array + (hidden)
+USE((['n' => NAME] + [])['n']);
+
+--- iterator_to_array (hidden)
+USE(iterator_to_array(new ArrayIterator([NAME]))[0]);
+
+--- field
+class A { public $n = NAME; } USE((new A)->n);
+
+--- field in ctor
+class A { public $n; function __construct() { $this->n = NAME; } } USE((new A)->n);
+
+--- promoted
+class A { function __construct(public $n) {} } USE((new A(NAME))->n);
+
+--- promoted default
+class A { function __construct(public $n = NAME) {} } USE((new A)->n);
+
+--- static field
+class A { static $n = NAME; } USE(A::$n);
+
+--- class const
+class A { const M = NAME; } USE(A::M);
+
+--- self const
+class A { const M = NAME; function f() { USE(self::M); } }
+
+--- method
+class A { function n() { return NAME; } } USE((new A)->n());
+
+--- static method
+class A { static function n() { return NAME; } } USE(A::n());
+
+--- parent
+class A { function n() { return NAME; } } class B extends A { function m() { USE(parent::n()); } }
+
+--- inherit
+class A { public $n = NAME; } class B extends A {} USE((new B)->n);
+
+--- trait (hidden)
+trait T { function n() { return NAME; } } class A { use T; } USE((new A)->n());
+
+--- trait field (hidden)
+trait T { public $n = NAME; } class A { use T; } USE((new A)->n);
+
+--- __get
+class A { function __get($k) { return NAME; } } USE((new A)->x);
+
+--- __get key
+class A { function __get($k) { USE($k); } } (new A)->unserialize;
+
+--- __set
+class A { public $m; function __set($k, $v) { $this->m = $v; } } $a = new A; $a->n = NAME; USE($a->m);
+
+--- __call
+class A { function __call($k, $a) { return NAME; } } USE((new A)->x());
+
+--- __callStatic (hidden)
+class A { static function __callStatic($k, $a) { return NAME; } } USE(A::x());
+
+--- __invoke
+class A { function __invoke() { return NAME; } } USE((new A)());
+
+--- __toString
+class A { function __toString() { return NAME; } } USE((string) new A);
+
+--- __toString .
+class A { function __toString() { return NAME; } } USE('' . new A);
+
+--- clone
+$a = new stdClass; $a->n = NAME; $b = clone $a; USE($b->n);
+
+--- stdClass
+$a = new stdClass; $a->n = NAME; USE($a->n);
+
+--- cast object
+$a = (object) ['n' => NAME]; USE($a->n);
+
+--- cast array
+$a = new stdClass; $a->n = NAME; USE(((array) $a)['n']);
+
+--- dynamic field
+$a = new stdClass; $k = 'n'; $a->$k = NAME; USE($a->n);
+
+--- get_object_vars
+$a = new stdClass; $a->n = NAME; USE(get_object_vars($a)['n']);
+
+--- enum
+enum E: string { case A = 'unserialize'; } USE(E::A->value);
+
+--- enum name
+enum E { case unserialize; } USE(E::unserialize->name);
+
+--- enum from
+enum E: string { case A = 'unserialize'; } USE(E::from('unserialize')->value);
+
+--- enum const
+enum E { const M = NAME; } USE(E::M);
+
+--- ArrayAccess
+class A implements ArrayAccess { function offsetGet($k): mixed { return NAME; } } USE((new A)[0]);
+
+--- IteratorAggregate
+class A implements IteratorAggregate { function getIterator(): Iterator { return new ArrayIterator([NAME]); } } foreach (new A as $n) USE($n);
+
+--- Iterator
+class A implements Iterator { function current(): mixed { return NAME; } } foreach (new A as $n) USE($n);
+
+--- anonymous
+$a = new class { public $n = NAME; }; USE($a->n);
+
+--- anonymous ctor
+$a = new class(NAME) { public $n; function __construct($n) { $this->n = $n; } }; USE($a->n);
+
+--- ::class
+class unserialize_ {} USE(substr(unserialize_::class, 0, 11));
+
+--- get_class
+class unserialize_ {} USE(substr(get_class(new unserialize_), 0, 11));
+
+--- __FUNCTION__
+function unserialize_() { USE(substr(__FUNCTION__, 0, 11)); }
+
+--- __CLASS__
+class unserialize_ { function f() { USE(substr(__CLASS__, 0, 11)); } }
+
+--- yield
+function g() { yield NAME; } foreach (g() as $n) USE($n);
+
+--- yield current
+function g() { yield NAME; } USE(g()->current());
+
+--- yield key
+function g() { yield NAME => 1; } foreach (g() as $n => $v) USE($n);
+
+--- yield from
+function g() { yield from [NAME]; } foreach (g() as $n) USE($n);
+
+--- send
+function g() { $n = yield; USE($n); } g()->send(NAME);
+
+--- getReturn (hidden)
+function g() { yield 1; return NAME; } USE(g()->getReturn());
+
+--- Fiber
+$f = new Fiber(function () { Fiber::suspend(NAME); }); USE($f->start());
+
+--- throw (hidden)
+try { throw new Exception(NAME); } catch (Exception $e) { USE($e->getMessage()); }
+
+--- throw in f
+function f() { throw new Exception(NAME); } try { f(); } catch (Exception $e) { USE($e->getMessage()); }
+
+--- throw field (hidden)
+class E extends Exception { public $n; function __construct($n) { $this->n = $n; } } try { throw new E(NAME); } catch (E $e) { USE($e->n); }
+
+--- throw own (hidden)
+class E extends Exception {} try { throw new E(NAME); } catch (E | Error $e) { USE($e->getMessage()); }
+
+--- getPrevious (hidden)
+try { throw new Exception('a', 0, new Exception(NAME)); } catch (Exception $e) { USE($e->getPrevious()->getMessage()); }
+
+--- finally return
+function f() { try { return 'a'; } finally { return NAME; } } USE(f());
+
+--- set_error_handler (hidden)
+set_error_handler(function ($c, $m) { USE($m); }); trigger_error(NAME);
+
+--- set_exception_handler (hidden)
+set_exception_handler(function ($e) { USE($e->getMessage()); }); throw new Exception(NAME);
+
+--- ArrayObject (hidden)
+USE((new ArrayObject([NAME]))[0]);
+
+--- ArrayIterator (hidden)
+foreach (new ArrayIterator([NAME]) as $n) USE($n);
+
+--- SplStack (hidden)
+$s = new SplStack; $s->push(NAME); USE($s->pop());
+
+--- SplQueue (hidden)
+$s = new SplQueue; $s->enqueue(NAME); USE($s->dequeue());
+
+--- SplObjectStorage (hidden)
+$s = new SplObjectStorage; $o = new stdClass; $s[$o] = NAME; USE($s[$o]);
+
+--- SplFixedArray
+$s = new SplFixedArray(1); $s[0] = NAME; USE($s[0]);
+
+--- WeakMap (hidden)
+$o = new stdClass; $s = new WeakMap; $s[$o] = NAME; USE($s[$o]);
+
+--- putenv
+putenv('N=unserialize'); USE(getenv('N'));
+
+--- _ENV
+$_ENV['N'] = NAME; USE($_ENV['N']);
+
+--- _SESSION
+$_SESSION['N'] = NAME; USE($_SESSION['N']);
+
+--- _SERVER
+$_SERVER['N'] = NAME; USE($_SERVER['N']);
+
+--- ini_set
+ini_set('user_agent', NAME); USE(ini_get('user_agent'));
+
+--- ob (hidden)
+ob_start(); echo NAME; USE(ob_get_clean());
+
+--- ob printf (hidden)
+ob_start(); printf('%s', NAME); USE(ob_get_contents());
+
+--- sprintf
+USE(sprintf('%s', NAME));
+
+--- vsprintf
+USE(vsprintf('%s%s', ['unserial', 'ize']));
+
+--- print_r (hidden)
+USE(print_r(NAME, true));
+
+--- var_export (hidden)
+USE(trim(var_export(NAME, true), "'"));
+
+--- json
+USE(json_decode('["unserialize"]')[0]);
+
+--- json object
+USE(json_decode('{"n": "unserialize"}')->n);
+
+--- json array
+USE(json_decode('{"n": "unserialize"}', true)['n']);
+
+--- json_encode (hidden)
+USE(trim(json_encode(NAME), '"'));
+
+--- serialize (hidden)
+USE(substr(serialize(NAME), 6, 11));
+
+--- preg_match
+preg_match('/x(.*)/', 'xunserialize', $m); USE($m[1]);
+
+--- preg_match_all
+preg_match_all('/[a-z]+/', '1unserialize', $m); USE($m[0][0]);
+
+--- preg_replace_callback
+preg_replace_callback('/.+/', function ($m) { USE($m[0]); }, NAME);
+
+--- preg_replace
+USE(preg_replace('/x/', '', 'unxserialize'));
+
+--- preg_split
+USE(preg_split('/,/', 'a,unserialize')[1]);
+
+--- sscanf
+USE(sscanf('a unserialize', '%s %s')[1]);
+
+--- str_getcsv
+USE(str_getcsv('a,unserialize')[1]);
+
+--- explode
+USE(explode(',', 'a,unserialize')[1]);
+
+--- strtok
+USE(strtok('unserialize,a', ','));
+
+--- strstr
+USE(strstr('a,unserialize', 'u'));
+
+--- substr_replace
+USE(substr_replace('unXserialize', '', 2, 1));
+
+--- basename
+USE(basename('/a/unserialize'));
+
+--- pathinfo
+USE(pathinfo('/a/unserialize.php')['filename']);
+
+--- pathinfo flag
+USE(pathinfo('/a/unserialize.php', PATHINFO_FILENAME));
+
+--- parse_url
+USE(parse_url('http://a/#unserialize')['fragment']);
+
+--- parse_ini_string
+USE(parse_ini_string('n = unserialize')['n']);
+
+--- mb_substr
+USE(mb_substr('unserialize_', 0, -1));
+
+--- iconv
+USE(iconv('UTF-8', 'ASCII', NAME));
+
+--- gzinflate (hidden)
+USE(gzuncompress(gzcompress(NAME)));
+
+--- filter_var
+USE(filter_var(NAME));
+
+--- settype
+$n = NAME; settype($n, 'string'); USE($n);
+
+--- strval
+USE(strval(NAME));
+
+--- array_walk ref (hidden)
+$l = ['a']; array_walk($l, function (&$v) { $v = NAME; }); USE($l[0]);
+
+--- eval once
+$f = 'str' . 'rev'; USE($f('ezilairesnu'));
+
+--- register_shutdown (hidden)
+register_shutdown_function(function ($n) { USE($n); }, NAME);
+
+--- spl_autoload
+spl_autoload_register(function ($n) { USE($n); }); new unserialize;
+
+--- goto
+goto a; a: $n = NAME; USE($n);
+
+--- switch
+switch (1) { case 1: $n = NAME; } USE($n);
+
+--- declare
+declare(ticks=1); $n = NAME; USE($n);
+
+--- nullsafe
+$a = new stdClass; $a->n = NAME; USE($a?->n);
+
+--- ReflectionFunction
+(new ReflectionFunction(NAME))->invoke($x);
+
+--- ReflectionClass (hidden)
+class A { public $n = NAME; } USE((new ReflectionClass('A'))->getDefaultProperties()['n']);
+
+--- ReflectionConstant (hidden)
+class A { const M = NAME; } USE((new ReflectionClass('A'))->getConstant('M'));
+
+--- html comment
+?><?php $n = NAME; USE($n);
+
+--- include return
+$n = (function () { return NAME; })(); USE($n);

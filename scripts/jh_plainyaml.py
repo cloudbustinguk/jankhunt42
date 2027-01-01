@@ -621,7 +621,7 @@ def _spelled(value: str, plain: bool, name: str = "") -> str:
 
 
 def _shown(c: str) -> str:
-    return "\\" + c if c in "\"\\" else c if c >= " " and c != "\x7f" else "\\x%02x" % ord(c)
+    return "\\" + c if c in "\"\\" else c if c >= " " and c != "\x7f" else c if c == "\t" else "\\x%02x" % ord(c)
 
 
 _FIRST = {name: i for i, name in enumerate(("apiVersion", "kind", "name", "id", "uses"))}
