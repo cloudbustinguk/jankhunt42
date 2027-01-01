@@ -62,6 +62,9 @@ same facts in `set_aside`:
 | folders not read: dependencies, build output, caches | scan the folder by its path |
 | files over the size limit, or past the file limit | `--max-file-bytes`, `--max-files` |
 | Python SQL, command and code-execution findings whose text is read as fixed (`set_aside.flow_fixed`, per rule), only with `--set-aside-fixed-text` | drop `--set-aside-fixed-text` |
+| files that could not be followed to their end (`checks_failed.not_read_in_full`): something is put together there and then run, and what it is could not be worked out, or there is more to follow than a scan goes through. `--fail-on` fails on them | look at what the file runs; write it plainly, or leave the file out with `--exclude` or the config's `ignore` list |
+| files read in brief: very entangled code, a text that nothing runs with a command in it that could not be worked out, or a script that could not be followed only the way another shell than its own reads it | look at the file; `--fail-on` does not count them |
+| files with lines that are no code of their language | look at the file; `--fail-on` does not count them |
 
 For SQL, command and code-execution findings (`JH104`, `JH103`, `JH102`)
 in Python files, the scan also follows how values move through each file. Where a value from an HTTP request reaches

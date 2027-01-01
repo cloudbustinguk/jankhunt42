@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import unittest
 
-from _util import CLI
+from _util import CLI, run_cli
 
 import jh_change
 import jh_core
@@ -273,6 +273,15 @@ class OddValues(unittest.TestCase):
                 status, out, _err = self.run_("passport", self.root, form)
                 self.assertIn(status, (0, 1))
                 self.assertIn(said, out)
+
+
+class WhatTheParserSays(unittest.TestCase):
+    def test_nothing_of_it_is_shown(self):
+        """"\\d" in a text that is no raw one: newer Pythons warn of it, on the screen of whoever runs a scan"""
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "a.py"), "w", encoding="utf-8") as out:
+                out.write('import re\nwith NamedTemporaryFile() as f:\n    x = re.compile("\\d+")\n')
+            self.assertEqual(run_cli("scan", root, "--no-config", "--summary").stderr, "")
 
 
 if __name__ == "__main__":

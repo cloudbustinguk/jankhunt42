@@ -160,9 +160,9 @@ class AScanOfALongHostileLine(unittest.TestCase):
                 fh.write("import os\nos.system(cmd)  # " + "A_" * 75000 + "\n")
             with open(os.path.join(root, "compose.yml"), "w", encoding="utf-8") as fh:
                 fh.write("services:\n  app:\n" + "\t" * 150000 + "\n    image: example/app:latest\n")
-            started = time.perf_counter()
+            started = sum(os.times()[:4])       # (processor time, that of the scan too)
             r = run_cli("scan", root, "--json")
-            took = time.perf_counter() - started
+            took = sum(os.times()[:4]) - started
             self.assertIn(r.returncode, (0, 1), r.stderr[-300:])
             self.assertIn('"JH102"', r.stdout)
             self.assertLess(took, 60.0, "the scan took %.0fs" % took)

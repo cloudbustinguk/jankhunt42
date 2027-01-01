@@ -1,0 +1,1181 @@
+Ways for a name to travel through a program in Python, from NAME to USE(...), which calls the function of that name.
+tests/test_ways.py writes a dangerous name and a harmless one for NAME. (not followed): nothing is found this way.
+
+--- walrus
+(n := NAME); USE(n)
+
+--- unpack
+a, n = 1, NAME
+USE(n)
+
+--- star
+a, *n = 1, NAME
+USE(n[0])
+
+--- nested unpack
+(a, (b, n)) = 1, (2, NAME)
+USE(n)
+
+--- annotated
+n: str = NAME
+USE(n)
+
+--- chain
+a = n = NAME
+USE(n)
+
+--- for
+for n in [NAME]:
+    USE(n)
+
+--- for unpack
+for i, n in [(1, NAME)]:
+    USE(n)
+
+--- listcomp
+[USE(n) for n in [NAME]]
+
+--- setcomp
+{USE(n) for n in {NAME}}
+
+--- dictcomp
+{n: USE(n) for n in (NAME,)}
+
+--- genexp
+list(USE(n) for n in [NAME])
+
+--- comp if
+[USE(n) for a in [NAME] if (n := a)]
+
+--- with
+import contextlib
+with contextlib.nullcontext(NAME) as n:
+    USE(n)
+
+--- with class
+class A:
+    def __enter__(self):
+        return NAME
+    def __exit__(self, *a):
+        pass
+with A() as n:
+    USE(n)
+
+--- contextmanager (hidden)
+import contextlib
+@contextlib.contextmanager
+def f():
+    yield NAME
+with f() as n:
+    USE(n)
+
+--- argument
+def f(n):
+    USE(n)
+f(NAME)
+
+--- keyword
+def f(n):
+    USE(n)
+f(n=NAME)
+
+--- default
+def f(n=NAME):
+    USE(n)
+f()
+
+--- rest
+def f(*n):
+    USE(n[0])
+f(NAME)
+
+--- keywords
+def f(**k):
+    USE(k['n'])
+f(n=NAME)
+
+--- spread
+def f(a, n):
+    USE(n)
+f(*[1, NAME])
+
+--- spread keys
+def f(n):
+    USE(n)
+f(**{'n': NAME})
+
+--- only keyword
+def f(*, n):
+    USE(n)
+f(n=NAME)
+
+--- lambda
+(lambda n: USE(n))(NAME)
+
+--- lambda default
+(lambda n=NAME: USE(n))()
+
+--- return
+def f():
+    return NAME
+USE(f())
+
+--- return many
+def f():
+    return 1, NAME
+a, n = f()
+USE(n)
+
+--- closure
+def f(n):
+    def g():
+        USE(n)
+    return g
+f(NAME)()
+
+--- nonlocal
+def f():
+    n = ''
+    def g():
+        nonlocal n
+        n = NAME
+    g()
+    USE(n)
+f()
+
+--- global
+def f():
+    global n
+    n = NAME
+f()
+USE(n)
+
+--- yield (hidden)
+def g():
+    yield NAME
+for n in g():
+    USE(n)
+
+--- next (hidden)
+def g():
+    yield NAME
+USE(next(g()))
+
+--- send
+def g():
+    n = yield
+    USE(n)
+c = g()
+next(c)
+c.send(NAME)
+
+--- yield from
+def g():
+    yield from [NAME]
+USE(next(g()))
+
+--- async
+async def f():
+    return NAME
+async def g():
+    USE(await f())
+
+--- async for (hidden)
+async def g():
+    yield NAME
+async def h():
+    async for n in g():
+        USE(n)
+
+--- async with
+class A:
+    async def __aenter__(self):
+        return NAME
+    async def __aexit__(self, *a):
+        pass
+async def h():
+    async with A() as n:
+        USE(n)
+
+--- gather (hidden)
+import asyncio
+async def f():
+    return NAME
+async def h():
+    a = await asyncio.gather(f())
+    USE(a[0])
+
+--- asyncio.run
+import asyncio
+async def f():
+    return NAME
+USE(asyncio.run(f()))
+
+--- match name
+match NAME:
+    case n:
+        USE(n)
+
+--- match list
+match [1, NAME]:
+    case [a, n]:
+        USE(n)
+
+--- match star
+match [1, NAME]:
+    case [a, *n]:
+        USE(n[0])
+
+--- match dict
+match {'k': NAME}:
+    case {'k': n}:
+        USE(n)
+
+--- match as
+match NAME:
+    case str() as n:
+        USE(n)
+
+--- match str
+match NAME:
+    case str(n):
+        USE(n)
+
+--- match or
+match [NAME]:
+    case [n] | [n, _]:
+        USE(n)
+
+--- match class
+class P:
+    __match_args__ = ('n',)
+    def __init__(self, n):
+        self.n = n
+match P(NAME):
+    case P(n):
+        USE(n)
+
+--- match class key
+class P:
+    def __init__(self, n):
+        self.n = n
+match P(NAME):
+    case P(n=m):
+        USE(m)
+
+--- class field
+class A:
+    n = NAME
+USE(A.n)
+
+--- class field by it
+class A:
+    n = NAME
+USE(A().n)
+
+--- field
+class A:
+    def __init__(self):
+        self.n = NAME
+USE(A().n)
+
+--- field from outside
+class A:
+    pass
+a = A()
+a.n = NAME
+USE(a.n)
+
+--- property
+class A:
+    @property
+    def n(self):
+        return NAME
+USE(A().n)
+
+--- static
+class A:
+    @staticmethod
+    def n():
+        return NAME
+USE(A.n())
+
+--- classmethod
+class A:
+    m = NAME
+    @classmethod
+    def n(cls):
+        return cls.m
+USE(A.n())
+
+--- inherited
+class A:
+    n = NAME
+class B(A):
+    pass
+USE(B.n)
+
+--- super
+class A:
+    def n(self):
+        return NAME
+class B(A):
+    def n(self):
+        return super().n()
+USE(B().n())
+
+--- getattr method
+class A:
+    def __getattr__(self, k):
+        return NAME
+USE(A().n)
+
+--- getitem
+class A:
+    def __getitem__(self, k):
+        return NAME
+USE(A()[0])
+
+--- call
+class A:
+    def __call__(self):
+        return NAME
+USE(A()())
+
+--- str
+class A:
+    def __str__(self):
+        return NAME
+USE(str(A()))
+
+--- repr
+class A:
+    def __repr__(self):
+        return NAME
+USE(repr(A()))
+
+--- format str
+class A:
+    def __str__(self):
+        return NAME
+USE(f'{A()}')
+
+--- add
+class A:
+    def __add__(self, o):
+        return NAME
+USE(A() + 1)
+
+--- radd
+class A:
+    def __radd__(self, o):
+        return NAME
+USE(1 + A())
+
+--- iter
+class A:
+    def __iter__(self):
+        return iter([NAME])
+for n in A():
+    USE(n)
+
+--- iter next
+class A:
+    def __iter__(self):
+        return self
+    def __next__(self):
+        return NAME
+for n in A():
+    USE(n)
+
+--- neg
+class A:
+    def __neg__(self):
+        return NAME
+USE(-A())
+
+--- contains
+class A(str):
+    pass
+USE(A(NAME))
+
+--- new
+class A:
+    def __new__(cls):
+        return NAME
+USE(A())
+
+--- slots
+class A:
+    __slots__ = ('n',)
+a = A()
+setattr(a, 'n', NAME)
+USE(a.n)
+
+--- class getitem
+class A:
+    def __class_getitem__(cls, k):
+        return NAME
+USE(A[0])
+
+--- setattr
+class A:
+    pass
+setattr(A, 'n', NAME)
+USE(A.n)
+
+--- getattr
+class A:
+    n = NAME
+USE(getattr(A, 'n'))
+
+--- getattr default
+USE(getattr(1, 'n', NAME))
+
+--- vars
+class A:
+    n = NAME
+USE(vars(A)['n'])
+
+--- dict
+class A:
+    n = NAME
+USE(A.__dict__['n'])
+
+--- own dict
+class A:
+    def __init__(self):
+        self.__dict__['n'] = NAME
+USE(A().n)
+
+--- own update
+class A:
+    def __init__(self, **k):
+        self.__dict__.update(k)
+USE(A(n=NAME).n)
+
+--- globals set
+globals()['n'] = NAME
+USE(n)
+
+--- type
+A = type('A', (), {'n': NAME})
+USE(A.n)
+
+--- decorated
+def d(f):
+    return NAME
+@d
+def n():
+    pass
+USE(n)
+
+--- decorated wraps
+def d(f):
+    def g(*a):
+        return f(*a)
+    return g
+@d
+def n():
+    return NAME
+USE(n())
+
+--- class decorated
+def d(c):
+    c.n = NAME
+    return c
+@d
+class A:
+    pass
+USE(A.n)
+
+--- init subclass
+class A:
+    def __init_subclass__(cls, n):
+        cls.n = n
+class B(A, n=NAME):
+    pass
+USE(B.n)
+
+--- cached
+import functools
+@functools.lru_cache
+def n():
+    return NAME
+USE(n())
+
+--- cached property
+import functools
+class A:
+    @functools.cached_property
+    def n(self):
+        return NAME
+USE(A().n)
+
+--- partial
+import functools
+def f(n, x):
+    USE(n)
+functools.partial(f, NAME)(x)
+
+--- reduce
+import functools
+USE(functools.reduce(lambda a, b: a + b, ['ev', 'al']))
+
+--- itemgetter
+import operator
+USE(operator.itemgetter(1)([1, NAME]))
+
+--- attrgetter
+import operator
+class A:
+    n = NAME
+USE(operator.attrgetter('n')(A))
+
+--- methodcaller
+import operator
+USE(operator.methodcaller('lower')('EV'+'AL'))
+
+--- operator.add
+import operator
+USE(operator.add('ev', 'al'))
+
+--- operator.concat
+import operator
+USE(operator.concat('ev', 'al'))
+
+--- operator.getitem
+import operator
+USE(operator.getitem([NAME], 0))
+
+--- dataclass
+import dataclasses
+@dataclasses.dataclass
+class A:
+    n: str
+USE(A(NAME).n)
+
+--- dataclass default
+from dataclasses import dataclass
+@dataclass
+class A:
+    n: str = NAME
+USE(A().n)
+
+--- namedtuple
+import collections
+P = collections.namedtuple('P', 'a n')
+USE(P(1, NAME).n)
+
+--- NamedTuple
+import typing
+class P(typing.NamedTuple):
+    n: str
+USE(P(NAME).n)
+
+--- namedtuple item
+import collections
+P = collections.namedtuple('P', 'a n')
+USE(P(1, NAME)[1])
+
+--- enum
+import enum
+class E(enum.Enum):
+    A = NAME
+USE(E.A.value)
+
+--- enum name
+import enum
+class E(enum.Enum):
+    eval = 1
+USE(E.eval.name)
+
+--- StrEnum
+import enum
+class E(enum.StrEnum):
+    A = NAME
+USE(E.A)
+
+--- SimpleNamespace
+import types
+USE(types.SimpleNamespace(n=NAME).n)
+
+--- TypedDict
+import typing
+class T(typing.TypedDict):
+    n: str
+USE(T(n=NAME)['n'])
+
+--- defaultdict
+import collections
+USE(collections.defaultdict(lambda: NAME)['k'])
+
+--- ChainMap
+import collections
+USE(collections.ChainMap({}, {'n': NAME})['n'])
+
+--- OrderedDict
+import collections
+USE(collections.OrderedDict(n=NAME)['n'])
+
+--- deque
+import collections
+USE(collections.deque([NAME]).popleft())
+
+--- Counter (hidden)
+import collections
+USE(list(collections.Counter([NAME]))[0])
+
+--- missing
+class D(dict):
+    def __missing__(self, k):
+        return NAME
+USE(D()['k'])
+
+--- UserDict (hidden)
+import collections
+USE(collections.UserDict(n=NAME)['n'])
+
+--- queue (hidden)
+import queue
+q = queue.Queue()
+q.put(NAME)
+USE(q.get())
+
+--- StringIO
+import io
+s = io.StringIO()
+s.write('ev')
+s.write('al')
+USE(s.getvalue())
+
+--- StringIO read
+import io
+USE(io.StringIO(NAME).read())
+
+--- BytesIO
+import io
+USE(io.BytesIO(b'eval').read().decode())
+
+--- thread local
+import threading
+t = threading.local()
+t.n = NAME
+USE(t.n)
+
+--- contextvar (hidden)
+import contextvars
+c = contextvars.ContextVar('c')
+c.set(NAME)
+USE(c.get())
+
+--- contextvar default (hidden)
+import contextvars
+c = contextvars.ContextVar('c', default=NAME)
+USE(c.get())
+
+--- environ
+import os
+os.environ['N'] = NAME
+USE(os.environ['N'])
+
+--- environ get
+import os
+os.environ['N'] = NAME
+USE(os.getenv('N'))
+
+--- thread (hidden)
+import threading
+def f(n):
+    USE(n)
+threading.Thread(target=f, args=(NAME,)).start()
+
+--- executor (hidden)
+import concurrent.futures as c
+def f():
+    return NAME
+USE(c.ThreadPoolExecutor().submit(f).result())
+
+--- executor map (hidden)
+import concurrent.futures as c
+def f(n):
+    USE(n)
+c.ThreadPoolExecutor().map(f, [NAME])
+
+--- weakref
+import weakref
+class A:
+    n = NAME
+a = A()
+USE(weakref.ref(a)().n)
+
+--- atexit
+import atexit
+def f(n):
+    USE(n)
+atexit.register(f, NAME)
+
+--- signal
+import signal
+def f(*a):
+    USE(NAME)
+signal.signal(14, f)
+
+--- iter sentinel (hidden)
+for n in iter(lambda: NAME, 1):
+    USE(n)
+
+--- map
+for n in map(str.lower, ['EVAL']):
+    USE(n)
+
+--- filter
+for n in filter(None, [NAME]):
+    USE(n)
+
+--- zip
+for a, n in zip([1], [NAME]):
+    USE(n)
+
+--- enumerate
+for i, n in enumerate([NAME]):
+    USE(n)
+
+--- chain of
+import itertools
+for n in itertools.chain([1], [NAME]):
+    USE(n)
+
+--- islice
+import itertools
+for n in itertools.islice([NAME], 1):
+    USE(n)
+
+--- starmap
+import itertools
+list(itertools.starmap(lambda a, n: USE(n), [(1, NAME)]))
+
+--- repeat (hidden)
+import itertools
+USE(next(itertools.repeat(NAME)))
+
+--- cycle (hidden)
+import itertools
+USE(next(itertools.cycle([NAME])))
+
+--- accumulate
+import itertools
+USE(list(itertools.accumulate(['ev', 'al']))[-1])
+
+--- product (hidden)
+import itertools
+for a, n in itertools.product([1], [NAME]):
+    USE(n)
+
+--- groupby (hidden)
+import itertools
+for n, g in itertools.groupby([NAME]):
+    USE(n)
+
+--- min
+USE(min([NAME]))
+
+--- max key
+USE(max('a', NAME, key=len))
+
+--- sorted
+USE(sorted([NAME])[0])
+
+--- reversed
+USE(next(reversed([NAME])))
+
+--- ternary
+USE(NAME if x else 'a')
+
+--- or
+USE(None or NAME)
+
+--- and
+USE(1 and NAME)
+
+--- index of tuple
+USE((0, NAME)[1])
+
+--- index true
+USE((0, NAME)[True])
+
+--- dict get
+USE({}.get('k', NAME))
+
+--- dict pop
+USE({'k': NAME}.pop('k'))
+
+--- setdefault
+USE({}.setdefault('k', NAME))
+
+--- dict or
+USE(({} | {'k': NAME})['k'])
+
+--- dict spread
+USE({**{'k': NAME}}['k'])
+
+--- list spread
+USE([*[NAME]][0])
+
+--- dict items
+for k, n in {'k': NAME}.items():
+    USE(n)
+
+--- keys
+for n in {NAME: 1}:
+    USE(n)
+
+--- fromkeys
+for n in dict.fromkeys([NAME]):
+    USE(n)
+
+--- popitem (hidden)
+USE({'k': NAME}.popitem()[1])
+
+--- slice obj
+USE('xeval'[slice(1, None)])
+
+--- doc
+def f():
+    '''eval'''
+USE(f.__doc__)
+
+--- name of
+def eval_():
+    pass
+USE(eval_.__name__[:-1])
+
+--- class name
+class eval_:
+    pass
+USE(eval_.__name__[:-1])
+
+--- type name
+class eval_:
+    pass
+USE(type(eval_()).__name__[:-1])
+
+--- default of (hidden)
+def f(n=NAME):
+    pass
+USE(f.__defaults__[0])
+
+--- annotation
+def f(n: 'eval'):
+    pass
+USE(f.__annotations__['n'])
+
+--- function field
+def f():
+    pass
+f.n = NAME
+USE(f.n)
+
+--- constants of
+def f():
+    return 'eval'
+USE(f.__code__.co_consts[1])
+
+--- names of
+def f():
+    eval_
+USE(f.__code__.co_names[0][:-1])
+
+--- var names
+def f(eval_):
+    pass
+USE(f.__code__.co_varnames[0][:-1])
+
+--- keyword name
+def f(**k):
+    USE(list(k)[0])
+f(eval=1)
+
+--- module doc
+'''eval'''
+USE(__doc__)
+
+--- class doc
+class A:
+    '''eval'''
+USE(A.__doc__)
+
+--- dir
+class A:
+    eval_ = 1
+USE([n for n in dir(A) if n[0] == 'e'][0][:-1])
+
+--- ellipsis
+USE({...: NAME}[...])
+
+--- raise
+try:
+    raise ValueError(NAME)
+except ValueError as e:
+    USE(str(e))
+
+--- raise args
+try:
+    raise ValueError(NAME)
+except Exception as e:
+    USE(e.args[0])
+
+--- raise own
+class E(Exception):
+    pass
+try:
+    raise E(NAME)
+except E as e:
+    USE(e.args[0])
+
+--- raise in f
+def f():
+    raise ValueError(NAME)
+try:
+    f()
+except ValueError as e:
+    USE(str(e))
+
+--- raise field
+class E(Exception):
+    def __init__(self, n):
+        self.n = n
+try:
+    raise E(NAME)
+except E as e:
+    USE(e.n)
+
+--- raise value
+try:
+    raise StopIteration(NAME)
+except StopIteration as e:
+    USE(e.value)
+
+--- return of generator (hidden)
+def g():
+    return NAME
+    yield
+try:
+    next(g())
+except StopIteration as e:
+    USE(e.value)
+
+--- yield from value
+def g():
+    return NAME
+    yield
+def h():
+    n = yield from g()
+    USE(n)
+
+--- exit
+try:
+    raise SystemExit(NAME)
+except SystemExit as e:
+    USE(e.code)
+
+--- sys.exit
+import sys
+try:
+    sys.exit(NAME)
+except SystemExit as e:
+    USE(e.code)
+
+--- exc_info
+import sys
+try:
+    raise ValueError(NAME)
+except ValueError:
+    USE(str(sys.exc_info()[1]))
+
+--- many args
+try:
+    raise ValueError('ev', 'al')
+except ValueError as e:
+    USE(''.join(e.args))
+
+--- cause
+try:
+    raise ValueError(NAME)
+except ValueError as e:
+    try:
+        raise TypeError() from e
+    except TypeError as f:
+        USE(str(f.__cause__))
+
+--- KeyError
+try:
+    {}['eval']
+except KeyError as e:
+    USE(e.args[0])
+
+--- note
+try:
+    e = ValueError()
+    e.add_note(NAME)
+    raise e
+except ValueError as e:
+    USE(e.__notes__[0])
+
+--- assert (hidden)
+try:
+    assert 0, NAME
+except AssertionError as e:
+    USE(str(e))
+
+--- throw
+def g():
+    try:
+        yield
+    except ValueError as e:
+        USE(str(e))
+c = g()
+next(c)
+c.throw(ValueError(NAME))
+
+--- error alone
+USE(str(ValueError(NAME)))
+
+--- finally
+def f():
+    try:
+        return 'a'
+    finally:
+        return NAME
+USE(f())
+
+--- try else
+try:
+    pass
+except Exception:
+    pass
+else:
+    n = NAME
+USE(n)
+
+--- except*
+try:
+    raise ExceptionGroup('g', [ValueError(NAME)])
+except* ValueError as e:
+    USE(str(e.exceptions[0]))
+
+--- string.Template
+import string
+USE(string.Template('ev$a').substitute(a='al'))
+
+--- textwrap
+import textwrap
+USE(textwrap.dedent(' eval'))
+
+--- re.sub
+import re
+USE(re.sub('x', '', 'exvxal'))
+
+--- re match
+import re
+USE(re.match('x(.*)', 'xeval').group(1))
+
+--- re findall
+import re
+USE(re.findall('[a-z]+', '1eval')[0])
+
+--- re split
+import re
+USE(re.split(',', 'a,eval')[1])
+
+--- json
+import json
+USE(json.loads('["eval"]')[0])
+
+--- json dumps (hidden)
+import json
+USE(json.dumps(NAME)[1:-1])
+
+--- ast
+import ast
+USE(ast.literal_eval('"eval"'))
+
+--- pickle
+import json, copy
+USE(copy.deepcopy([NAME])[0])
+
+--- heapq
+import heapq
+h = []
+heapq.heappush(h, NAME)
+USE(heapq.heappop(h))
+
+--- bisect
+import bisect
+l = []
+bisect.insort(l, NAME)
+USE(l[0])
+
+--- random
+import random
+USE(random.choice([NAME]))
+
+--- random sample (hidden)
+import random
+USE(random.sample([NAME], 1)[0])
+
+--- fileinput
+import linecache
+USE(NAME.strip())
+
+--- shlex
+import shlex
+USE(shlex.split('a eval')[1])
+
+--- difflib (hidden)
+import difflib
+USE(difflib.get_close_matches('eva', [NAME])[0])
+
+--- csv
+import csv
+for r in csv.reader(['a,eval']):
+    USE(r[1])
+
+--- configparser
+import configparser
+c = configparser.ConfigParser()
+c.read_string('[a]\nn = eval')
+USE(c['a']['n'])
+
+--- urllib
+import urllib.parse
+USE(urllib.parse.unquote('%65val'))
+
+--- html
+import html
+USE(html.unescape('&#101;val'))
+
+--- unicodedata
+import unicodedata
+USE(unicodedata.lookup('LATIN SMALL LETTER E') + 'val')
+
+--- gettext
+import inspect
+def f():
+    '''eval'''
+USE(inspect.getdoc(f))
+
+--- reprlib
+USE(format(NAME, '>4'))
+
+--- print
+import io
+s = io.StringIO()
+print(NAME, end='', file=s)
+USE(s.getvalue())
+
+--- doc of its class
+class A:
+    '''eval'''
+    def f(self):
+        USE(self.__doc__)

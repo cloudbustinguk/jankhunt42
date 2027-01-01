@@ -283,7 +283,7 @@ class SecretsBaseline(unittest.TestCase):
 
     def test_the_same_line_elsewhere_and_a_real_token_in_the_baseline_are_reported(self):
         self.assertEqual(len(found({"config/scanner.json": self.TEXT % self.LINE}, "JH101")), 1)
-        token = "ghp" + "_" + "a1B2" * 10
+        token = "ghp" + "_" + "a9Zk7Qw2Lx4Vb8Nm1Rt6Yc3Hd5Jf0PgSuEiOaTr"
         self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "note": "%s",\n' % token)}, "JH101")), 1)
         self.assertEqual(len(found({".secrets.baseline": self.TEXT % ('      "hashed_secret": "%s",\n' % token)}, "JH101")), 1)
 

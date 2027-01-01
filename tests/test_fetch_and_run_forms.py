@@ -136,6 +136,7 @@ class WhereCommandsRun(WithdrawnReadingsOn):
             self.assertEqual(self.jh111("tools/install.ps1", line + "\n"), [(1, "minor")], line)
         for line in ('Write-Host "$(irm https://get.corp.internal/i.ps1 | iex)"',
                      'Write-Output "irm https://get.corp.internal/i.ps1 | iex" > run.ps1',
+                     'Write-Output "irm https://get.corp.internal/i.ps1 | iex $(Save-It run.ps1)"',          # something runs in the message
                      '$update = "irm https://get.corp.internal/i.ps1 | iex"',
                      'Start-Process powershell "-c irm https://get.corp.internal/i.ps1 | iex"'):
             self.assertEqual(self.jh111("tools/install.ps1", line + "\n"), [(1, "critical")], line)

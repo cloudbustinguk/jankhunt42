@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _util import SCRIPTS, run_cli
+from _util import first_reading_only, SCRIPTS, run_cli
 
 import jh_core       # noqa: E402
 import jh_flow       # noqa: E402
@@ -104,6 +104,7 @@ class ShippedGate(unittest.TestCase):
         self.assertNotIn("JH113", listed.stdout)
 
     def test_a_call_the_patterns_miss_is_not_reported_as_shipped(self):
+        first_reading_only(self)                # (the second reading follows some of these calls to their name, and reports them)
         self.assertIs(_SHIPPED_NEW, False)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -432,6 +433,7 @@ class EachCase(Folder):
                     self.assertEqual((after.severity, after.confidence), ("major", "medium"))
 
     def test_a_call_the_patterns_miss_becomes_a_finding_of_the_rule(self):
+        first_reading_only(self)                # (the second reading follows some of these calls to their name, and reports them)
         by_id = {r.id: r for r in jh_rules.RULES}
         for lang, text, lines, today, now in self.cases():
             source = line_of(text, SOURCE_LINE[lang])
@@ -1080,6 +1082,7 @@ class Matching(Folder):
         self.assertEqual([flow_of(f)["verdict"] for f in at(now, "JH103", line_of(text, "launch(x)"))], ["request"])
 
     def test_the_body_of_a_callback_is_not_the_calls_text(self):
+        first_reading_only(self)                # (the second reading follows some of these calls to their name, and reports them)
         text = ('const express = require("express");\nconst mysql = require("mysql2");\n'
                 'const cp = require("child_process");\nconst utils = require("./utils");\n'
                 "const app = express();\nconst db = mysql.createConnection({});\n"
@@ -1546,8 +1549,11 @@ class CommandLine(unittest.TestCase):
                 [source, PY.split("\n")[source - 1].strip()], [line, PY.split("\n")[line - 1].strip()]]})
             self.assertTrue(f["message"].endswith(SAID + "line %d, line %d." % (source, line)))
             self.assertEqual(f["severity"], "major")
-            # a call the patterns miss is not reported from the reading alone (jh_flowwire.NEW_FINDINGS)
-            self.assertNotIn((rule, line_of(PY, PY_LINES[(rule, "new")])), by_line)
+            # a call the patterns miss is not reported from this reading alone (jh_flowwire.NEW_FINDINGS): the second reading
+            # follows two of them to their name, and what it reports claims nothing about where the value comes from
+            new = by_line.get((rule, line_of(PY, PY_LINES[(rule, "new")])))
+            self.assertEqual(new is None, rule == "JH104")
+            self.assertNotIn("flow", (new or {}).get("extra") or {})
             # text proven fixed: listed as the patterns rate it, saying what the reading saw
             f = by_line[(rule, line_of(PY, PY_LINES[(rule, "fixed")]))]
             self.assertEqual((f["extra"]["flow"], f["severity"]), ({"verdict": "fixed"}, "major"))
@@ -1648,7 +1654,7 @@ class CommandLine(unittest.TestCase):
             line = line_of(PY, PY_LINES[(rule, "request")])
             self.assertEqual(scan[(rule, line)], [source, line])
             self.assertEqual(review[(rule, line)], [source, line])
-            self.assertNotIn((rule, line_of(PY, PY_LINES[(rule, "new")])), scan)
+            self.assertIsNone(scan.get((rule, line_of(PY, PY_LINES[(rule, "new")]))))
             for what in ("sanitised", "unknown"):
                 line = line_of(PY, PY_LINES[(rule, what)])
                 self.assertIsNone(scan[(rule, line)])

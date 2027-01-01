@@ -30,7 +30,7 @@ def first_reading_only(case):
     """For one test: files are read line by line only. The second reading finds most of what a fault in the first one
     loses, so a test of both together does not notice that fault."""
     import jh_rules
-    patch = mock.patch.object(jh_rules, "_readings", lambda sources, failed: ((sf, None) for sf in sources))
+    patch = mock.patch.object(jh_rules, "_readings", lambda sources, failed, noted: ((sf, None) for sf in sources))
     patch.start()
     case.addCleanup(patch.stop)
 

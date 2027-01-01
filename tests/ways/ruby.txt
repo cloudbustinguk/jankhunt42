@@ -1,0 +1,1019 @@
+Ways for a name to travel through a program in Ruby, from NAME to USE(...), which calls the function of that name.
+tests/test_ways.py writes a dangerous name and a harmless one for NAME. (not followed): nothing is found this way.
+
+--- let
+n = NAME
+USE(n)
+
+--- unpack
+a, n = 1, NAME
+USE(n)
+
+--- unpack rest
+a, *n = 1, NAME
+USE(n[0])
+
+--- nested unpack
+a, (b, n) = 1, [2, NAME]
+USE(n)
+
+--- swap
+a = NAME
+n = ''
+a, n = n, a
+USE(n)
+
+--- chain
+a = n = NAME
+USE(n)
+
+--- ||=
+n ||= NAME
+USE(n)
+
+--- &&=
+n = 1
+n &&= NAME
+USE(n)
+
+--- h ||=
+h = {}
+h[:n] ||= NAME
+USE(h[:n])
+
+--- ternary
+USE(x ? NAME : 'a')
+
+--- or
+USE(nil || NAME)
+
+--- or word
+n = nil
+n = NAME or n
+USE(n)
+
+--- if value
+n = if x then NAME else 'a' end
+USE(n)
+
+--- unless
+n = 'a'
+n = NAME unless x
+USE(n)
+
+--- case value
+n = case x when 1 then NAME end
+USE(n)
+
+--- begin value
+n = begin
+  NAME
+end
+USE(n)
+
+--- interpolation
+USE("#{'ev'}al")
+
+--- symbol
+USE(:eval)
+
+--- symbol made
+USE(:"#{'ev'}al")
+
+--- to_sym
+USE(NAME.to_sym)
+
+--- %w
+USE(%w[a eval][1])
+
+--- heredoc
+n = <<~A.strip
+  eval
+A
+USE(n)
+
+--- $
+$n = NAME
+USE($n)
+
+--- @
+@n = NAME
+USE(@n)
+
+--- @@
+class A
+  @@n = NAME
+  def f
+    USE(@@n)
+  end
+end
+
+--- constant
+M = NAME
+USE(M)
+
+--- module constant
+module A
+  M = NAME
+end
+USE(A::M)
+
+--- argument
+def f(n)
+  USE(n)
+end
+f(NAME)
+
+--- default
+def f(n = NAME)
+  USE(n)
+end
+f
+
+--- rest
+def f(*n)
+  USE(n[0])
+end
+f(NAME)
+
+--- keyword
+def f(n:)
+  USE(n)
+end
+f(n: NAME)
+
+--- keyword default
+def f(n: NAME)
+  USE(n)
+end
+f
+
+--- keywords
+def f(**k)
+  USE(k[:n])
+end
+f(n: NAME)
+
+--- options
+def f(o = {})
+  USE(o[:n])
+end
+f(n: NAME)
+
+--- spread
+def f(a, n)
+  USE(n)
+end
+f(*[1, NAME])
+
+--- spread keys
+def f(n:)
+  USE(n)
+end
+f(**{n: NAME})
+
+--- return
+def f
+  NAME
+end
+USE(f)
+
+--- return word
+def f
+  return NAME
+end
+USE(f)
+
+--- endless
+def f = NAME
+USE(f)
+
+--- yield
+def f
+  yield NAME
+end
+f { |n| USE(n) }
+
+--- block call
+def f(&b)
+  b.call(NAME)
+end
+f { |n| USE(n) }
+
+--- block value
+def f
+  yield
+end
+USE(f { NAME })
+
+--- block pass
+def f(&b)
+  g(&b)
+end
+def g
+  yield NAME
+end
+f { |n| USE(n) }
+
+--- lambda
+f = ->(n) { USE(n) }
+f.(NAME)
+
+--- lambda []
+f = lambda { |n| USE(n) }
+f[NAME]
+
+--- proc
+f = proc { |n| USE(n) }
+f.call(NAME)
+
+--- Proc.new
+f = Proc.new { |n| USE(n) }
+f.yield(NAME)
+
+--- curry
+f = ->(a, n) { USE(n) }
+f.curry[1][NAME]
+
+--- compose
+f = ->(a) { NAME } >> ->(n) { USE(n) }
+f.call(1)
+
+--- method obj
+def f(n)
+  USE(n)
+end
+method(:f).call(NAME)
+
+--- closure
+n = NAME
+f = -> { USE(n) }
+f.call
+
+--- numbered
+[NAME].each { USE(_1) }
+
+--- it
+[NAME].each { USE(it) }
+
+--- define_method
+define_method(:f) { NAME }
+USE(f)
+
+--- define_method arg
+define_method(:f) { |n| USE(n) }
+f(NAME)
+
+--- method_missing
+class A
+  def method_missing(k, *a)
+    USE(k)
+  end
+end
+A.new.eval
+
+--- send own
+def f
+  NAME
+end
+USE(send(:f))
+
+--- each
+[NAME].each { |n| USE(n) }
+
+--- for
+for n in [NAME]
+  USE(n)
+end
+
+--- each_with_index
+[NAME].each_with_index { |n, i| USE(n) }
+
+--- map
+[1].map { NAME }.each { |n| USE(n) }
+
+--- inject
+USE(['ev', 'al'].inject(:+))
+
+--- reduce
+USE(['ev', 'al'].reduce { |a, b| a + b })
+
+--- each_with_object
+USE(['ev', 'al'].each_with_object(+'') { |c, s| s << c })
+
+--- select
+USE([NAME].select { |a| a }[0])
+
+--- find
+USE([NAME].find { |a| a })
+
+--- detect
+USE([NAME].detect { |a| a })
+
+--- first
+USE([NAME].first)
+
+--- last
+USE([NAME].last)
+
+--- dig
+USE({a: [NAME]}.dig(:a, 0))
+
+--- fetch
+USE({n: NAME}.fetch(:n))
+
+--- fetch default
+USE({}.fetch(:n, NAME))
+
+--- fetch block (hidden)
+USE({}.fetch(:n) { NAME })
+
+--- values
+USE({n: NAME}.values[0])
+
+--- keys
+USE({eval: 1}.keys[0])
+
+--- key
+USE({eval: 1}.key(1))
+
+--- invert
+USE({NAME => 1}.invert[1])
+
+--- each pair
+{n: NAME}.each { |k, n| USE(n) }
+
+--- to_a
+USE({n: NAME}.to_a[0][1])
+
+--- to_h
+USE([[:n, NAME]].to_h[:n])
+
+--- Hash[] (hidden)
+USE(Hash[:n, NAME][:n])
+
+--- Hash default
+USE(Hash.new(NAME)[1])
+
+--- Hash block (hidden)
+USE(Hash.new { |h, k| NAME }[1])
+
+--- merge
+USE({}.merge(n: NAME)[:n])
+
+--- store
+h = {}
+h.store(:n, NAME)
+USE(h[:n])
+
+--- zip
+USE([1].zip([NAME])[0][1])
+
+--- flatten
+USE([[NAME]].flatten[0])
+
+--- sample
+USE([NAME].sample)
+
+--- min
+USE([NAME].min)
+
+--- sort
+USE([NAME].sort[0])
+
+--- shift
+USE([NAME].shift)
+
+--- pop
+USE([NAME].pop)
+
+--- slice
+USE([1, NAME].slice(1))
+
+--- values_at
+USE([1, NAME].values_at(1)[0])
+
+--- join
+USE(['ev', 'al'].join)
+
+--- partition
+USE([NAME].partition { |a| a }[0][0])
+
+--- group_by (hidden)
+USE([1].group_by { NAME }.keys[0])
+
+--- tally (hidden)
+USE([NAME].tally.keys[0])
+
+--- cycle
+[NAME].cycle(1) { |n| USE(n) }
+
+--- each_slice
+[NAME].each_slice(1) { |n| USE(n[0]) }
+
+--- times
+1.times { USE(NAME) }
+
+--- step
+1.step(1) { USE(NAME) }
+
+--- upto
+1.upto(1) { USE(NAME) }
+
+--- loop
+loop do
+  n = NAME
+  USE(n)
+  break
+end
+
+--- loop value
+n = loop do
+  break NAME
+end
+USE(n)
+
+--- break value
+n = [1].each { |i| break NAME }
+USE(n)
+
+--- while value
+n = while true
+  break NAME
+end
+USE(n)
+
+--- next value
+USE([1].map { |i| next NAME }[0])
+
+--- redo
+until x
+  n = NAME
+  USE(n)
+end
+
+--- field
+class A
+  def initialize
+    @n = NAME
+  end
+  def f
+    USE(@n)
+  end
+end
+
+--- attr_reader
+class A
+  attr_reader :n
+  def initialize
+    @n = NAME
+  end
+end
+USE(A.new.n)
+
+--- attr_accessor
+class A
+  attr_accessor :n
+end
+a = A.new
+a.n = NAME
+USE(a.n)
+
+--- setter
+class A
+  def n=(v)
+    @m = v
+  end
+  def m
+    @m
+  end
+end
+a = A.new
+a.n = NAME
+USE(a.m)
+
+--- class method
+class A
+  def self.n
+    NAME
+  end
+end
+USE(A.n)
+
+--- class << self
+class A
+  class << self
+    def n
+      NAME
+    end
+  end
+end
+USE(A.n)
+
+--- class field
+class A
+  @n = NAME
+  def self.n
+    @n
+  end
+end
+USE(A.n)
+
+--- super
+class A
+  def n
+    NAME
+  end
+end
+class B < A
+  def n
+    super
+  end
+end
+USE(B.new.n)
+
+--- super arg
+class A
+  def f(n)
+    USE(n)
+  end
+end
+class B < A
+  def f
+    super(NAME)
+  end
+end
+B.new.f
+
+--- include
+module A
+  def n
+    NAME
+  end
+end
+class B
+  include A
+end
+USE(B.new.n)
+
+--- extend
+module A
+  def n
+    NAME
+  end
+end
+B = Object.new.extend(A)
+USE(B.n)
+
+--- Struct
+P = Struct.new(:n)
+USE(P.new(NAME).n)
+
+--- Struct keyword
+P = Struct.new(:n, keyword_init: true)
+USE(P.new(n: NAME).n)
+
+--- Data
+P = Data.define(:n)
+USE(P.new(n: NAME).n)
+
+--- OpenStruct
+USE(OpenStruct.new(n: NAME).n)
+
+--- instance_variable_set
+a = Object.new
+a.instance_variable_set(:@n, NAME)
+USE(a.instance_variable_get(:@n))
+
+--- singleton
+a = Object.new
+def a.n
+  NAME
+end
+USE(a.n)
+
+--- to_s own
+class A
+  def to_s
+    NAME
+  end
+end
+USE("#{A.new}")
+
+--- + own (hidden)
+class A
+  def +(o)
+    NAME
+  end
+end
+USE(A.new + 1)
+
+--- [] own
+class A
+  def [](k)
+    NAME
+  end
+end
+USE(A.new[1])
+
+--- call own
+class A
+  def call
+    NAME
+  end
+end
+USE(A.new.())
+
+--- each own
+class A
+  include Enumerable
+  def each
+    yield NAME
+  end
+end
+USE(A.new.first)
+
+--- to_proc own
+class A
+  def to_proc
+    ->(a) { USE(NAME) }
+  end
+end
+[1].each(&A.new)
+
+--- const_get (hidden)
+module A
+  M = NAME
+end
+USE(A.const_get(:M))
+
+--- const_set
+Object.const_set(:M, NAME)
+USE(M)
+
+--- class name
+class Eval
+end
+USE(Eval.name.downcase)
+
+--- tap
+USE(NAME.tap { |a| a })
+
+--- then
+NAME.then { |n| USE(n) }
+
+--- yield_self
+USE(1.yield_self { NAME })
+
+--- instance_exec
+instance_exec(NAME) { |n| USE(n) }
+
+--- binding (hidden)
+n = NAME
+USE(binding.local_variable_get(:n))
+
+--- ObjectSpace (hidden)
+USE(ObjectSpace::WeakMap.new.tap { |m| m[NAME] = 1 }.keys[0])
+
+--- frozen
+USE(NAME.freeze)
+
+--- Comparable (hidden)
+USE(NAME.clamp('a', 'z'))
+
+--- caller
+def eval_
+  USE(__method__.to_s[0, 4])
+end
+
+--- raise (hidden)
+begin
+  raise NAME
+rescue => e
+  USE(e.message)
+end
+
+--- raise class (hidden)
+begin
+  raise ArgumentError, NAME
+rescue ArgumentError => e
+  USE(e.message)
+end
+
+--- raise new (hidden)
+begin
+  raise ArgumentError.new(NAME)
+rescue ArgumentError => e
+  USE(e.to_s)
+end
+
+--- raise in f (hidden)
+def f
+  raise NAME
+end
+begin
+  f
+rescue => e
+  USE(e.message)
+end
+
+--- raise field (hidden)
+class E < StandardError
+  attr_reader :n
+  def initialize(n)
+    @n = n
+  end
+end
+begin
+  raise E.new(NAME)
+rescue E => e
+  USE(e.n)
+end
+
+--- def rescue (hidden)
+def f
+  raise NAME
+rescue => e
+  USE(e.message)
+end
+
+--- $! (hidden)
+begin
+  raise NAME
+rescue
+  USE($!.message)
+end
+
+--- rescue value (hidden)
+n = (raise 'a' rescue NAME)
+USE(n)
+
+--- KeyError
+begin
+  {}.fetch(:eval)
+rescue KeyError => e
+  USE(e.key)
+end
+
+--- NameError
+begin
+  eval_x
+rescue NameError => e
+  USE(e.name.to_s[0, 4])
+end
+
+--- catch (hidden)
+n = catch(:a) do
+  throw :a, NAME
+end
+USE(n)
+
+--- ensure
+def f
+  n = 'a'
+ensure
+  USE(NAME)
+end
+
+--- retry
+begin
+  USE(n) if n
+  raise 'a'
+rescue
+  n = NAME
+  retry
+end
+
+--- Enumerator (hidden)
+e = Enumerator.new { |y| y << NAME }
+USE(e.next)
+
+--- Enumerator yield (hidden)
+e = Enumerator.new { |y| y.yield NAME }
+USE(e.first)
+
+--- Enumerator each (hidden)
+Enumerator.new { |y| y << NAME }.each { |n| USE(n) }
+
+--- to_enum
+def f
+  yield NAME
+end
+USE(to_enum(:f).next)
+
+--- lazy
+USE([NAME].lazy.map { |a| a }.first)
+
+--- Fiber (hidden)
+f = Fiber.new { Fiber.yield NAME }
+USE(f.resume)
+
+--- Fiber arg (hidden)
+f = Fiber.new { |n| USE(n) }
+f.resume(NAME)
+
+--- Thread (hidden)
+USE(Thread.new { NAME }.value)
+
+--- Thread arg (hidden)
+Thread.new(NAME) { |n| USE(n) }
+
+--- Thread field
+Thread.current[:n] = NAME
+USE(Thread.current[:n])
+
+--- Queue (hidden)
+q = Queue.new
+q << NAME
+USE(q.pop)
+
+--- Queue push (hidden)
+q = Queue.new
+q.push(NAME)
+USE(q.pop)
+
+--- Ractor (hidden)
+USE(Ractor.new { NAME }.take)
+
+--- StringIO
+s = StringIO.new
+s << 'ev' << 'al'
+USE(s.string)
+
+--- StringIO read
+USE(StringIO.new(NAME).read)
+
+--- ENV
+ENV['N'] = NAME
+USE(ENV['N'])
+
+--- ENV fetch
+ENV['N'] = NAME
+USE(ENV.fetch('N'))
+
+--- at_exit
+n = NAME
+at_exit { USE(n) }
+
+--- trap
+trap('INT') { USE(NAME) }
+
+--- Set
+USE(Set.new([NAME]).first)
+
+--- Set << (hidden)
+s = Set.new
+s << NAME
+USE(s.to_a[0])
+
+--- JSON
+USE(JSON.parse('["eval"]')[0])
+
+--- JSON generate (hidden)
+USE(JSON.generate(NAME)[1..4])
+
+--- Marshal (hidden)
+USE(Marshal.load(Marshal.dump([NAME]))[0])
+
+--- YAML dump (hidden)
+USE(JSON.parse(JSON.generate({n: NAME}))['n'])
+
+--- ERB
+USE(ERB.new('ev<%= "al" %>').result)
+
+--- Shellwords
+USE(Shellwords.split('a eval')[1])
+
+--- CSV
+USE(CSV.parse('a,eval')[0][1])
+
+--- URI
+USE(URI.decode_www_form('n=eval')[0][1])
+
+--- CGI
+USE(CGI.unescape('%65val'))
+
+--- File.basename
+USE(File.basename('/a/eval'))
+
+--- File.join
+USE(File.join('eval'))
+
+--- Base64
+USE(Base64.decode64('ZXZhbA=='))
+
+--- Delegator (hidden)
+USE(SimpleDelegator.new(NAME).to_s)
+
+--- format
+USE(format('%s', NAME))
+
+--- %
+USE('%s' % NAME)
+
+--- match
+USE('xeval'.match(/x(.*)/)[1])
+
+--- $1
+'xeval' =~ /x(.*)/
+USE($1)
+
+--- $~
+'xeval' =~ /x(.*)/
+USE($~[1])
+
+--- named
+if /x(?<n>.*)/ =~ 'xeval'
+  USE(n)
+end
+
+--- scan
+USE('1eval'.scan(/[a-z]+/)[0])
+
+--- gsub block
+'eval'.gsub(/.+/) { |n| USE(n) }
+
+--- [] re
+USE('xeval'[/x(.*)/, 1])
+
+--- split
+USE('a,eval'.split(',')[1])
+
+--- partition s
+USE('a,eval'.partition(',')[2])
+
+--- each_char
+s = +''
+'eval'.each_char { |c| s << c }
+USE(s)
+
+--- each_line
+"eval\n".each_line(chomp: true) { |n| USE(n) }
+
+--- tr
+USE('fwbm'.tr('b-z', 'a-y'))
+
+--- pattern
+case [1, NAME]
+in [a, n]
+  USE(n)
+end
+
+--- pattern hash
+case {n: NAME}
+in {n:}
+  USE(n)
+end
+
+--- pattern =>
+{n: NAME} => {n:}
+USE(n)
+
+--- DATA
+USE(DATA.read.strip)
+__END__
+eval
+
+--- alias
+def f(n)
+  USE(n)
+end
+alias g f
+g(NAME)
+
+--- refine (hidden)
+module A
+  refine String do
+    def n
+      NAME
+    end
+  end
+end
+using A
+USE('a'.n)
+
+--- reopen (hidden)
+class String
+  def n
+    NAME
+  end
+end
+USE('a'.n)
+
+--- ObjectSpace each
+[NAME].each_entry { |n| USE(n) }
+
+--- Kernel#Array
+USE(Array(NAME)[0])
+
+--- format sym
+USE(%s(eval))
+
+--- memo
+def f
+  @f ||= NAME
+end
+USE(f)
+
+--- safe
+USE({n: NAME}&.fetch(:n))

@@ -7,6 +7,7 @@ import argparse
 import collections
 import json
 import re
+from html.entities import name2codepoint
 import sys
 import unicodedata
 
@@ -41,6 +42,7 @@ _NUMBER = re.compile(
     r"|[0-9][0-9_]*n"
     r"|(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?",
     re.ASCII)
+_OCTAL = re.compile(r"0[0-7]+")
 _PUNCT = re.compile(
     r">>>=?|>>=?|<<=?|\*\*=?|&&=?|\|\|=?|\?\?=?|===?|!==?|=>|\+\+|--|"
     r"\?\.(?![0-9])|\.{3}|[+\-*/%<>&|^]=|[{}()[\].;,<>+\-*/%&|^!~?:=@]")
@@ -53,6 +55,10 @@ _PREFIX = set("""return throw case delete void typeof new in instanceof yield aw
 else do extends default break continue debugger""".split())
 _CONTROL = {"if", "for", "while", "catch", "with", "switch"}
 _BLOCK_PREV = {"", ";", "else", "try", "finally", "do", "catch", "static"}
+_MOST_FRESH = 16
+_ENDS_WITH_ITS_LINE = {"return", "break", "continue", "debugger", "yield"}
+_WORD_OPERATORS = {"in", "of", "instanceof", "as", "satisfies", "is", "extends"}
+_TYPE_GOES_ON = _WORD_OPERATORS | {":", "!", "|", "&", ".", "=>", "<", ">", "?"}
 _TRIVIA = {"comment", "whitespace", "newline"}
 _WORDS = {"identifier", "keyword"}
 _TEMPLATE_START = {"template_head", "template_no_substitution"}
@@ -236,10 +242,18 @@ def _jsx_start(s, i, ts, forced, closing, prev):
     return p < len(s) and (s[p] in ">/{<.:" or _TAG_NAME.match(s, p) is not None)
 
 
-def _lex(s, keep=True, jsx=None, ts=True):
+def _lex(s, keep=True, jsx=None, ts=True, module=None, fresh=(), doubts=None):
     """One pass with an explicit lexical goal stack. pair indexes point forward
     so the parser can skip a group without rescanning its contents.
+
+    A script takes <!-- for the start of a comment, and `await` outside a function for a name; in a module
+    both are code. module says which it is; None: a comment, and no name. A line that begins with / or <
+    goes on with the statement before it unless that has ended for certain, or `fresh` names its place: then
+    it begins another one, with a regular expression or an element (True: every such line does). `doubts` (a
+    set) says what was to be decided: "comment", "await", and the places of such lines. See `ways` and `fresh_lines`.
     """
+    every = fresh is True
+    fresh = () if every else fresh
     out = []
     add = out.append
     n = len(s)
@@ -259,8 +273,13 @@ def _lex(s, keep=True, jsx=None, ts=True):
     returns = {}
     type_angles = {}
     cases = {}
-    await_name = False
+    await_name = module is False
     regex_failures = set()
+    # The declarations being read, by depth: does this one have no value yet? No operator can follow its
+    # name then, so a slash on the next line starts a regular expression.
+    bare = {}
+    closed = False                  # nothing can go on behind the last token
+    was_operand = False             # `async` stood where a value is expected
     mode = "js"
     jsx_returns = []
     jsx_angles = 0
@@ -290,8 +309,10 @@ def _lex(s, keep=True, jsx=None, ts=True):
             kind = "newline"
         elif ((c == "/" and s.startswith("//", i)) or
               (mode == "js" and ((i == 0 and s.startswith("#!", i))
-               or (c == "<" and s.startswith("<!--", i))
+               or (c == "<" and module is not True and s.startswith("<!--", i))
                or (newline and c == "-" and s.startswith("-->", i))))):
+            if c == "<" and doubts is not None:
+                doubts.add("comment")
             m = _NL.search(s, i)
             i = m.start() if m else n
             kind = "comment"
@@ -373,8 +394,16 @@ def _lex(s, keep=True, jsx=None, ts=True):
                 raw = s[start:i]
                 kind = "keyword" if raw in _KEYWORDS else "identifier"
         elif (c == "/" and mode == "js" and last_group != "type_end" and
-              (allow or (newline and prev2 in ("break", "continue") and prev_kind in _WORDS))
-              and (j := _regexp(s, i, regex_failures))):
+              (allow or newline and (every or i in fresh or doubts is not None or closed or bare.get(len(stack)) and prev != "let"
+                                     or pending.get(len(stack)) == "type"))
+              and (j := _regexp(s, i, regex_failures))
+              and (allow or every or i in fresh or closed or bare.get(len(stack)) and prev != "let"
+                   or pending.get(len(stack)) == "type" or doubts is not None and doubts.add(i))):
+            if prev == "await" and len(fn_modes) == 1 and doubts is not None:
+                doubts.add("await")
+            if not allow:                           # the statement before it is over
+                bare.pop(len(stack), None)
+                pending.pop(len(stack), None)
             i = j
             kind = "regex"
         else:
@@ -386,14 +415,23 @@ def _lex(s, keep=True, jsx=None, ts=True):
                     # nested generic closers, object types and function types.
                     jsx_angles += 1
                     mode = "js"
-                elif mode in ("tag", "text") or (mode == "js" and allow and can_jsx
-                        and not (stack and stack[-1][2] in ("type", "interface"))
-                        and pending.get(len(stack)) != "type"):
+                elif mode in ("tag", "text") or (mode == "js" and can_jsx
+                        and (newline if not allow else pending.get(len(stack)) != "type")
+                        and not (prev == "<" and s[i-1] == "<")
+                        and not (stack and stack[-1][2] in ("type", "interface"))):
                     if mode == "js" and closing_tags is None:
                         closing_tags = _closing_tags(s)
-                    if mode != "js" or _jsx_start(s, i, ts, jsx, closing_tags, prev):
+                    if mode == "js" and not _jsx_start(s, i, ts, jsx, closing_tags, prev):
+                        pass
+                    elif (mode != "js" or allow or every or i in fresh or closed or bare.get(len(stack)) and prev != "let"
+                            or pending.get(len(stack)) == "type"):
+                        if mode == "js" and not allow:
+                            bare.pop(len(stack), None)
+                            pending.pop(len(stack), None)
                         jsx_returns.append((mode, len(out)))
                         mode = "tag"
+                    elif doubts is not None:
+                        doubts.add(i)
             # In type-aware parsing split angle operators. Expressions join
             # adjacent pieces again, including >>= and nested generic closers.
             if c in "<>" and (not keep and ts or mode != "js" or jsx_angles):
@@ -426,6 +464,19 @@ def _lex(s, keep=True, jsx=None, ts=True):
             add(Token(kind, raw, start, first, col, line))
             prev = raw
             continue
+        if raw in ("var", "let", "const") and prev not in (".", "?.") and not (raw == "const" and prev in ("as", "<") and not newline):
+            bare[len(stack)] = True
+        elif bare and len(stack) in bare:
+            if prev == "let" and (raw not in ("{", "[") if punct else kind not in _WORDS) or raw == "enum" and prev == "const":
+                del bare[len(stack)]                    # a name: let(a)
+            elif raw in ("=", ","):
+                bare[len(stack)] = raw == ","
+            elif raw in (";", ")", "]", "}") or newline and not allow and prev not in ("var", "let", "const") and (
+                    raw not in _TYPE_GOES_ON if bare[len(stack)] else
+                    raw in ("{", "++", "--", "~", "@") or not punct and raw not in _WORD_OPERATORS):
+                del bare[len(stack)]
+        # A value is expected here, and no statement begins.
+        operand = allow and not statement and not (newline and prev in _ENDS_WITH_ITS_LINE)
         if punct:
             # An instantiation or an asserted generic type can end the
             # left operand of division. Track candidate angles separately
@@ -470,6 +521,9 @@ def _lex(s, keep=True, jsx=None, ts=True):
                     # A literal constraint or base type is not the body
                     # of the class or interface whose header contains it.
                     ctx = "type"
+                elif pending.get(len(stack)) == "type" and newline and not allow:
+                    pending.pop(len(stack))             # (the alias is over: a block)
+                    ctx = "block"
                 elif pending.get(len(stack)) in ("interface", "type"):
                     ctx = pending.pop(len(stack))
                 elif stack and stack[-1][2] in ("interface", "type"):
@@ -481,9 +535,9 @@ def _lex(s, keep=True, jsx=None, ts=True):
                 elif prev == ")" and last_group.startswith("function"):
                     ctx = last_group
                 elif prev == "=>":
-                    ctx = "function_expr"
-                elif (statement or prev in _BLOCK_PREV or prev == ")" or
-                      (newline and (prev == "return" or not allow))):
+                    ctx = "function_arrow"
+                elif (not operand and prev not in ("var", "let", "const")
+                      or prev in _BLOCK_PREV or prev == ")"):
                     ctx = "block"
                 else:
                     ctx = "object"
@@ -536,9 +590,7 @@ def _lex(s, keep=True, jsx=None, ts=True):
             if raw == "await" and len(fn_modes) == 1 and prev in ("var", "let", "const", "function"):
                 await_name = True
             if raw in ("function", "class") and prev not in (".", "?."):
-                expr = (not statement and prev not in ("export", "default", "abstract")
-                        and not (prev == "async" and prev2 in ("", ";", "{", "}", "export", "default"))
-                        and not (newline and not allow))
+                expr = was_operand if prev == "async" else operand and prev != "default"
                 pending[len(stack)] = raw + ("_expr" if expr else "_decl")
                 if raw == "function":
                     signatures[len(stack)] = (prev == "async", False)
@@ -553,7 +605,7 @@ def _lex(s, keep=True, jsx=None, ts=True):
             allow = False
         elif punct:
             if raw in (")", "}"):
-                allow = group in ("control", "for", "block", "class_decl", "function_decl", "interface")
+                allow = group in ("control", "for", "block", "class_decl", "function_decl", "function_arrow", "interface")
             elif raw in ("++", "--"):
                 allow = allow or newline
             elif raw == "!" and not allow and ts and not newline:
@@ -563,12 +615,15 @@ def _lex(s, keep=True, jsx=None, ts=True):
         else:
             allow = kind in ("template_head", "template_middle")
         statement = (group == "case" or raw == ";" or (raw == "{" and stack and stack[-1][2] in
-                                     ("block", "function_expr", "function_decl"))
+                                     ("block", "function_expr", "function_decl", "function_arrow"))
                      or (raw in ("}", ")") and allow)
                      or (raw in ("else", "do") and prev not in (".", "?."))
                      or (raw == ":" and (not stack or stack[-1][2] == "block")
                          and prev_kind in _WORDS and prev2 in ("", "{", ";", "}")))
+        closed = (kind == "string" and prev in ("from", "import") or group == "type"
+                  or prev in ("break", "continue") and kind in _WORDS and not newline)
         newline = False
+        was_operand = operand and prev != "default"
         prev3, prev2, prev = prev2, prev, raw
         prev_kind = kind
         last_group = group
@@ -578,10 +633,36 @@ def _lex(s, keep=True, jsx=None, ts=True):
     return out
 
 
-def tokens(text, typescript=None, jsx=None):
-    """Return the lossless token stream, including whitespace and comments."""
+def ways(doubts):
+    """The other ways to read a text of which one reading had these doubts: as a module, and as a script"""
+    return (True, False) if "comment" in doubts or "await" in doubts else ()
+
+
+def fresh_lines(text, typescript=None, jsx=None, module=None):
+    """The places of the lines that begin a statement with / or < though only what stands behind them tells: those
+    without which a statement had to be given up."""
+    fresh = frozenset()
+    tried = set()
+    tree = parse(text, typescript, jsx, module)
+    for _ in range(_MOST_FRESH):
+        if "bad" not in tree._fields:
+            break
+        start, end = tree.bad
+        lines = sorted(place for place in tree._fields.get("doubts", ()) if type(place) is int and place not in tried)
+        here = [place for place in lines if start <= place < end] or [place for place in lines if place < start][-1:]
+        if not here:
+            break
+        tried.add(here[0])
+        other = parse(text, typescript, jsx, module, fresh | {here[0]})
+        if "bad" not in other._fields or other.bad[0] > start:
+            fresh, tree = fresh | {here[0]}, other
+    return fresh
+
+
+def tokens(text, typescript=None, jsx=None, module=None, fresh=(), doubts=None):
+    """Return the lossless token stream, including whitespace and comments. For module, fresh and doubts see _lex."""
     try:
-        return _lex(text, jsx=jsx, ts=typescript is not False)
+        return _lex(text, jsx=jsx, ts=typescript is not False, module=module, fresh=fresh, doubts=doubts)
     except Exception:
         return [Token("invalid", text, 0, 1, 0, 1 + sum(1 for _ in _NL.finditer(text)))]
 
@@ -684,9 +765,19 @@ def walk(node):
         pending.extend(reversed(children(current)))
 
 
-_ESC = re.compile(r"\\(u(?:\{[\da-fA-F]+\}|[\da-fA-F]{4})|x[\da-fA-F]{2}|[0-7]{1,3}|\r\n|.)", re.S)
+_ENTITY = re.compile(r"&(#[0-9]{1,9}|#[xX][0-9a-fA-F]{1,8}|[a-zA-Z][a-zA-Z0-9]{0,9});")
+_ESC = re.compile(r"\\(u(?:\{[\da-fA-F]+\}|[\da-fA-F]{4})|x[\da-fA-F]{2}|[0-3][0-7]{0,2}|[4-7][0-7]?|\r\n|.)", re.S)
 _SIMPLE = {"b": "\b", "t": "\t", "n": "\n", "r": "\r", "v": "\v", "f": "\f",
            "\r\n": "", "\n": "", "\r": "", "\u2028": "", "\u2029": ""}
+
+
+def _entity(m):
+    """&quot; or &#34; in an element"""
+    said = m[1]
+    if said[0] != "#":
+        return chr(name2codepoint[said]) if said in name2codepoint else "'" if said == "apos" else m[0]
+    number = int(said[2:], 16) if said[1] in "xX" else int(said[1:])
+    return chr(number) if number <= 0x10ffff else m[0]
 
 
 def _decode(raw):
@@ -728,6 +819,7 @@ _INVALID_EXPR = set("""if else throw return break continue debugger with for swi
 default do while try catch finally export var const extends in instanceof""".split())
 _MODS = {"public", "private", "protected", "override", "readonly", "abstract",
          "declare", "static", "accessor", "async", "get", "set"}
+_TYPE_WORDS = _WORDS | {"string", "number", "template_head", "template_no_substitution"}
 _TYPE_PREFIX = {"keyof", "readonly", "infer", "unique", "typeof", "asserts", "abstract", "new"}
 _ANGLE_STOP = {"", ";", ")", "]", "}", "/>", "</", "&&", "||", "==", "===", "!=", "!==",
                "*", "/", "%", "++", "--", "+", "**", "??", "?.", "!"}
@@ -767,17 +859,21 @@ def _pattern(target):
 
 
 class _Parser:
-    def __init__(self, text, typescript, jsx):
+    def __init__(self, text, typescript, jsx, module=None, fresh=()):
         self.s = text
         # A switch can use three helper frames per level. A type scan at
         # the innermost level can then use one more bounded stack.
         self.limit = min(_LIMIT, max(1, (sys.getrecursionlimit() - 232) // 4))
         self.stopped = 0        # times the depth limit cut something short (see parse)
         self.ran_off = 0        # statements given up because the text ended inside them (see parse)
+        self.bad = []           # where a statement was given up for any reason
         self.ts = typescript is not False
         self.auto = typescript is None
         self.jsx = jsx
-        self.t = _lex(text, False, jsx, self.ts)
+        self.only_jsx = jsx is True
+        self.module = module
+        self.doubts = set()
+        self.t = _lex(text, False, jsx, self.ts, module, fresh, self.doubts)
         if jsx is None and ("</" in text or "/>" in text):
             # Only a genuine, paired opening tag selects JSX in automatic
             # mode. Strings, comparisons and regular expressions don't.
@@ -786,8 +882,10 @@ class _Parser:
         self.i = 0
         self.angles = {}
         self.arrow_returns = {}
+        self.followed = {}
+        self.last_arrow = -1    # the last (a) => of the type that was scanned
         self.in_async = False
-        self.await_name = False
+        self.await_name = module is False
         self.generator = False
         self.top = True
 
@@ -847,7 +945,7 @@ class _Parser:
             value = raw
             if len(raw) < 100 and not raw.endswith("n"):
                 try:
-                    value = int(raw, 0)
+                    value = int(raw, 8 if _OCTAL.fullmatch(raw) else 0)
                 except ValueError:
                     try:
                         x = float(raw)
@@ -908,7 +1006,9 @@ class _Parser:
             if tok.text == ";" and p >= consumed:
                 break
         self.i = p
-        return self.node("Unknown", t[start], reason=reason)
+        node = self.node("Unknown", t[start], reason=reason)
+        self.bad.append((node.start, node.end))
+        return node
 
     def angles_end(self, start):
         """Memoise every opener in the attempted scan, including failures.
@@ -957,7 +1057,7 @@ class _Parser:
         if end < 0 or end == i + 2:
             return -1
         nxt = self.t[end]
-        if (nxt.text != "(" and nxt.kind not in _TEMPLATE_START
+        if (nxt.text != "(" and nxt.kind not in _TEMPLATE_START and (self.auto or nxt.line == self.t[end-1].end_line)
                 and (nxt.text in ("<", ">", "+", "-", "=") or _starts_expression(nxt))):
             return -1
         # A balanced pair alone doesn't make "b - c" in a<b - c>(d)
@@ -998,8 +1098,10 @@ class _Parser:
         if t[p].text in ("|", "&"):
             p += 1
         while True:
-            while t[p].text in _TYPE_PREFIX and (t[p+1].kind in _WORDS or
-                                                  t[p+1].text in ("(", "{", "[", "<")):
+            inferred = False
+            while t[p].text in _TYPE_PREFIX and (t[p+1].kind in _TYPE_WORDS or
+                                                  t[p+1].text in ("(", "{", "[", "<", "-")):
+                inferred = t[p].text == "infer"
                 p += 1
             if t[p].text == "<":
                 p = self.angles_end(p)
@@ -1009,8 +1111,11 @@ class _Parser:
                 p += 1
             tok = t[p]
             if tok.text in ("(", "{", "[") or tok.kind == "template_head":
+                begin = p + 1
                 p = self.group_end(p)
-                if tok.text == "(" and t[p].text == "=>" and t[p].line == t[p-1].end_line:
+                if tok.text == "(" and t[p].text == "=>" and self.holds_parameters(begin):
+                    if t[p-2] is not tok:
+                        self.last_arrow = p
                     return self.type_end(p+1, d+1)
             elif tok.kind in _WORDS or tok.kind in ("number", "string", "template_no_substitution"):
                 p += 1
@@ -1024,10 +1129,13 @@ class _Parser:
                     p += 2
                 elif s == "[" and t[p].line == t[p-1].end_line:
                     p = self.group_end(p)
-                elif s == "<" and t[p].line == t[p-1].end_line and self.angles_end(p) > 0:
+                elif (s == "<" and t[p].line == t[p-1].end_line and (t[p-1].kind in _WORDS or tok.text == "import")
+                      and self.angles_end(p) > 0):
                     p = self.angles_end(p)
                 else:
                     break
+            if inferred and not conditional and t[p].text == "extends" and t[p].line == t[p-1].end_line:
+                p = self.type_end(p+1, d+1, False)      # A extends infer B extends C ? ...: that is what B has to be
             if t[p].text not in ("|", "&"):
                 break
             p += 1
@@ -1043,6 +1151,17 @@ class _Parser:
             return self.type_end(p+1, d+1)
         return p
 
+    def holds_parameters(self, p):
+        """(a, b) => c, but not ((a)) => c: does a parameter begin here?"""
+        t = self.t
+        while t[p].text in _MODS and t[p+1].kind in _WORDS:
+            p += 1
+        if t[p].text in (")", "..."):
+            return True
+        if t[p].text not in ("[", "{") and t[p].kind not in _WORDS:
+            return False
+        return t[t[p].pair + 1 if t[p].text in ("[", "{") else p + 1].text in (":", ",", "?", "=", ")")
+
     def annotation(self):
         if self.ts and self.eat(":"):
             return self.type_node(self.type_end(self.i))
@@ -1054,7 +1173,7 @@ class _Parser:
         if t[i].text == "<":
             if not self.ts or t[i].pair >= 0:
                 return False
-            if self.jsx:
+            if self.only_jsx:
                 # This check also applies after 'async', where the lexer
                 # otherwise sees a possible generic call, and to incomplete
                 # elements with no paired closing tag.
@@ -1071,27 +1190,30 @@ class _Parser:
                 return False
             i = end + 1
             if self.ts and t[i].text == ":":
-                if consequent:
-                    # In 'q ? (x) : y => z' the colon belongs to the
-                    # conditional. Empty, rest or typed parameters can't
-                    # instead form a parenthesised expression.
-                    pattern = t[param]
-                    after = pattern.pair + 1 if pattern.pair >= 0 else param + 1
-                    if (pattern.text not in (")", "...") and t[after].text != ":"
-                            and not (t[after].text == "?" and t[after+1].text in (":", ",", ")"))):
-                        return False
+                pattern = t[param]
+                after = pattern.pair + 1 if pattern.pair >= 0 else param + 1
+                if (pattern.text not in (")", "...", "@") and t[after].text != ":"
+                        and not (t[after].text == "?" and t[after+1].text in (":", ",", ")"))
+                        # In 'q ? (x) : y => z' the colon belongs to the
+                        # conditional, unless another one follows. Empty, rest or
+                        # typed parameters can't instead form a parenthesised
+                        # expression.
+                        and (consequent and not self.is_followed(param - 1) or t[after].text not in (",", ")", "=")
+                             or pattern.kind not in _WORDS and pattern.text not in ("{", "["))):
+                    return False
                 colon = i
                 start = i + 1
+                self.last_arrow = -1
                 try:
                     i = self.type_end(start)
                 except _Syntax:
                     i = -1
                 if i < 0 or t[i].text != "=>":
                     # A parenthesised return type can itself look like the
-                    # start of a function type. Try just the balanced group.
-                    if t[start].text != "(" or t[start].pair < 0:
+                    # start of a function type: (a): b is (c | d) => e
+                    if self.last_arrow < 0:
                         return False
-                    i = t[start].pair + 1
+                    i = self.last_arrow
                 if t[i].text == "=>":
                     self.arrow_returns[colon] = i
         elif t[i].kind in _WORDS:
@@ -1100,7 +1222,24 @@ class _Parser:
             return False
         return t[i].text == "=>" and t[i].line == t[i-1].end_line
 
-    def arrow(self, d, async_, no_in):
+    def is_followed(self, at):
+        """q ? (x): y => z : w. Does a ':' stand behind the function that begins there?"""
+        if at not in self.followed:
+            self.followed[at] = True            # (as long as it is tried)
+            before, bad, ran_off, stopped = self.i, len(self.bad), self.ran_off, self.stopped
+            modes = self.in_async, self.generator, self.top, self.await_name
+            self.i = at
+            try:
+                self.expr(self.limit // 2, 2, consequent=True)
+                self.followed[at] = self.peek() == ":"
+            except _Syntax:
+                self.followed[at] = False
+            self.i, self.ran_off, self.stopped = before, ran_off, stopped
+            del self.bad[bad:]
+            self.in_async, self.generator, self.top, self.await_name = modes
+        return self.followed[at]
+
+    def arrow(self, d, async_, no_in, consequent=False):
         first = self.t[self.i]
         if async_:
             self.i += 1
@@ -1118,7 +1257,7 @@ class _Parser:
         self.in_async, self.generator, self.top = async_, False, False
         try:
             body = (self.block(d+1) if self.peek() == "{"
-                    else self.expr(d+1, 2, no_in))
+                    else self.expr(d+1, 2, no_in, consequent))
         finally:
             self.in_async, self.generator, self.top = old
         return self.node("ArrowFunctionExpression", first, async_=async_, type_parameters=tp,
@@ -1140,9 +1279,13 @@ class _Parser:
         v = first.text
         if minimum <= 2 and (first.kind in _WORDS or v in ("(", "<")):
             if v == "async" and not self.brk(1) and self.arrow_at(self.i+1, consequent):
-                left = self.arrow(d, True, no_in)
+                left = self.arrow(d, True, no_in, consequent)
+                if self.peek() != ",":
+                    return left
             elif ((v in ("(", "<") or t[self.i+1].text == "=>") and self.arrow_at(self.i, consequent)):
-                left = self.arrow(d, False, no_in)
+                left = self.arrow(d, False, no_in, consequent)
+                if self.peek() != ",":
+                    return left
             elif v == "yield" and self.generator:
                 self.i += 1
                 arg = None
@@ -1165,7 +1308,9 @@ class _Parser:
                                  first, operator=v, prefix=True, argument=arg)
             elif v == "await" and (self.in_async or
                                    (self.top and not self.await_name and _starts_expression(t[self.i+1])
-                                    and self.peek(1) not in ("++", "--", "+", "-"))):
+                                    and (self.module or self.peek(1) not in ("++", "--", "+", "-")))):
+                if self.module is None and not self.in_async and self.brk(1):
+                    self.doubts.add("await")        # (or a name, and another statement)
                 self.i += 1
                 left = self.node("AwaitExpression", first, argument=self.expr(d+1, 15, no_in))
             elif v == "<" and first.pair < 0 and self.ts and self.jsx is not True:
@@ -1187,7 +1332,7 @@ class _Parser:
             if op in ("<", ">") and t[self.i+1].start == tok.end and t[self.i+1].text in (op, "="):
                 op = _PUNCT.match(self.s, tok.start)[0]
             prec = _PREC.get(op, 0)
-            if prec < minimum or (no_in and op == "in"):
+            if prec < minimum or (no_in and op == "in") or op == "<" and tok.pair >= 0:     # (an element: another statement)
                 return left
             if op in ("as", "satisfies"):
                 if not self.ts or self.brk():
@@ -1297,7 +1442,7 @@ class _Parser:
                                  computed=True, optional=optional)
                 continue
             tp = None
-            if self.ts and op == "<" and not constructor:
+            if self.ts and op == "<" and t[self.i].pair < 0 and not constructor:
                 end = self.type_args_end(self.i)
                 if end < 0:
                     if optional:
@@ -1418,7 +1563,7 @@ class _Parser:
                 elif tok.kind == "string":
                     # Backslashes in quoted JSX attributes are literal.
                     self.i += 1
-                    value = Node("Literal", tok, tok, raw=tok.text, value=tok.text[1:-1])
+                    value = Node("Literal", tok, tok, raw=tok.text, value=_ENTITY.sub(_entity, tok.text[1:-1]))
                 else:
                     raise _Syntax("expected JSX attribute value")
             attrs.append(self.node("JSXAttribute", start, name=key, value=value))
@@ -1509,7 +1654,7 @@ class _Parser:
             if signature:
                 body = None
             elif self.ts and self.peek() != "{" and (ret or kind == "FunctionDeclaration" or mods
-                                                       or self.peek() in (";", "}")):
+                                                       or self.peek() in (";", "}") or self.brk()):
                 body = None
                 self.semi()
             else:
@@ -1803,7 +1948,12 @@ class _Parser:
             if self.t[self.i].kind in _WORDS:
                 local = self.ident()
                 if self.ts and self.eat("="):
-                    target = self.expr(d+1, 2)
+                    target = self.ident()           # a.b.c or require('a'): what the next line begins with is no part of it
+                    while self.eat("."):
+                        target = self.node("MemberExpression", target, object=target, property=self.ident(True), computed=False, optional=False)
+                    if self.peek() == "(" and target.kind == "Identifier" and target.name == "require":
+                        target = self.node("CallExpression", target, callee=target, type_arguments=None, arguments=self.arguments(d+1),
+                                           optional=False)
                     self.semi()
                     return self.node("ImportEqualsDeclaration", first, type_only=type_only,
                                      id=local, expression=target)
@@ -1967,11 +2117,19 @@ class _Parser:
             self.i += 1
             return self.node("EmptyStatement", first)
         if v == "if":
-            self.i += 1
-            test = self.condition(d)
-            yes = self.statement(d+1)
-            no = self.statement(d+1) if self.eat("else") else None
-            return self.node("IfStatement", first, test=test, consequent=yes, alternate=no)
+            ways = []
+            no = None
+            while True:             # (a program can have thousands of `else if` in a row)
+                begun = self.take()
+                ways.append((begun, self.condition(d), self.statement(d+1)))
+                if not self.eat("else"):
+                    break
+                if self.peek() != "if":
+                    no = self.statement(d+1)
+                    break
+            for begun, test, yes in reversed(ways):
+                no = self.node("IfStatement", begun, test=test, consequent=yes, alternate=no)
+            return no
         if v == "for":
             return self.loop(d)
         if v in ("while", "with"):
@@ -2053,20 +2211,29 @@ class _Parser:
             fields["deep"] = self.stopped
         if self.ran_off or self.t[-1].kind == "eof_jsx":
             fields["ran_off"] = self.ran_off + (self.t[-1].kind == "eof_jsx")
+        if self.bad:
+            fields["given_up"] = len(self.bad)
+            fields["bad"] = min(self.bad)
+        if self.doubts:
+            fields["doubts"] = frozenset(self.doubts)
         return Node("Program", start, self.t[-1], fields)
 
 
-def parse(text, typescript=None, jsx=None):
+def parse(text, typescript=None, jsx=None, module=None, fresh=()):
     """Parse source as data. None permits detection of syntax extensions.
+
+    A few signs can be read in two ways (see _lex). The Program then has a `doubts` field, and a caller that must
+    not miss anything reads it in the other `ways` too.
 
     Nesting deeper than the parser's limit is not read: the innermost part is kept as an Unknown node (or the
     statement around it is given up), and the Program then has a `deep` field, the number of places cut short,
     so that a caller that must not read a file in part can refuse it. The limit follows the recursion limit in
     force when the parser is made (see _LIMIT). In the same way a `ran_off` field counts the statements given up
     because the text ended inside them (an element, a call or a block never closed: what follows it, to the end
-    of the file, was read as part of it)."""
+    of the file, was read as part of it), and a `given_up` field all that could not be read; `bad` is the place of
+    the first of these."""
     try:
-        return _Parser(text, typescript, jsx).program()
+        return _Parser(text, typescript, jsx, module, fresh).program()
     except RecursionError:
         # the caller's own frames left less room than the limit assumes: cut short, as at the limit
         first = Token("", "", 0, 1, 0, 1)

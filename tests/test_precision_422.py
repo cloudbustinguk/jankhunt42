@@ -46,7 +46,7 @@ class CredentialRoles(unittest.TestCase):
         self.assertIn("as authentication material", f.message)
 
     def test_material_has_an_independent_match(self):
-        token = "ghp_" + self.value * 3
+        token = "ghp" + "_" + self.value + "a9Zk7Qw2Lx4Vb8Nm1Rt6Yc3H"
         f, = scan("JH101", 'const uiLabels = {password: "%s"}' % token, "ui.js")
         self.assertEqual(f.severity, "critical")
         self.assertNotIn(token, f.evidence)

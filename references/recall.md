@@ -78,16 +78,16 @@ Before the fixes, 205 of 479 flawed files and 6 of 194 safe files were reported.
 | rule | Python | JS | TS | Java | Kotlin | C# | Go | PHP | Ruby | Rust | Swift | Dart | C | C++ | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `JH101` | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 4/5 | 3/5 | 5/5 | 4/5 | 5/5 | 4/5 | 4/5 | 4/5 | 61/70 |
-| `JH102` | 5/5 | 4/5 | 2/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 16/24 |
+| `JH102` | 5/5 | 4/5 | 3/5 | – | – | – | – | 3/4 | 2/5 | – | – | – | – | – | 17/24 |
 | `JH103` | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 0/5 | 5/5 | 5/5 | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 | 47/70 |
-| `JH104` | 4/5 | 5/5 | 2/5 | 2/5 | 1/5 | 3/5 | 3/5 | 1/5 | 4/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 30/70 |
+| `JH104` | 5/5 | 5/5 | 2/5 | 2/5 | 1/5 | 3/5 | 3/5 | 1/5 | 4/5 | 0/5 | 1/5 | 2/5 | 0/5 | 2/5 | 31/70 |
 | `JH105` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 68/70 |
 | `JH106` | 4/5 | 2/4 | 1/4 | 3/5 | 2/5 | 2/5 | – | 4/5 (1 safe) | 2/5 | – | – | – | – | – | 20/38 |
 | `JH107` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/5 | 5/5 | 5/5 | 4/5 | 4/5 | 4/5 | 5/5 | 5/5 | 66/70 |
 | `JH115` | 4/5 | 4/5 | 4/5 | 2/5 | 3/5 | 4/5 | 3/5 | 1/4 | 4/5 | 4/5 | 4/5 | 3/5 | 1/3 | 2/5 | 43/67 |
-| all | 36/40 | 34/39 | 28/39 | 26/35 | 26/35 | 27/35 | 19/30 | 27/38 | 32/40 | 17/30 | 19/30 | 18/30 | 19/28 | 23/30 | 351/479 |
+| all | 37/40 | 34/39 | 29/39 | 26/35 | 26/35 | 27/35 | 19/30 | 27/38 | 32/40 | 17/30 | 19/30 | 18/30 | 19/28 | 23/30 | 353/479 |
 
-Flawed files reported: 351 of 479. Safe files reported anyway: 1 of 194.
+Flawed files reported: 353 of 479. Safe files reported anyway: 1 of 194.
 <!-- end of recall table -->
 
 ## The rest of the core
@@ -409,7 +409,7 @@ public API, is no longer reported as rerouting the agent.
 - **Reported is not right.** A flawed file counts as reported whatever line the finding is on, and a minor
   finding counts. Precision is measured apart, on real code.
 - **Hosts.** The `JH101` files use hosts under `corp.internal`: a URL on a documentation domain such as
-  `example.com` is taken as an example by design and not reported.
+  `example.com` was taken as an example and not reported up to 4.24.1. Since 4.24.2 the host excuses nothing.
 - **Library versions.** A few flawed files are only flawed in older versions of their library (SnakeYAML before
   2.0, Psych before 4, PyJWT 1, js-yaml 3, bson before 5, jjwt before 0.12, jsonwebtoken 7 in Rust).
 - **Two TypeScript files** in the first set were moved out of a `build` folder, which a scan leaves out as build
