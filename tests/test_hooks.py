@@ -373,7 +373,15 @@ class NothingPassesInSilence(Session):
         for text in [SECRET] + ["x = %d\n" % n for n in range(24)]:                       # 4.24.0 looked at the last twenty
             Path(self.r, "k.py").write_text(text)
             self.git("add", "-A"); self.git("commit", "-qm", "one more")
-        self.blocked("stays in the history")
+        decision, err = self.stop()
+        if "decision" not in decision:          # a slow machine has the oldest left over when the time is up: that is said, and the next checks go on with them
+            self.assertIn("not checked one by one for secrets", decision.get("systemMessage", ""), err)
+            for _ in range(24):
+                decision, err = self.stop()
+                if "decision" in decision:
+                    break
+        self.assertEqual(decision.get("decision"), "block", (decision, err))
+        self.assertIn("stays in the history", decision["reason"])
 
     def test_a_finding_the_agent_explained_hides_no_secret_in_the_history(self):
         self.start()
