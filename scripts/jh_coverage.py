@@ -20,6 +20,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from xml.parsers import expat
 
@@ -500,7 +501,7 @@ def gate(coverage: Dict[str, Any], minimum: float) -> Tuple[str, str]:
         return "nothing measured", ("--min-new-coverage %s measured nothing: no added line in a file the coverage "
                                     "reports name is listed as executable" % _number(minimum))
     text = "%d of %d executable added lines ran (%s%%)" % (covered, executable, share_text(covered, executable))
-    if covered * 100 >= minimum * executable:
+    if covered * 100 >= Fraction(str(minimum)) * executable:       # (64.4 is no exact float: 161 of 250 would fall short of it)
         return "pass", "--min-new-coverage %s: %s" % (_number(minimum), text)
     worst = _worst(coverage["files"])
     named = ["%s (%d of %d; not run: %s)" % (f["path"], f["covered"], f["executable"], _cut_ranges(f["uncovered"]))

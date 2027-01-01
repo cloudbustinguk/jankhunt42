@@ -130,8 +130,8 @@ The check run starts as in progress when the review starts and ends with one of 
 
 | Conclusion | When |
 |:--|:--|
-| success | the gate passed: no finding at or above `fail_on` on the added lines, in the rules that ran |
-| failure | the gate failed; the title names what failed it, such as `Gate failed: 2 critical, 1 major on changed lines` |
+| success | the gate passed: no finding at or above `fail_on` on the added lines, in the rules that ran, and every changed file that was checked was read in full |
+| failure | the gate failed; the title names what failed it, such as `Gate failed: 2 critical, 1 major on changed lines`, or a file that could not be read in full |
 | neutral | the review could not run (over a size limit, too little disk space, a fetch failed, a timeout, a broken report); the summary gives the reason, and the gate has no result |
 
 Its summary follows the comment's layout. GitHub caps a summary at 65,535 characters; past that the findings table
@@ -306,5 +306,6 @@ What it does not protect against:
   behind a push, and a pull request's own commits may add more. The fetch is stopped after `fetch_timeout`, but
   nothing caps the bytes downloaded before then.
 - The review reads only what it has rules for, and runs nothing, so it cannot show that a change works or holds no
-  fault. A passed gate means only that no finding at or above `fail_on` was reported on the added lines.
+  fault. A passed gate means only that no finding at or above `fail_on` was reported on the added lines, and that no
+  check stopped on a changed file.
 - Anyone who can read the App's folder can act as the App. Keep it on a machine and an account you control.
