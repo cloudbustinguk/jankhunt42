@@ -1,7 +1,7 @@
 """JH101: a credential given as the fallback of an environment read is a literal in the source, used wherever the
 variable is not set. A line that reads the environment is otherwise skipped (os.environ, getenv, process.env, ENV[...],
 ${...}); on such a line the fallback alone is read, so the read itself, a comment beside it and the variable's name are
-not. A placeholder word anywhere on the line still keeps it quiet.
+not. A placeholder word keeps it quiet only as a part of the fallback itself.
 
 Every token below is invented and assembled at run time, so this file holds none of them whole."""
 import json
@@ -19,6 +19,7 @@ DSN = "postgres://app:" + DSN_PASSWORD + "@db.internal:5432/app"
 
 FOUND = {
     "settings.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "%s")\n' % STRIPE,
+    "called_example.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "%s")  # example\n' % STRIPE,       # (the word excuses nothing)
     "config/github.py": 'TOKEN = os.getenv("GH_TOKEN", default="%s")\n' % GITHUB,
     "boot.py": 'os.environ.setdefault("GH_TOKEN", "%s")\n' % GITHUB,
     "keys.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY") or "%s"\n' % STRIPE,
@@ -35,7 +36,7 @@ FOUND = {
 }
 EXPECTED = {("settings.py", 1), ("config/github.py", 1), ("boot.py", 1), ("keys.py", 1), ("db.py", 1),
             ("server/pay.js", 1), ("server/gh.ts", 1), ("server/env.js", 1), ("web/pay.php", 2),
-            ("lib/github.rb", 1), ("src/Github.cs", 1), ("cmd/pay.go", 3), ("src/Pay.java", 1), ("deploy.sh", 1)}
+            ("lib/github.rb", 1), ("called_example.py", 1), ("src/Github.cs", 1), ("cmd/pay.go", 3), ("src/Pay.java", 1), ("deploy.sh", 1)}
 
 # a fallback in commented-out code: still in the repository, but it does not run
 COMMENTED = {
@@ -43,11 +44,10 @@ COMMENTED = {
     "old/pay.js": '// const key = process.env.STRIPE_KEY || "%s";\n' % STRIPE,
 }
 
-# reads of the environment with no credential as their fallback, or with a placeholder word on the line
+# reads of the environment with no credential as their fallback, or with a placeholder as it
 QUIET = {
     "quiet/placeholder.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "your-stripe-key")\n',
     "quiet/changeme.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "sk_live_changeme")\n',
-    "quiet/example.py": 'STRIPE_KEY = os.environ.get("STRIPE_KEY", "%s")  # example\n' % STRIPE,
     "quiet/local_db.py": 'URL = os.environ.get("DATABASE_URL", "postgres://postgres:postgres@localhost/app")\n',
     "quiet/empty.js": 'const key = process.env.STRIPE_KEY || "";\n',
     "quiet/compose.yml": "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}\n",

@@ -16,6 +16,7 @@ import jh_core
 import jh_jsparse
 import jh_layout
 import jh_rules
+import jh_values
 
 RNG = "Math.random().toString(36)"
 KEY = "k3Jx9QpLw2" + "mZ7Rt"
@@ -290,7 +291,6 @@ def findings(name, text, rule):
     return [f for f in jh_rules.scan_sources(sources).findings if f.rule == rule]
 
 
-@mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)          # what is found; test_named_only.py: what is reported
 class WhatTheSecondReadingAdds(unittest.TestCase):
 
     def both(self, rule, seen, not_seen):
@@ -355,11 +355,23 @@ class WhatTheSecondReadingAdds(unittest.TestCase):
     def test_a_secret_in_the_code(self):
         self.both("JH101", WRITTEN_SECRETS, NO_WRITTEN_SECRETS)
 
+    def test_the_names_of_a_module_are_enough_by_themselves(self):
+        """A file whose values cannot all be worked out still has its imports read"""
+        nothing = jh_values.Found([], [], True)
+        for text in ("const { exec: run } = require('child_process');\nrun(`ls ${d}`);\n", "import { exec as run } from 'child_process';\nrun(`ls ${d}`);\n",
+                     "const cp = require('child_process');\ncp.execSync(`ls ${d}`);\n", "this.cp = require('child_process');\nthis.cp.exec(`ls ${d}`);\n"):
+            with self.subTest(text=text), mock.patch.object(jh_values, "in_script", return_value=nothing):
+                self.assertEqual([f.line for f in findings("a.js", text, "JH103")], [2])
+
     def test_a_secret_in_a_remark_is_told_once_and_where_it_stands(self):
         for name, text, line in (
                 ("a.ts", "export default f({\n  title: 'x',\n  // search: {\n  //   apiKey: '%s',\n  // },\n  lang: 'en',\n})\n" % KEY, 4),
                 ("a.py", "a = dict(\n    b=1,\n    # password = \"%s\"\n    c=2,\n)\n" % KEY, 3),
-                ("a.js", "f({\n  a: 1, // apiKey: '%s',\n  b: 2 })\n" % KEY, 2)):
+                ("a.js", "f({\n  a: 1, // apiKey: '%s',\n  b: 2 })\n" % KEY, 2),
+                # the name and its value on two lines of one remark: only the statement as a whole shows it, and it is told where the remark begins
+                ("a.js", "f({\n  title: 1,\n  /* apiKey:\n     '%s', */\n  lang: 2,\n});\n" % KEY, 3),
+                ("a.cs", "class A { object o = F({\n  title: 1,\n  /* apiKey:\n     \"%s\", */\n  lang: 2,\n}); }\n" % KEY, 3),
+                ("a.php", "<?php\n$o = f({\n  title: 1,\n  /* apiKey:\n     '%s', */\n  lang: 2,\n});\n" % KEY, 4)):
             with self.subTest(name=name):
                 self.assertEqual([f.line for f in findings(name, text, "JH101")], [line])
 
@@ -509,7 +521,6 @@ SCRIPTS = (
 )
 
 
-@mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)          # what is found; test_named_only.py: what is reported
 class TheLayoutOfAProgramIsAProgram(unittest.TestCase):
 
     def test_python(self):
@@ -559,7 +570,6 @@ class TheLayoutOfAProgramIsAProgram(unittest.TestCase):
                 self.assertEqual(len(findings("a.rb", bare, "JH102")), len(findings("a.rb", full, "JH102")))
 
 
-@mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)          # what is found; test_named_only.py: what is reported
 class ThePlaceIsTheCallsOwn(unittest.TestCase):
 
     def test_in_a_list_and_in_a_long_text(self):

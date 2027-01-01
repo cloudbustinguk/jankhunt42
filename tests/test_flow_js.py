@@ -1189,7 +1189,7 @@ class Bounds(unittest.TestCase):
         ("a long chain of calls", lambda n: "x = y" + ".then(f)" * n + ";\n" + Bounds.CALL + ";", 400, None),
         ("a long chain of &&", lambda n: "if (a" + " && b" * n + ") { " + Bounds.CALL + "; }", 3000, None),
         ("else if after else if", lambda n: "if (a) { x(); }" + " else if (b) { y(); }" * n + " else { "
-         + Bounds.CALL + "; }", 400, 1000),
+         + Bounds.CALL + "; }", 3000, None),                 # (the parser reads it as a row of branches, not as one in another)
         ("functions handed to calls", lambda n: "a(() => {\n" * n + Bounds.CALL + ";\n" + "});\n" * n, 100, 200),
         ("promises inside promises", lambda n: "p" + "".join(".then((v) => {\n return q" for _ in range(n))
          + ".x(" + Bounds.CALL + ")" + "})" * n + ";", 100, 200),
@@ -1245,6 +1245,9 @@ class Bounds(unittest.TestCase):
             t0 = time.process_time()
             r = analyse_js(src, "x.jsx")
             self.assertLess(time.process_time() - t0, 20.0, opener)
+            if opener.startswith("else"):
+                self.assertTrue(r.analysed, r.reason)               # (a row of branches has no depth)
+                continue
             self.assertFalse(r.analysed, opener)
             self.assertTrue(r.reason.startswith("over a limit"), (opener, r.reason))
             self.assertNotIn("recursion", r.reason, opener)

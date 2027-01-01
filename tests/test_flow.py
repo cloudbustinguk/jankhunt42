@@ -3886,13 +3886,15 @@ class Command(unittest.TestCase):
     def test_the_scanner_does_not_import_it(self):
         # but for jh_flowwire.py, the one module that puts the reading to use for the scan, and which the scan
         # loads only when it meets a file to ask about (tests/test_flow_wiring.py). The reader of JavaScript and TypeScript
-        # is shared: jh_allcode.py asks it which characters are code
+        # is shared: the second reading goes by its tree
+        shared = {"jh_allcode.py", "jh_run.py", "jh_runphp.py", "jh_runruby.py", "jh_values.py", "jh_versions.py", "jh_wordparse.py",
+                  "jh_words.py"}
         for name in sorted(os.listdir(SCRIPTS)):
             if name in self.PARTS or name == "jh_flowwire.py" or not (name.endswith(".py") or name == "jankhunt42"):
                 continue
             with open(os.path.join(SCRIPTS, name), encoding="utf-8") as fh:
                 named = set(re.findall(r"\bjh_(?:flow|flowcore|pylower|ir|jslower|jsparse|cslower|csparse)\b", fh.read()))
-                self.assertEqual(named, {"jh_jsparse"} if name == "jh_allcode.py" else set(), name)
+                self.assertEqual(named, {"jh_jsparse"} if name in shared else set(), name)
 
     def imports(self, name):
         import ast
@@ -3914,7 +3916,7 @@ class Command(unittest.TestCase):
         self.assertEqual(self.imports("jh_cslower.py"),
                          {"bisect", "gzip", "os", "re", "sys", "threading", "jh_ir", "jh_csparse"})
         self.assertEqual(self.imports("jh_jsparse.py"),
-                         {"argparse", "collections", "json", "re", "sys", "unicodedata"})
+                         {"argparse", "collections", "html.entities", "json", "re", "sys", "unicodedata"})
         self.assertEqual(self.imports("jh_pylower.py"), {"ast", "io", "tokenize", "warnings", "jh_ir"})
         self.assertEqual(self.imports("jh_ir.py") - {"__future__", "json", "typing"}, set())
 

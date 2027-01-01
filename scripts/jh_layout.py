@@ -17,29 +17,37 @@ and knows for every character where it stands in the file. The rules read that a
 find there is reported at its place in the file.
 
 It also writes the names the rules ask for in full (`import os as o; o.system(x)`, `e = eval; e(x)`, `cp["exec"](x)`,
-`(0, eval)(x)`, `getattr(os, "system")(x)`) and a value under a secret's name without what is wrapped around it.
+`(0, eval)(x)`, `getattr(os, "system")(x)`) and a value under a secret's name without what is wrapped around it. What a name,
+a key or a command is put together from while the program runs ("ev" + "al", a list, a table, an argument, base64) is worked
+out before that, once for the whole file, by jh_values: Python, JavaScript and TypeScript, the scripts of Vue and Svelte,
+shell scripts wherever they stand, PHP and Ruby. In the other languages nothing is put together, not even two texts side by side.
 
-What it does not undo: a name put together while the program runs ("ev" + "al") or handed on in another way than by a plain
-assignment (a list, a table, an argument), and a bracket over several lines that holds more than LIMIT characters."""
+What it does not undo: what is only known when the program runs (a reply, a file, a setting), and a bracket over several
+lines that holds more than LIMIT characters."""
 
 from __future__ import annotations
 
 import ast
 import bisect
+import functools
+import itertools
 import keyword
 import math
 import re
 import unicodedata
 import warnings
 from dataclasses import replace
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, Iterator, List, Optional, Sequence, Set, Tuple
 
 from jh_allcode import _joined as _either, with_all_code
 from jh_core import SourceFile, _regex_literal_end, detect_kinds, sanitize
+from jh_looks import A_DOLLAR, command_in, commands_in, documents_in, keys_in, looks, may_hold_commands, says_already, stands_in
 from jh_plaintoml import plain_toml
 from jh_plainyaml import Line, plain_yaml
 
 LIMIT = 2000                                    # characters in a bracket, or in a line made of several, that are put on one line
+_LONG = 200                                     # characters: a text of which a copy is not written out again, where there are too many of them
+MOST_SAID = 1_000_000                           # characters of all the texts that are written out as what they come to, in one file
 Edit = Tuple[int, int, str, str]                # from, to, and what takes its place: in the code view, in the other views
 
 _JS = ("js", "ts", "vue", "svelte")
@@ -48,7 +56,7 @@ _IN_PATTERN_RE = re.compile(r"[()\[\]{};]")
 _BRACES = frozenset(_JS + ("csharp", "java", "c", "cpp", "php", "rust", "kotlin", "scala", "dart", "swift", "groovy", "go", "perl",
                            "solidity", "powershell", "ruby", "lua"))
 _COMMANDS = frozenset(("shell", "docker", "yaml", "make"))
-_DATA = frozenset(("json", "hcl"))                  # only the letters of their texts are put right
+_DATA = frozenset(("json", "hcl", "toml"))                  # only the letters of their texts are put right
 LANGS = _BRACES | _COMMANDS | _DATA | {"python"}
 
 # ---------------------------------------------------------------------------
@@ -58,10 +66,14 @@ LANGS = _BRACES | _COMMANDS | _DATA | {"python"}
 # (a backslash that is written as two is passed over: what follows it is no escape)
 _ESCAPE_RE = re.compile(r"\\\\|\\u+(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|\\U([0-9a-fA-F]{8})|\\x([0-9a-fA-F]{2})|"
                         r"\\x\{([0-9a-fA-F]{1,6})\}")
+# an escape that is a blank or the end of a line: the letter it ends with stands before the next word, "\ncurl". (Or a line that goes on: "cu\\\nrl")
+_BLANK_RE = {"\\": re.compile(r"\\\\(\\n|\\r\\n)?|\\([nrtfv]|[xu]\{0*(?:[9a-dA-D]|20)\}|(?:x|u00|U000000)(?:0[9a-dA-D]|20)|0?1[1-5]|0?40)"),
+             "`": re.compile(r"``|`([nrtfv]|u\{0*(?:[9a-dA-D]|20)\})")}
 _NAME_ESCAPES = frozenset(_JS + ("csharp", "java"))                 # languages where a letter of a name can be an escape
 _JOINED_ANYWHERE = {"c": re.compile(r"\\[^\S\n]*\n"), "shell": re.compile(r"\\\r?\n"), "make": re.compile(r"\\\r?\n[^\S\n]*"),
-                    "docker": re.compile(r"\\[^\S\n]*\n(?:[^\S\n]*\n)*"), "yaml": re.compile(r"\\\r?\n[^\S\n]*"),
+                    "docker": re.compile(r"\\[^\S\n]*\n(?:[^\S\n]*\n)*"), **dict.fromkeys(("yaml", "toml"), re.compile(r"\\\r?\n[^\S\n]*")),
                     **dict.fromkeys(("python", "ruby") + _JS, re.compile(r"\\\r?\n")), "powershell": re.compile(r"`\r?\n")}
+_HOLD_COMMANDS = frozenset(("python", "ruby", "perl", "lua", "powershell") + _JS)       # the programs in whose texts a rule looks for commands
 _JOINED_ANYWHERE["cpp"] = _JOINED_ANYWHERE["c"]
 _DOCKER_TICK_RE = re.compile(r"`[^\S\n]*\n(?:[^\S\n]*\n)*")         # in a Dockerfile that begins "# escape=`" (Windows)
 _ESCAPE_IS_TICK_RE = re.compile(r"(?:\s*#[^\n]*\n)*?\s*#\s*escape\s*=\s*`", re.I)
@@ -69,15 +81,39 @@ _DATA_COMMENT_RE = re.compile(r"/\*(?:(?!/\*|\*/)[\s\S])*\*/")
 _OTHER_LETTER_RE = re.compile("[^\x00-\x7f]")
 # white space other than space, tab and line feed; a form feed at the start of a line takes the indentation with it
 _ODD_SPACE_RE = re.compile("(?m)(^[ \t\f]*\f)|(?![\u2028\u2029])[^\\S\n\t ]|\ufeff")
+_HERE_TEXT_RE = re.compile(r"<<[-~]?([\"'`]?)(\w+)\1")
+_JOINED_RE, _LINE_ENDS_RE = re.compile(r"(?<!\\)\\+\r?\n"), re.compile(r"(?:(?<!\\)\\+)?\r?\n[ \t]*")
+_OPENS_A_TEXT_RE = re.compile(r"(?:[\"'`]|<<[-~]?[\"'`]?\w+(?:[\"'`)\],.;][)\],.;\w]*)?|%[qQwW]?[(\[{<|]|\[=*\[)\Z")
+_BEFORE_A_COMMAND = 1000                                            # so many letters before a command are asked whether a text begins with it
 _JS_LINE_END_RE = re.compile("[\u2028\u2029]")
 _PHP_CALL_RE = re.compile(r"(?<![\w$>:])([A-Za-z_]\w*)(?=\s*\()")
 _QUOTED_NAME = {**dict.fromkeys(("kotlin", "scala", "swift", "groovy"), re.compile(r"`(?=\w+`)|(?<=\w)`")),
                 "csharp": re.compile(r"(?<![\w\"$@])@(?=[A-Za-z_])"), "rust": re.compile(r"\br#(?=[A-Za-z_])")}
-# cu""rl, \\curl and c\\url are curl, and so are c"ur"l and "curl" where a command begins
+# cu""rl, \\curl and c\\url are curl, and so are c"ur"l and "curl" where a command begins. But not right behind the name in ${a"b"}: to dash and busybox the first quote there
+# says what to do with it, and opens nothing
+_BEHIND_NAME_RE = re.compile(r"\$\{(?:[!#]?\w*|[@*?$-]):?")
 _SHELL_QUOTES_RE = re.compile(r"(?<=\w)(?:''|\"\")(?=\w)|(?<![\\\w])\\(?=[a-z])|(?<=[a-z])\\(?=[a-z])")
 _SHELL_WORD_RE = re.compile(r"(?<=[A-Za-z])(['\"])([A-Za-z]+)\1|(['\"])([A-Za-z]+)\3(?=[A-Za-z])|"
                             r"(?:(?<=[|;&(\n])|(?<=[|;&(\n][^\S\n]))(['\"])([A-Za-z]+)\5(?=[\s;|&)])")
 _TICK_RE = re.compile(r"(?<=\w)`(?=\w)")                            # PowerShell: i`e`x
+
+
+def _in_one_line(kept: str) -> List[Tuple[int, int, str]]:
+    """The commands in a text of the file, or in all of it: from, to, and the command, also where a shell joins several lines to it"""
+    return commands_in(_JOINED_RE.sub(lambda m: " " * len(m.group()), kept) if "\\" in kept else kept)
+
+
+def _over_lines(code: str, kept: str) -> List[Edit]:
+    """A command over several lines of a text in a program stands in one, as the shell has it that gets the text, and what stands in the line before it is not
+    a part of it (echo a, in that line, does not print it)"""
+    edits: List[Edit] = []
+    for x, y, _ in _in_one_line(kept) if "\n" in kept and may_hold_commands(kept) else []:
+        if "\n" in kept[x:y]:
+            edits += [(m.start(), m.end(), " ", " ") for m in _LINE_ENDS_RE.finditer(kept, x, y)]
+            before, at = kept[max(0, x - _BEFORE_A_COMMAND):x].rstrip() or "."[:x // _BEFORE_A_COMMAND], kept.rfind("\n", 0, x)
+            if at >= 0 and before and not _OPENS_A_TEXT_RE.search(before, before.rfind("\n") + 1):
+                edits.append((at, at + 1, "   ", " ; "))
+    return edits
 
 
 def _spelled(text: "_Text", lang: str) -> List[Edit]:
@@ -87,8 +123,17 @@ def _spelled(text: "_Text", lang: str) -> List[Edit]:
     if lang == "docker" and "`" in kept and _ESCAPE_IS_TICK_RE.match(text.raw):
         joined, mark = _DOCKER_TICK_RE, "`"
     if joined is not None and mark in kept:
-        for m in joined.finditer(kept):
+        held = documents_in(text.raw) if lang == "docker" else []   # (in a here-document of a Dockerfile the shell joins the lines, and not the builder)
+        begins = [a for a, _, _ in held]
+        found = joined.finditer(kept) if not held else itertools.chain(*(_JOINED_ANYWHERE["shell"].finditer(kept, a, b) for a, b, _ in held), (
+            m for m in joined.finditer(kept) for n in [bisect.bisect_right(begins, m.start()) - 1] if n < 0 or m.start() >= held[n][1]))
+        for m in found:
             a, b = m.span()
+            before = a
+            while before and kept[before - 1] == mark and lang not in ("c", "cpp"):
+                before -= 1
+            if (a - before) % 2:                                # (two of them are a letter, and the line ends behind it. C joins the lines first of all)
+                continue
             # between two pieces of code it parts them; inside a string, and in the languages that join lines first, it is nothing
             parts = lang in ("python", "ruby", "powershell") and code[a] == kept[a]
             if lang not in _JS or code[a] != kept[a]:
@@ -107,6 +152,13 @@ def _spelled(text: "_Text", lang: str) -> List[Edit]:
                     edits.append((m.start(), m.end(), letter, letter))
             elif letter and letter not in "\"'`\\":
                 edits.append((m.start(), m.end(), " ", letter))
+    if lang in _HOLD_COMMANDS:
+        edits += _over_lines(code, kept)
+    if mark in kept and lang not in _COMMANDS | _DATA:          # "\ncurl ... | sh"
+        for line in re.finditer(r"[^\n]+", kept):
+            blanks = [m for m in _BLANK_RE[mark].finditer(line.group()) if m.lastindex] if mark in line.group() else []
+            if blanks and commands_in(_BLANK_RE[mark].sub(lambda m: "  "[:2 * (m.group()[:2] != "\\\\")] if m.lastindex else m.group(), line.group())) and not commands_in(line.group()):
+                edits += [(line.start() + m.start(), line.start() + m.end(), *(("", "") if m.group()[:2] == "\\\\" else (" ", " "))) for m in blanks if code[line.start() + m.start()] != mark]
     if lang in _DATA:                                           # a comment in the middle of an entry
         return edits + [(m.start(), m.end(), " ", " ") for m in _DATA_COMMENT_RE.finditer(code)]
     if lang not in _COMMANDS:
@@ -125,10 +177,11 @@ def _spelled(text: "_Text", lang: str) -> List[Edit]:
     if lang in _QUOTED_NAME:
         edits += [(m.start(), m.end(), "", "") for m in _QUOTED_NAME[lang].finditer(code)]
     if lang in ("shell", "docker"):
-        edits += [(m.start(), m.end(), "", "") for m in _SHELL_QUOTES_RE.finditer(code)]
+        named = {m.end() for m in _BEHIND_NAME_RE.finditer(kept)} if "${" in kept else set()
+        edits += [(m.start(), m.end(), "", "") for m in _SHELL_QUOTES_RE.finditer(code) if m.start() not in named]
         for m in _SHELL_WORD_RE.finditer(kept):
             word = m.group(2) or m.group(4) or m.group(6)
-            if code[m.start()] == kept[m.start()]:
+            if code[m.start()] == kept[m.start()] and m.start() not in named:
                 edits.append((m.start(), m.end(), word, word))
     if lang == "powershell" and "`" in code:
         edits += [(m.start(), m.end(), "", "") for m in _TICK_RE.finditer(code)]
@@ -156,6 +209,9 @@ _GAP_RE = re.compile(r"\s+")
 _WIDE_RE = re.compile(r"(?<=\S)[^\S\n]{3,}(?=\S)")
 _TOKEN_RE = re.compile(r"[()\[\]{};]|(?<=\S)[^\S\n]*\n\s*(?=\S)")
 _PY_TOKEN_RE = re.compile(r"[()\[\]{};:]|(?<=\S)[^\S\n]*\n\s*(?=\S)")
+# the quotes that open a text, and what closes it
+_PY_QUOTES_RE = re.compile("\"{3}|'{3}|\"|'")
+_PY_CLOSE_RE = {quotes: re.compile(r"\\.|" + quotes + ("" if len(quotes) == 3 else r"|\n"), re.DOTALL) for quotes in ('"' * 3, "'" * 3, '"', "'")}
 _OPENS = {")": "(", "]": "[", "}": "{"}
 _SPACE_RE = re.compile(r"\s+")
 _PY_HEAD_RE = re.compile(r"[^\S\n]*(?:async\s+)?(?:if|elif|else|for|while|with|try|except|finally|def|class|match|case)\b")
@@ -287,6 +343,24 @@ def _without_patterns(code: str) -> str:
     return "\n".join(lines)
 
 
+def _long_texts(kept: str) -> List[Tuple[int, int]]:
+    """The texts of a Python file that go over several lines: from, to"""
+    out: List[Tuple[int, int]] = []
+    open_ended: Set[str] = set()                # quotes that nothing closes: the file is broken, and they are not asked for again
+    m = _PY_QUOTES_RE.search(kept)
+    while m:
+        quotes, last = m.group(), m.end()
+        close = next((c for c in _PY_CLOSE_RE[quotes].finditer(kept, last) if c.group() in (quotes, "\n")), None) if quotes not in open_ended else None
+        if close is not None:
+            last = close.end()
+            if close.group() == quotes and "\n" in kept[m.start():last]:
+                out.append((m.start(), last))
+        else:
+            open_ended.add(quotes)
+        m = _PY_QUOTES_RE.search(kept, last)
+    return out
+
+
 def _statements(code: str, kept: str, lang: str) -> List[Edit]:
     """The line ends inside a statement taken out, and one put between two statements on a line."""
     python = lang == "python"
@@ -362,9 +436,22 @@ def _statements(code: str, kept: str, lang: str) -> List[Edit]:
 
     joined: Set[int] = set()
     begin = 0
+    long_texts = _long_texts(kept) if python else []
     for a, b, inside in ends:
         text = kept[a:b]
-        if not text.isspace():                  # inside a string over several lines, unless the string is the statement
+        if python and not inside:               # a line end inside a text of several lines is no end of the statement, and one behind it is
+            for m in _SPACE_RE.finditer(text):
+                if "\n" not in m.group():
+                    continue
+                i = _nearest(long_texts, a + m.start())
+                if i < 0:
+                    if text[m.start() - 1:m.start()] != "\\":
+                        begin = a + m.end()
+                    continue
+                first, last = long_texts[i]
+                if last - first <= LIMIT and first - begin <= LIMIT and kept[begin:first].strip().lstrip("rRbBfFuUtT"):
+                    edits.append((a + m.start(), a + m.end(), " ", " "))
+        elif not text.isspace():                  # inside a string over several lines, unless the string is the statement
             if b - a <= LIMIT and (inside or a - begin <= LIMIT and code[begin:a].strip().lstrip("rRbBfFuU").strip("\"'`@$")):
                 edits += [(a + s.start(), a + s.end(), " ", " ") for s in _SPACE_RE.finditer(text) if "\n" in s.group()]
             else:
@@ -406,12 +493,13 @@ _HERE_END_RE = re.compile(r"(?m)^[^\S\n]*([A-Za-z_]\w*)\b")
 
 def _here_documents(kept: str, lang: str) -> List[Edit]:
     ends: Dict[str, List[int]] = {}
-    names = {m.group(2) for m in _HERE_RE[lang].finditer(kept)}
+    last = kept.rfind("\n") + 1                                     # (one begins in a line that ends: in a last line without an end each << looked for it to the end of the file)
+    names = {m.group(2) for m in _HERE_RE[lang].finditer(kept, 0, last)}
     for m in _HERE_END_RE.finditer(kept) if names else ():
         if m.group(1) in names:
             ends.setdefault(m.group(1), []).append(m.start())
     edits: List[Edit] = []
-    for m in _HERE_RE[lang].finditer(kept):
+    for m in _HERE_RE[lang].finditer(kept, 0, last):
         a, after = m.end() + 1, ends.get(m.group(2), [])
         i = bisect.bisect_left(after, a)
         if i < len(after) and after[i] - a <= LIMIT:
@@ -492,7 +580,8 @@ _JS_ITEM_RE = re.compile(r"\s*(exec|execSync|default)\b\s*(?:(?:as\b|:)\s*([\w$]
 _JS_CALLED_RE = re.compile(r"(?<![\w$.])([\w$]+)(?=\s?\()|(?<![\w$])([\w$]+)(?=\.(?:exec|execSync)\s?\()")
 _DEFINED_RE = re.compile(r"\b(?:function|class|new)\s*(?:\*\s*)?\Z")
 _CHAIN_RE = re.compile(r"[\w$.]*\Z")
-_JS_GIVEN_RE = re.compile(r"(?<![\w$.])((?:this\.)?[\w$]+)\s*(?::(?:[^=;,(){}\n]|\([^()\n]{0,60}\)\s*(?:=>)?|\{[^{}\n]{0,60}\}){1,60})?=\s*"
+# (a blank behind the ) of a type is taken in one way only: with two, (a) (a) (a) had twice as many ways for each more)
+_JS_GIVEN_RE = re.compile(r"(?<![\w$.])((?:this\.)?[\w$]+)\s*(?::(?:[^=;,(){}\n]|\([^()\n]{0,60}\)(?:\s*=>|\s*\n)?|\{[^{}\n]{0,60}\}){1,90})?=\s*"
                           r"(?P<round>\(\s*(?:0\s*,\s*)?)?(?:(?:window|globalThis|global|self|[\w$]*[Cc]rypto)\s*(?:\.\s*|\[\s*['\"`]))?"
                           r"(?P<called>eval|Function|createHash|Math\.random)(?:['\"`]\s*\])?(?(round)\s*\))(?:\.bind\([^()\n]{0,80}\))?\s*(?=[;,)}\n]|\Z)")
 _JS_AGAIN_RE = re.compile(r"(?<![\w$.])((?:this\.)?[\w$]+)\s*=\s*((?:this\.)?[\w$]+)\s*(?=[=;,)}\n]|\Z)")
@@ -846,6 +935,7 @@ def _java_names(code: str) -> List[Edit]:
 # a slash begins a pattern where a value must begin; $, and ?( and :[] are values, and 1 may be divided by 2 after them
 _RUBY_VALUE_NEXT_RE = re.compile(r"(?<![$?:])(?<![$?:][^\w\s])(?<![$?:][^\w\s]{2})(?:[(,=\[|&;~{]|(?<!\w)!)\s*\Z")
 _RUBY_DIVIDED_RE = re.compile(r"[\w)\]](?:/|\s+/(?=\s))")            # puts /a,/ gives a pattern to a call
+_EVAL_RE = re.compile(r"\beval\b")
 _RUBY_PERCENT_RE = re.compile(r"%[A-Za-z]?[^\w\s]")                 # %r{...} is a pattern too, and may go over lines
 
 
@@ -853,10 +943,11 @@ def _in_patterns(code: str) -> List[Tuple[int, int]]:
     """Ruby: where a pattern between slashes says "eval", and nothing in it is code. None when a pattern of the file may go
     over lines or is written in another way: what looks like the inside of one could then be code between two."""
     spans: List[Tuple[int, int]] = []
-    if "/" not in code or re.search(r"/[^\n]*\beval\b[^\n]*/", code) is None or _RUBY_PERCENT_RE.search(code):
+    lines = code.split("\n")
+    if not any(line.find("/") >= 0 and _EVAL_RE.search(line, line.find("/"), line.rfind("/")) for line in lines) or _RUBY_PERCENT_RE.search(code):
         return spans
     begin = 0
-    for text in code.split("\n"):
+    for text in lines:
         at = text.find("/")
         while at >= 0:
             end = _regex_literal_end(text, at) if _RUBY_VALUE_NEXT_RE.search(text, max(0, at - 40), at) else None
@@ -943,7 +1034,18 @@ class _Text:
 
     def __init__(self, sf: SourceFile) -> None:
         self.code, self.kept, self.raw = "\n".join(sf.code), "\n".join(sf.nocomment), "\n".join(sf.raw)
+        lines = {i: line for i, line in sf.in_texts if len(line) == len(sf.nocomment[i])}
+        self.whole = "\n".join([lines.get(i, line) for i, line in enumerate(sf.nocomment)]) if lines else self.kept               # (for the first step)
         self.steps: List[Tuple[List[int], List[int], List[int]]] = []
+        self.cut = False                        # there was too much in it to follow all of it
+        self.notes: Set[str] = set()            # "brief", "strange": what the report says of it (jh_values.Found)
+        self.repeats: Dict[int, Set[int]] = {}  # lines whose command stands plainly in others, from 0 (jh_shell)
+        self.name = sf.rel.replace("\\", "/").rpartition("/")[2]                                   # (a script knows its own name: $0)
+        self.odd = sf.odd                       # (the bytes that are no letter)
+        self.worked: List[int] = []             # where in the file a text was put that was worked out
+        self.passing: Dict[int, bool] = {}      # where a command was put -> does it only come by there?
+        self.keys: Dict[Tuple[int, int], Tuple[List[str], bool]] = {}      # from, to -> the keys that are put there, and do they only come by?
+        self.elements = False if sf.rel.lower().endswith((".ts", ".mts", ".cts")) else None         # (<a>b</a> stands in a .tsx file only)
 
     def aligned(self) -> bool:
         return len(self.code) == len(self.kept) == len(self.raw)
@@ -1062,31 +1164,48 @@ def _from(places: Optional[List[int]], begin: int, other: int) -> int:
     return places[i] if places and i < len(places) else other
 
 
+_PIECE_RE = re.compile(r"(['\"`])((?:(?!\1)[^\\\n]|\\.)+)\1")
+
+
+def _with_dollars(text: str) -> str:
+    """As it stands in the file: jh_shell.as_dash_reads puts a sign for a $ that is a letter"""
+    return text.replace(A_DOLLAR, "$")
+
+
 class Plain:
     """A program in the plain layout: `source` holds its views, `fresh` says which of its lines the file does not hold as
     they are, and place() and extent() lead back to the file. `lines` belong to a file that was written anew before `text`
     was made of it: where each line of `sf` stands in the file."""
 
     def __init__(self, first: SourceFile, sf: SourceFile, text: Optional[_Text], lines: Optional[List[Line]] = None,
-                 cut: bool = False) -> None:
+                 cut: bool = False, notes: FrozenSet[str] = frozenset()) -> None:
         self._text, self._lines, self._first = text, lines, first
-        self.cut = cut                          # something was left out
+        self.cut, self.notes = cut, notes       # something was left out; what the report says of the file
+        self.repeats: Dict[int, Set[int]] = {}  # lines whose command stands plainly in others (all lines of the file, from 1)
         self._levels: Dict[int, _Levels] = {}
         self._gaps: Dict[int, List[Tuple[int, int]]] = {}
+        self._passing: List[Tuple[int, bool]] = []              # line of the file, and does a command only come by there?
         self._file = _line_starts("\n".join(sf.raw)) if text else []
         self._home = _line_starts(first.text) if lines is not None else []
         if text is None:
-            self.source = replace(sf, plain=True)
+            self.source = replace(sf, plain=True, text=_with_dollars(sf.text), raw=[_with_dollars(line) for line in sf.raw])
             self._starts: List[int] = []
             origin = list(range(len(sf.code)))
         else:
-            raw = text.raw.split("\n")
-            self.source = replace(sf, text=text.raw, raw=raw, code=text.code.split("\n"), nocomment=text.kept.split("\n"),
+            raw = _with_dollars(text.raw).split("\n")
+            self.source = replace(sf, text="\n".join(raw), raw=raw, code=text.code.split("\n"), nocomment=text.kept.split("\n"),
                                   comments=[""] * len(raw), plain=True)
             self._starts = _line_starts(text.code)
-            origin = [self._line_of(text.back(s)) - 1 for s in self._starts]
+            begins = [text.back(s) for s in self._starts]
+            origin = [self._line_of(at) - 1 for at in begins]
+            if text.worked:
+                self.source.worked_out = frozenset(bisect.bisect_right(begins, at) - 1 for at in text.worked)
+            self._passing = [(self._line_of(at) if lines is None else self._home_line(lines[self._line_of(at) - 1][1]), by) for at, by in text.passing.items()]
         if lines is not None:
             origin = [self._home_line(lines[o][1]) - 1 for o in origin]
+        for line, others in (text.repeats if text is not None else {}).items():
+            here, *there = (self._home_line(lines[o][1]) if lines is not None else o + 1 for o in (line, *others))
+            self.repeats.setdefault(here, set()).update(there)
         same = first.lang == self.source.lang and first.kinds == self.source.kinds
         kept = self.source.nocomment
         if lines is None:
@@ -1117,10 +1236,41 @@ class Plain:
         found = self._home_line(begin)
         return found, begin - self._home[found - 1] + 1
 
-    def written(self, line: int, start: int, end: int) -> str:
-        """The lines of the file that hold the text from `start` to `end` on `line` here."""
-        first, last = self.span(line, start, end)
-        return "\n".join(self._first.raw[first - 1:last])
+    def holds(self, first: int, last: int, said: str) -> bool:
+        """Does the file say this itself, on these lines of it?"""
+        return any(said in line for line in self._first.raw[first - 1:last]) or said in "\n".join(self._first.raw[first - 1:last])
+
+    def says_once(self, first: int, last: int, said: str, line: str) -> bool:
+        """Do these lines of the file say this in plain words, as often as `line` does, which was made of them?"""
+        text = "\n".join(self._first.raw[first - 1:last])
+        times = text.count(said)
+        return times >= line.count(said) if times else command_in(said) != "" and says_already(command_in(said), text)
+
+    def reach(self, line: int) -> Tuple[int, int]:
+        """The first and the last line in the file of the statement on `line` here, with all of the text that it may end with"""
+        first, last = self.extent(line)
+        return first, max(last, self.place(line + 1)[0] - 1 if line < len(self.source.raw) else len(self._first.raw))
+
+    def most_like(self, first: int, last: int, said: str, taken: AbstractSet[int]) -> Optional[int]:
+        """Of the lines first to last of the file the one that holds most of what is said, put together out of them, but for those that are taken. (Every
+        eight signs of it are looked for)"""
+        pieces = {said[i:i + 8] for i in range(max(1, min(len(said), 400) - 7))}
+        free = [n for n in range(first, min(last, first + 400) + 1) if n not in taken and self._first.nocomment[n - 1].strip()]
+        return max(free, key=lambda n: (sum(piece in self._first.raw[n - 1] for piece in pieces), -n), default=None)
+
+    def made_here(self, first: int, last: int) -> bool:
+        """Is a command put together on these lines of the file? Not when it only comes by there, whole"""
+        told = [comes_by for line, comes_by in self._passing if first <= line <= last]
+        return not told or not all(told)
+
+    def says_where(self, first: int, last: int, said: str) -> str:
+        """For the report, of a value that is not written on these lines: where in the file it stands"""
+        if not said or self.holds(first, last, said):
+            return ""
+        alone = re.compile(r"(?<![^\s\"'`=:>(,])%s(?![^\s\"'`;,)<])" % re.escape(said))         # (and not in the middle of another text)
+        at = next((i for i, line in enumerate(self._first.raw, 1) if said in line and alone.search(line)), 0) or \
+            next((i for i, line in enumerate(self._first.raw, 1) if said in line), 0)
+        return f" The value itself stands on line {at}." if at else " The value is put together out of texts in this file."
 
     def span(self, line: int, start: int, end: int) -> Tuple[int, int]:
         """The first and the last line in the file of the text from `start` to `end` on `line` here."""
@@ -1179,58 +1329,180 @@ _YAML_DASHES_RE = re.compile(r"[ ]*(?:-[ ]+)*")
 _YAML_TEXT_RE = re.compile(r"(?:\A|[:-])[ ]+(?:[&!]\S*[ ]+)*[|>][-+0-9]*[ ]*\Z|\A[|>][-+0-9]*[ ]*\Z")
 
 
-_DOCKER_TEXT_RE = re.compile(r"<<(-?)[ \t]*([\"']?)([\w.-]+)\2")
+_GOES_ON_RE = re.compile(r"(?<!\\)(?:\\\\)*\\\Z")                       # a line that ends in a backslash
 
 
-def _scripts(lang: str, raw: List[str], code: List[str], nocomment: List[str]) -> List[Tuple[int, int]]:
-    """Where the texts of a YAML file (under | and >) and the here-documents of a Dockerfile stand: first line, and end."""
+def _scripts(lang: str, raw: List[str], code: List[str], nocomment: List[str], whole: bool = False) -> List[Tuple[int, int]]:
+    """Where the texts of a YAML file (under | and >), the here-documents of a Dockerfile and the longer lines of a makefile's recipes stand: first line, and end.
+    `whole`: and the instructions of a Dockerfile themselves, and every line of a recipe"""
     out: List[Tuple[int, int]] = []
     at = 0
-    ends: Dict[str, List[int]] = {}                             # on which lines a here-document of that name ends, and with <<-
-    tabbed: Dict[str, List[int]] = {}
     if lang == "docker":
-        for i, line in enumerate(raw):
-            ends.setdefault(line, []).append(i)
-            tabbed.setdefault(line.lstrip("\t"), []).append(i)
+        text = "\n".join(raw)
+        starts = _line_starts(text)
+        out += [(bisect.bisect_right(starts, a) - 1, bisect.bisect_right(starts, b) - 1) for a, b, _ in documents_in(text)]
+        at = len(raw)
     while at < len(raw):
-        line, opened, at = nocomment[at], code[at], at + 1
-        if lang == "docker":
-            for m in _DOCKER_TEXT_RE.finditer(line):
-                if opened[m.start():m.start() + 2] != "<<":
-                    continue                                    # in quotes
-                stops = (tabbed if m.group(1) else ends).get(m.group(3), [])
-                i = bisect.bisect_left(stops, at)
-                if i < len(stops):
-                    out.append((at, stops[i]))
-                    at = stops[i] + 1
+        line, at = nocomment[at], at + 1
+        if lang == "make":
+            first = at - 1
+            while at < len(raw) and _GOES_ON_RE.search(raw[at - 1]):
+                at += 1
+            if at > first + 1 - whole and (raw[first][:1] == "\t" or ";" in line):
+                out.append((first, at))
         elif _YAML_TEXT_RE.search(line):
             base = len(_YAML_DASHES_RE.match(line).group()) if _YAML_KEY_RE.match(line) else len(line) - len(line.lstrip(" "))
             first = at
             while at < len(raw) and (not raw[at].strip() or len(raw[at]) - len(raw[at].lstrip(" ")) > base):
                 at += 1
             out.append((first, at))
+    if whole and lang == "docker":
+        inside = {i for a, b in out for i in range(a, b + 1)}
+        at = 0
+        while at < len(raw):
+            first, at = at, at + 1
+            if first not in inside and raw[first].strip() and raw[first].lstrip()[0] != "#":
+                while at < len(raw) and at not in inside and (_GOES_ON_RE.search(raw[at - 1].rstrip()) or at > first + 1 and raw[at - 1].lstrip()[:1] in ("", "#")):
+                    at += 1                                     # (a remark or an empty line in between ends nothing)
+                out.append((first, at))
     return out
+
+
+_ONE_SHELL_RE = re.compile(r"(?m)^[^\n#:=]*\.ONESHELL\b[^\n:=]*:")
+
+
+def _in_one_shell(found: List[Tuple[int, int]], raw: List[str]) -> List[Tuple[int, int]]:
+    """The lines of each recipe together, as one shell gets them where a makefile asks for that. (Between them there can be empty lines, and remarks of the makefile's own)"""
+    out: List[Tuple[int, int]] = []
+    for first, end in found:
+        if out and raw[first][:1] == "\t" and all(line[:1] == "#" or not line.strip() for line in raw[out[-1][1]:first]):
+            first = out.pop()[0]
+        out.append((first, end))
+    return out
+
+
+def _blocks(sf: SourceFile) -> Iterator[Tuple[int, List[int], List[str]]]:
+    """The scripts of a file: the line each begins on (from 0), how far each of its lines is set in, and the lines without that"""
+    if sf.lang == "shell":
+        yield 0, [0] * len(sf.raw), sf.raw
+        return
+    texts = set(_scripts(sf.lang, sf.raw, sf.code, sf.nocomment)) if sf.lang == "docker" else ()
+    found = _scripts(sf.lang, sf.raw, sf.code, sf.nocomment, True)
+    for first, end in _in_one_shell(found, sf.raw) if sf.lang == "make" and _ONE_SHELL_RE.search(sf.text) is not None else found:
+        lead = min((len(line) - len(line.lstrip()) for line in sf.raw[first:end] if line.strip()), default=0)
+        leads = [len(line[:1].strip(" ")) - len(line[:1].strip()) if sf.lang == "make" else lead for line in sf.raw[first:end]]    # (make takes one tab off)
+        lines = [line[far:] for line, far in zip(sf.raw[first:end], leads)]
+        if sf.lang == "docker" and (first, end) not in texts:       # (in an instruction, a line that begins with a # is none to the shell)
+            lines = ["" if line.lstrip()[:1] == "#" else line for line in lines]
+        elif sf.lang == "make" and end > first + 1:                 # (nor one of the makefile itself)
+            lines = ["" if line[:1] == "#" and not far and n and not _GOES_ON_RE.search(sf.raw[first + n - 1]) else line for n, (line, far) in enumerate(zip(lines, leads))]
+        yield first, leads, lines
+
+
+class Quoted:
+    """The quoted texts in the scripts of a file that do not end on the line they begin on, for a reader that is given a line alone: 'a<line end>echo ' ends in
+    the middle of the second one, and no echo stands there"""
+
+    def __init__(self, sf: SourceFile) -> None:
+        # of a line, from 1, as each shell reads it: where each such text ends, on which line it begins, and where on that; and its remarks
+        self._ends: List[Dict[int, List[Tuple[int, int, int]]]] = [{} for _ in range(4)]
+        self._remarks: List[Dict[int, List[Tuple[int, int]]]] = [{} for _ in range(4)]
+        self._rows: List[Set[int]] = []
+        if sf.lang not in ("shell", "docker", "yaml", "make"):
+            return
+        from jh_shell import texts_in
+        for first, leads, raw in _blocks(sf):
+            text = "\n".join(raw)
+            starts, held = _line_starts(text), []                   # type: List[int], List[Set[int]]
+            for n, (nests, rows, remarks) in enumerate(texts_in(text)):
+                for a, b in nests:
+                    begins, ends = bisect.bisect_right(starts, a) - 1, bisect.bisect_right(starts, min(b, len(text)) - 1) - 1
+                    if ends > begins or len(raw[ends]) > 2000:      # (of a very long line a reader is given pieces)
+                        self._ends[n].setdefault(first + ends + 1, []).append((b - starts[ends] + leads[ends], first + begins + 1, a - starts[begins] + leads[begins]))
+                for a, b in remarks:
+                    line = bisect.bisect_right(starts, a) - 1
+                    self._remarks[n].setdefault(first + line + 1, []).append((a - starts[line] + leads[line], b - starts[line] + leads[line]))
+                lines = {k for a, b in rows for k in range(bisect.bisect_right(starts, a) - 1, bisect.bisect_left(starts, b))}
+                for a, b in nests:                                  # (cat <<E, and on the next lines $(, a command, and the ) to it)
+                    if text[a] == "`" or text.startswith("$(", a) and not text.startswith("$((", a):
+                        lines.difference_update(range(bisect.bisect_right(starts, a), bisect.bisect_right(starts, min(b, len(text)) - 1)))
+                held.append({first + k + 1 for k in lines})
+            self._rows.append(set.intersection(*held))
+        for one in self._ends:
+            for some in one.values():
+                some.sort()
+
+    def rows(self) -> Set[int]:
+        """The lines, from 1, that belong to a here-document, whatever shell reads them"""
+        return set().union(*self._rows)
+
+    def cut(self, idx: int, since: int, line: str, at: int) -> List[str]:
+        """`line`, which begins at the place `since` of that line of the file: with other letters for what belongs to a text that begins before it and ends in it, in
+        front of `at`. As each shell reads it; and not where it is a remark that stands there"""
+        out = []
+        for ends, remarks in zip(self._ends, self._remarks):
+            some = ends.get(idx, [])
+            for k in range(bisect.bisect_right(some, (since + at + 1,)) - 1, -1, -1):
+                end, begins, a = some[k]
+                if end <= since:
+                    break
+                if begins < idx or a < since:
+                    if not any(end <= b < since + at < c for b, c in remarks.get(idx, ())):
+                        out.append("x" * (end - since) + line[end - since:])
+                    break
+        return out
+
+
+_DOUBLED = "\U0010ff06"                                          # stands for the first of the two $ that a makefile writes for one
+
+
+def _with_toml_scripts(sf: SourceFile) -> SourceFile:
+    """_with_scripts() of a TOML file: a # in a text over several lines begins no comment there, but it can for the shell that is given the text"""
+    from jh_shell import toml_scripts
+    text, starts, code, nocomment, in_texts = sf.text, _line_starts(sf.text), list(sf.code), list(sf.nocomment), []    # type: str, List[int], List[str], List[str], List[Tuple[int, str]]
+    for script, places in toml_scripts(text):
+        if "#" not in script:
+            continue
+        rows, seen, (a, b) = script.split("\n"), sanitize(script, "shell"), (places[0], places[-1])
+        inner = with_all_code(replace(sf, rel="a.sh", fs_rel="a.sh", lang="shell", kinds=(), text=script, raw=rows, code=seen[0], nocomment=seen[1], comments=seen[2]))
+        first = bisect.bisect_right(starts, a) - 1
+        for view, shown in ((code, inner.code), (nocomment, inner.nocomment)):
+            letters = [c if c == "\n" else " " for c in text[a:b]]
+            for k, c in enumerate("\n".join(line.ljust(len(row)) for line, row in zip(shown, rows))):
+                if c not in " \n":
+                    letters[places[k] - a:places[k + 1] - a] = text[places[k]:places[k + 1]]
+            for i, line in enumerate("".join(letters).split("\n"), first):
+                lead = " " * (a - starts[first]) if i == first else ""
+                view[i] = _either(view[i].ljust(len(sf.raw[i])), (lead + line).ljust(len(sf.raw[i])))
+        begins = _line_starts(script)
+        in_texts += [(i, sf.raw[i]) for i in sorted({bisect.bisect_right(starts, places[begins[n]]) - 1 for n, _ in inner.in_texts})]
+    return replace(sf, code=code, nocomment=nocomment, in_texts=tuple(in_texts))
 
 
 def _with_scripts(sf: SourceFile) -> SourceFile:
     """`sf` with its texts read as the shell reads a script: a # in the middle of a quoted text begins no comment."""
-    if sf.lang not in ("yaml", "docker") or "#" not in sf.text:
+    if sf.lang not in ("yaml", "docker", "make", "toml") or "#" not in sf.text:
         return sf
-    code, nocomment = list(sf.code), list(sf.nocomment)
-    for first, end in _scripts(sf.lang, sf.raw, sf.code, sf.nocomment):
-        cut = [i for i in range(first, end) if sf.nocomment[i].rstrip() != sf.raw[i].rstrip()]
+    if sf.lang == "toml":
+        return _with_toml_scripts(sf)
+    code, nocomment, in_texts = list(sf.code), list(sf.nocomment), []              # type: List[str], List[str], List[Tuple[int, str]]
+    for first, leads, raw in _blocks(sf):
+        cut = [i for i in range(first, first + len(raw)) if sf.nocomment[i].rstrip() != sf.raw[i].rstrip()]
         if not cut:
             continue
-        lead = min(len(line) - len(line.lstrip()) for line in sf.raw[first:end] if line.strip())
-        raw = [line[lead:] for line in sf.raw[first:end]]
+        if sf.lang == "make":
+            raw = [line.replace("$$", _DOUBLED + "$") for line in raw]
         views = sanitize("\n".join(raw), "shell")
         inner = with_all_code(replace(sf, rel="a.sh", fs_rel="a.sh", lang="shell", kinds=(), text="\n".join(raw), raw=raw,
                                       code=views[0], nocomment=views[1], comments=views[2]))
         for i in cut:
-            pad, size = sf.raw[i][:lead], len(sf.raw[i])
-            code[i] = _either(code[i].ljust(size), (pad + inner.code[i - first]).ljust(size))
-            nocomment[i] = _either(nocomment[i].ljust(size), (pad + inner.nocomment[i - first]).ljust(size))
-    return sf if code == sf.code and nocomment == sf.nocomment else replace(sf, code=code, nocomment=nocomment)
+            pad, size = sf.raw[i][:leads[i - first]], len(sf.raw[i])
+            code[i] = _either(code[i].ljust(size), (pad + inner.code[i - first].replace(_DOUBLED, "$")).ljust(size))
+            nocomment[i] = _either(nocomment[i].ljust(size), (pad + inner.nocomment[i - first].replace(_DOUBLED, "$")).ljust(size))
+        in_texts += [(first + n, sf.raw[first + n][:leads[n]] + line.replace(_DOUBLED, "$")) for n, line in inner.in_texts]
+    if code == sf.code and nocomment == sf.nocomment and not in_texts:
+        return sf
+    return replace(sf, code=code, nocomment=nocomment, in_texts=tuple(in_texts))
 
 
 def _entry_ends(raw: str) -> Set[int]:
@@ -1262,15 +1534,197 @@ def _here_ends(text: _Text) -> Set[int]:
     return {starts[end] - 1 for _, end in _scripts("docker", raw, text.code.split("\n"), text.kept.split("\n"))}
 
 
+_ROUND_IT_RE = re.compile(r"\s*\)(?=\s*[()])")
+
+
+# what nobody sees on a screen: it was written as \ufeff, and is no character hidden in the file
+_FIRST_OF_SCRIPT_RE = re.compile(r"(?m)^[ \t]*(#![ \t]*/[^\n]*)")
+_UNSEEN_RE = re.compile("[\x01-\x1f\x7f-\xa0\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\u3164"
+                        "\ud800-\udfff\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+
+
+def _written(said: str) -> Tuple[str, str]:
+    """A text as one string of its own, in the code view and in the others."""
+    quote = "'" if '"' in said and "'" not in said else '"'
+    in_a_line = said.replace("\n", "\\n") if "\n" in said else ""
+    line_end = "\\n " if in_a_line and any(not stands_in(one, in_a_line) for _, _, one in commands_in(said)) else "\\n"        # (a\ncurl holds the word ncurl to a rule)
+    for a, b in (("\\", "\\\\"), ("\n", line_end), ("\r", "\\r"), ("\0", "\\0"), (quote, "\\" + quote)):
+        said = said.replace(a, b)
+    said = _UNSEEN_RE.sub(lambda m: "\\u%04x" % ord(m.group()) if m.group() <= "\uffff" else "\\U%08x" % ord(m.group()), said)
+    return quote + " " * len(said) + quote, quote + said + quote
+
+
+_SQL_TEXT_RE = re.compile(r"\b(?:select\b.{0,1000}?\bfrom|insert\s+into|update\s+[\w.\"`]{1,200}\s+set|delete\s+from)\b", re.I | re.S)
+_QUERIES_RE = re.compile(r"(?<!\w)(?:execute|executemany|query|raw)\s{0,9}\(\s{0,99}\Z", re.I)
+_BEGINS_A_TEXT_RE = re.compile(r"(?:[fFrRbBuU]{1,2}(?=[\"']))?[\"'`]")
+_PUT_IN_RE = re.compile(r"[$#]\{|\$\w|\{\w|%s|%\(")
+_NAMES_IN_IT_RE = re.compile(r"(?<![\w\"'`])[^\W\d]\w*(?![\w\"'`])")
+
+
+def _is_a_query(text: "_Text", a: int, b: int) -> bool:
+    """SQL that something is put into: what JH104 tells of, whatever it is that is put in this time"""
+    if not _SQL_TEXT_RE.search(text.kept, a, b) and not (_BEGINS_A_TEXT_RE.match(text.kept, a) and _QUERIES_RE.search(text.code, max(0, a - 120), a)):
+        return False
+    if text.kept[a:a + 1] == "`" and a and (text.code[a - 1].isalnum() or text.code[a - 1] in "_$)]>"):              # (sql`... ${x}`: a parameter)
+        return False
+    return _PUT_IN_RE.search(text.kept, a, b) is not None or _NAMES_IN_IT_RE.search(text.code, a, b) is not None    # (and not "a" + "b")
+
+
+# in front of a text, or with one more word between: a rule asks what such a name gets
+_FOR_A_SECRET_RE = re.compile(r"(?i:pass|pwd|secret|token|key|auth|credential|bearer|cookie|sig)[\w$.-]{0,60}\W{0,16}(?:[\w$]{1,40}\W{0,8})?\Z")
+_GIVES_A_KEY_RE = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|key|credentials?)[\"'`\\]{0,2}\s{0,9}(?:=>?|:|\bby\b)\s{0,9}[EN]?\\?[\"'][^\"'\s\\]{6}", re.I)
+_FETCHES_RE = re.compile(r"\b(?:curl|wget)\b", re.I)
+
+
+def _in_a_query(text: "_Text", a: int, b: int, lang: str) -> bool:
+    """`... where id = '${this.id}'`, "... where id = '" + this.id + "'": is this what is put into SQL?"""
+    before, behind, sign = text.kept[max(0, a - 40):a].rstrip()[-1:], text.kept[b:b + 40].lstrip()[:1], "." if lang == "php" else "+"
+    if not (before == "{" and behind == "}" or sign in (before, behind)):
+        return False
+    begin, end = text.code.rfind(";", max(0, a - 4000), a) + 1 or max(0, a - 4000), text.code.find(";", b, b + 4000)
+    around = text.kept[begin:end if end >= 0 else b + 4000]
+    return _SQL_TEXT_RE.search(around) is not None and _FETCHES_RE.search(around) is None
+
+
+def _scripts_kept(text: "_Text") -> str:
+    """The text without its comments, but with the #!/bin/sh that a script in a YAML or TOML file begins with: that says that it is one"""
+    kept, at, out = text.whole, 0, []                               # type: str, int, List[str]
+    for m in _FIRST_OF_SCRIPT_RE.finditer(text.raw) if "#!" in text.raw and text.aligned() else ():
+        if kept[m.start(1):m.end(1)].isspace():
+            out += [kept[at:m.start(1)], m.group(1)]
+            at = m.end(1)
+    return "".join(out) + kept[at:]
+
+
+@functools.lru_cache(maxsize=1)
+def _hidden_in_python(text: str) -> Any:
+    """What a Python file hides. (_still_python lays one out more than once.)"""
+    from jh_values import in_python
+    return in_python(text)
+
+
+_FIRST_LINE_RE = re.compile(r"#![^\n]*")
+
+
+def _stand_there(kept: str, a: int, b: int, said: str) -> bool:
+    """Has a text over several lines of the file (from a to b, or below <<~A as far as the line A) all the commands of `said` as soon as those lines are one that
+    a shell joins? Then that is done there (_over_lines), and each of them is told of in its own line"""
+    here = _HERE_TEXT_RE.fullmatch(kept, a, b)
+    begin = kept.find("\n", b) if here is not None else -1
+    end = re.compile(r"(?m)^[ \t]*%s\b" % here.group(2)).search(kept, begin + 1) if here is not None and begin >= 0 else None
+    there = kept[begin:end.start()] if end is not None else kept[a:b]
+    asked, plain = ([" ".join(piece.split()) for _, _, piece in found] for found in (commands_in(said), _in_one_line(there) if "\n" in there else []))
+    return bool(asked) and asked == plain and set(keys_in(said)) <= set(keys_in(there))
+
+
+def _worked_out(text: "_Text", lang: str) -> List[Edit]:
+    """Step nought: the calls and the texts that are put together while the program runs, as what they come to (jh_values).
+    (A reader is loaded with the first file that needs it: a scan of a few files, or a hook, begins twice as fast.)"""
+    if lang in _COMMANDS or lang in ("json", "toml"):
+        from jh_shell import in_data, in_shell
+        kept = _scripts_kept(text) if lang in ("yaml", "toml") else text.whole
+        first = _FIRST_LINE_RE.match(text.raw) if lang == "shell" else None
+        if first is not None:                                       # (#!/bin/sh is a remark, and says how the rest is read)
+            kept = first.group() + kept[first.end():]
+        some, whole = in_shell(kept, lang, None, text.name, text.notes, text.repeats) if lang in _COMMANDS else in_data(kept, lang, text.notes)
+        most = max(MOST_SAID, 2 * len(kept))
+        shown = [one for one, size in zip(some, itertools.accumulate(len(said) for _, _, said in some)) if size <= most]
+        text.cut = text.cut or not whole or len(shown) < len(some)
+        for i, (a, b, said) in enumerate(shown):                    # (what stands there plainly, over several lines too, is still to be seen)
+            plain = commands_in(text.kept[a:b].replace("\\\n", "")) if a < b else []
+            if plain and not commands_in(said):
+                shown[i] = (a, b, " ; ".join([said, *(piece for _, _, piece in plain)]))
+        return [(a, b, said, said) for a, b, said in shown]
+    if lang == "python":
+        found = _hidden_in_python(text.raw)
+    elif lang in ("js", "ts"):
+        from jh_values import in_script
+        found = in_script(text.raw, lang == "ts", text.elements)
+    elif lang in ("vue", "svelte"):
+        from jh_values import in_page
+        found = in_page(text.raw)
+    elif lang in ("php", "ruby"):
+        from jh_words import in_words
+        found = in_words(text.raw, lang, text.odd if text.raw.count("\ufffd") == len(text.odd) else ())
+    else:
+        return []
+    text.cut = text.cut or not found.whole
+    text.notes.update(["brief"] * found.brief + ["strange"] * found.strange)
+    handed_on = "(*_)" if lang == "python" else "(_)"
+    edits: List[Edit] = []
+    for a, b, name, handed in found.calls:
+        while not handed and (around := _ROUND_IT_RE.match(text.code, b)) and text.code[:a].rstrip()[-1:] == "(":       # (eval if a else b)(x)
+            a, b = len(text.code[:a].rstrip()) - 1, around.end()
+        edits.append((a, b, *(name + handed_on * handed,) * 2))
+    calls = sorted((a, b) for a, b, _, _ in edits)
+    ends = list(itertools.accumulate((b for _, b in reversed(calls)), min))[::-1]                   # the first end of those from here on
+
+    def around_a_call(a: int, b: int) -> bool:                      # (f { |n| eval(n) } is not written as what f gives)
+        i = bisect.bisect_left(calls, (a, a))
+        return i < len(calls) and ends[i] <= b
+    queries = {(a, b) for a, b, _ in found.texts if a < b and _is_a_query(text, a, b)}
+    either = {"python": " or ", "ruby": " || "}.get(lang, " ?? ")
+    left, last = max(MOST_SAID, 2 * len(text.raw)), 0
+    crowded = sum(len(said) for _, _, said in found.texts) > left
+    written: Set[str] = set()                                       # the long ones that stand there already and of which no rule tells by itself
+    exact = functools.lru_cache(maxsize=None)(lambda said: looks(said)[1])
+    telling = sorted({(a, b) for a, b, said in found.texts if exact(said)})
+    before = list(itertools.accumulate((b for _, b in reversed(telling)), min))[::-1]
+    over = 0                                                        # so far reaches the last one that a rule tells of
+    # (t += "s" + "h": "sh", and all that t is by then. The one that a rule tells of stands there; and a silent one never covers a telling one)
+    for a, b, said in sorted(found.texts, key=lambda one: (one[0], -one[1], not exact(one[2]))):
+        i = bisect.bisect_left(telling, (a, a))
+        if a < b and exact(said) and _stand_there(text.kept, a, b, said):
+            continue
+        if a < b and (b <= over or i < len(telling) and before[i] <= b and not exact(said)):
+            continue
+        if said in written and a < b and (a, b) not in queries and _FOR_A_SECRET_RE.search(text.kept[max(0, a - 160):a]) is None and not _in_a_query(text, a, b, lang):
+            continue                                                # (one long text at thousands of places: all that is in it stands at the first of them)
+        left -= len(said)
+        if left < 0:                                                # (the file is named)
+            text.cut = True
+            break
+        code, kept = _written(said)
+        if a == b:                                                  # a command with a part that nobody knows: the expression stays, and this stands behind it
+            if last <= a:
+                text.worked.append(text.back(a))
+                text.passing[text.back(a)] = (a, b) in found.passing
+                edits.append((a, a, either + code, either + kept))
+            continue
+        query = (a, b) in queries
+        if (query or _in_a_query(text, a, b, lang)) and not looks(said)[1] and not _GIVES_A_KEY_RE.search(said):
+            continue                                                # (SQL stays as it is written, where no rule tells of what is put in)
+        if query:                                                   # (it stays, and what it comes to stands behind it)
+            a, last = b, max(last, b)
+            code, kept = either + code, either + kept
+        elif b <= last or around_a_call(a, b):                      # (an outer one comes first)
+            continue
+        elif _in_a_query(text, a, b, lang):
+            code, kept = "(" + text.code[a:b] + either + code + ")", "(" + text.kept[a:b] + either + kept + ")"
+        text.worked.append(text.back(a))
+        if exact(said):
+            over = b
+            text.passing[text.back(a)] = (a, b) in found.passing
+            if not commands_in(said):
+                text.keys[a, b] = keys_in(said), (a, b) in found.passing
+        elif crowded and len(said) > _LONG:
+            written.add(said)
+        edits.append((a, b, code, kept))
+    return edits
+
+
 def _in_steps(text: _Text, sf: SourceFile, held: Sequence[Tuple[int, int]]) -> _Text:
     """The layout, step by step; what stands between the places of `held` stays as it is written."""
-    for step in (_spelled, _laid, _named):
+    for step in (_worked_out, _spelled, _laid, _named):
         edits = step(text, sf.lang)
         if sf.lang in ("yaml", "docker") and any("\n" in text.kept[e[0]:e[1]] for e in edits):
             ends = _entry_ends(text.raw) if sf.lang == "yaml" else _here_ends(text)
             edits = [e for e in edits if not any(text.kept[i] == "\n" and i in ends for i in range(e[0], e[1]))]
         if held:
             edits = [e for e in edits if _nearest(held, text.back(e[0])) < 0 and _nearest(held, text.back(max(e[0], e[1] - 1))) < 0]
+        if step is _worked_out and text.keys:                       # (a key that only comes by at one place is told of where it is put together)
+            made = {key for e in edits for key in text.keys.get(e[:2], ((), True))[0] if not text.keys[e[:2]][1]}
+            edits = [e for e in edits if not text.keys.get(e[:2], ((), False))[1] or not all(any(one in key for one in made) for key in text.keys[e[:2]][0])]
         if edits:
             text.make(edits)
     return text
@@ -1288,8 +1742,9 @@ def _parsed(text: str) -> Tuple[Optional[ast.AST], int]:
         return None, 0
 
 
-# what stands around a statement, or the head of one, that is read by itself
-_ALONE = ("%s", "%s pass", "if 1: pass\n%s pass", "try: pass\n%s pass", "match 0:\n %s pass", "%s\ndef f(): pass")
+# what stands around a statement, or the head of one, that is read by itself (what it holds goes on a line of its own: a remark may end the head)
+_ALONE = ("%s", "%s\n pass", "if 1: pass\n%s", "if 1: pass\n%s\n pass", "try: pass\n%s", "try: pass\n%s\n pass", "match 0:\n %s", "match 0:\n %s\n  pass",
+          "%s\ndef f(): pass")
 
 
 def _python_places(tree: ast.AST, lines: Sequence[str]) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
@@ -1397,24 +1852,35 @@ def _nearest(spans: Sequence[Tuple[int, int]], at: int) -> int:
     return i if i >= 0 and at < spans[i][1] else -1
 
 
-def plain(first: SourceFile, sf: SourceFile) -> Optional[Plain]:
+def plain(first: SourceFile, sf: SourceFile, by_sh: bool = False) -> Optional[Plain]:
     """`sf` in the plain layout, or None when that shows the rules nothing `first` does not. (`sf` is `first` with all of its
-    code in view: jh_allcode.with_all_code.)"""
+    code in view: jh_allcode.with_all_code.) `by_sh`: with its scripts as dash reads them, and None where that is no other way"""
     cut: List[bool] = []
     lines = plain_yaml(sf.text, cut) if sf.lang == "yaml" else plain_toml(sf.text) if sf.lang == "toml" else None
     lines = lines or None                                       # (a file of remarks only has no line)
+    if by_sh:                                                   # (a script in quotes can be read as soon as it is written out)
+        from jh_shell import as_dash_reads
+        there = lines if lines is not None else [(line, at, at + len(line)) for line, at in zip(sf.text.split("\n"), _line_starts(sf.text))]
+        text_there = "\n".join(line for line, _, _ in there)
+        read = as_dash_reads(text_there, sf.lang, sf.rel)
+        if read == text_there:
+            return None
+        lines = [(line, a, b) for line, (_, a, b) in zip(read.split("\n"), there)]
     if lines is not None:
         sf = _written_anew(sf, lines)
-    elif sf.lang == "docker":
+    elif sf.lang in ("docker", "make"):
         sf = _with_scripts(sf)
     text = _Text(sf) if sf.lang in LANGS else None
+    notes: FrozenSet[str] = frozenset()
     if text is not None:
         if text.aligned():
             text = _in_steps(text, sf, ())
+            cut += [True] * text.cut
+            notes = frozenset(text.notes)
             if sf.lang == "python" and text.steps:
                 text = _still_python(text, sf)
         if not text.steps:
             text = None
-    if text is None and sf is first:
+    if text is None and sf is first and not cut and not notes:
         return None
-    return Plain(first, sf, text, lines, bool(cut))
+    return Plain(first, sf, text, lines, bool(cut), notes)

@@ -12,24 +12,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from jh_core import SourceFile, _regex_closers, _regex_literal_end, detect_kinds, line_ends, sanitize
 
 _JS = ("js", "ts", "vue", "svelte")
-_SLASHES = frozenset(_JS + ("csharp", "java", "kotlin", "groovy", "scala", "dart", "swift", "go", "rust", "c", "cpp", "php"))
+_SLASHES = frozenset(_JS + ("csharp", "java", "kotlin", "groovy", "scala", "dart", "swift", "go", "rust", "c", "cpp"))
 _NESTING = frozenset(("rust", "swift", "kotlin", "scala", "dart"))      # /* a /* b */ still a comment */
-_HASHES = frozenset(("python", "ruby", "shell", "php", "powershell"))
-LANGUAGES = _SLASHES | _HASHES | {"lua"}
+_HASHES = frozenset(("python", "shell", "powershell"))
+LANGUAGES = _SLASHES | _HASHES | {"lua", "php", "ruby"}
 _LETTER = frozenset(("csharp", "java", "kotlin", "scala", "go", "rust", "c", "cpp"))      # '"' is one character there
 _LETTER_RE = re.compile(r"'(?:[^'\\\n]|\\[^\n][^'\n]{0,9})'")
 _TRIPLES = {"python": "'\"", "groovy": "'\"", "dart": "'\"", "java": '"', "kotlin": '"', "scala": '"', "swift": '"', "csharp": '"'}
 _CPP_RAW_RE = re.compile(r'"([^\s()\\"]{0,16})\(')
-_PHP_OPEN_RE = re.compile(r"<\?(?:php\b|=)?", re.I)
-_PHP_DOC_RE = re.compile(r"<<<[ \t]{0,9}([\"']?)([A-Za-z_]\w{0,200})\1[ \t]{0,9}\r?\n")
 _SHELL_DOC_RE = re.compile(r"<<(?!<)(-?)[ \t]{0,9}(?:([\"'])([^\n\"']{1,200})\2|\\?([A-Za-z_][\w.-]{0,200}))")
-_RUBY_DOC_RE = re.compile(r"<<([~-]?)(?:([\"'`])([^\n\"'`]{1,200})\2|([A-Z_][A-Za-z0-9_]{0,200}))")
-_RUBY_PERCENT_RE = re.compile(r"%([qQwWiIxr]?)([(\[{<|!/])")
 _NAMED_RE = re.compile(r"\\N\{[^{}\n]{1,200}\}")
 _PAIRS = {"(": ")", "[": "]", "{": "}", "<": ">"}
 _COMMENT_MARK_RE = re.compile(r"/\*|\*/")
@@ -45,7 +41,6 @@ _BOUND_RE = re.compile(r"(?<=[\s\"'])(?:@|:|#|v-)[^\s\"'<>=]{0,200}[ \t]{0,9}=[ 
 _LUA_LONG_RE = re.compile(r"\[(={0,200})\[")
 _POWERSHELL_DOC_RE = re.compile(r"[\"'][ \t]{0,200}\r?(?=\n)")
 _JAVA_ESCAPE_RE = re.compile(r"\\u+([0-9a-fA-F]{4})")
-_RUBY_LETTER_BEFORE = "=([{,|&;<>!~+-*/%:\n"
 # where a comment that runs to the end of its line ends (a string does not end there: it is an error, or it is allowed)
 _EOL = {"csharp": re.compile("[\n\r\u0085\u2028\u2029]"), **{lang: re.compile("[\n\r\u2028\u2029]") for lang in _JS}}
 _EOL_RE = re.compile("[\n\r]")
@@ -81,10 +76,6 @@ def _before(text: str, i: int, marks: str = "") -> str:
 def _opened(text: str, i: int, lang: str) -> Optional[Tuple[_Text, int]]:
     """The string that the quote at text[i] opens and where its content starts; None when the quote opens none."""
     c = text[i]
-    if lang == "ruby" and text[i - 1:i] == "?":
-        before = text[max(0, i - 20):i - 1].rstrip(" \t")
-        if not before or before[-1] in _RUBY_LETTER_BEFORE:
-            return None                                         # ?' is that character
     if c == "'" and lang in _LETTER:
         m = _LETTER_RE.match(text, i)
         return (_Text("'", (), True, False), i + 1) if m else None      # else a lifetime ('a), a symbol, 1'000'000
@@ -124,16 +115,12 @@ def _opened(text: str, i: int, lang: str) -> Optional[Tuple[_Text, int]]:
         if c == "'":
             return _Text("'", (), i > 0 and text[i - 1] == "$", True), at
         return _Text(c, (("$(", ")"), ("`", "`")), True, True), at
-    if lang == "php":
-        return _Text(c, () if c == "'" else (("{$", "}"), ("${", "}")), True, True), at
     if lang == "powershell":
         holes = (("$(", ")"),) if c == '"' else ()
         m = _POWERSHELL_DOC_RE.match(text, i) if text[i - 1:i] == "@" else None
         if m:
             return _Text("\n" + c + "@", holes, c == '"', True), m.end()       # (ends on a line of its own)
         return _Text(c, holes, c == '"', True, doubled=True), at
-    if lang == "ruby":
-        return _Text(c, () if c == "'" else (("#{", "}"),), True, True), at
     if lang == "dart":
         return _Text(end, () if before == "r" else (("${", "}"),), before != "r", bool(triple)), at
     if lang == "kotlin":
@@ -148,8 +135,8 @@ def _opened(text: str, i: int, lang: str) -> Optional[Tuple[_Text, int]]:
 class _Ends:
     """The lines of a file on which a here-document may end: for each label the last of them, so that asking is quick."""
 
-    def __init__(self, text: str, lang: str) -> None:
-        self.text, self.lang = text, lang
+    def __init__(self, text: str) -> None:
+        self.text = text
         self.last: Optional[Dict[str, int]] = None
 
     def after(self, label: str, indented: bool, at: int) -> bool:
@@ -157,35 +144,26 @@ class _Ends:
             self.last = {}
             start = 0
             for line in self.text.split("\n"):
-                m = _PHP_LABEL_RE.match(line) if self.lang == "php" else None
-                words = (m.group(1),) if m else () if self.lang == "php" else {line.rstrip("\r"), line.strip(" \t\r")}
-                for word in words:
+                for word in {line.rstrip("\r"), line.strip(" \t\r")}:
                     self.last[word] = start
                 start += len(line) + 1
         return self.last.get(label, -1) > at
 
 
-_PHP_LABEL_RE = re.compile(r"[ \t]*([A-Za-z_]\w*)")
-
-
-def _here_document(text: str, i: int, lang: str, ends: _Ends) -> Optional[Tuple[_Text, int]]:
-    """The here-document that `<<` at text[i] announces (its body starts on the next line), and the end of the announcement;
-    None when it announces none, or none that ends."""
-    m = {"php": _PHP_DOC_RE, "shell": _SHELL_DOC_RE, "ruby": _RUBY_DOC_RE}[lang].match(text, i)
+def _here_document(text: str, i: int, ends: _Ends) -> Optional[Tuple[_Text, int]]:
+    """The here-document that `<<` at text[i] announces in a shell script (its body starts on the next line), and the end of the
+    announcement; None when it announces none, or none that ends."""
+    m = _SHELL_DOC_RE.match(text, i)
     if not m:
         return None
-    if lang == "php":
-        quoted, label, indented = m.group(1) == "'", m.group(2), True
-    else:
-        quoted = m.group(2) == "'" or lang == "shell" and (bool(m.group(2)) or "\\" in m.group(0))
-        label, indented = m.group(3) or m.group(4), bool(m.group(1))
+    quoted = bool(m.group(2)) or "\\" in m.group(0)
+    label, indented = m.group(3) or m.group(4), bool(m.group(1))
     if not ends.after(label, indented, m.end() - 1):
         return None
-    holes = () if quoted else {"php": (("{$", "}"), ("${", "}")), "shell": (("$(", ")"), ("`", "`")), "ruby": (("#{", "}"),)}[lang]
-    return _Text(label, holes, not quoted, True, line=True, nests="i" if indented else ""), m.end() - (lang == "php")
+    return _Text(label, () if quoted else (("$(", ")"), ("`", "`")), not quoted, True, line=True, nests="i" if indented else ""), m.end()
 
 
-def _ends_here(text: str, i: int, doc: _Text, lang: str) -> int:
+def _ends_here(text: str, i: int, doc: _Text) -> int:
     """Where the here-document ends when the line after the newline at text[i] ends it, else 0."""
     j = i + 1
     while doc.nests and text[j:j + 1] in (" ", "\t"):
@@ -194,8 +172,6 @@ def _ends_here(text: str, i: int, doc: _Text, lang: str) -> int:
         return 0
     j += len(doc.end)
     after = text[j:j + 1]
-    if lang == "php":
-        return 0 if after.isalnum() or after == "_" else j
     return j if after in ("", "\n") or text[j:j + 2] in ("\r\n", "\r") else 0
 
 
@@ -211,9 +187,15 @@ def all_code(text: str, lang: str) -> Optional[Tuple[str, str]]:
     unsure: List[int] = []
     views = _read(text, lang, None, unsure if lang in _JS else None)
     if lang in _JS and (unsure or _JSX_RE.search(text)):
-        lexed = _lexed(text, lang)                              # `<p>Don't {eval(x)}</p>`: that quote opens nothing
-        if lexed:
-            views = _joined(lexed[0], views[0]), _joined(lexed[1], views[1])
+        import jh_jsparse
+        doubts: Set[Any] = set()
+        lexed = [_lexed(text, lang, doubts=doubts)]             # `<p>Don't {eval(x)}</p>`: that quote opens nothing
+        lexed += [_lexed(text, lang, module) for module in jh_jsparse.ways(doubts)]
+        if any(type(doubt) is int for doubt in doubts):
+            lexed += [_lexed(text, lang, None, fresh) for fresh in (True, jh_jsparse.fresh_lines(text, lang == "ts"))]
+        for one in lexed:
+            if one:
+                views = _joined(one[0], views[0]), _joined(one[1], views[1])
     return views
 
 
@@ -223,12 +205,12 @@ def _java_letter(m: "re.Match[str]") -> str:
     return ("\r" if c == "\n" else c) + " " * (len(m.group(0)) - 1) if c in "\n\r\"'*/\\" else m.group(0)
 
 
-def _lexed(text: str, lang: str) -> Optional[Tuple[str, str]]:
+def _lexed(text: str, lang: str, module: Optional[bool] = None, fresh: Any = (), doubts: Optional[Set[Any]] = None) -> Optional[Tuple[str, str]]:
     """The two views from the lexer of JavaScript and TypeScript, which knows the text between two tags."""
     import jh_jsparse
     code: List[Tuple[int, int]] = []
     kept: List[Tuple[int, int]] = []
-    for t in jh_jsparse.tokens(text, typescript=lang == "ts"):
+    for t in jh_jsparse.tokens(text, typescript=lang == "ts", module=module, fresh=fresh, doubts=doubts):
         if t.kind == "invalid":
             return None
         if t.kind == "comment":
@@ -277,21 +259,31 @@ def _component(text: str, lang: str) -> Tuple[str, str]:
 def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional[List[int]] = None) -> Tuple[str, str]:
     """The two views of all_code. `bottom`: what the text is when it does not begin as code. `unsure` takes the place of a
     slash (JavaScript) of which this reader cannot tell whether it divides."""
+    if lang in ("ruby", "php"):
+        blank = _BLANK_RE.sub(" ", text)
+        if lang == "ruby":                                          # (loaded with the first file that needs it)
+            from jh_rubylex import views
+        else:
+            from jh_phplex import views
+        shown, said = views(text)
+        return _only(text, blank, shown), _only(text, blank, said)
     n = len(text)
     code: List[Tuple[int, int]] = []                            # where the text is code, from and to
     kept: List[Tuple[int, int]] = []                            # where it is code or a string
-    quotes = {"python": "'\"", "swift": '"', "rust": "'\"", "ruby": "'\"`", "php": "'\"`", "go": "'\"`"}.get(lang, "'\"`" if lang in _JS else "'\"")
-    slashes, hashes, regexes = lang in _SLASHES, lang in _HASHES, lang in _JS or lang in ("ruby", "groovy")
-    here = lang in ("php", "shell", "ruby")
+    quotes = {"python": "'\"", "swift": '"', "rust": "'\"", "go": "'\"`"}.get(lang, "'\"`" if lang in _JS else "'\"")
+    slashes, hashes, regexes = lang in _SLASHES, lang in _HASHES, lang in _JS or lang == "groovy"
+    here = lang == "shell"
     form = "{" if lang in ("python", "csharp") else ""          # where ":" ends the code of a piece, and a form follows
     escape = "`" if lang == "powershell" else "\\"
     seek = re.compile("[" + re.escape(quotes + "()[]{}\n" + ("/" if slashes or regexes else "") + ("#" if hashes else "") + (":!" if form else "")
-                                      + {"ruby": "<%=_", "php": "<?", "shell": "<\\`", "powershell": "<`", "lua": "-"}.get(lang, "")) + "]")
+                                      + {"shell": "<\\`", "powershell": "<`", "lua": "-"}.get(lang, "")) + "]")
     stack: List[Any] = [bottom or _Code("")]
     waiting: List[_Text] = []                                   # here-documents that start with the next line
     seeks: Dict[_Text, "re.Pattern[str]"] = {}
-    ends = _Ends(text, lang)
+    ends = _Ends(text)
     line_start, line, mark = -1, "", 0
+    odd: Tuple[Any, Dict[int, int]] = ((), {})                  # (a script) each # that is no remark to some shell, and where one ends before its line does
+    asked = 0                                                   # (as far as here nothing stands in it that makes such a one; -1: something does)
 
     def show(a: int, b: int) -> None:
         code.append((a, b))
@@ -301,9 +293,6 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
     if lang in _JS and text.startswith("#!"):
         i = text.find("\n")
         i = i if i >= 0 else n
-    if lang == "php":
-        m = _PHP_OPEN_RE.search(text)
-        i = m.end() if m else n
     while i < n:
         inside = stack[-1]
         if type(inside) is _Text:
@@ -319,7 +308,7 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
                 break
             c = text[i]
             if inside.line and c == "\n":                       # does the here-document end with the next line
-                j = _ends_here(text, i, inside, lang)
+                j = _ends_here(text, i, inside)
                 if j:
                     stack.pop()
                     show(i, j)
@@ -341,7 +330,7 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
             if hole:
                 kept.append((i, i + len(hole[0])))
                 stack.append(_Code(hole[1], form))
-                i += 1 if hole[0] == "{$" else len(hole[0])
+                i += len(hole[0])
                 if lang == "svelte" and text[i:i + 1] in ("#", "/", ":", "@"):
                     i += 1                                      # {#if x}, {/if}, {:else}, {@html x}
             elif c == inside.nests and not inside.line:
@@ -398,7 +387,7 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
             i += len(inside.closer)
             continue
         if c in quotes:
-            opened = None if lang == "ruby" and text[i - 1:i] == "$" else _opened(text, i, lang)       # ($' is a variable)
+            opened = _opened(text, i, lang)
             if opened is None:
                 show(i, i + 1)
                 i += 1
@@ -407,13 +396,17 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
             stack.append(opened[0])
             i = opened[1]
             continue
-        if c == "#" and hashes and (i == 0 or text[i - 1] in " \t\n;&|(`){}" if lang in ("shell", "powershell") else lang != "php" or not text.startswith("#[", i)) \
+        if c == "#" and hashes and (_begins_a_word(text, i, lang) if lang in ("shell", "powershell") else True) \
                 or c == "/" and slashes and text.startswith("//", i):
             m = _EOL.get(lang, _EOL_RE).search(text, i)
             j = m.start() if m else n
-            if lang == "php" and "?>" in text[i:j]:
-                j = text.index("?>", i)
-            i = j
+            if here and asked >= 0:
+                asked = -1 if _MAKES_LETTERS_RE.search(text, max(0, asked - 1), i) else i
+                odd = _no_remarks(text) if asked < 0 else odd
+            if i in odd[0]:
+                show(i, i + 1)
+                j = i + 1
+            i = min(j, odd[1].get(i, j))
             continue
         if c == "/" and slashes and text.startswith("/*", i):
             if lang in _NESTING:
@@ -449,10 +442,6 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
             show(i, j)
             i = j
             continue
-        if c == "?" and lang == "php" and text.startswith("?>", i) and not inside.closer:
-            m = _PHP_OPEN_RE.search(text, i)
-            i = m.end() if m else n
-            continue
         if lang == "lua" and c in "-[":
             m = _LUA_LONG_RE.match(text, i + 2 if text.startswith("--", i) else i)
             if m and c == "[":
@@ -473,27 +462,11 @@ def _read(text: str, lang: str, bottom: Optional[_Text] = None, unsure: Optional
             i = min(n, i + 2)
             continue
         if c == "<" and here and text.startswith("<<", i):
-            found = _here_document(text, i, lang, ends)
+            found = _here_document(text, i, ends)
             if found:
                 show(i, found[1])
                 i = found[1]
                 waiting.insert(0, found[0])
-                continue
-        if lang == "ruby" and (i == 0 or text[i - 1] == "\n") and c in "=_":
-            if c == "=" and text.startswith("=begin", i):
-                j = text.find("\n=end", i)
-                i = j + 5 if j >= 0 else n
-                continue
-            if c == "_" and re.compile(r"__END__\r?(?:\n|\Z)").match(text, i):
-                break
-        if c == "%" and lang == "ruby":
-            m = _RUBY_PERCENT_RE.match(text, i)
-            before = text[max(0, i - 80):i].rstrip(" \t")[-1:]          # x = %(a): a string; x % (a): a remainder
-            if m and not text[i - 1:i].isalnum() and (m.group(1) or before not in tuple(")]}\"'`") and not before.isalnum() and before not in ("_", "?", "!")):
-                mark = m.group(2)
-                stack.append(_Text(_PAIRS.get(mark, mark), (("#{", "}"),) if m.group(1) not in ("q", "w", "i") else (), True, True, nests=mark if mark in _PAIRS else ""))
-                show(i, m.end())
-                i = m.end()
                 continue
         if inside.form and inside.depth == 0 and (c == ":" and not (lang == "csharp" and (text.startswith("::", i) or text[i - 1] == ":"))
                                                   or c == "!" and lang == "python" and text[i + 1:i + 2] in ("r", "s", "a") and text[i + 2:i + 3] in (":", "}")):
@@ -600,6 +573,27 @@ _TEXT_AS_CODE = frozenset(("java", "kotlin", "scala", "groovy", "swift", "dart",
 _RAW_TEXT_RE = {"rust": re.compile(r"\b[bc]?r#+\""), "swift": re.compile(r"#\""), "cpp": re.compile(r"\b(?:L|u8|u|U)?R\"")}
 
 
+_MAKES_LETTERS_RE = re.compile(r"\$\{|\(\(|`|\\[ \t]|\\\n\Z")                  # what can make a letter of a # behind a blank
+
+
+def _no_remarks(text: str) -> Tuple[Any, Dict[int, int]]:
+    """jh_shell.no_remarks (loaded with the first script that needs it)"""
+    from jh_shell import no_remarks
+    return no_remarks(text)
+
+
+def _begins_a_word(text: str, i: int, lang: str) -> bool:
+    """Does the # at text[i] stand where a word of a script begins? Behind a line that ends in a backslash, that is what stands in front of that one"""
+    while lang == "shell" and text[max(0, i - 2):i] == "\\\n":
+        before = i - 2
+        while before and text[before - 1] == "\\":
+            before -= 1
+        if (i - before) % 2:                                        # (a \\ : that is a letter)
+            break
+        i -= 2
+    return i == 0 or text[i - 1] in " \t\n;&|(`){}"
+
+
 def with_all_code(sf: SourceFile) -> SourceFile:
     """`sf` as this module reads it: as a file of the language it is written in when its name does not say it, and with this
     reader's views joined to its own. `sf` itself when that adds nothing."""
@@ -617,7 +611,9 @@ def with_all_code(sf: SourceFile) -> SourceFile:
     opened, kept = views[0].split("\n"), views[1].split("\n")
     if len(opened) != len(sf.code):
         return sf
+    in_texts: List[Tuple[int, str]] = []
     if sf.lang == "shell":                  # "# ..." in the text of a here-document is a remark there too; a $( ) in it still runs
+        in_texts = [(i, c) for i, (raw, b, c) in enumerate(zip(sf.raw, sf.nocomment, kept)) if c.strip() and raw.lstrip().startswith("#") and not b.strip()]
         kept = [_run_in(a, c) if raw.lstrip().startswith("#") and not b.strip() else c
                 for raw, b, a, c in zip(sf.raw, sf.nocomment, opened, kept)]
     code, nocomment = [_joined(a, b) for a, b in zip(sf.code, opened)], [_joined(a, b) for a, b in zip(sf.nocomment, kept)]
@@ -625,9 +621,9 @@ def with_all_code(sf: SourceFile) -> SourceFile:
         code = opened                       # there its own view shows the text between """ as code, and the marks in it as strings
     elif sf.lang in _RAW_TEXT_RE and _RAW_TEXT_RE[sf.lang].search(sf.text):
         code = opened                       # and here what stands between two quotes in a raw text
-    if code == sf.code and nocomment == sf.nocomment:
+    if code == sf.code and nocomment == sf.nocomment and not in_texts:
         return sf
-    return replace(sf, code=code, nocomment=nocomment)
+    return replace(sf, code=code, nocomment=nocomment, in_texts=tuple(in_texts))
 
 
 _RUN_MARK_RE = re.compile(r"\$\(|[`)]")

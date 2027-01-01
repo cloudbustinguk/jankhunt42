@@ -1980,10 +1980,13 @@ def summary(review: Dict[str, Any], out_path: Optional[str] = None, limit: int =
                 scope.get("files_reviewed", 0), len(scope.get("skipped_files") or []), scope.get("changed_lines", 0))]
     for reason in (gate.get("reasons") or [])[:5]:
         lines.append("  gate: " + jh_render._short(reason, 150))
-    found = review.get("findings") or []
+    found = [r for r in review.get("findings") or [] if r.get("scope") != "persisting"]
+    persisting = len(review.get("findings") or []) - len(found)
     counts = summ.get("counts") or {}
     lines.append("new findings: %d%s" % (len(found), (" (" + ", ".join("%s %d" % (s, counts[s]) for s in
                  ("blocker", "critical", "major", "minor", "info") if counts.get(s)) + ")") if counts else ""))
+    if persisting:
+        lines.append("in the baseline already: %d, not counted by --fail-on" % persisting)
     for r in found[:limit]:
         lines.append("  %s %s %s:%s %s" % (r.get("severity"), r.get("rule"), jh_render._tail(r.get("path"), 60),
                                            r.get("line"), jh_render._short(r.get("title"), 60)))

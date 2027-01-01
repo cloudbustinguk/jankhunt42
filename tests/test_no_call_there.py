@@ -3,7 +3,6 @@ says "eval", a PHP method declared under the name of a call. Each comes with the
 that none of the exceptions is a place to hide in."""
 import time
 import unittest
-from unittest import mock
 
 import _util  # noqa: F401  (puts scripts/ on the path)
 import jh_core
@@ -62,7 +61,6 @@ def found(name, text, rule):
     return [f.line for f in jh_rules.scan_sources([jh_core.source_from_text(name, name, text)]).findings if f.rule == rule]
 
 
-@mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)
 class NoCallThere(unittest.TestCase):
     def each(self, table, name, rule, put=lambda text: text):
         for wanted, text in table:
@@ -83,9 +81,9 @@ class NoCallThere(unittest.TestCase):
 
     def test_long_lines_take_no_longer(self):
         for text in ("x = (/a/); eval b; " * 5000, "x = /" + "a eval b " * 10000 + "/\n", "(/a/ " * 20000 + "eval b/ ", "a / " * 30000 + " eval b/"):
-            began = time.time()
+            began = time.process_time()
             found("a.rb", text, "JH102")
-            self.assertLess(time.time() - began, 8, text[:30])
+            self.assertLess(time.process_time() - began, 8, text[:30])
 
 
 if __name__ == "__main__":

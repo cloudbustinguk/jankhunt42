@@ -187,13 +187,13 @@ class Links(unittest.TestCase):
             os.symlink(".", os.path.join(root, ".claude%d" % i))
             os.makedirs(os.path.join(root, "k%d" % i))
             os.symlink("../cfg", os.path.join(root, "k%d" % i, ".claude"))
-        begin = time.time()
+        begin = sum(os.times()[:4])             # (processor time, that of its programs too: another program may keep the machine busy)
         proc = subprocess.run([sys.executable, "-B", os.path.join(SCRIPTS, "jankhunt42"), "scan", ".", "--json"], cwd=root,
                               capture_output=True, text=True)
         self.assertIn("behind more links than are followed", json.loads(proc.stdout)["set_aside"]["folders_not_read"])
         _, skipped = self.run_way(root, "working tree")
         self.assertIn(jh_review.UNREAD["links"], skipped.values())
-        self.assertLess(time.time() - begin, 60)
+        self.assertLess(sum(os.times()[:4]) - begin, 60)
 
     def test_the_names_links_give(self):
         names = jh_core.LinkNames({"cfg": [".claude"], "s.txt": ["cfg/settings.json", "b/run.py"], "b": ["other"]})

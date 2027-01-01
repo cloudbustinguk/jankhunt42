@@ -6,6 +6,7 @@ import ast
 from bisect import bisect_right
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import urllib.parse
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import jh_agent
+import jh_needs
 import jh_query
 import jh_yaml
 
@@ -560,8 +562,8 @@ def insecure_rng(sf: SourceFile, rule: Rule) -> List[Finding]:
         out.append(make_finding(rule, sf, line, column=column))
 
     # Preserve the existing line-local secret assignments in every supported language.
-    patterns = [re.compile(p) for p in rule.patterns]
-    for i, line in enumerate(sf.code):
+    patterns = jh_needs.held(sf.code).those([re.compile(p) for p in rule.patterns])
+    for i, line in enumerate(sf.code if patterns else ()):
         for m in (m for p in patterns for m in p.finditer(line)):
             for call in _RNG_CALL_RE.finditer(line, m.start(), m.end()):
                 # in the plain layout a word can stand far from the call: the value has to be for a secret by its own name
@@ -4590,6 +4592,10 @@ class _Callees:
         return self._opens[self.closed]
 
 
+# `async eval(expr) {` or `eval(s: string): T;` declares one. (A blank is a sign of a type and a blank at once: the type begins and ends with a sign that is no blank, or
+# it is one blank among blanks, so that a row of blanks is read in one way; read in every way, a line of blanks took eight times as long for twice the blanks)
+_DECLARES_ONE_RE = re.compile(r"\w+\s*\([^)]*\)\s*(?::(?:\s*[\w<>\[\],|](?:[\w<>\[\], |]*[\w<>\[\],|])?|[^\S ]* )\s*)?\{|"
+                              r"\w+\s*\([^)]*\)\s*:(?:(?:\s*[\w<>\[\],|.][\w<>\[\], |.]*|\s* );|(?:\s*[\w<>\[\],|.](?:[\w<>\[\], |.]*[\w<>\[\],|.])?|[^\S ]* ))\s*$")
 _EXEC_LITERAL_RE = re.compile(r"(?:eval|exec|setTimeout|setInterval)\s*\(\s*[rbu]?([\"'])([^\"'\n]*)\1\s*[,)]")
 _EXEC_PATTERNS: Dict[str, List[re.Pattern]] = {}
 
@@ -4612,11 +4618,11 @@ _PHP_DECLARES_RE = re.compile(r"(?i)(?<![\w$>:\\])function\s+&?\s*\Z")
 def unsafe_deserialization(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH106 with each language's own native deserializers."""
     lang = {"js": "js", "ts": "js", "java": "jvm", "kotlin": "jvm", "scala": "jvm", "groovy": "jvm"}.get(sf.lang, sf.lang)
-    pats = _DESERIALIZERS.get(lang)
-    if not pats:
+    if lang not in _DESERIALIZERS:
         return []
+    pats = [p.pattern for p in jh_needs.held(sf.code).those([re.compile(p) for p in _DESERIALIZERS[lang]])]
     out: List[Finding] = []
-    for i, line in enumerate(sf.code):
+    for i, line in enumerate(sf.code if pats else ()):
         for p, m in ((p, m) for p in pats for m in re.finditer(p, line)):    # the call itself, never text inside a string
             if lang == "php" and _PHP_DECLARES_RE.search(line, max(0, m.start() - 40), m.start()):
                 continue                                    # function unserialize($data) {...}: a method of that name begins
@@ -4639,17 +4645,22 @@ _TORCH_LOAD_RE = re.compile(r"\btorch\.load\s*\(")
 _WEIGHTS_ONLY_OFF_RE = re.compile(r"\bweights_only\s*=\s*False\s*(?=[,)])")
 
 
+def _parsed(text: str) -> ast.Module:
+    """What the parser has to say of the scanned text ("\\d" is an invalid escape) is no business of whoever runs a scan"""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ast.parse(text)
+
+
 def _python_tree(sf: SourceFile) -> Optional[ast.AST]:
     """The file's syntax tree, or None when this Python cannot parse it (Python 2, a newer syntax, a template).
     The compiler's warnings about the scanned code (an invalid escape, `is` with a literal) are neither printed nor
     raised: printed, they are the scanned file's text on our error stream; raised, as they are when the caller runs
     Python with warnings as errors, the file would count as unparseable and the findings would follow the caller's
     settings."""
-    import warnings
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return ast.parse(sf.text.lstrip("\ufeff"))
+        return _parsed(sf.text.lstrip("\ufeff"))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
 
@@ -4742,7 +4753,9 @@ def _torch_unsafe_load(sf: SourceFile, rule: Rule) -> List[Finding]:
 def dynamic_exec(sf: SourceFile, rule: Rule) -> List[Finding]:
     """JH102, per call: eval/exec of one constant string with no
     interpolation is not data turned into code; any other call on the line is."""
-    pats = _EXEC_PATTERNS.setdefault(rule.id, [re.compile(p) for p in rule.patterns])
+    pats = jh_needs.held(sf.code).those(_EXEC_PATTERNS.setdefault(rule.id, [re.compile(p) for p in rule.patterns]))
+    if not pats:
+        return []
     out: List[Finding] = []
     for i, line in enumerate(sf.code):
         raw = sf.nocomment[i] if i < len(sf.nocomment) else line
@@ -4754,8 +4767,7 @@ def dynamic_exec(sf: SourceFile, rule: Rule) -> List[Finding]:
                 before = line[max(0, m.start() - 200):m.start()]
                 if re.search(r"\bdef\s+$", before) or (len(before) == m.start()
                         and re.match(r"^\s*(?:(?:async|static|public|private|protected)\s+)*$", before)
-                        and re.match(r"\w+\s*\([^)]*\)\s*(?::\s*[\w<>\[\], |]+)?\s*\{|"
-                                     r"\w+\s*\([^)]*\)\s*:\s*[\w<>\[\], |.]+;?\s*$", line[m.start():])):
+                        and _DECLARES_ONE_RE.match(line, m.start())):
                     continue                # `def exec(self, ...)`, `async eval(expr) {` or `eval(s: string): T;` declares one
                 lit = _EXEC_LITERAL_RE.match(raw, m.start())
                 if lit and not re.search(r"[$%{}`]|#\{", lit.group(2)):
@@ -4852,14 +4864,18 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
     other call it is that function's own flag (verify a checksum, say)."""
     pats = _TLS_PATTERNS.setdefault(rule.id, [re.compile(p) for p in rule.patterns])
     # a pattern written for one language's syntax carries (?#L:lang,...) and runs only on that language's files
-    pats = [p for p in pats if "(?#L:" not in p.pattern
-            or sf.lang in re.search(r"\(\?#L:([\w,]{1,80})\)", p.pattern).group(1).split(",")]
-    texts = [p for p, langs in _TLS_TEXT_PATTERNS if sf.lang in langs]
+    pats = jh_needs.held(sf.code).those([p for p in pats if "(?#L:" not in p.pattern
+                                         or sf.lang in re.search(r"\(\?#L:([\w,]{1,80})\)", p.pattern).group(1).split(",")])
+    texts = jh_needs.held(sf.nocomment).those([p for p, langs in _TLS_TEXT_PATTERNS if sf.lang in langs])
     whole = functools.lru_cache(None)(lambda: "\n".join(sf.code))                  # what the file as a whole says is read once
     serves = functools.lru_cache(None)(lambda: _SERVER_TLS_FILE_RE.search(whole()) is not None)
     checked = functools.lru_cache(None)(lambda: _SWIFT_TRUST_CHECKED_RE.search(whole()) is not None)
     out: List[Finding] = []
-    for i, line in enumerate(sf.code):
+    for i, line in enumerate(sf.code if pats or texts else ()):
+        matches = ((pat, m) for pat in pats for m in pat.finditer(line))
+        first = next(matches, None)
+        if first is None and not texts:
+            continue
         # what the line as a whole says is read once, not for each match on it
         expected = functools.lru_cache(None)(lambda line=line: re.search(
             r"\b(?:expect|assert\w*)\s*\(|\.to[A-Z]\w*\s*\(", line) is not None)
@@ -4868,7 +4884,7 @@ def tls_verify_disabled(sf: SourceFile, rule: Rule) -> List[Finding]:
             r"(?i)\b\w*(?:sess|client|http)(?:(?!sess|client|http)\w)*\.verify\s*=\s*False", line) is not None)
         refused = functools.lru_cache(None)(lambda i=i: any("onReceivedSslError" in sf.code[j] for j in range(max(0, i - 12), i + 1)))
         callees: Optional[_Callees] = None
-        for pat, m in ((pat, m) for pat in pats for m in pat.finditer(line)):       # each one is judged by itself
+        for pat, m in itertools.chain(() if first is None else (first,), matches):       # each one is judged by itself
             if "DangerousAcceptAny" in pat.pattern and _named_in_a_text(line, sf.nocomment[i], m.start()):
                 continue                    # $"{nameof(X.DangerousAccept…)}" puts the name into a text
             if "insecure" in pat.pattern and expected():
@@ -4967,7 +4983,7 @@ def debug_leftover(sf: SourceFile, rule: Rule) -> List[Finding]:
     routes)."""
     lang = "js" if sf.lang in ("js", "ts", "vue", "svelte") else sf.lang
     pats = _DEBUG_HOOKS.get(lang)
-    if not pats:
+    if not pats or not jh_needs.held(sf.code).those([re.compile(p) for p in pats]):
         return []
     cli = bool(_SCRIPT_PATH_RE.search(sf.rel)) or (sf.raw[:1] and sf.raw[0].startswith("#!")) \
         or "test" in sf.kinds or is_test_path(sf.rel)
@@ -4985,7 +5001,8 @@ def debug_leftover(sf: SourceFile, rule: Rule) -> List[Finding]:
                 if "console" in p:
                     # one literal message ("listening on 5000") is logging; dumping values is debugging
                     arg = (sf.nocomment[i] if i < len(sf.nocomment) else line)[m.end():].lstrip()
-                    if re.match(r"""(['"`])(?:\\.|(?!\1).)*\1\s*\)""", arg):
+                    # (each sign in one way: a sign that is no backslash, a backslash with the quote, a backslash by itself; "\\." beside "." read n escapes in 2**n ways)
+                    if re.match(r"""(['"`])(?:(?!\1)[^\\\n]|\\\1|\\(?!\1)(?!\n))*\\?\1\s*\)""", arg):
                         continue
                 starts.add(m.start())
         for start in sorted(starts):

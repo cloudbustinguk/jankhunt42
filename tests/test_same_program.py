@@ -5,7 +5,6 @@ harmless one, or in a configuration file that spells a value another way. SAME h
 it: each of them must give at least the findings of the plain one, as severe. HARMLESS holds texts that only look like one."""
 import time
 import unittest
-from unittest import mock
 
 import _util  # noqa: F401  (puts scripts/ on the path)
 import jh_core
@@ -178,7 +177,6 @@ def worst(name, text):
     return found
 
 
-@mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)          # what is found; test_named_only.py: what is reported
 class TheSameFindings(unittest.TestCase):
     def ways(self, table):
         for name, plain, others in table:
@@ -205,7 +203,6 @@ class TheSameFindings(unittest.TestCase):
                 self.assertEqual([rule for rule in worst(name, text) if rule in silent], [])
 
 
-@mock.patch.dict(jh_rules.SECOND_READING_NAMED_ONLY, clear=True)          # what is found; test_named_only.py: what is reported
 class ThePlaceOfAFinding(unittest.TestCase):
     """What a second reading finds is reported where it stands in the file, once."""
 

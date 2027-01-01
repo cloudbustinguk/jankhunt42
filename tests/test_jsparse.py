@@ -55,10 +55,11 @@ class Lexer(unittest.TestCase):
     "return\n", "throw ", "void ", "typeof ", "delete ", "new ", "in ", "instanceof ",
     "() => ", "({x: ", "x && ", "x ||= ", "x ** ", "...", "x;\n", "a = `${",
     "foo => ({bar: ", "/* test */ ", "if (x) /*a*/\n", "x = /**/ ", "this.foo ?? ",
+    "x = ()=>{}\n",                                                            # (nothing divides a function of this form)
 )] + [(prefix + " / b / c;", False) for prefix in (
     "x", "this", "null", "true", "false", "1", "0.5", "0b11n", "'a'", "`x`",
     "`${x}`", "[]", "[x][1]", "(x)", "(a + b)", "f()", "f()()", "fn?.()",
-    "x++", "x--", "x!", "new A()", "x = {}", "x = {a: 1}", "({})", "x = ()=>{}",
+    "x++", "x--", "x!", "new A()", "x = {}", "x = {a: 1}", "({})",
     "x = function(){}", "x = function named(){}", "x = class {}", "({a(){}})",
     "a.if(b)", "a.for(b)", "obj.return", "obj?.in", "x.foo", "a /**/", "x\n",
     "(a=>{})", "x = /x/", "obj.#foo", "x = <div/>", "let", "async", "of",
@@ -975,7 +976,7 @@ def tag(self, tag, kind, path, value):
     ('a="it\'s fine"', "value.value", "it's fine"), ("a='\"ok\"'", "value.value", '"ok"'),
     ('a="a\nb"', "value.value", "a\nb"), ('a="a\r\nb"', "value.value", "a\r\nb"),
     (r'a="\n\u0061"', "value.value", r"\n\u0061"),
-    ('a="&gt;&#123;"', "value.value", "&gt;&#123;"),
+    ('a="&gt;&#123;"', "value.value", ">{"),
     ('a={true}', "value.expression.value", True), ('a={null}', "value.expression.value", None),
     ('a={1+2}', "value.expression.operator", "+"),
     ('a={{color:"red"}}', "value.expression.properties.0.value.value", "red"),
