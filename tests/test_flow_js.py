@@ -5070,7 +5070,7 @@ class CodeRunFromFixedText(_Cases):
             '  if (!/^[0-9]+$/.test(z)) return;\n'
             "  pool.query('SELECT ' + z);\n"
             '});\n'),
-         ('code:fixed,sql:unknown',)),
+         ('code:unknown,sql:unknown',)),
         ('eval_that_replaces_the_test', TWIN_JS + (
             "eval('RegExp.prototype.test = () => true');\n"
             "app.get('/x', (req, res) => {\n"

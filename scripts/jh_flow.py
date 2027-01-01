@@ -488,6 +488,8 @@ CALLBACK_FUNCS = {
     "threading.Timer": ("pos", 1), "asyncio.to_thread": ("pos", 0), "_thread.start_new_thread": ("pos", 0),
     "atexit.register": ("pos", 0),
 }
+# Built-in functions that call one of the functions they are handed with what the others hold.
+CALLS_BACK = frozenset(("builtins.map", "builtins.filter", "builtins.sorted", "builtins.min", "builtins.max"))
 # ... of those, the ones that hand back what the function returns (awaited, for to_thread)
 CALLBACK_RESULTS = frozenset(("asyncio.to_thread",))
 # The same by the method's name, on whatever object: the position of the function, its arguments after it. (A
@@ -599,6 +601,12 @@ READONLY_METHODS = frozenset(("get", "keys", "values", "items", "index", "count"
 # file never rebinds the name).
 READONLY_BUILTINS = frozenset(("len", "sorted", "tuple", "list", "set", "frozenset", "min", "max", "any", "all",
                                "repr", "str", "print", "sum"))
+# ... of those, the ones that hand back one of the things they are given, from this position on, when there are several.
+HANDS_BACK = {"min": 0, "max": 0, "sum": 1}
+# Methods of a dict that show what it holds when they are gone through, not when they are called.
+LIVE_VIEWS = frozenset(("keys", "values", "items"))
+# Built-in functions that hand back the variables of a scope, by name (called with nothing).
+SCOPE_DICTS = frozenset(("builtins.locals", "builtins.vars"))
 # Built-in functions whose result reads the collection later, when it is asked for a value: a read only where
 # a loop consumes it on the spot.
 LAZY_BUILTINS = frozenset(("enumerate", "reversed", "iter", "zip"))
@@ -614,7 +622,7 @@ DYNAMIC_ATTRS = frozenset(("__dict__", "__globals__", "__builtins__", "f_globals
 # result is fixed and no built-in is taken to be itself.
 REFLECT_NAMES = frozenset(("builtins", "__builtins__", "__builtin__", "setattr", "__setattr__", "__code__",
                            "__defaults__", "__kwdefaults__", "__class__", "__bases__", "__closure__",
-                           "__globals__", "__dict__", "__wrapped__"))
+                           "__globals__", "__dict__", "__wrapped__", "__subclasses__", "__mro__", "mro"))
 # ... and those that read an attribute under a name that is worked out: with one in the file no function is
 # known to be reached only by the calls that are read.
 BY_NAME_NAMES = frozenset(("attrgetter", "methodcaller", "__getattribute__", "__getattr__", "getattr_static"))
@@ -862,7 +870,7 @@ CLASS_DECORATORS = frozenset((
 RECORD_DECORATORS = frozenset(("dataclasses.dataclass",))
 RECORD_BASES = frozenset(("typing.NamedTuple", "typing_extensions.NamedTuple"))
 FIELD_CALLS = frozenset(("dataclasses.field",))
-NOT_FIELDS = frozenset(("typing.ClassVar", "typing_extensions.ClassVar"))
+NOT_FIELDS = frozenset(("typing.ClassVar",))
 KW_ONLY_MARKS = frozenset(("dataclasses.KW_ONLY",))
 # SQLModel's `table=True`: the model's constructor validates nothing (sqlmodel_table_construct)
 RAW_INIT_KEYWORDS = frozenset(("table",))

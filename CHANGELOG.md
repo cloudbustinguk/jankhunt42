@@ -96,6 +96,49 @@ semantic versioning.
 - Python value flow: the text of a data class's object was judged by what the object was made from alone. Made from a
   number and given the request's text in another field later, or with a default from the environment, it was called
   checked. No finding was marked or left out on that. No release has this fault.
+- Python value flow: twenty-three more ways in which a text was said to be fixed that is not. No release has any of them.
+  - What a class body gives a name is what a field holds until something stores there. The constructor of a base from a
+    library may (one for settings reads each field from the environment), and so may a library that was given the object
+    or the class. The same goes for what such a constructor was handed.
+  - A class may say itself what every attribute of its objects reads as (`__getattribute__`), and what a call of it
+    hands back (`__new__`, a metaclass).
+  - What the constructor of a data class puts where hangs on the names `dataclass`, `field`, `ClassVar` and `KW_ONLY`.
+    Under another name (`dc = dataclass`), or bound anew in the class body, they were not known for what they are.
+  - `tool: ClassVar[str] = "ls"` is an ordinary field when `ClassVar` is imported for type checkers alone, or below the
+    class, and in a named tuple whose annotations are texts. It was read as a variable of the class that no argument of
+    the constructor reaches.
+  - An annotation is an expression, and may do something when it is worked out (`def run(x: register(NAMES))`). It was not
+    seen to do anything.
+  - The default of a lambda is worked out where the lambda stands, not where it is called.
+  - `run(jobs[0] + (jobs.pop(0) or ""))` reads `jobs[0]` before it takes it out. Whatever holds a branch was taken out of
+    a statement and worked out before what stands to its left, so a value could count as what a later part of the same
+    statement makes of it.
+  - A loop is settled when a round changes nothing. A list of pairs that became another (`rows = [(name, "ls")]`, then
+    `[(name, other)]`), another class or function in a list, a dict whose keys change places and a `partial` call given
+    something else counted as no change.
+  - `xs[(n := 0)] = value` stores into `xs`. The store was lost, because its index binds a name. In JavaScript that is the
+    ordinary `xs[n++] = value`: a request's text that went into a list that way went without its path.
+  - `subprocess.run("ls", shell=True, executable=name)` runs what `name` says. Only the text was judged, not what names the
+    program that reads it: `executable=`, the third argument of `Popen`, or options spread from elsewhere (`**options`). One
+    from a request is now reported with its path.
+  - An object in a list, a dict or a field is handed on with it. One stored in something of a library is handed on, and
+    so is one a library's function gets through `sorted`, `map` and their kin. Only an object handed on by itself
+    counted.
+  - A name that a function inside binds too (`nonlocal job`) kept the class of the object, or the pattern of the match,
+    that it was given first.
+  - A list that grows while a loop goes through it (`for job in queue: ... queue.extend(more)`). The loop was read as
+    going through what the list held when it began.
+  - One list under two names: `max(xs, ys)`, `sum([], xs)`, `dict(a=xs)`, `locals()['xs']` and `eval('xs')` hand back the
+    very list. What was put into it under the other name was missed.
+  - `d.values()` and its kin, kept and gone through later, show what the dict holds then, not what it held when they
+    were called.
+  - The base of a class, or what decorates it or a function, may be bound anew by a function that runs before
+    (`global Base`). It was judged at the first reading of the file, and never again.
+  - A name that a class body binds is the module's until then: `NAMES += more` adds to the module's list as it stands,
+    and `Base = lib.wrap(Base)` hands the module's class on. It was read as a name of the class alone.
+  - After `from lib import *`, a built-in such as `list` or `len` may be the library's own and change what it is given.
+- Python value flow: a test kept in a name (`ok = cmd in ALLOWED`) still counted after `cmd` was bound again in a loop.
+  A finding whose text comes from a request then went without the path. No release has this fault.
 - The scan's findings no longer follow the caller's Python warning settings. Two readings (`JH208`, and the
   temporary-file cleanup that `JH201` names) parsed a Python file without setting the parser's warnings aside.
   A scanned file with, say, an invalid escape sequence had its warning printed on the scan's error stream; run
@@ -157,8 +200,11 @@ semantic versioning.
 ### Measured
 
 - The value-flow reading of Python is held against random programs on every change. Python runs each program and
-  what arrived at its calls is compared with what the scan said of them. The last five value-flow faults under
-  Fixed were found this way. What the programs hold, and what they do not, is in
+  what arrived at its calls is compared with what the scan said of them. Five of the value-flow faults under Fixed
+  were found this way. The programs the tests hold are used the same way: what makes a text in them fixed is undone,
+  one way after another, and Python shows whether something from outside then arrives. So are twenty thousand small
+  programs that hold every way of reaching a list, a field or a name times every way of changing it there. The last
+  fifteen faults were found so. What all of them hold, and what they do not, is in
   [references/development.md](references/development.md).
 - Path traversal is still not checked. A rule for it in Python (request input that reaches the path of a file the
   code opens, writes, deletes, lists, moves or sends), made by the value-flow reading, was measured before release
